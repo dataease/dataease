@@ -67,7 +67,7 @@ import {
 import DatasetSelect from '@/views/chart/components/editor/dataset-select/DatasetSelect.vue'
 import { useDraggable } from '@vueuse/core'
 import { PluginComponent } from '@/components/plugin'
-import { remapMetricDates } from '@/custom-component/metric-board/model'
+import { legacyMetricThreshold, remapMetricDates } from '@/custom-component/metric-board/model'
 import { Field, getFieldByDQ, copyChartField, deleteChartField } from '@/api/chart'
 import ChartTemplateInfo from '@/views/chart/components/editor/common/ChartTemplateInfo.vue'
 import { useEmbedded } from '@/store/modules/embedded'
@@ -105,6 +105,9 @@ const VQueryChartStyle = defineAsyncComponent(
 
 const MetricData = defineAsyncComponent(
   () => import('@/custom-component/metric-board/MetricData.vue')
+)
+const MetricBasic = defineAsyncComponent(
+  () => import('@/custom-component/metric-board/MetricBasic.vue')
 )
 const MetricStyle = defineAsyncComponent(
   () => import('@/custom-component/metric-board/MetricStyle.vue')
@@ -217,13 +220,22 @@ const templateStatusShow = computed(() => {
 
 const { view } = toRefs(props)
 const metricFocus = ref()
-const ruleFocus = ref()
+const seniorRef = ref()
+const seniorChart = computed(() => {
+  const chart = view.value
+  if (chart.type !== 'metric-board') return chart
+  // 只在编辑条件样式时写回新结构，打开历史看板或取消编辑不改动原配置
+  const legacy = legacyMetricThreshold(chart)
+  if (!legacy && chart.senior.threshold) return chart
+  const threshold = legacy ?? cloneDeep(BASE_VIEW_CONFIG.senior.threshold)
+  return { ...chart, senior: { ...chart.senior, threshold } }
+})
 useEmitt({
   name: 'metric-board-focus',
   callback: target => {
     if (view.value?.type !== 'metric-board' || target.viewId !== view.value.id) return
     if (tabActive.value === 'senior' && target.part === 'current') {
-      ruleFocus.value = target
+      seniorRef.value?.openThreshold()
       return
     }
     tabActive.value = 'style'
@@ -756,6 +768,10 @@ const axisErrorMessage = computed(() => {
   const error = axisErrors.value[0]
   return error ? `${chartViewInstance.value.axisConfig[error.axis].name}: ${t(error.message)}` : ''
 })
+
+const metricResultDisabled = computed(
+  () => view.value.type === 'metric-board' && !view.value.xAxis?.length
+)
 
 const disableUpdate = computed(() => {
   if (view.value.type === 'metric-board' && !view.value.yAxis?.length) return true
@@ -2072,7 +2088,7 @@ const chartStyleScroll = (val: any) => {
               :dates="state.dimension"
               :themes="themes"
               @render="renderChart(view)"
-              @query="calcData(view)"
+              @query="calcData({ ...view, metricTrendOnly: true })"
             />
             <chart-style
               v-if="chartStyleShow"
@@ -3496,10 +3512,28 @@ const chartStyleScroll = (val: any) => {
                         <div class="result-style-input">
                           <span v-if="view.type !== 'richTextView'">
                             {{ t('chart.result_count') }}
+                            <el-tooltip
+                              v-if="metricResultDisabled"
+                              :effect="toolTip"
+                              :content="t('chart.mb.resultDimensionHint')"
+                              placement="top"
+                            >
+                              <el-icon
+                                class="hint-icon"
+                                :class="{ 'hint-icon--dark': themes === 'dark' }"
+                                tabindex="0"
+                                :aria-label="t('chart.mb.resultDimensionHint')"
+                              >
+                                <Icon name="icon_info_outlined"
+                                  ><icon_info_outlined class="svg-icon"
+                                /></Icon>
+                              </el-icon>
+                            </el-tooltip>
                           </span>
                           <span style="padding-left: 8px" v-if="view.type !== 'richTextView'">
                             <el-radio-group
                               v-model="view.resultMode"
+                              :disabled="metricResultDisabled"
                               :effect="themes"
                               class="radio-span"
                               size="small"
@@ -3507,14 +3541,20 @@ const chartStyleScroll = (val: any) => {
                             >
                               <el-radio class="margin20-radio" label="all" :effect="themes">
                                 <span
-                                  class="result-count-label"
-                                  :class="{ dark: themes === 'dark' }"
+                                  :class="{
+                                    'result-count-label': !metricResultDisabled,
+                                    dark: themes === 'dark'
+                                  }"
                                 >
                                   {{ t('chart.result_mode_all') }}
                                 </span>
                               </el-radio>
                               <el-radio label="custom" :effect="themes">
                                 <el-input-number
+                                  :key="
+                                    view.type === 'metric-board' &&
+                                    (metricResultDisabled || view.resultMode === 'all')
+                                  "
                                   v-model="view.resultCount"
                                   :min="1"
                                   :max="1000000"
@@ -3522,7 +3562,7 @@ const chartStyleScroll = (val: any) => {
                                   :effect="themes"
                                   :step-strictly="true"
                                   :value-on-clear="1000"
-                                  :disabled="view.resultMode === 'all'"
+                                  :disabled="metricResultDisabled || view.resultMode === 'all'"
                                   class="result-count"
                                   size="small"
                                   @change="recordSnapshotInfo('calcData')"
@@ -3577,17 +3617,6 @@ const chartStyleScroll = (val: any) => {
                         />
                       </template>
                       <template v-else>
-                        <metric-style
-                          v-if="view.type === 'metric-board'"
-                          :key="view.id"
-                          :focus="metricFocus"
-                          :chart="view"
-                          :element="curComponent"
-                          :dates="state.dimension"
-                          :themes="themes"
-                          @render="renderChart(view)"
-                          @query="calcData(view)"
-                        />
                         <chart-style
                           v-if="chartStyleShow"
                           :properties="chartViewInstance.properties"
@@ -3625,6 +3654,27 @@ const chartStyleScroll = (val: any) => {
                           @onChangeQuadrantForm="onChangeQuadrantForm"
                           @onChangeFlowMapLineForm="onChangeFlowMapLineForm"
                           @onChangeFlowMapPointForm="onChangeFlowMapPointForm"
+                        >
+                          <template v-if="view.type === 'metric-board'" #after-position>
+                            <metric-basic
+                              :key="view.id"
+                              :chart="view"
+                              :themes="themes"
+                              @render="renderChart(view)"
+                            />
+                          </template>
+                        </chart-style>
+                        <metric-style
+                          v-if="view.type === 'metric-board'"
+                          :key="view.id"
+                          :focus="metricFocus"
+                          :basic-in-chart="chartStyleShow"
+                          :chart="view"
+                          :element="curComponent"
+                          :dates="state.dimension"
+                          :themes="themes"
+                          @render="renderChart(view)"
+                          @query="calcData({ ...view, metricTrendOnly: true })"
                         />
                       </template>
                     </el-scrollbar>
@@ -3650,20 +3700,9 @@ const chartStyleScroll = (val: any) => {
                         />
                       </template>
                       <template v-else>
-                        <metric-style
-                          v-if="view.type === 'metric-board'"
-                          :key="view.id"
-                          advanced
-                          :focus="ruleFocus"
-                          :chart="view"
-                          :element="curComponent"
-                          :dates="state.dimension"
-                          :themes="themes"
-                          @render="renderChart(view)"
-                          @query="calcData(view)"
-                        />
                         <senior
-                          :chart="view"
+                          ref="seniorRef"
+                          :chart="seniorChart"
                           :quota-data="view.yAxis"
                           :quota-ext-data="view.yAxisExt"
                           :fields-data="allFields"

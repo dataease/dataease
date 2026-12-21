@@ -47,6 +47,8 @@ const { nowPanelTrackInfo, nowPanelJumpInfo, dvInfo, componentData, curComponent
 const { t } = useI18n()
 const linkJumpRef = ref(null)
 const linkageRef = ref(null)
+const collapseRef = ref()
+defineExpose({ openThreshold: () => collapseRef.value?.setActiveNames(['threshold']) })
 
 const state = {
   attrActiveNames: [],
@@ -263,7 +265,7 @@ const removeJumpSenior = async () => {
   <el-row class="view-panel" :class="'senior-' + themes">
     <div @keydown.stop @keyup.stop class="attr-style" v-if="!noSenior">
       <el-row class="de-collapse-style">
-        <el-collapse v-model="state.attrActiveNames" class="style-collapse">
+        <el-collapse ref="collapseRef" v-model="state.attrActiveNames" class="style-collapse">
           <el-collapse-item
             :effect="themes"
             v-if="showProperties('function-cfg')"

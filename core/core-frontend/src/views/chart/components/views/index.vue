@@ -1053,6 +1053,11 @@ onMounted(() => {
         const queryFilter = filter(false)
         if (!queryFilter) return
         view.value.chartExtRequest = queryFilter
+        // 趋势局部查询使用临时视图，沿用本次重新计算的筛选条件
+        if (view.value.type === 'metric-board' && val?.metricTrendOnly) {
+          calcData({ ...val, chartExtRequest: queryFilter })
+          return
+        }
         const targetVal = val || view.value
         calcData(targetVal)
       })

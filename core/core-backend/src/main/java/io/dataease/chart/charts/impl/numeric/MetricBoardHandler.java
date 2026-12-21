@@ -24,9 +24,12 @@ import io.dataease.utils.BeanUtils;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.stream.IntStream;
 
 /**
@@ -45,8 +48,20 @@ public class MetricBoardHandler extends DefaultChartHandler {
     private record Item(String type, String resultData) {}
     private record Comparison(Long timeFieldId, String grain, List<Item> items) {}
     private record Metric(String uid, String parentUid, Comparison comparison) {}
-    private record Trend(boolean enabled, Long timeFieldId, String scope, Set<String> uids, String grain) {}
-    private record Options(String mode, Trend trend) {}
+    private record Trend(boolean enabled, Long timeFieldId, String scope, Set<String> uids, String grain,
+                         String resultMode, Integer resultCount, Boolean followMain) {
+        TrendTime time() {
+            // 历史看板默认按日展示全部，全部模式下保留的最近周期数不参与分组
+            return new TrendTime(timeFieldId, grain == null ? "y_M_d" : grain,
+                    "recent".equals(resultMode) ? resultCount : null);
+        }
+    }
+    private record TrendTime(Long fieldId, String grain, Integer recent) {}
+    private record TrendBatch(ChartViewFieldDTO field, Map<String, ChartViewFieldDTO> metrics) {}
+    private record TrendQuery(String scope, List<String> members) {}
+    private record TrendPlan(List<ChartViewFieldDTO> dimensions, Trend trend, Map<TrendTime, TrendBatch> batches,
+                             Map<String, Integer> index, String members) {}
+    private record Options(String mode, Trend trend, Trend secondaryTrend, TrendQuery trendQuery) {}
     private record Period(Long fieldId, ChronoUnit unit) {}
     private record Column(int metric, Item item, int output) {}
     private record Detail(Map<String, Object> range, String[][] values, String[] priorMembers) {}
@@ -166,7 +181,16 @@ public class MetricBoardHandler extends DefaultChartHandler {
         var options = MAPPER.convertValue(view.getSenior().get("metricBoard"), Options.class);
         require(options != null && Set.of("grouped", "independent").contains(options.mode()));
         var trend = options.trend();
-        var selected = new LinkedHashMap<String, ChartViewFieldDTO>();
+        var secondary = options.secondaryTrend();
+        boolean independentTime = "grouped".equals(options.mode()) && secondary != null && Boolean.FALSE.equals(secondary.followMain());
+        var partial = view.getIsExcelExport() ? null : options.trendQuery();
+        if (partial != null) {
+            require(partial.scope() != null && Set.of("all", "main", "secondary").contains(partial.scope()));
+            require(partial.members() != null && (x.isEmpty() ? partial.members().isEmpty()
+                    : !partial.members().isEmpty() && partial.members().size() <= MAX_CELLS));
+        }
+        boolean split = independentTime && trend != null && !secondary.time().equals(trend.time());
+        var trends = new LinkedHashMap<TrendTime, TrendBatch>();
         var columns = new ArrayList<>(dimensions);
         // 缺值原因独立于明细与导出列，按本期行号记录例外情况
         var reasons = new HashMap<String, Map<String, String>>();
@@ -187,8 +211,24 @@ public class MetricBoardHandler extends DefaultChartHandler {
             }
             current[i] = columns.size();
             columns.add(column(metrics.get(i), metric, null));
-            if (trend != null && trend.enabled() && !view.getIsExcelExport() && includes(trend, metric, options.mode())) {
-                selected.put(metric.uid(), metrics.get(i));
+            boolean sub = independentTime && metric.parentUid() != null;
+            boolean requested = partial == null || !split || "all".equals(partial.scope())
+                    || partial.scope().equals(sub ? "secondary" : "main");
+            if (requested && trend != null && trend.enabled() && !view.getIsExcelExport() && includes(trend, metric, options.mode())) {
+                var config = sub ? secondary : trend;
+                if (config.timeFieldId() != null) {
+                    var key = config.time();
+                    require(PERIODS.containsKey(key.grain()));
+                    if ("recent".equals(config.resultMode())) {
+                        require(key.recent() != null && key.recent() >= 1 && key.recent() <= 1_000_000);
+                    }
+                    var group = trends.computeIfAbsent(key, k ->
+                            new TrendBatch(resolve(allowed, k.fieldId(), true), new LinkedHashMap<>()));
+                    group.metrics().put(metric.uid(), metrics.get(i));
+                }
+            }
+            if (partial != null) {
+                continue;
             }
             var comparison = metric.comparison();
             if (comparison == null) {
@@ -226,7 +266,35 @@ public class MetricBoardHandler extends DefaultChartHandler {
             }
         }
         require(mainIds.containsAll(parents));
-        var time = selected.isEmpty() || trend.timeFieldId() == null ? null : resolve(allowed, trend.timeFieldId(), true);
+        Function<List<ChartExtFilterDTO>, SQLMeta> trendMeta = batch -> meta.apply(batch, tree);
+        if (partial != null) {
+            // 只接收当前卡片的维度值，字段表达式由服务端生成，成员限制与行权限取交集
+            var index = new LinkedHashMap<String, Integer>();
+            String members = null;
+            if (dimensions.isEmpty()) {
+                index.put(null, 0);
+            } else {
+                for (var member : partial.members()) {
+                    require(member != null && !member.isEmpty() && !index.containsKey(member));
+                    index.put(member, index.size());
+                }
+                var memberMeta = trendMeta.apply(filters);
+                var sources = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
+                var dataset = (DatasetGroupInfoDTO) axes.getContext().get("dataset");
+                var fields = FieldUtil.transFields((List<ChartViewFieldDTO>) axes.getContext().get("allFields"));
+                Dimension2SQLObj.dimension2sqlObj(memberMeta, dimensions, fields, dataset.getIsCross(), sources,
+                        Utils.getParams(fields), view.getCalParams(), pluginManage);
+                members = memberFilter(axes, sqlMap, memberMeta.getXFields().getFirst().getFieldName(),
+                        dimensions.getFirst(), index.keySet());
+            }
+            var patch = new HashMap<String, Object>();
+            patch.put("sourceFields", List.of());
+            patch.put("metricBoardTrendOnly", true);
+            appendTrends(view, axes, filters, sqlMap, provider, trendMeta,
+                    new TrendPlan(dimensions, trend, trends, index, members), patch);
+            view.setData(patch);
+            return view;
+        }
         var baseMeta = meta.apply(filters, tree);
         var base = aggregate(view, axes, dimensions, metrics, filters, baseMeta, sqlMap, provider, columns.size(), true)
                 .checkedRows("metric_board.limit.current");
@@ -243,7 +311,7 @@ public class MetricBoardHandler extends DefaultChartHandler {
             rows.add(row);
         }
         // 趋势与本期筛选一致，未截取结果且没有聚合过滤时无需再枚举全部成员
-        boolean limitTrend = time != null && (!baseMeta.getYWheres().isEmpty()
+        boolean limitTrend = !trends.isEmpty() && (!baseMeta.getYWheres().isEmpty()
                 || ChartConstants.VIEW_RESULT_MODE.CUSTOM.equals(view.getResultMode()) && Objects.equals(view.getResultCount(), rows.size()));
         var dimension = offset == 0 ? null : dimensions.getFirst();
         var expression = dimension == null ? null : baseMeta.getXFields().getFirst().getFieldName();
@@ -344,17 +412,49 @@ public class MetricBoardHandler extends DefaultChartHandler {
                 }
             }
             data.put("sourceData", rows);
-        } else if (time != null && !rows.isEmpty()) {
-            // 直接按目标粒度聚合，避免对日去重数、平均值再次汇总
-            String grain = trend.grain() == null ? "y_M_d" : trend.grain();
-            require(PERIODS.containsKey(grain));
+        }
+        if (!rows.isEmpty()) {
+            appendTrends(view, axes, filters, sqlMap, provider, trendMeta,
+                    new TrendPlan(dimensions, trend, trends, byKey, limitTrend ? members : null), data);
+        }
+        view.setData(data);
+        view.setDrillFilters(List.of());
+        return view;
+    }
+
+    /**
+     * 整板和局部请求共用时间边界、聚合和按卡片顺序回填的逻辑
+     */
+    private void appendTrends(ChartViewDTO view, AxisFormatResult axes, List<ChartExtFilterDTO> filters,
+                              Map<String, Object> sqlMap, Provider provider, Function<List<ChartExtFilterDTO>, SQLMeta> meta,
+                              TrendPlan plan, Map<String, Object> data) {
+        int offset = plan.dimensions().size();
+        var latestDates = new HashMap<Long, Optional<String>>();
+        for (var entry : plan.batches().entrySet()) {
+            var key = entry.getKey();
+            var time = entry.getValue().field();
+            var selected = entry.getValue().metrics();
+            String grain = key.grain();
+            var trendFilters = new ArrayList<>(filters);
+            boolean hasDates = true;
+            if (key.recent() != null) {
+                // 相同时间字段即使统计粒度不同，也共用筛选后可见成员的最新日期
+                var latest = latestDates.computeIfAbsent(key.fieldId(), id -> Optional.ofNullable(
+                        boundary(view, axes, time, false, withMembers(meta.apply(filters), plan.members()),
+                                sqlMap, provider))).orElse(null);
+                hasDates = latest != null && !latest.isBlank();
+                if (hasDates) {
+                    trendFilters.add(trendRange(time, latest, grain, key.recent()));
+                }
+            }
             time.setDateStyle(grain);
             time.setDatePattern("date_split");
             time.setSort("asc");
-            var trendAxes = new ArrayList<>(dimensions);
+            var trendAxes = new ArrayList<>(plan.dimensions());
             trendAxes.add(time);
-            var series = aggregate(view, axes, trendAxes, new ArrayList<>(selected.values()), filters,
-                    withMembers(meta.apply(filters, tree), limitTrend ? members : null), sqlMap, provider, selected.size(), false);
+            var series = hasDates ? aggregate(view, axes, trendAxes, new ArrayList<>(selected.values()), trendFilters,
+                    withMembers(meta.apply(trendFilters), plan.members()), sqlMap, provider, selected.size(), false)
+                    : new Aggregate(List.of(), selected.size());
             if (series.exceeded()) {
                 data.put("metricBoardWarning", Translator.get("metric_board.limit.trend", series.counts()));
                 data.put("metricBoardTrendLimit", Map.of(
@@ -363,19 +463,43 @@ public class MetricBoardHandler extends DefaultChartHandler {
             } else {
                 var points = new HashMap<Integer, List<String[]>>();
                 for (var raw : series.rows()) {
-                    var row = byKey.get(offset == 0 ? null : raw[0]);
+                    var row = plan.index().get(offset == 0 ? null : raw[0]);
                     if (row != null && raw[offset] != null) {
                         points.computeIfAbsent(row, k -> new ArrayList<>()).add(Arrays.copyOfRange(raw, offset, raw.length));
                     }
                 }
                 points.values().forEach(list -> list.sort(Comparator.comparing(a -> a[0])));
-                data.put("metricBoard", Map.of("uids", selected.keySet(), "series",
-                        IntStream.range(0, rows.size()).mapToObj(i -> points.getOrDefault(i, List.of())).toList()));
+                // 只有时间配置不同且两组都有数据请求时才拆分序列，单组沿用原格式
+                String seriesKey = plan.batches().size() > 1 && !key.equals(plan.trend().time())
+                        ? "metricBoardSecondary" : "metricBoard";
+                data.put(seriesKey, Map.of("uids", selected.keySet(), "series",
+                        IntStream.range(0, plan.index().size()).mapToObj(i -> points.getOrDefault(i, List.of())).toList()));
             }
         }
-        view.setData(data);
-        view.setDrillFilters(List.of());
-        return view;
+    }
+
+    /**
+     * 以最新数据所在的自然周期为第一个周期，仅给趋势查询追加时间交集
+     */
+    private static ChartExtFilterDTO trendRange(ChartViewFieldDTO time, String latest, String grain, int count) {
+        var last = LocalDate.parse(latest.substring(0, 10));
+        var start = switch (grain) {
+            case "y" -> last.withDayOfYear(1).minusYears(count - 1L);
+            case "y_M" -> last.withDayOfMonth(1).minusMonths(count - 1L);
+            default -> last.minusDays(count - 1L);
+        };
+        var zone = ZoneId.systemDefault();
+        // 超出公历范围的起点不能传给数据源的日期格式化函数
+        if (start.getYear() < 1) {
+            start = LocalDate.of(1, 1, 1);
+        }
+        var range = new ChartExtFilterDTO();
+        range.setFieldId(time.getId().toString());
+        range.setDatasetTableField(FieldUtil.transFields(List.of(time)).getFirst());
+        range.setOperator("between");
+        range.setValue(List.of(String.valueOf(start.atStartOfDay(zone).toInstant().toEpochMilli()),
+                String.valueOf(last.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1)));
+        return range;
     }
 
     private static boolean includes(Trend trend, Metric metric, String mode) {

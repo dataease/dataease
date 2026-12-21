@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, nextTick, watch, type CSSProperties } from 'vue'
+import { computed, ref, shallowRef, triggerRef, nextTick, watch, type CSSProperties } from 'vue'
 import { useElementSize } from '@vueuse/core'
 import { cloneDeep } from 'lodash-es'
+import { ElMessage } from 'element-plus-secondary'
 import { getData } from '@/api/chart'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { provideChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
@@ -11,16 +12,22 @@ import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import ChartError from '@/views/chart/components/views/components/ChartError.vue'
 import ViewTrackBar from '@/components/visualization/ViewTrackBar.vue'
 import MetricValue from './MetricValue.vue'
+import { useMetricPrimaryColor } from './symbols'
 import MetricOverflowTip from './MetricOverflowTip.vue'
 import MetricSubGrid from './MetricSubGrid.vue'
 import MetricDecoration from './MetricDecoration.vue'
 import MetricTrendWarning, { type TrendLimit } from './MetricTrendWarning.vue'
 import {
+  legacyMetricThreshold,
   orderedComparisons,
   metricTracks,
-  subLayout,
+  boardStyle,
   trendScope,
-  defaults,
+  trendTime,
+  trendSelection,
+  type MetricScope,
+  iconsVisible,
+  syncTrend,
   uid,
   groupsOf,
   keyOf,
@@ -37,6 +44,7 @@ interface Result {
   metricBoardComparisonReasons?: Record<string, Record<string, string>>
   metricBoardWarning?: string
   metricBoardTrendLimit?: TrendLimit
+  metricBoardSecondary?: Result['metricBoard']
   metricBoard?: { uids: string[]; series: string[][][] }
 }
 const props = defineProps<{
@@ -64,8 +72,23 @@ const error = ref('')
 const showEmpty = ref(false)
 const data = shallowRef<Result>()
 const chart = shallowRef(props.view)
+const conditions = computed(() => {
+  const threshold = legacyMetricThreshold(chart.value) ?? chart.value.senior.threshold
+  const groups = new Map<string, (Threshold & { fieldId: string })[]>()
+  if (threshold?.enable) {
+    // 与基础柱状图一致，同一字段取最后一组，组内按配置顺序匹配
+    for (const { fieldId, conditions } of threshold.lineThreshold ?? []) {
+      groups.set(
+        fieldId,
+        conditions.map(item => ({ ...item, fieldId }))
+      )
+    }
+  }
+  return groups
+})
 const rows = computed(() => data.value?.tableRow || [])
 const series = computed(() => data.value?.metricBoard)
+const secondarySeries = computed(() => data.value?.metricBoardSecondary ?? series.value)
 const trendWarning = computed(
   () => chart.value.senior.metricBoard?.trend?.enabled && data.value?.metricBoardWarning
 )
@@ -73,20 +96,18 @@ const dim = computed(() => chart.value.xAxis?.[0])
 const groups = computed(() =>
   groupsOf(chart.value.yAxis || [], chart.value.senior.metricBoard?.mode === 'independent')
 )
-const layout = computed(() => ({
-  ...defaults.layout,
-  ...chart.value.customAttr.metricBoard?.layout
-}))
-const sub = computed(() => subLayout(chart.value.customAttr.metricBoard?.sub))
-const dimension = computed(() => ({
-  ...defaults.dimension,
-  ...chart.value.customAttr.metricBoard?.dimension
-}))
+const primaryColor = useMetricPrimaryColor()
+const style = computed(() =>
+  boardStyle(chart.value.customAttr, props.themes === 'dark', primaryColor.value, !!dim.value)
+)
+const layout = computed(() => style.value.layout)
+const sub = computed(() => style.value.sub)
+const dimension = computed(() => style.value.dimension)
 const groupIcons = computed(() => {
-  const style = chart.value.customAttr.metricBoard
-  if (chart.value.senior.metricBoard.mode !== 'grouped' || style.icons === false) return []
+  if (chart.value.senior.metricBoard.mode !== 'grouped' || !iconsVisible(style.value, 'main'))
+    return []
   return groups.value.map(([field]) => {
-    const { icon } = appearance(style, 'main', uid(field))
+    const { icon } = appearance(style.value, 'main', uid(field))
     return icon.enabled && isGroupPosition(icon.position) ? icon : undefined
   })
 })
@@ -110,7 +131,77 @@ const renderChart = (view: ChartObj) => {
   }
   return nextTick()
 }
+/**
+ * 只记录已展示结果对应的查询条件，连续修改时以最后一次成功响应为准
+ */
+function queryState(view: ChartObj) {
+  const cfg = view.senior.metricBoard
+  const time = (secondary: boolean) => {
+    const t = trendTime(cfg, secondary)
+    return [t.timeFieldId, t.grain || 'y_M_d', t.resultMode === 'recent' ? t.resultCount : null]
+  }
+  const main = time(false)
+  const secondary = time(true)
+  return {
+    base: JSON.stringify([
+      view.tableId,
+      cfg.mode,
+      view.xAxis,
+      view.yAxis,
+      view.customFilter,
+      view['chartExtRequest'],
+      view['calParams'] ?? [],
+      view.drillFields,
+      view.resultMode,
+      view.resultCount,
+      view['sortPriority']
+    ]),
+    combined: cfg.mode === 'independent' || JSON.stringify(main) === JSON.stringify(secondary),
+    main: JSON.stringify([main, trendSelection(cfg, view.yAxis, 'main')]),
+    secondary: JSON.stringify([secondary, trendSelection(cfg, view.yAxis, 'secondary')])
+  }
+}
+let displayed: ReturnType<typeof queryState>
+
+function trendRequest(view: ChartObj, state: ReturnType<typeof queryState>) {
+  if (!rows.value.length || displayed?.base !== state.base || view['dataFrom'] === 'template')
+    return
+  const dimension = view.xAxis[0]
+  const members = dimension ? rows.value.map(row => row[dimension.dataeaseName]) : []
+  // 明细把空字符串与空值显示为同一值，不能据此还原精确的成员条件
+  if (
+    members.some(key => typeof key !== 'string' || !key) ||
+    new Set(members).size !== members.length
+  )
+    return
+  let scope: MetricScope = 'all'
+  if (!state.combined && !data.value.metricBoardWarning) {
+    if (displayed.main === state.main) scope = 'secondary'
+    else if (displayed.secondary === state.secondary) scope = 'main'
+  }
+  return { scope, members }
+}
+
+function mergeTrends(previous: Result, patch: Partial<Result>, scope: MetricScope): Result {
+  const result = {
+    ...previous,
+    metricBoardWarning: patch.metricBoardWarning,
+    metricBoardTrendLimit: patch.metricBoardTrendLimit
+  }
+  if (scope === 'secondary') {
+    result.metricBoardSecondary = patch.metricBoard ?? { uids: [], series: [] }
+  } else {
+    result.metricBoard = patch.metricBoard
+    result.metricBoardSecondary =
+      scope === 'main'
+        ? previous.metricBoardSecondary ?? previous.metricBoard
+        : patch.metricBoardSecondary
+  }
+  return result
+}
+
 function clearData() {
+  displayed = undefined
   data.value = undefined
   selected.value = undefined
   runtime.setDetails({ data: undefined })
@@ -130,8 +221,9 @@ watch(
   },
   { flush: 'sync' }
 )
-async function calcData(view: ChartObj, done?: () => void) {
+async function calcData(view: ChartObj & { metricTrendOnly?: boolean }, done?: () => void) {
   const request = query.start()
+  let partial: ReturnType<typeof trendRequest>
   showEmpty.value = false
   try {
     error.value = ''
@@ -139,26 +231,46 @@ async function calcData(view: ChartObj, done?: () => void) {
       clearData()
       return
     }
-    const payload = cloneDeep(view)
+    const { metricTrendOnly, ...source } = view
+    const payload = cloneDeep(source)
     const config = payload.senior.metricBoard
+    syncTrend(config, payload.yAxis)
     if (config.trend?.enabled) config.trend.scope = trendScope(config)
+    const state = config.trend && queryState(payload)
+    if (metricTrendOnly && state) partial = trendRequest(payload, state)
+    if (partial) Object.assign(config, { trendQuery: partial })
+    else displayed = undefined
     const res = (await getData(payload, request)) as IResponse & {
       drillFilters?: Chart['drillFilters']
     }
     if (!request.isCurrent()) return
     if (res.code && res.code !== 0) throw new Error(res.msg)
-    selected.value = undefined
+    const patch = partial && res.data?.metricBoardTrendOnly
+    if (patch) res.data = mergeTrends(data.value, res.data, partial.scope)
+    else selected.value = undefined
+    displayed = state
     data.value = res.data
     runtime.setDetails(res)
     if (runtime.publishToStore) store.setViewDataDetails(view.id, res)
-    emit('onDrillFilters', res.drillFilters || [])
+    if (!patch) emit('onDrillFilters', res.drillFilters || [])
     await renderChart(props.view)
     const images = board.value?.querySelectorAll('img') || []
     await Promise.allSettled(Array.from(images, img => img.decode()))
     if (request.isCurrent()) showEmpty.value = !rows.value.length
   } catch (e) {
     if (!request.isCurrent()) return
-    error.value = e instanceof Error ? e.message : t('chart.mb.failed')
+    const message = e instanceof Error ? e.message : t('chart.mb.failed')
+    if (partial && data.value) {
+      // 失败的序列不再视为已加载，恢复到原配置时也要重新取数
+      if (partial.scope !== 'secondary') displayed.main = undefined
+      if (partial.scope !== 'main') displayed.secondary = undefined
+      // 画布与明细共用这一份结果，只清除失败的趋势，保留参数和本期明细
+      Object.assign(data.value, mergeTrends(data.value, {}, partial.scope))
+      triggerRef(data)
+      ElMessage.error(message)
+      return
+    }
+    error.value = message
     clearData()
   } finally {
     if (request.isCurrent()) done?.()
@@ -178,14 +290,34 @@ const packetStyle = computed<CSSProperties>(() => ({
 const board = ref<HTMLElement>()
 const grid = ref<HTMLElement>()
 const { width: gridWidth, height: gridHeight } = useElementSize(grid)
+const gridLength = computed(() => Math.max(1, dim.value ? rows.value.length : groups.value.length))
+// 维度分区按至多两组指标预留宽度，更多指标在分区内部换行
+const unitWidth = computed(() =>
+  dim.value
+    ? Math.max(
+        228,
+        groups.value.length > 1 ? 2 * groupWidth.value + layout.value.gap : groupWidth.value
+      )
+    : groupWidth.value
+)
+const capacity = computed(() => {
+  const gap = layout.value.gap
+  return Math.max(1, Math.floor((gridWidth.value / props.scale + gap) / (unitWidth.value + gap)))
+})
+const gridDivider = computed(() => {
+  const { direction, flow, count, metricDivider } = layout.value
+  const enabled = dim.value ? dimension.value.memberDivider : metricDivider
+  if (!enabled || gridLength.value < 2) return
+  const column = direction === 'column'
+  // 平铺每行或每列只有一项时，沿换行方向分隔。滚动布局始终沿滚动方向分隔
+  const single =
+    flow !== 'scroll' &&
+    (count ? count === 1 : column ? gridLength.value <= capacity.value : capacity.value === 1)
+  return column !== single ? 'horizontal-divider' : 'vertical-divider'
+})
 const gridStyle = computed<CSSProperties>(() => {
   const { direction, flow, count, gap, vertical } = layout.value
   const column = direction === 'column'
-  const length = Math.max(1, dim.value ? rows.value.length : groups.value.length)
-  // 维度分区按至多两组指标预留宽度，更多指标在分区内部换行
-  const width = dim.value
-    ? Math.max(228, groups.value.length > 1 ? 2 * groupWidth.value + gap : groupWidth.value)
-    : groupWidth.value
   const style: CSSProperties = {
     gap: px(gap),
     '--separator-offset': px(-gap / 2)
@@ -203,7 +335,9 @@ const gridStyle = computed<CSSProperties>(() => {
         '--unit-height': height
       }
     }
-    const track = count ? 'calc((100% - ' + px((count - 1) * gap) + ') / ' + count + ')' : px(width)
+    const track = count
+      ? 'calc((100% - ' + px((count - 1) * gap) + ') / ' + count + ')'
+      : px(unitWidth.value)
     return {
       ...style,
       gridAutoFlow: 'column',
@@ -212,11 +346,24 @@ const gridStyle = computed<CSSProperties>(() => {
     }
   }
   // 自适应时横纵向共用一套行列容量，方向只决定填充顺序
-  const capacity = Math.max(1, Math.floor((gridWidth.value / props.scale + gap) / (width + gap)))
   return {
     ...style,
-    ...metricTracks(length, column, count, capacity),
+    ...metricTracks(gridLength.value, column, count, capacity.value),
     alignContent: column ? undefined : 'safe ' + vertical
+  }
+})
+const surfaceStyle = computed(() => {
+  const { padding, radius, background } = layout.value
+  const config = chart.value.customAttr.metricBoard.layout
+  // 未配置卡片内边距的历史看板在指标组内留白，背景开关不改变留白所在层级
+  const regionPadding = dim.value && config?.padding != null
+  const packetPadding = regionPadding ? 0 : px(padding)
+  // 旧版只存颜色时仅填充指标组，保留其显示范围
+  const regionBackground = dim.value && (regionPadding || config?.radius != null)
+  const fill = { background, borderRadius: px(radius) }
+  return {
+    region: { padding: regionPadding ? px(padding) : undefined, ...(regionBackground && fill) },
+    packet: { padding: packetPadding, ...(!regionBackground && fill) }
   }
 })
 const headerStyle = computed<CSSProperties>(() => {
@@ -227,20 +374,15 @@ const headerStyle = computed<CSSProperties>(() => {
     color: d.color || 'inherit',
     textAlign: d.align as CSSProperties['textAlign'],
     borderBottom: d.divider ? 'var(--divider)' : undefined,
+    // 旧看板在指标组内留白，维度名称仅补齐卡片这一层的内边距
+    paddingInline:
+      chart.value.customAttr.metricBoard.layout?.padding == null
+        ? px(layout.value.padding)
+        : undefined,
     paddingBottom: d.divider ? px(6) : 0,
     marginBottom: px(d.gap)
   }
 })
-// 旧看板仅给指标组填色，设置卡片内边距或圆角后才扩展到整个维度分区
-const regionFill = computed(() => {
-  const config = chart.value.customAttr.metricBoard?.layout
-  return !!(dim.value && config?.background && (config.padding != null || config.radius != null))
-})
-const surfaceStyle = computed<CSSProperties>(() => ({
-  padding: layout.value.background ? px(layout.value.padding) : px(8),
-  borderRadius: px(layout.value.radius),
-  background: layout.value.background
-}))
 const compositeStyle = (icon?: Decoration): CSSProperties =>
   icon
     ? {
@@ -251,10 +393,17 @@ const compositeStyle = (icon?: Decoration): CSSProperties =>
     : {}
 const subFrameStyle = computed<CSSProperties>(() => {
   const { background, radius, padding } = sub.value
-  return background ? { background, borderRadius: px(radius), padding: px(padding) } : {}
+  // 未留内边距时仍保留主副分隔线与内容之间的间隔
+  return { background, borderRadius: px(radius), padding: padding ? px(padding) : undefined }
 })
-const inlineSubName = computed(() =>
-  ['left', 'right', 'space'].includes(chart.value.customAttr.metricBoard?.secondary?.name?.position)
+const inlineSubNames = computed(() =>
+  groups.value.map(group =>
+    group.some((field, index) => {
+      if (index === 0) return false
+      const { name } = appearance(style.value, 'secondary', uid(field))
+      return name.visible && ['left', 'right', 'space'].includes(name.position)
+    })
+  )
 )
 const stacked = computed(() => ['top', 'bottom'].includes(sub.value.position))
 const groupStyle = computed<CSSProperties>(() => ({
@@ -342,7 +491,8 @@ defineExpose({ calcData, renderChart, trackMenu, invalidateQuery })
     :class="{ interactive: editing || trackMenu.length }"
     :style="{
       fontFamily,
-      color: themes === 'dark' ? '#e7ebf3' : '#1d2939',
+      color: style.textColor,
+      '--divider': '1px solid ' + style.divider,
       '--mb-note-color': store.canvasStyleData.component.seniorStyleSetting.linkageIconColor
     }"
   >
@@ -368,17 +518,13 @@ defineExpose({ calcData, renderChart, trackMenu, invalidateQuery })
       ref="grid"
       class="mb-grid"
       :style="gridStyle"
-      :class="{
-        'by-dimension': dim,
-        'vertical-divider': layout.divider && layout.direction === 'row',
-        'horizontal-divider': layout.divider && layout.direction === 'column'
-      }"
+      :class="[gridDivider, { 'by-dimension': dim }]"
     >
       <section
         v-for="(row, r) in rows"
         :key="r"
         :class="{ 'mb-unit': dim, composite: regionIcon }"
-        :style="[regionFill ? surfaceStyle : undefined, compositeStyle(regionIcon)]"
+        :style="[surfaceStyle.region, compositeStyle(regionIcon)]"
       >
         <metric-decoration
           v-if="regionIcon"
@@ -404,16 +550,17 @@ defineExpose({ calcData, renderChart, trackMenu, invalidateQuery })
           >
             {{ row[dim.dataeaseName] ?? '—' }}
           </header>
-          <div class="mb-packets" :style="dim ? packetStyle : undefined">
+          <div
+            class="mb-packets"
+            :class="{ 'packet-dividers': dim && layout.metricDivider && groups.length > 1 }"
+            :style="dim ? packetStyle : undefined"
+          >
             <div
               v-for="(group, g) in groups"
               :key="uid(group[0])"
               class="mb-packet"
               :class="{ 'mb-unit': !dim, composite: !regionIcon && groupIcons[g] }"
-              :style="[
-                !regionFill ? surfaceStyle : undefined,
-                compositeStyle(regionIcon ? undefined : groupIcons[g])
-              ]"
+              :style="[surfaceStyle.packet, compositeStyle(regionIcon ? undefined : groupIcons[g])]"
             >
               <metric-decoration
                 v-if="!regionIcon && groupIcons[g]"
@@ -429,6 +576,8 @@ defineExpose({ calcData, renderChart, trackMenu, invalidateQuery })
               <article :class="{ side: !stacked }" :style="groupStyle">
                 <metric-value
                   :field="group[0]"
+                  :conditions="conditions.get(group[0].id)"
+                  :board-style="style"
                   :tooltip-effect="tooltipEffect"
                   :tooltip-width="tooltipWidth"
                   :secondary="false"
@@ -460,12 +609,14 @@ defineExpose({ calcData, renderChart, trackMenu, invalidateQuery })
                     :direction="sub.direction"
                     :gap="sub.innerGap"
                     :scale="scale"
-                    :inline-name="inlineSubName"
+                    :inline-name="inlineSubNames[g]"
                   >
                     <metric-value
                       v-for="field in group.slice(1)"
                       :key="uid(field)"
                       :field="field"
+                      :conditions="conditions.get(field.id)"
+                      :board-style="style"
                       :tooltip-effect="tooltipEffect"
                       :tooltip-width="tooltipWidth"
                       secondary
@@ -476,8 +627,8 @@ defineExpose({ calcData, renderChart, trackMenu, invalidateQuery })
                       :details="data?.metricBoardComparisonDetails"
                       :scale="scale"
                       :images="element.metricBoardImages"
-                      :series="series?.series[r]"
-                      :index="(series?.uids.indexOf(uid(field)) ?? -1) + 1"
+                      :series="secondarySeries?.series[r]"
+                      :index="(secondarySeries?.uids.indexOf(uid(field)) ?? -1) + 1"
                       @select="(e, part) => select(e, field, row, part)"
                     />
                   </metric-sub-grid>
@@ -499,7 +650,6 @@ defineExpose({ calcData, renderChart, trackMenu, invalidateQuery })
   flex-direction: column;
   overflow: auto;
   font-variant-numeric: tabular-nums;
-  --divider: 1px solid #8997ac42;
 }
 .mb-empty {
   height: 100%;
@@ -545,7 +695,7 @@ section,
   }
 }
 header {
-  padding: 8px;
+  padding-top: 8px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -645,20 +795,31 @@ article:not(.side) > .mb-sub-frame {
 .composite .side > .mb-sub-frame {
   flex-basis: auto;
 }
-.vertical-divider .mb-unit::before,
-.horizontal-divider .mb-unit::before {
+// 分区内按实际列宽自动换行，裁掉首行和首列伸出网格的分隔线
+.packet-dividers {
+  overflow: clip;
+  > .mb-packet {
+    position: relative;
+  }
+}
+.vertical-divider .mb-unit:not(:first-child)::before,
+.horizontal-divider .mb-unit:not(:first-child)::before,
+.packet-dividers > .mb-packet::before,
+.packet-dividers > .mb-packet::after {
   content: '';
   position: absolute;
   pointer-events: none;
 }
-.vertical-divider .mb-unit::before {
-  left: var(--separator-offset);
+.vertical-divider .mb-unit::before,
+.packet-dividers > .mb-packet::before {
+  left: min(-1px, var(--separator-offset));
   top: 8px;
   bottom: 8px;
   border-left: var(--divider);
 }
-.horizontal-divider .mb-unit::before {
-  top: var(--separator-offset);
+.horizontal-divider .mb-unit::before,
+.packet-dividers > .mb-packet::after {
+  top: min(-1px, var(--separator-offset));
   left: 8px;
   right: 8px;
   border-top: var(--divider);

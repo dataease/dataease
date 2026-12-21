@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { inject, type ComputedRef } from 'vue'
+import { computed, inject, useSlots, type ComputedRef } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
+import MetricColor from './MetricColor.vue'
 import Left from '@/assets/svg/icon_left-alignment_outlined.svg'
 import Center from '@/assets/svg/icon_center-alignment_outlined.svg'
 import Right from '@/assets/svg/icon_right-alignment_outlined.svg'
@@ -20,15 +21,21 @@ const props = defineProps<{
 const emit = defineEmits(['change'])
 const { t } = useI18n()
 const effect = inject<ComputedRef<'dark' | 'light'>>('metric-board-effect')
+const slots = useSlots()
+const isSwitch = computed(() => !props.kind && !props.options && !props.max && !slots.default)
 const tr = (key: string) => t('chart.mb.' + key)
 const horizontal = { start: Left, center: Center, end: Right }
 const vertical = { start: Top, center: Middle, end: Bottom }
 </script>
 <template>
-  <div class="mb-line" :data-control="label">
-    <span>
-      {{ tr(caption || label) }}
-    </span>
+  <el-form-item
+    class="mb-line form-item"
+    :class="['form-item-' + effect, { 'mb-inline': isSwitch }]"
+    :data-control="label"
+    :label="tr(caption || label)"
+    :label-position="isSwitch ? 'left' : 'top'"
+    size="small"
+  >
     <slot>
       <el-radio-group
         :effect="effect"
@@ -100,15 +107,11 @@ const vertical = { start: Top, center: Middle, end: Bottom }
           :value="opt"
         />
       </el-select>
-      <el-color-picker
+      <metric-color
         v-else-if="kind === 'color'"
-        :effect="effect"
-        size="small"
-        is-custom
         :trigger-width="52"
-        show-alpha
         :model-value="String(value || '')"
-        @change="v => emit('change', v || '')"
+        @change="v => emit('change', v)"
       />
       <div v-else-if="max" class="mb-range">
         <el-slider
@@ -139,31 +142,104 @@ const vertical = { start: Top, center: Middle, end: Bottom }
         @change="v => emit('change', v)"
       />
     </slot>
-  </div>
+  </el-form-item>
 </template>
+<style lang="less">
+.mb-style,
+.mb-basic {
+  --mb-border: var(--ed-border-color, #dee0e3);
+  --mb-bg: var(--ed-fill-color-light, #f2f3f5);
+  --mb-selected: var(--ed-bg-color, #fff);
+  --mb-accent: var(--ed-color-primary, #3370ff);
+  &.mb-dark {
+    --mb-border: #444b58;
+    --mb-bg: #262b34;
+    --mb-selected: #383e49;
+    color: #dee0e3;
+  }
+  .mb-buttons,
+  .mb-segments {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    button {
+      display: grid;
+      place-items: center;
+      flex: none;
+      padding: 0;
+      height: 28px;
+      width: 28px;
+      background: none;
+      border: 1px solid var(--mb-border);
+      border-radius: 4px;
+      cursor: pointer;
+      color: inherit;
+      font-size: 14px;
+      &:hover,
+      &[aria-pressed='true'] {
+        border-color: var(--mb-accent);
+        color: var(--mb-accent);
+      }
+      svg {
+        width: 16px;
+        height: 16px;
+      }
+    }
+  }
+  .mb-segments {
+    background: var(--mb-bg);
+    border-radius: 5px;
+    padding: 2px;
+    gap: 2px;
+    flex-wrap: wrap;
+    button {
+      flex: 1 0 auto;
+      width: auto;
+      padding: 0 2px;
+      border: 0;
+      height: 24px;
+      font-size: 12px;
+      &[aria-pressed='true'] {
+        background: var(--mb-selected);
+        box-shadow: 0 1px 3px #0001;
+      }
+    }
+  }
+}
+</style>
 <style scoped lang="less">
-.mb-line {
-  display: grid;
-  grid-template-columns: 65px minmax(0, 1fr);
-  gap: 6px;
-  align-items: center;
-  min-height: 28px;
-  font-size: 12px;
-  line-height: 16px;
-  &[data-control='followUnit'],
-  &[data-control='innerDivider'],
-  &[data-control='bottomDivider'] {
-    grid-template-columns: minmax(0, 1fr) auto;
+.mb-line.ed-form-item {
+  min-width: 0;
+  margin-bottom: 0;
+  :deep(.ed-form-item__content) {
+    min-width: 0;
+    line-height: 20px;
   }
-  &[data-control='nameGap'] {
-    grid-template-columns: 73px minmax(0, 1fr);
-  }
-  > span {
+  :deep(.ed-form-item__label) {
+    height: auto;
+    font-size: 12px;
+    line-height: 20px;
     overflow-wrap: anywhere;
   }
-  :deep(.ed-switch),
-  :deep(.ed-color-picker) {
-    justify-self: end;
+  &.mb-inline {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    min-height: 28px;
+    :deep(.ed-form-item__label) {
+      white-space: normal;
+      text-align: left;
+      margin-bottom: 0 !important;
+      padding-right: 8px;
+    }
+    :deep(.ed-form-item__content) {
+      justify-content: flex-end;
+    }
+  }
+  .mb-range,
+  .mb-segments,
+  :deep(.mb-text) {
+    width: 100%;
   }
   :deep(.ed-radio) {
     margin-right: 16px;

@@ -1,17 +1,28 @@
 <script setup lang="ts">
-import { ref, watch, computed, nextTick, provide } from 'vue'
+import { ref, watch, computed, nextTick, provide, onBeforeUnmount } from 'vue'
+import { debounce } from 'lodash-es'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
+import MetricColor from './MetricColor.vue'
+import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import MetricIconPicker from './MetricIconPicker.vue'
-import { iconColorFor, iconColorMode, iconPalette } from './symbols'
+import { iconColorFor, iconColorMode, iconPalette, useMetricPrimaryColor } from './symbols'
 import { COLOR_CASES } from '@/views/chart/components/editor/util/chart'
 import CollapseSwitchItem from '@/components/collapse-switch-item/src/CollapseSwitchItem.vue'
 import {
   styleFields,
-  subLayout,
+  boardStyle,
   orderedComparisons,
-  trendScope,
+  syncTrend,
+  ensureTrendSelections,
+  trendTime,
+  trendSelection,
+  metricTrendStyle,
+  iconsVisible,
+  type MetricScope,
+  type TrendSelection,
   trendGrains,
+  defaultTrendCount,
   iconPosition,
   defaults,
   appearance,
@@ -24,7 +35,8 @@ import {
 import Control from './MetricControl.vue'
 import MetricStyleTarget from './MetricStyleTarget.vue'
 import MetricText from './MetricText.vue'
-import MetricThreshold from './MetricThreshold.vue'
+import MetricBasic from './MetricBasic.vue'
+import MetricSurface from './MetricSurface.vue'
 
 const props = defineProps<{
   chart: ChartObj
@@ -32,7 +44,7 @@ const props = defineProps<{
   dates: Axis[]
   themes: EditorTheme
   mobile?: boolean
-  advanced?: boolean
+  basicInChart?: boolean
   focus?: { viewId: string; uid: string; part: string }
 }>()
 const emit = defineEmits(['render', 'query'])
@@ -43,21 +55,67 @@ provide('metric-board-effect', effect)
 const images = computed(() => props.element.metricBoardImages)
 const board = computed(() => props.chart.senior.metricBoard)
 const axes = computed(() => props.chart.yAxis)
-const grouped = computed(() => board.value.mode === 'grouped')
+// 切换为其他图表时，编辑器会先清除看板配置再卸载面板
+const grouped = computed(() => board.value?.mode === 'grouped')
 const style = computed(() => props.chart.customAttr.metricBoard)
-const layout = computed(() => ({ ...defaults.layout, ...style.value.layout }))
-const dimension = computed(() => ({ ...defaults.dimension, ...style.value.dimension }))
-const sub = computed(() => subLayout(style.value.sub))
-const trend = computed(() => board.value.trend)
-const trendStyle = computed(() => ({ ...defaults.trend, ...style.value.trend }))
+// 面板外观与画布深浅色可以不同，预览使用画布主题
+const store = dvMainStoreWithOut()
+const primaryColor = useMetricPrimaryColor()
+const preview = computed(() =>
+  boardStyle(
+    props.chart.customAttr,
+    store.canvasStyleData.dashboard.themeColor === 'dark',
+    primaryColor.value,
+    !!props.chart.xAxis?.length
+  )
+)
+const layout = computed(() => preview.value.layout)
+const dimension = computed(() => preview.value.dimension)
+const sub = computed(() => preview.value.sub)
+const tab = ref<'main' | 'secondary'>('main')
+const scope = computed<MetricScope>(() => (grouped.value ? tab.value : 'all'))
+const secondaryTab = computed(() => scope.value === 'secondary')
+const followMain = computed(
+  () => secondaryTab.value && board.value.secondaryTrend?.followMain !== false
+)
+const trend = computed(() => trendTime(board.value, secondaryTab.value))
+const trendUnit = computed(() =>
+  t('chart.mb.trendUnits.' + (trend.value.grain || 'y_M_d'), {
+    count: trend.value.resultCount ?? defaultTrendCount
+  })
+)
+const fields = computed(() => styleFields(axes.value, scope.value))
+const roleConfig = computed(() => style.value.roleStyle?.[scope.value])
+const showIcons = computed(() => iconsVisible(style.value, scope.value))
+const trendStyle = computed(() => metricTrendStyle(preview.value, scope.value))
+const selection = computed(() => trendSelection(board.value, axes.value, scope.value))
+const currentFrame = computed(() => (secondaryTab.value ? sub.value : preview.value.primary))
+
+function editRole() {
+  const roles = (style.value.roleStyle ??= {})
+  return (roles[scope.value] ??= {})
+}
+function toggleComparisons(show: boolean) {
+  editRole().comparisons = show
+  emit('render')
+}
+function setTrendStyle(key: string, value: unknown) {
+  const local = (editRole().trend ??= {})
+  // 旧看板的共用趋势色仍供其他区域使用，当前区域清空后直接跟随系统主色
+  if (value === '' && !style.value.trend?.color) delete local[key]
+  else local[key] = value
+  emit('render')
+}
 const dateFields = computed(() => props.dates.filter(f => f.deType === 1 && !f['desensitized']))
-const active = ref(props.advanced ? ['rules'] : ['layout', 'value'])
-const defaultTarget = () => (grouped.value ? 'main' : 'all')
+const sections = ref(['metrics'])
+const active = ref<string[]>([])
+const defaultTarget = (): string => scope.value
+const currentTarget = ref(defaultTarget())
 const target = ref(defaultTarget())
 const nameTarget = ref(defaultTarget())
 const iconTarget = ref(defaultTarget())
 const iconPicker = ref<InstanceType<typeof MetricIconPicker>>()
-const part = ref('current')
+const part = ref('comparison')
 const field = computed(() => axes.value.find(f => uid(f) === target.value))
 const panel = ref<HTMLElement>()
 const alignOptions = ['start', 'center', 'end']
@@ -78,15 +136,15 @@ const prior = computed(() =>
     .filter(i => part.value === 'comparison' || i.type === part.value)
     .every(i => i.resultData === 'pre')
 )
-const valueSection = computed(() => (part.value === 'current' ? 'current' : 'comparison'))
+const currentStyle = computed(
+  () => appearance(preview.value, role(currentTarget.value), currentTarget.value).current
+)
 function role(key: string) {
   return grouped.value &&
     (key === 'secondary' || axes.value.find(f => uid(f) === key)?.metricBoard.parentUid)
     ? 'secondary'
     : 'main'
 }
-const main = computed(() => appearance(style.value, 'main'))
-const secondary = computed(() => appearance(style.value, 'secondary'))
 const batchType = computed(() => !field.value && !['current', 'comparison'].includes(part.value))
 const hasTypeStyle = computed(
   () => batchType.value && !!style.value[role(target.value)]?.comparison?.[part.value]
@@ -96,13 +154,15 @@ function inheritComparison() {
   emit('render')
 }
 const resolved = computed(() =>
-  appearance(style.value, role(target.value), target.value, part.value)
+  appearance(preview.value, role(target.value), target.value, part.value)
 )
 const nameStyle = computed(
-  () => appearance(style.value, role(nameTarget.value), nameTarget.value).name
+  () => appearance(preview.value, role(nameTarget.value), nameTarget.value).name
 )
 const cmp = computed(() => resolved.value.comparison)
-const icon = computed(() => appearance(style.value, role(iconTarget.value), iconTarget.value).icon)
+const icon = computed(
+  () => appearance(preview.value, role(iconTarget.value), iconTarget.value).icon
+)
 function markOf(config: TextStyle) {
   return !config.arrow ? 'none' : config.mark === 'arrow' ? 'arrowMark' : config.mark
 }
@@ -118,40 +178,57 @@ const iconPositions = computed(() => [
   'top',
   ...(groupedMain.value ? ['groupLeft', 'groupRight'] : [])
 ])
-function selectPart(section: string) {
-  if (section === valueSection.value) return
-  part.value = section === 'comparison' && field.value ? parts.value[0] : section
-}
-watch(parts, items => {
-  if (part.value === 'current' || items.includes(part.value)) return
-  part.value = !items.length ? 'current' : field.value ? items[0] : 'comparison'
+watch([parts, field], ([items, selected]) => {
+  if (!items.includes(part.value)) part.value = selected && items.length ? items[0] : 'comparison'
 })
-watch([grouped, () => axes.value.map(uid)], ([mode, ids], [oldMode]) => {
-  for (const selected of [target, nameTarget, iconTarget]) {
-    if (
-      mode !== oldMode ||
-      (!ids.includes(selected.value) && !['all', 'main', 'secondary'].includes(selected.value))
-    )
+watch(
+  grouped,
+  () => {
+    tab.value = 'main'
+  },
+  { flush: 'sync' }
+)
+watch(
+  scope,
+  () => {
+    for (const selected of [currentTarget, target, nameTarget, iconTarget])
       selected.value = defaultTarget()
+    part.value = 'comparison'
+  },
+  { flush: 'sync' }
+)
+watch(
+  () => fields.value.map(uid),
+  ids => {
+    for (const selected of [currentTarget, target, nameTarget, iconTarget]) {
+      if (!ids.includes(selected.value)) selected.value = defaultTarget()
+    }
   }
-  if (mode !== oldMode) part.value = 'current'
-})
+)
 watch(
   () => props.focus,
   async focus => {
     if (!focus || focus.viewId !== props.chart.id) return
-    const section = props.advanced
-      ? 'rules'
-      : ['icon', 'dimension', 'name', 'sub', 'trend'].includes(focus.part)
+    if (grouped.value && focus.uid) tab.value = role(focus.uid)
+    const section = ['icon', 'dimension', 'name', 'trend'].includes(focus.part)
       ? focus.part
-      : 'value'
+      : focus.part === 'sub'
+      ? 'layout'
+      : focus.part === 'current'
+      ? 'value'
+      : 'comparison'
     if (section === 'icon') iconTarget.value = focus.uid
     if (section === 'name') nameTarget.value = focus.uid
-    if (section === 'value') {
+    if (section === 'value') currentTarget.value = focus.uid
+    if (section === 'comparison') {
       target.value = focus.uid
       part.value = focus.part
     }
-    active.value = [section]
+    if (section === 'dimension') sections.value = ['dimension']
+    else {
+      sections.value = ['metrics']
+      active.value = [section]
+    }
     await nextTick()
     // 展开和折叠会改变滚动目标的位置，只处理最后一次点击
     const el = panel.value?.querySelector<HTMLElement>('[data-mb-section="' + section + '"]')
@@ -168,39 +245,68 @@ watch(
   },
   { immediate: true }
 )
-function toggleTrend(enabled: boolean) {
-  if (enabled && !dateFields.value.length) {
+function changeTrendQuery(patch: Partial<typeof trend.value>) {
+  Object.assign(trend.value, patch)
+  if (board.value.trend.enabled && trend.value.timeFieldId) emit('query')
+  else emit('render')
+}
+function changeFollow(follow: boolean) {
+  const cfg = board.value
+  if (cfg.secondaryTrend) cfg.secondaryTrend.followMain = follow
+  else {
+    const { timeFieldId, grain, resultMode, resultCount } = cfg.trend
+    cfg.secondaryTrend = { followMain: follow, timeFieldId, grain, resultMode, resultCount }
+  }
+  if (selection.value.enabled) emit('query')
+  else emit('render')
+}
+function commitTrendCount(value: number) {
+  if (
+    !followMain.value &&
+    trend.value.resultMode === 'recent' &&
+    trend.value.resultCount !== value
+  ) {
+    changeTrendQuery({ resultCount: value })
+  }
+}
+const queueTrendCount = debounce(commitTrendCount, 400)
+function inputTrendCount(value: number | null) {
+  queueTrendCount.cancel()
+  if (value != null && Number.isInteger(value) && value >= 1 && value <= 1000000)
+    queueTrendCount(value)
+}
+function confirmTrendCount(value: number) {
+  queueTrendCount.cancel()
+  commitTrendCount(value)
+}
+watch([scope, trend, () => trend.value.resultMode, () => selection.value.enabled], () =>
+  queueTrendCount.cancel()
+)
+onBeforeUnmount(() => queueTrendCount.cancel())
+
+function updateTrend(patch: Partial<TrendSelection>) {
+  const cfg = board.value
+  const options = dateFields.value
+  if (patch.enabled && !options.length) {
     ElMessage.warning(tr('time'))
     return
   }
-  trend.value.enabled = enabled
-  if (enabled && !trend.value.timeFieldId) {
+  Object.assign(ensureTrendSelections(cfg, axes.value)[scope.value], patch)
+  syncTrend(cfg, axes.value)
+  if (patch.enabled && !trend.value.timeFieldId) {
     const compared = new Set(
       axes.value.map(f => f.metricBoard.comparison?.timeFieldId).filter(Boolean)
     )
-    const options = dateFields.value
     const shared = compared.size === 1 && options.find(f => compared.has(f.id))
     trend.value.timeFieldId = shared ? shared.id : options.length === 1 ? options[0].id : undefined
-    if (!trend.value.timeFieldId) return
   }
-  emit('query')
+  if ((patch.enabled != null || selection.value.enabled) && trend.value.timeFieldId) emit('query')
+  else emit('render')
 }
-function change(
-  section: keyof Pick<BoardAttr, 'layout' | 'dimension' | 'sub' | 'trend'>,
-  key: string,
-  value: unknown
-) {
-  style.value[section] = { ...style.value[section], [key]: value }
-  emit('render')
-}
-function toggleBackground(value: boolean) {
-  const color = layout.value.background || layout.value.savedBackground || '#f5f7fa'
-  style.value.layout = {
-    ...style.value.layout,
-    background: value ? color : '',
-    savedBackground: value ? undefined : color,
-    padding: layout.value.padding
-  }
+function change(section: 'layout' | 'dimension' | 'sub' | 'primary', key: string, value: unknown) {
+  const config = (style.value[section] ??= {})
+  if (value === '') delete config[key]
+  else config[key] = value
   emit('render')
 }
 function styleFor(id: string): Appearance {
@@ -212,10 +318,28 @@ function styleFor(id: string): Appearance {
 // 独立模式使用主指标的统一配置，保留副指标配置供切回分组模式使用
 const styleKey = (id: string) => (id === 'all' ? 'main' : id)
 function set(section: keyof Appearance, key: string, value: unknown, id = target.value) {
-  const base = styleFor(styleKey(id))
+  const scope = styleKey(id)
+  const type = part.value === 'comparison' ? 'all' : part.value
+  if (value === '') {
+    const base =
+      scope === 'main' || scope === 'secondary'
+        ? style.value[scope]
+        : style.value.overrides?.[scope]
+    const config = section === 'comparison' ? base?.comparison?.[type] : base?.[section]
+    if (!config) return
+    if (section === 'icon') clearPalette(base)
+    else {
+      delete config[key]
+      if (section === 'comparison' && !Object.keys(config).length) delete base.comparison[type]
+      if (!Object.keys(base[section]).length) delete base[section]
+    }
+    if (!Object.keys(base).length) delete style.value.overrides?.[scope]
+    emit('render')
+    return
+  }
+  const base = styleFor(scope)
   if (section === 'comparison') {
     const map = (base.comparison ??= {})
-    const type = part.value === 'comparison' ? 'all' : part.value
     const patch =
       key === 'mark'
         ? value === 'none'
@@ -250,19 +374,19 @@ function reset(section: keyof Appearance, ids: string[]) {
   emit('render')
 }
 function toggleIcons(enabled: boolean) {
-  // 关闭只隐藏，已有统一配置或单指标配置时可直接恢复
   if (
     enabled &&
-    main.value.icon.kind === 'none' &&
-    secondary.value.icon.kind === 'none' &&
-    !Object.values(style.value.overrides || {}).some(
-      item => item.icon?.kind && item.icon.kind !== 'none'
-    )
+    appearance(preview.value, role(scope.value)).icon.kind === 'none' &&
+    !fields.value.some(f => {
+      const kind = style.value.overrides?.[uid(f)]?.icon?.kind
+      return kind && kind !== 'none'
+    })
   ) {
-    iconPicker.value.choose()
+    iconTarget.value = scope.value
+    nextTick(() => iconPicker.value?.choose())
     return
   }
-  style.value.icons = enabled
+  editRole().icons = enabled
   emit('render')
 }
 function toggleIcon(enabled: boolean) {
@@ -281,7 +405,7 @@ function applyIcon(kind: string, reference?: string) {
   const enable = !icon.value.enabled
   const base = styleFor(id)
   base.icon = { ...base.icon, kind, ...(enable ? { enabled: true } : {}) }
-  style.value.icons = true
+  editRole().icons = true
   emit('render')
 }
 const iconField = computed(() => axes.value.find(f => uid(f) === iconTarget.value))
@@ -306,6 +430,10 @@ const paletteOverrides = computed(() =>
     return local && paletteKeys.some(key => local[key] != null)
   })
 )
+function clearPalette(base: Appearance) {
+  for (const key of paletteKeys) delete base.icon[key]
+  if (!Object.keys(base.icon).length) delete base.icon
+}
 async function resetPalette() {
   const fields = paletteOverrides.value
   const ok = await ElMessageBox.confirm(
@@ -320,8 +448,7 @@ async function resetPalette() {
   for (const field of fields) {
     const id = uid(field)
     const local = style.value.overrides[id]
-    for (const key of paletteKeys) delete local.icon[key]
-    if (!Object.keys(local.icon).length) delete local.icon
+    clearPalette(local)
     if (!Object.keys(local).length) delete style.value.overrides[id]
   }
   emit('render')
@@ -340,30 +467,60 @@ const palettes = computed(() => [
 </script>
 <template>
   <section ref="panel" class="mb-style" :class="{ 'mb-dark': themes === 'dark' }">
-    <el-collapse v-model="active" class="style-collapse">
-      <el-collapse-item
-        v-if="advanced"
-        name="rules"
-        data-mb-section="rules"
-        :effect="effect"
-        :title="tr('thresholds')"
+    <el-collapse v-model="sections" class="style-collapse">
+      <metric-basic
+        v-if="!mobile && !basicInChart"
+        :chart="chart"
+        :themes="themes"
+        @render="emit('render')"
+      />
+      <collapse-switch-item
+        v-if="!mobile && chart.xAxis?.length"
+        name="dimension"
+        data-mb-section="dimension"
+        :title="tr('dimensionName')"
+        :themes="themes"
+        :model-value="dimension.visible"
+        @update:model-value="v => change('dimension', 'visible', v)"
       >
-        <metric-threshold :chart="chart" :focus="focus" :effect="effect" @render="emit('render')" />
-      </el-collapse-item>
-      <template v-else>
-        <el-collapse-item name="layout" :effect="effect" :title="tr('layout')">
-          <control
-            v-if="!mobile"
-            label="direction"
-            kind="radio"
-            :options="directions"
-            :value="layout.direction"
-            @change="v => change('layout', 'direction', v)"
-          />
+        <control label="labelStyle">
+          <metric-text :text="dimension" :max="36" @change="(k, v) => change('dimension', k, v)" />
+        </control>
+        <control
+          label="align"
+          kind="align"
+          :options="alignOptions"
+          :value="dimension.align"
+          @change="v => change('dimension', 'align', v)"
+        />
+        <control
+          label="bottomDivider"
+          :value="dimension.divider"
+          @change="v => change('dimension', 'divider', v)"
+        />
+        <control
+          label="memberDivider"
+          :value="dimension.memberDivider"
+          @change="v => change('dimension', 'memberDivider', v)"
+        />
+        <control
+          label="contentGap"
+          kind="slider"
+          :max="40"
+          :value="dimension.gap"
+          @change="v => change('dimension', 'gap', v)"
+        />
+      </collapse-switch-item>
+      <el-collapse-item
+        name="metrics"
+        :effect="effect"
+        :title="tr(mobile ? 'layout' : 'metricStyle')"
+      >
+        <template v-if="mobile">
           <control
             :label="layout.direction === 'column' ? 'perColumn' : 'perRow'"
             kind="count"
-            :max="mobile ? 3 : 6"
+            :max="3"
             :value="layout.count"
             @change="v => change('layout', 'count', v)"
           />
@@ -374,637 +531,625 @@ const palettes = computed(() => [
             :value="layout.flow"
             @change="v => change('layout', 'flow', v)"
           />
-          <template v-if="!mobile">
-            <control
-              v-for="k in ['align', 'vertical']"
-              :key="k"
-              :label="k"
-              kind="align"
-              :options="alignOptions"
-              :value="layout[k]"
-              @change="v => change('layout', k, v)"
-            />
-            <control
-              :label="grouped ? 'groupGap' : 'metricGap'"
-              kind="slider"
-              :max="40"
-              :value="layout.gap"
-              @change="v => change('layout', 'gap', v)"
-            />
-            <control
-              label="namePosition"
-              :options="namePositions"
-              :value="main.name.position"
-              @change="v => set('name', 'position', v, 'main')"
-            />
-            <div class="mb-decoration">
-              <el-checkbox
-                :effect="effect"
-                size="small"
-                :model-value="layout.divider"
-                @change="v => change('layout', 'divider', !!v)"
-                >{{ tr('divider') }}</el-checkbox
-              >
-              <el-checkbox
-                :effect="effect"
-                size="small"
-                :model-value="!!layout.background"
-                @change="v => toggleBackground(!!v)"
-                >{{ tr('background') }}</el-checkbox
-              >
-              <el-color-picker
-                is-custom
-                :effect="effect"
-                v-if="layout.background"
-                size="small"
-                show-alpha
-                :model-value="layout.background"
-                @change="v => change('layout', 'background', v || '')"
-              />
-            </div>
-            <template v-if="layout.background">
-              <control
-                v-for="key in ['radius', 'padding']"
-                :key="key"
-                :label="key"
-                kind="slider"
-                :max="32"
-                :value="layout[key]"
-                @change="v => change('layout', key, v)"
-              />
-            </template>
-          </template>
-        </el-collapse-item>
-        <template v-if="!mobile">
-          <collapse-switch-item
-            v-if="chart.xAxis?.length"
-            name="dimension"
-            data-mb-section="dimension"
-            :title="tr('dimensionName')"
-            :themes="themes"
-            :model-value="dimension.visible"
-            @update:model-value="v => change('dimension', 'visible', v)"
-          >
-            <metric-text
-              :text="dimension"
-              :max="36"
-              @change="(k, v) => change('dimension', k, v)"
-            />
-            <control
-              label="align"
-              kind="align"
-              :options="alignOptions"
-              :value="dimension.align"
-              @change="v => change('dimension', 'align', v)"
-            />
-            <control
-              label="bottomDivider"
-              :value="dimension.divider"
-              @change="v => change('dimension', 'divider', v)"
-            />
-            <control
-              label="contentGap"
-              kind="slider"
-              :max="40"
-              :value="dimension.gap"
-              @change="v => change('dimension', 'gap', v)"
-            />
-          </collapse-switch-item>
-          <el-collapse-item name="name" data-mb-section="name" :title="tr('name')" :effect="effect">
-            <metric-style-target
-              v-model="nameTarget"
-              :fields="axes"
+        </template>
+        <template v-else>
+          <el-tabs v-if="grouped" v-model="tab" stretch class="mb-tabs">
+            <el-tab-pane name="main" :label="tr('main')" />
+            <el-tab-pane name="secondary" :label="tr('secondary')" />
+          </el-tabs>
+          <div class="mb-stack" data-mb-section="surface">
+            <metric-surface
+              :section="secondaryTab ? 'sub' : 'primary'"
+              :frame="currentFrame"
               :grouped="grouped"
-              :config="style"
-              section="name"
-              @reset="ids => reset('name', ids)"
+              :style-config="style"
+              @render="emit('render')"
             />
-            <control
-              label="visible"
-              :value="nameStyle.visible"
-              @change="v => set('name', 'visible', v, nameTarget)"
-            />
-            <control
-              label="nameGap"
-              :value="nameStyle.gap"
-              :max="50"
-              @change="v => set('name', 'gap', v, nameTarget)"
-            />
-            <metric-text
-              italic
-              :text="nameStyle"
-              :max="32"
-              @change="(k, v) => set('name', k, v, nameTarget)"
-            />
-          </el-collapse-item>
-          <el-collapse-item
-            name="value"
-            data-mb-section="value"
-            :effect="effect"
-            :title="tr('value')"
-          >
-            <div class="mb-stack">
-              <metric-style-target
-                v-model="target"
-                :fields="axes"
-                :grouped="grouped"
-                :config="style"
-                :section="valueSection"
-                :part="part"
-                @reset="ids => reset(valueSection, ids)"
-              />
-              <control v-if="parts.length" label="valuePart">
-                <div class="mb-segments">
-                  <button
-                    type="button"
-                    v-for="k in ['current', 'comparison']"
-                    :key="k"
-                    :aria-pressed="valueSection === k"
-                    @click="selectPart(k)"
-                  >
-                    {{ tr(k) }}
-                  </button>
-                </div>
-              </control>
-              <control v-if="part !== 'current'" label="comparisonItem">
-                <el-select v-model="part" :effect="effect" size="small">
-                  <el-option v-if="!field" value="comparison" :label="tr('allComparisons')" />
-                  <el-option v-for="k in parts" :key="k" :value="k" :label="t('chart.' + k)" />
-                </el-select>
-              </control>
-              <el-button
-                v-if="hasTypeStyle"
-                link
-                type="primary"
-                size="small"
-                @click="inheritComparison"
-              >
-                {{ tr('inheritComparison') }}
-              </el-button>
-              <template v-if="part === 'current'">
-                <metric-text
-                  italic
-                  :text="resolved.current"
-                  @change="(k, v) => set('current', k, v)"
+          </div>
+          <el-collapse v-model="active" class="mb-inner">
+            <el-collapse-item
+              name="layout"
+              data-mb-section="layout"
+              :effect="effect"
+              :title="tr('metricLayout')"
+            >
+              <template v-if="secondaryTab">
+                <control
+                  label="relative"
+                  kind="segment"
+                  :options="positions"
+                  :value="sub.position"
+                  @change="v => change('sub', 'position', v)"
                 />
                 <control
-                  label="followUnit"
-                  :value="resolved.current.followUnit"
-                  @change="v => set('current', 'followUnit', v)"
+                  label="direction"
+                  kind="radio"
+                  :options="directions"
+                  :value="sub.direction"
+                  @change="v => change('sub', 'direction', v)"
                 />
-                <control v-if="!resolved.current.followUnit" label="unitStyle">
-                  <metric-text
-                    label-only
-                    :text="{ size: resolved.current.unitSize, color: resolved.current.unitColor }"
-                    @change="(k, v) => set('current', k === 'size' ? 'unitSize' : 'unitColor', v)"
-                  />
-                </control>
+                <control
+                  :label="sub.direction === 'column' ? 'perColumn' : 'perRow'"
+                  kind="count"
+                  :value="sub.count"
+                  @change="v => change('sub', 'count', v)"
+                />
+                <control
+                  label="align"
+                  kind="align"
+                  :options="['inherit', ...alignOptions]"
+                  :value="sub.align"
+                  @change="v => change('sub', 'align', v)"
+                />
+                <control
+                  label="mainGap"
+                  kind="slider"
+                  :max="40"
+                  :value="sub.mainGap"
+                  @change="v => change('sub', 'mainGap', v)"
+                />
+                <control
+                  label="innerGap"
+                  kind="slider"
+                  :max="32"
+                  :value="sub.innerGap"
+                  @change="v => change('sub', 'innerGap', v)"
+                />
+                <control
+                  label="subDivider"
+                  :value="!!sub.divider"
+                  @change="v => change('sub', 'divider', v)"
+                />
+                <control
+                  label="innerDivider"
+                  :value="sub.innerDivider"
+                  @change="v => change('sub', 'innerDivider', v)"
+                />
               </template>
               <template v-else>
                 <control
-                  label="visible"
-                  :value="cmp.visible"
-                  @change="v => set('comparison', 'visible', v)"
+                  label="direction"
+                  kind="radio"
+                  :options="directions"
+                  :value="layout.direction"
+                  @change="v => change('layout', 'direction', v)"
                 />
-                <control v-if="cmp.visible" label="labelStyle">
-                  <metric-text
-                    :max="36"
-                    :text="{ color: cmp.labelColor, size: cmp.labelSize, bold: cmp.labelBold }"
-                    @change="
-                      (k, v) =>
-                        set(
-                          'comparison',
-                          k === 'size' ? 'labelSize' : k === 'bold' ? 'labelBold' : 'labelColor',
-                          v
-                        )
-                    "
-                  />
-                </control>
-                <control label="valueStyle">
-                  <metric-text
-                    :hide-color="!prior"
-                    :text="{ ...cmp, color: cmp.other }"
-                    :max="36"
-                    @change="(k, v) => set('comparison', k === 'color' ? 'other' : k, v)"
-                  />
-                </control>
-                <template v-if="!prior">
-                  <control
-                    label="arrow"
-                    kind="segment"
-                    :options="['triangle', 'arrowMark', 'sign', 'none']"
-                    :value="markOf(cmp)"
-                    @change="v => set('comparison', 'mark', v)"
-                  />
-                  <div class="mb-colors">
-                    <label v-for="k in ['up', 'down', 'other']" :key="k"
-                      >{{ tr(k) }}
-                      <el-color-picker
-                        is-custom
-                        :effect="effect"
-                        size="small"
-                        show-alpha
-                        :model-value="cmp[k]"
-                        @change="v => set('comparison', k, v || '')"
-                      />
-                    </label>
-                  </div>
-                </template>
-                <template v-if="part === 'comparison'">
-                  <control
-                    v-if="valueFields.some(f => f.metricBoard.comparison?.items.length > 1)"
-                    label="direction"
-                    kind="radio"
-                    :options="directions"
-                    :value="cmp.direction || style.comparisonDirection || 'row'"
-                    @change="v => set('comparison', 'direction', v)"
-                  />
-                  <control
-                    label="topGap"
-                    :max="40"
-                    :value="cmp.gap ?? style.comparisonGap ?? 6"
-                    @change="v => set('comparison', 'gap', v)"
-                  />
-                </template>
+                <control
+                  :label="layout.direction === 'column' ? 'perColumn' : 'perRow'"
+                  kind="count"
+                  :max="6"
+                  :value="layout.count"
+                  @change="v => change('layout', 'count', v)"
+                />
+                <control
+                  label="flow"
+                  kind="radio"
+                  :options="['wrap', 'scroll']"
+                  :value="layout.flow"
+                  @change="v => change('layout', 'flow', v)"
+                />
+
+                <control
+                  :label="grouped ? 'groupGap' : 'metricGap'"
+                  kind="slider"
+                  :max="40"
+                  :value="layout.gap"
+                  @change="v => change('layout', 'gap', v)"
+                />
+                <control
+                  label="align"
+                  kind="align"
+                  :options="['inherit', ...alignOptions]"
+                  :value="currentFrame.align"
+                  @change="v => change('primary', 'align', v)"
+                />
+                <control
+                  label="metricDivider"
+                  :caption="grouped ? 'groupDivider' : 'metricDivider'"
+                  :value="layout.metricDivider"
+                  @change="v => change('layout', 'metricDivider', v)"
+                />
               </template>
-            </div>
-          </el-collapse-item>
-          <collapse-switch-item
-            name="icon"
-            data-mb-section="icon"
-            :themes="themes"
-            :title="tr('icon')"
-            :model-value="style.icons !== false"
-            @update:model-value="toggleIcons"
-          >
-            <div class="mb-stack">
-              <div class="mb-icon-hint">{{ tr('iconHint') }}</div>
+            </el-collapse-item>
+            <collapse-switch-item
+              name="name"
+              data-mb-section="name"
+              :title="tr('name')"
+              :themes="themes"
+              :model-value="nameStyle.visible"
+              @update:model-value="v => set('name', 'visible', v, nameTarget)"
+            >
               <metric-style-target
-                v-model="iconTarget"
-                :fields="axes"
-                :grouped="grouped"
+                v-model="nameTarget"
+                :fields="fields"
+                :scope-id="scope"
                 :config="style"
-                section="icon"
-                @reset="ids => reset('icon', ids)"
+                section="name"
+                @reset="ids => reset('name', ids)"
               />
               <control
-                v-if="style.icons !== false"
-                label="show"
-                caption="showTarget"
-                :value="icon.enabled"
-                @change="toggleIcon"
+                label="namePosition"
+                :options="namePositions"
+                :value="nameStyle.position"
+                @change="v => set('name', 'position', v, nameTarget)"
               />
-              <control v-show="style.icons !== false && icon.enabled" label="symbol">
-                <metric-icon-picker
-                  ref="iconPicker"
-                  :key="iconTarget"
-                  :name="iconName"
-                  :color="previewColor"
-                  :icon="icon"
-                  :image="iconImage"
-                  :themes="themes"
-                  @apply="applyIcon"
+              <control
+                label="nameGap"
+                :value="nameStyle.gap"
+                :max="50"
+                @change="v => set('name', 'gap', v, nameTarget)"
+              />
+              <control label="labelStyle">
+                <metric-text
+                  italic
+                  :text="nameStyle"
+                  :max="32"
+                  @change="(k, v) => set('name', k, v, nameTarget)"
                 />
               </control>
-              <template v-if="style.icons !== false && icon.enabled">
-                <control
-                  label="position"
-                  :options="iconPositions"
-                  :value="iconPosition(icon.position, groupedMain)"
-                  @change="v => setIcon('position', v)"
+            </collapse-switch-item>
+            <el-collapse-item
+              name="value"
+              data-mb-section="value"
+              :effect="effect"
+              :title="tr('value')"
+            >
+              <metric-style-target
+                v-model="currentTarget"
+                :fields="fields"
+                :scope-id="scope"
+                :config="style"
+                section="current"
+                @reset="ids => reset('current', ids)"
+              />
+              <control label="valueStyle">
+                <metric-text
+                  italic
+                  :text="currentStyle"
+                  @change="(k, v) => set('current', k, v, currentTarget)"
                 />
-                <template
-                  v-if="
-                    [
-                      'left',
-                      'right',
-                      'valueLeft',
-                      'valueRight',
-                      'groupLeft',
-                      'groupRight'
-                    ].includes(icon.position)
+              </control>
+              <control
+                label="followUnit"
+                :value="currentStyle.followUnit"
+                @change="v => set('current', 'followUnit', v, currentTarget)"
+              />
+              <control v-if="!currentStyle.followUnit" label="unitStyle">
+                <metric-text
+                  label-only
+                  :text="{
+                    size: currentStyle.unitSize,
+                    color: currentStyle.unitColor || currentStyle.color
+                  }"
+                  @change="
+                    (k, v) =>
+                      set('current', k === 'size' ? 'unitSize' : 'unitColor', v, currentTarget)
                   "
-                >
-                  <control
-                    label="vertical"
-                    kind="align"
-                    :options="alignOptions"
-                    :value="icon.align"
-                    @change="v => setIcon('align', v)"
-                  />
-                  <control
-                    label="arrange"
-                    kind="segment"
-                    :options="['follow', 'space']"
-                    :value="icon.spread ? 'space' : 'follow'"
-                    @change="v => setIcon('spread', v === 'space')"
-                  />
-                </template>
-                <control
-                  label="size"
-                  kind="slider"
-                  :min="12"
-                  :max="72"
-                  :value="icon.size"
-                  @change="v => setIcon('size', v)"
                 />
-                <control
-                  label="gap"
-                  kind="slider"
-                  :max="32"
-                  :value="icon.gap"
-                  @change="v => setIcon('gap', v)"
+              </control>
+            </el-collapse-item>
+            <collapse-switch-item
+              name="comparison"
+              data-mb-section="comparison"
+              :themes="themes"
+              :title="tr('comparison')"
+              :model-value="roleConfig?.comparisons !== false"
+              @update:model-value="toggleComparisons"
+            >
+              <div class="mb-stack">
+                <metric-style-target
+                  v-model="target"
+                  :fields="fields"
+                  :scope-id="scope"
+                  :config="style"
+                  section="comparison"
+                  :part="part"
+                  @reset="ids => reset('comparison', ids)"
                 />
-                <control
-                  label="shape"
-                  kind="segment"
-                  :options="['plain', 'tint', 'solid']"
-                  :value="icon.shape"
-                  @change="v => setIcon('shape', v)"
-                />
-                <control
-                  v-if="icon.shape !== 'plain'"
-                  label="radius"
-                  kind="slider"
-                  :max="36"
-                  :value="icon.radius"
-                  @change="v => setIcon('radius', v)"
-                />
-                <template v-if="icon.kind !== 'image' || icon.shape !== 'plain'">
-                  <control
-                    label="palette"
-                    :options="
-                      chart.xAxis?.length
-                        ? ['theme', 'series', 'dimension', 'custom']
-                        : ['theme', 'series', 'custom']
-                    "
-                    :value="paletteMode"
-                    @change="v => setIcon('colorMode', v)"
-                  />
-                  <control
-                    v-if="paletteMode === 'series' || paletteMode === 'dimension'"
-                    label="scheme"
-                  >
-                    <el-select
-                      :effect="effect"
-                      size="small"
-                      :model-value="icon.scheme"
-                      @change="v => setIcon('scheme', v)"
-                    >
-                      <el-option
-                        v-for="p in palettes"
-                        :key="p.value"
-                        :label="p.name"
-                        :value="p.value"
-                      >
-                        <div class="mb-palette">
-                          {{ p.name
-                          }}<span
-                            ><i
-                              v-for="(color, i) in p.colors.slice(0, 6)"
-                              :key="i"
-                              :style="{ backgroundColor: color }"
-                          /></span>
-                        </div>
-                      </el-option>
+                <span v-if="!parts.length" class="mb-icon-hint">{{ tr('noComparisons') }}</span>
+                <template v-else>
+                  <control label="comparisonItem">
+                    <el-select v-model="part" :effect="effect" size="small">
+                      <el-option v-if="!field" value="comparison" :label="tr('allComparisons')" />
+                      <el-option v-for="k in parts" :key="k" :value="k" :label="t('chart.' + k)" />
                     </el-select>
                   </control>
-                  <control
-                    v-else-if="paletteMode === 'custom'"
-                    label="color"
-                    kind="color"
-                    :value="previewColor"
-                    @change="v => setIcon('color', v || defaults.icon.color)"
-                  />
-                  <div
-                    v-if="paletteOverrides.length && !iconField"
-                    class="mb-icon-hint mb-palette-hint"
+                  <el-button
+                    v-if="hasTypeStyle"
+                    link
+                    type="primary"
+                    size="small"
+                    @click="inheritComparison"
                   >
-                    <span>{{
-                      t('chart.mb.paletteOverride', {
-                        names: paletteOverrides.map(label).join(tr('nameSeparator'))
-                      })
-                    }}</span>
-                    <el-button link type="primary" size="small" @click="resetPalette">
-                      {{ tr('resetPalette') }}
-                    </el-button>
-                  </div>
+                    {{ tr('inheritComparison') }}
+                  </el-button>
+                  <control
+                    label="visible"
+                    :value="cmp.visible"
+                    @change="v => set('comparison', 'visible', v)"
+                  />
+                  <control v-if="cmp.visible" label="labelStyle">
+                    <metric-text
+                      :max="36"
+                      :text="{ color: cmp.labelColor, size: cmp.labelSize, bold: cmp.labelBold }"
+                      @change="
+                        (k, v) =>
+                          set(
+                            'comparison',
+                            k === 'size' ? 'labelSize' : k === 'bold' ? 'labelBold' : 'labelColor',
+                            v
+                          )
+                      "
+                    />
+                  </control>
+                  <control label="valueStyle">
+                    <metric-text
+                      :hide-color="!prior"
+                      :text="{ ...cmp, color: cmp.other }"
+                      :max="36"
+                      @change="(k, v) => set('comparison', k === 'color' ? 'other' : k, v)"
+                    />
+                  </control>
+                  <template v-if="!prior">
+                    <control
+                      label="arrow"
+                      kind="segment"
+                      :options="['triangle', 'arrowMark', 'sign', 'none']"
+                      :value="markOf(cmp)"
+                      @change="v => set('comparison', 'mark', v)"
+                    />
+                    <div class="mb-colors">
+                      <label v-for="k in ['up', 'down', 'other']" :key="k"
+                        >{{ tr(k) }}
+                        <metric-color
+                          :model-value="cmp[k]"
+                          @change="v => set('comparison', k, v)"
+                        />
+                      </label>
+                    </div>
+                  </template>
+                  <template v-if="part === 'comparison'">
+                    <control
+                      v-if="valueFields.some(f => f.metricBoard.comparison?.items.length > 1)"
+                      label="direction"
+                      kind="radio"
+                      :options="directions"
+                      :value="cmp.direction || style.comparisonDirection || 'row'"
+                      @change="v => set('comparison', 'direction', v)"
+                    />
+                    <control
+                      label="topGap"
+                      :max="40"
+                      :value="cmp.gap ?? style.comparisonGap ?? 6"
+                      @change="v => set('comparison', 'gap', v)"
+                    />
+                  </template>
                 </template>
-              </template>
-            </div>
-          </collapse-switch-item>
-          <el-collapse-item
-            v-if="grouped"
-            name="sub"
-            data-mb-section="sub"
-            :title="tr('subLayout')"
-            :effect="effect"
-          >
-            <control
-              label="relative"
-              kind="segment"
-              :options="positions"
-              :value="sub.position"
-              @change="v => change('sub', 'position', v)"
-            />
-            <control
-              label="direction"
-              kind="radio"
-              :options="directions"
-              :value="sub.direction"
-              @change="v => change('sub', 'direction', v)"
-            />
-            <control
-              :label="sub.direction === 'column' ? 'perColumn' : 'perRow'"
-              kind="count"
-              :value="sub.count"
-              @change="v => change('sub', 'count', v)"
-            />
-            <control
-              label="namePosition"
-              :options="namePositions"
-              :value="secondary.name.position"
-              @change="v => set('name', 'position', v, 'secondary')"
-            />
-            <control
-              label="align"
-              kind="align"
-              :options="['inherit', ...alignOptions]"
-              :value="sub.align"
-              @change="v => change('sub', 'align', v)"
-            />
-            <control
-              label="mainGap"
-              kind="slider"
-              :max="40"
-              :value="sub.mainGap"
-              @change="v => change('sub', 'mainGap', v)"
-            />
-            <control
-              label="innerGap"
-              kind="slider"
-              :max="32"
-              :value="sub.innerGap"
-              @change="v => change('sub', 'innerGap', v)"
-            />
-            <control
-              label="subDivider"
-              :value="!!sub.divider"
-              @change="v => change('sub', 'divider', v)"
-            />
-            <control
-              label="innerDivider"
-              :value="sub.innerDivider"
-              @change="v => change('sub', 'innerDivider', v)"
-            />
-            <div class="mb-decoration">
+              </div>
+            </collapse-switch-item>
+            <collapse-switch-item
+              name="icon"
+              data-mb-section="icon"
+              :themes="themes"
+              :title="tr('icon')"
+              :model-value="showIcons"
+              @update:model-value="toggleIcons"
+            >
+              <div class="mb-stack">
+                <metric-style-target
+                  v-model="iconTarget"
+                  :fields="fields"
+                  :scope-id="scope"
+                  :config="style"
+                  section="icon"
+                  @reset="ids => reset('icon', ids)"
+                />
+                <control
+                  v-if="showIcons"
+                  label="show"
+                  caption="showTarget"
+                  :value="icon.enabled"
+                  @change="toggleIcon"
+                />
+                <control v-show="showIcons && icon.enabled" label="symbol">
+                  <metric-icon-picker
+                    ref="iconPicker"
+                    :key="iconTarget"
+                    :name="iconName"
+                    :color="previewColor"
+                    :icon="icon"
+                    :image="iconImage"
+                    :themes="themes"
+                    @apply="applyIcon"
+                  />
+                </control>
+                <template v-if="showIcons && icon.enabled">
+                  <control
+                    label="position"
+                    :options="iconPositions"
+                    :value="iconPosition(icon.position, groupedMain)"
+                    @change="v => setIcon('position', v)"
+                  />
+                  <template
+                    v-if="
+                      [
+                        'left',
+                        'right',
+                        'valueLeft',
+                        'valueRight',
+                        'groupLeft',
+                        'groupRight'
+                      ].includes(icon.position)
+                    "
+                  >
+                    <control
+                      label="vertical"
+                      kind="align"
+                      :options="alignOptions"
+                      :value="icon.align"
+                      @change="v => setIcon('align', v)"
+                    />
+                    <control
+                      label="arrange"
+                      kind="segment"
+                      :options="['follow', 'space']"
+                      :value="icon.spread ? 'space' : 'follow'"
+                      @change="v => setIcon('spread', v === 'space')"
+                    />
+                  </template>
+                  <control
+                    label="size"
+                    kind="slider"
+                    :min="12"
+                    :max="72"
+                    :value="icon.size"
+                    @change="v => setIcon('size', v)"
+                  />
+                  <control
+                    label="gap"
+                    kind="slider"
+                    :max="32"
+                    :value="icon.gap"
+                    @change="v => setIcon('gap', v)"
+                  />
+                  <control
+                    label="shape"
+                    kind="segment"
+                    :options="['plain', 'tint', 'solid']"
+                    :value="icon.shape"
+                    @change="v => setIcon('shape', v)"
+                  />
+                  <control
+                    v-if="icon.shape !== 'plain'"
+                    label="radius"
+                    kind="slider"
+                    :max="36"
+                    :value="icon.radius"
+                    @change="v => setIcon('radius', v)"
+                  />
+                  <template v-if="icon.kind !== 'image' || icon.shape !== 'plain'">
+                    <control
+                      label="palette"
+                      :options="
+                        chart.xAxis?.length
+                          ? ['theme', 'series', 'dimension', 'custom']
+                          : ['theme', 'series', 'custom']
+                      "
+                      :value="paletteMode"
+                      @change="v => setIcon('colorMode', v)"
+                    />
+                    <control
+                      v-if="paletteMode === 'series' || paletteMode === 'dimension'"
+                      label="scheme"
+                    >
+                      <el-select
+                        :effect="effect"
+                        size="small"
+                        :model-value="icon.scheme"
+                        @change="v => setIcon('scheme', v)"
+                      >
+                        <el-option
+                          v-for="p in palettes"
+                          :key="p.value"
+                          :label="p.name"
+                          :value="p.value"
+                        >
+                          <div class="mb-palette">
+                            {{ p.name
+                            }}<span
+                              ><i
+                                v-for="(color, i) in p.colors.slice(0, 6)"
+                                :key="i"
+                                :style="{ backgroundColor: color }"
+                            /></span>
+                          </div>
+                        </el-option>
+                      </el-select>
+                    </control>
+                    <control
+                      v-else-if="paletteMode === 'custom'"
+                      label="color"
+                      kind="color"
+                      :value="previewColor"
+                      @change="v => setIcon('color', v)"
+                    />
+                    <div
+                      v-if="paletteOverrides.length && !iconField"
+                      class="mb-icon-hint mb-palette-hint"
+                    >
+                      <span>{{
+                        t('chart.mb.paletteOverride', {
+                          names: paletteOverrides.map(label).join(tr('nameSeparator'))
+                        })
+                      }}</span>
+                      <el-button link type="primary" size="small" @click="resetPalette">
+                        {{ tr('resetPalette') }}
+                      </el-button>
+                    </div>
+                  </template>
+                </template>
+              </div>
+            </collapse-switch-item>
+            <collapse-switch-item
+              name="trend"
+              data-mb-section="trend"
+              :title="tr('trend')"
+              :themes="themes"
+              :model-value="selection.enabled"
+              @update:model-value="v => updateTrend({ enabled: v })"
+            >
               <el-checkbox
+                v-if="secondaryTab"
                 :effect="effect"
                 size="small"
-                :model-value="!!sub.background"
-                @change="v => change('sub', 'background', v ? '#3370ff14' : '')"
-                >{{ tr('background') }}</el-checkbox
+                :model-value="followMain"
+                @change="v => changeFollow(!!v)"
+                >{{ tr('followMainTime') }}</el-checkbox
               >
-              <el-color-picker
-                v-if="sub.background"
-                is-custom
-                :effect="effect"
-                size="small"
-                show-alpha
-                :model-value="sub.background"
-                @change="v => change('sub', 'background', v || '')"
-              />
-            </div>
-            <template v-if="sub.background">
+              <control label="dateField"
+                ><el-select
+                  :effect="effect"
+                  size="small"
+                  :disabled="followMain"
+                  v-model="trend.timeFieldId"
+                  :placeholder="tr('time')"
+                  @change="emit('query')"
+                  ><el-option
+                    v-for="f in dateFields"
+                    :key="f.id"
+                    :label="f.name"
+                    :value="f.id" /></el-select
+              ></control>
+              <div
+                v-if="selection.enabled && !trend.timeFieldId"
+                class="mb-empty-trend"
+                role="status"
+              >
+                {{ tr(followMain ? 'chooseMainTrendDate' : 'chooseTrendDate') }}
+              </div>
+              <control label="trendGrain">
+                <el-select
+                  :effect="effect"
+                  size="small"
+                  :disabled="followMain"
+                  :model-value="trend.grain || 'y_M_d'"
+                  @change="v => changeTrendQuery({ grain: v })"
+                >
+                  <el-option
+                    v-for="(caption, key) in trendGrains"
+                    :key="key"
+                    :value="key"
+                    :label="tr(caption)"
+                  />
+                </el-select>
+              </control>
+              <control label="trendRange">
+                <div class="mb-trend-range">
+                  <el-radio-group
+                    :effect="effect"
+                    size="small"
+                    :disabled="followMain"
+                    :model-value="trend.resultMode || 'all'"
+                    @change="
+                      v =>
+                        changeTrendQuery({
+                          resultMode: v,
+                          resultCount: trend.resultCount ?? defaultTrendCount
+                        })
+                    "
+                  >
+                    <el-radio :effect="effect" label="all">{{
+                      t('chart.result_mode_all')
+                    }}</el-radio>
+                    <el-radio :effect="effect" label="recent">{{ tr('recent') }}</el-radio>
+                  </el-radio-group>
+                  <!-- 数字框只在挂载时同步 aria-disabled -->
+                  <el-input-number
+                    :key="!followMain && trend.resultMode === 'recent'"
+                    :effect="effect"
+                    size="small"
+                    :controls="false"
+                    :min="1"
+                    :max="1000000"
+                    :step-strictly="true"
+                    :value-on-clear="defaultTrendCount"
+                    :disabled="followMain || trend.resultMode !== 'recent'"
+                    :model-value="trend.resultCount ?? defaultTrendCount"
+                    @input="inputTrendCount"
+                    @change="confirmTrendCount"
+                  />
+                  <span>{{ trendUnit }}</span>
+                </div>
+              </control>
               <control
-                v-for="key in ['radius', 'padding']"
-                :key="key"
-                :label="key"
-                kind="slider"
-                :max="32"
-                :value="sub[key]"
-                @change="v => change('sub', key, v)"
+                label="chartType"
+                :options="['area', 'line', 'bar']"
+                :value="trendStyle.kind"
+                @change="v => setTrendStyle('kind', v)"
               />
-            </template>
-          </el-collapse-item>
-          <collapse-switch-item
-            name="trend"
-            data-mb-section="trend"
-            :title="tr('trend')"
-            :themes="themes"
-            :model-value="trend.enabled"
-            @update:model-value="toggleTrend"
-          >
-            <control label="dateField"
-              ><el-select
-                :effect="effect"
-                size="small"
-                v-model="trend.timeFieldId"
-                :placeholder="tr('time')"
-                @change="emit('query')"
-                ><el-option
-                  v-for="f in dateFields"
-                  :key="f.id"
-                  :label="f.name"
-                  :value="f.id" /></el-select
-            ></control>
-            <div v-if="trend.enabled && !trend.timeFieldId" class="mb-empty-trend" role="status">
-              {{ tr('chooseTrendDate') }}
-            </div>
-            <control label="trendGrain">
-              <el-select
-                :effect="effect"
-                size="small"
-                :model-value="trend.grain || 'y_M_d'"
-                @change="
-                  v => {
-                    trend.grain = v
-                    if (trend.enabled && trend.timeFieldId) emit('query')
-                  }
+              <control label="showMetrics">
+                <el-select
+                  :effect="effect"
+                  size="small"
+                  :model-value="selection.chosen ? 'chosen' : 'all'"
+                  @change="v => updateTrend({ chosen: v === 'chosen' })"
+                >
+                  <el-option
+                    value="all"
+                    :label="tr(scope === 'all' ? 'all' : secondaryTab ? 'allSub' : 'allMain')"
+                  />
+                  <el-option value="chosen" :label="tr('chosen')" />
+                </el-select>
+              </control>
+              <el-checkbox-group
+                v-if="selection.chosen"
+                :model-value="selection.uids"
+                class="mb-choices"
+                @change="v => updateTrend({ uids: v.map(String) })"
+              >
+                <el-checkbox
+                  :effect="effect"
+                  v-for="f in fields"
+                  :key="uid(f)"
+                  :value="uid(f)"
+                  :label="uid(f)"
+                  :title="label(f)"
+                  >{{ label(f) }}</el-checkbox
+                >
+              </el-checkbox-group>
+              <div
+                v-if="
+                  selection.enabled &&
+                  selection.chosen &&
+                  !fields.some(f => selection.uids.includes(uid(f)))
                 "
+                class="mb-empty-trend"
+                role="status"
               >
-                <el-option
-                  v-for="(caption, key) in trendGrains"
-                  :key="key"
-                  :value="key"
-                  :label="tr(caption)"
-                />
-              </el-select>
-            </control>
-            <control
-              label="chartType"
-              :options="['area', 'line', 'bar']"
-              :value="trendStyle.kind"
-              @change="v => change('trend', 'kind', v)"
-            />
-            <control label="showMetrics">
-              <el-select
-                :effect="effect"
-                size="small"
-                :model-value="trendScope(board)"
-                @change="
-                  v => {
-                    trend.scope = v
-                    if (trend.enabled) emit('query')
-                  }
-                "
-              >
-                <el-option v-if="grouped" value="main" :label="tr('allMain')" />
-                <el-option v-if="grouped" value="sub" :label="tr('allSub')" />
-                <el-option value="all" :label="tr('all')" /><el-option
-                  value="chosen"
-                  :label="tr('chosen')"
-                />
-              </el-select>
-            </control>
-            <el-checkbox-group
-              v-if="trend.scope === 'chosen'"
-              v-model="trend.uids"
-              class="mb-choices"
-              @change="trend.enabled && emit('query')"
-            >
-              <el-checkbox
-                :effect="effect"
-                v-for="f in axes"
-                :key="uid(f)"
-                :value="uid(f)"
-                :label="uid(f)"
-                :title="label(f)"
-                >{{ label(f) }}</el-checkbox
-              >
-            </el-checkbox-group>
-            <div
-              v-if="
-                trend.enabled &&
-                trend.scope === 'chosen' &&
-                !axes.some(f => trend.uids?.includes(uid(f)))
-              "
-              class="mb-empty-trend"
-              role="status"
-            >
-              {{ tr('emptyTrend') }}
-            </div>
-            <control
-              label="tips"
-              :value="trendStyle.tooltip"
-              @change="v => change('trend', 'tooltip', v)"
-            />
-            <control
-              label="color"
-              kind="color"
-              :value="trendStyle.color"
-              @change="v => change('trend', 'color', v)"
-            />
-            <control
-              label="height"
-              :min="20"
-              :max="160"
-              :value="trendStyle.height"
-              @change="v => change('trend', 'height', v)"
-            />
-          </collapse-switch-item>
+                {{ tr('emptyTrend') }}
+              </div>
+              <control
+                label="tips"
+                :value="trendStyle.tooltip"
+                @change="v => setTrendStyle('tooltip', v)"
+              />
+              <control
+                label="color"
+                kind="color"
+                :value="trendStyle.color"
+                @change="v => setTrendStyle('color', v)"
+              />
+              <control
+                label="height"
+                :min="20"
+                :max="160"
+                :value="trendStyle.height"
+                @change="v => setTrendStyle('height', v)"
+              />
+            </collapse-switch-item>
+          </el-collapse>
         </template>
-      </template>
+      </el-collapse-item>
     </el-collapse>
   </section>
 </template>
@@ -1012,73 +1157,62 @@ const palettes = computed(() => [
 .mb-style {
   min-width: 0;
   font-size: 12px;
-  --mb-border: var(--ed-border-color, #dee0e3);
-  --mb-bg: var(--ed-fill-color-light, #f2f3f5);
-  --mb-selected: var(--ed-bg-color, #fff);
-  --mb-accent: var(--ed-color-primary, #3370ff);
-  &.mb-dark {
-    --mb-border: #444b58;
-    --mb-bg: #262b34;
-    --mb-selected: #383e49;
-    color: #dee0e3;
-  }
   :deep(.ed-collapse-item__content),
   .mb-stack {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
+    gap: 8px;
     font-size: 12px;
   }
   :deep(.ed-collapse-item__content) {
     padding: 12px 8px !important;
   }
-  :deep(.mb-buttons),
-  :deep(.mb-segments) {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    button {
-      display: grid;
-      place-items: center;
-      flex: none;
-      padding: 0;
-      height: 28px;
-      width: 28px;
-      background: none;
-      border: 1px solid var(--mb-border);
-      border-radius: 4px;
-      cursor: pointer;
-      color: inherit;
-      font-size: 14px;
-      &:hover,
-      &[aria-pressed='true'] {
-        border-color: var(--mb-accent);
-        color: var(--mb-accent);
-      }
-      svg {
-        width: 16px;
-        height: 16px;
-      }
+  .mb-inner {
+    border: 0;
+    border-top: 1px solid var(--mb-border);
+    padding-top: 6px;
+    :deep(.ed-collapse-item__header) {
+      background: transparent !important;
+      border: 0 !important;
+      padding-left: 0;
+    }
+    :deep(.ed-collapse-item__wrap) {
+      border: 0;
+    }
+    :deep(.ed-collapse-item__content) {
+      padding: 6px 0 12px !important;
+    }
+    :deep(.collapse-header) {
+      min-width: 0;
+      padding-right: 0;
     }
   }
-  :deep(.mb-segments) {
-    background: var(--mb-bg);
-    border-radius: 5px;
-    padding: 2px;
-    gap: 2px;
-    flex-wrap: wrap;
-    button {
-      flex: 1 0 auto;
-      width: auto;
-      padding: 0 2px;
-      border: 0;
-      height: 24px;
-      font-size: 12px;
-      &[aria-pressed='true'] {
-        background: var(--mb-selected);
-        box-shadow: 0 1px 3px #0001;
-      }
+  .mb-trend-range {
+    display: flex;
+    padding-right: 4px;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    .ed-radio {
+      margin-right: 8px;
     }
+    .ed-input-number {
+      flex: 1;
+      min-width: 48px;
+    }
+  }
+  .mb-tabs {
+    // 与组合图一致，抵消折叠面板顶部留白
+    margin-top: -12px;
+  }
+  :deep(.mb-tabs .ed-tabs__header) {
+    border-top: none !important;
+    margin: 0;
+    padding: 0 8px;
+  }
+  :deep(.mb-tabs .ed-tabs__item) {
+    font-size: 12px;
+    height: 34px;
   }
 }
 .mb-icon-hint {
@@ -1098,7 +1232,6 @@ const palettes = computed(() => [
     margin-left: auto;
   }
 }
-.mb-decoration,
 .mb-colors,
 .mb-colors label {
   display: flex;
@@ -1112,9 +1245,6 @@ const palettes = computed(() => [
     flex-direction: column;
     gap: 4px;
   }
-}
-.mb-decoration .ed-checkbox {
-  margin-right: 0;
 }
 .mb-palette {
   display: flex;

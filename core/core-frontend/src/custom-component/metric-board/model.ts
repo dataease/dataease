@@ -7,6 +7,7 @@ export const periods = {
   y_M: ['month_mom', 'year_yoy'],
   y_M_d: ['day_mom', 'month_yoy', 'year_yoy']
 }
+export const defaultTrendCount = 90
 export const trendGrains = { y: 'trendYear', y_M: 'trendMonth', y_M_d: 'trendDay' }
 export interface ComparisonDetail {
   priorMembers?: (string | null)[]
@@ -53,27 +54,79 @@ export interface Metric {
   note?: string
   comparison?: Comparison
 }
-export interface MetricRule {
+interface MetricRule {
   term?: string
   op?: string
   value?: string | number
   min?: string | number
   max?: string | number
   color?: string
-  backgroundColor?: string
+}
+export type MetricScope = 'all' | 'main' | 'secondary'
+export interface TrendSelection {
+  enabled: boolean
+  chosen: boolean
+  uids: string[]
+}
+export interface TrendTime {
+  grain?: keyof typeof periods
+  resultMode?: 'all' | 'recent'
+  resultCount?: number
+  timeFieldId?: string
 }
 export interface BoardSenior {
   mode: 'grouped' | 'independent'
-  trend: {
+  secondaryTrend?: TrendTime & { followMain: boolean }
+  trend: TrendTime & {
     enabled: boolean
-    grain?: keyof typeof periods
-    timeFieldId?: string
     scope: 'main' | 'sub' | 'all' | 'chosen'
     uids: string[]
   }
   rulesEnabled?: boolean
   thresholds?: Record<string, MetricRule & { enabled: boolean }>
   rules?: Record<string, MetricRule[]>
+  trendSelections?: Record<MetricScope, TrendSelection>
+}
+
+/**
+ * 旧看板按指标 uid 保存规则，公共条件样式按字段 id 分组并共用一个开关
+ */
+export function legacyMetricThreshold(chart: ChartObj): ChartThreshold | undefined {
+  const { metricBoard: board, threshold } = chart.senior
+  // 公共规则保存后以它为准，清空后的空数组也不能重新启用旧规则
+  if (threshold?.lineThreshold || (!board?.thresholds && !board?.rules)) return
+  const active: TableThreshold[] = []
+  const disabled: TableThreshold[] = []
+  for (const field of chart.yAxis) {
+    const id = uid(field)
+    const current = board.thresholds?.[id]
+    const rules = current ? [current] : board.rules?.[id]
+    if (!rules?.length) continue
+    const conditions = rules.flatMap(rule => {
+      const term = rule.term || rule.op
+      const value = Number(rule.value ?? 0)
+      const base = {
+        type: 'fixed',
+        color: rule.color,
+        term,
+        value,
+        min: Number(rule.min ?? 0),
+        max: Number(rule.max ?? 1)
+      }
+      // 等于和不等于转换成公共编辑器能显示和编辑的等价条件
+      if (term === 'eq') return [{ ...base, term: 'between', min: value, max: value }]
+      if (term === 'not_eq')
+        return [
+          { ...base, term: 'lt' },
+          { ...base, term: 'gt' }
+        ]
+      return [base]
+    }) as Threshold[]
+    const target = (current?.enabled ?? board.rulesEnabled) === false ? disabled : active
+    target.push({ fieldId: field.id, field, conditions })
+  }
+  // 混合启停时只带入生效规则，避免旧看板中关闭的规则意外生效
+  return { ...threshold, enable: !!active.length, lineThreshold: active.length ? active : disabled }
 }
 
 /**
@@ -81,6 +134,68 @@ export interface BoardSenior {
  */
 export const trendScope = (board: BoardSenior) =>
   board.mode === 'independent' && board.trend.scope !== 'chosen' ? 'all' : board.trend.scope
+
+/**
+ * 旧看板只保存一个趋势范围，编辑前按各页签的实际命中情况读取
+ */
+export function trendSelection(
+  board: BoardSenior,
+  axes: Axis[],
+  scope: MetricScope
+): TrendSelection {
+  if (board.trendSelections) return board.trendSelections[scope]
+  const trend = board.trend
+  const chosen = trend.scope === 'chosen'
+  const uids = chosen
+    ? styleFields(axes, scope)
+        .map(uid)
+        .filter(id => trend.uids?.includes(id))
+    : []
+  const matches =
+    scope === 'all' ||
+    (chosen
+      ? uids.length > 0
+      : trend.scope === 'all' || trend.scope === (scope === 'main' ? 'main' : 'sub'))
+  // 旧版指定范围只包含另一组时，本组首次开启默认展示本组全部指标
+  return { enabled: trend.enabled && matches, chosen: chosen && matches, uids }
+}
+
+export function trendTime(board: BoardSenior, secondary: boolean): TrendTime {
+  return secondary && board.mode === 'grouped' && board.secondaryTrend?.followMain === false
+    ? board.secondaryTrend
+    : board.trend
+}
+
+export function ensureTrendSelections(board: BoardSenior, axes: Axis[]) {
+  return (board.trendSelections ??= {
+    all: trendSelection(board, axes, 'all'),
+    main: trendSelection(board, axes, 'main'),
+    secondary: trendSelection(board, axes, 'secondary')
+  })
+}
+
+/**
+ * 复用既有取数协议，只有混合选择才需要展开为字段清单
+ */
+export function syncTrend(board: BoardSenior, axes: Axis[]) {
+  const picks = board.trendSelections
+  if (!picks) return
+  const { trend } = board
+  const scopes: MetricScope[] = board.mode === 'independent' ? ['all'] : ['main', 'secondary']
+  const on = scopes.filter(k => picks[k].enabled)
+  trend.enabled = on.length > 0
+  if (on.some(k => picks[k].chosen)) {
+    trend.scope = 'chosen'
+    trend.uids = on.flatMap(k =>
+      styleFields(axes, k)
+        .map(uid)
+        .filter(id => !picks[k].chosen || picks[k].uids.includes(id))
+    )
+  } else {
+    trend.scope = on.length === 1 && on[0] !== 'all' ? (on[0] === 'main' ? 'main' : 'sub') : 'all'
+    trend.uids = []
+  }
+}
 
 export const metricPositions: Record<string, string> = {
   left: 'metricLeft',
@@ -127,12 +242,19 @@ export interface Appearance {
   comparison?: Record<string, TextStyle & { direction?: 'row' | 'column' }>
   icon?: Decoration
 }
+export interface MetricFrame {
+  align?: string
+  backgroundEnabled?: boolean
+  background?: string
+  radius?: number
+  padding?: number
+}
 export interface BoardAttr {
   icons?: boolean
   comparison?: TextStyle
   comparisonDirection?: 'row' | 'column'
   comparisonGap?: number
-  dimension?: TextStyle & { align?: string; divider?: boolean }
+  dimension?: TextStyle & { align?: string; divider?: boolean; memberDivider?: boolean }
   layout?: {
     direction?: string
     count?: number
@@ -141,6 +263,8 @@ export interface BoardAttr {
     align?: string
     vertical?: string
     divider?: boolean
+    metricDivider?: boolean
+    backgroundEnabled?: boolean
     background?: string
     savedBackground?: string
     radius?: number
@@ -156,6 +280,7 @@ export interface BoardAttr {
     align?: string
     divider?: boolean
     innerDivider?: boolean
+    backgroundEnabled?: boolean
     background?: string
     radius?: number
     padding?: number
@@ -164,6 +289,17 @@ export interface BoardAttr {
   main?: Appearance
   secondary?: Appearance
   overrides?: Record<string, Appearance>
+  primary?: MetricFrame
+  roleStyle?: Partial<
+    Record<
+      MetricScope,
+      {
+        icons?: boolean
+        comparisons?: boolean
+        trend?: BoardAttr['trend']
+      }
+    >
+  >
 }
 
 export const newMetric = (field: Axis): Axis =>
@@ -280,10 +416,24 @@ export function remapMetricDates(chart: ChartObj, previous: Field[], next: Field
     const comparison = axis.metricBoard?.comparison
     if (comparison) comparison.timeFieldId = remap(comparison.timeFieldId)
   }
-  const trend = chart.senior.metricBoard.trend
-  if (trend.timeFieldId) {
-    trend.timeFieldId = remap(trend.timeFieldId)
-    if (!trend.timeFieldId) trend.enabled = false
+  const board = chart.senior.metricBoard
+  const { trend, secondaryTrend } = board
+  function lostDate(time?: TrendTime) {
+    if (!time?.timeFieldId) return false
+    time.timeFieldId = remap(time.timeFieldId)
+    return !time.timeFieldId
+  }
+  const lostMain = lostDate(trend)
+  const lostSecondary = lostDate(secondaryTrend)
+  if (lostMain || lostSecondary) {
+    const picks = ensureTrendSelections(board, chart.yAxis)
+    if (lostMain) {
+      picks.all.enabled = false
+      picks.main.enabled = false
+    }
+    if (secondaryTrend?.followMain === false ? lostSecondary : lostMain)
+      picks.secondary.enabled = false
+    syncTrend(board, chart.yAxis)
   }
   return missing
 }
@@ -333,7 +483,7 @@ export const defaults = {
     radius: 5,
     padding: 8
   },
-  trend: { kind: 'area', tooltip: true, color: '#337eff', height: 42 },
+  trend: { kind: 'area', tooltip: true, color: '', height: 42 },
   icon: {
     kind: 'columns',
     shape: 'plain',
@@ -376,16 +526,86 @@ export const defaults = {
 export function subLayout(sub: BoardAttr['sub']) {
   // 旧看板共用一个间距，两项各自回退到旧值，修改其中一项时保留另一项
   const gap = sub?.gap ?? defaults.sub.gap
+  const filled = sub?.backgroundEnabled ?? !!sub?.background
   return {
     ...defaults.sub,
     ...sub,
+    // 没有配置内边距的旧副指标，仅在原先有填充时使用默认留白
+    padding: sub?.padding ?? (filled ? defaults.sub.padding : 0),
     mainGap: sub?.mainGap ?? gap,
     innerGap: sub?.innerGap ?? gap
   }
 }
 
+/**
+ * 只在展示层解析主题默认色，避免保存或切换主题时把默认色变成用户配置
+ */
+export function boardStyle(attr: ChartAttr, dark: boolean, primary: string, hasDimension: boolean) {
+  const style = attr.metricBoard
+  const textColor = attr.label?.color || (dark ? '#e7ebf3' : '#1d2939')
+  const muted = dark ? '#bfc5cf' : defaults.comparison.labelColor
+  const layout = { ...defaults.layout, ...style.layout }
+  // 旧版分隔线只作用于外层网格，有维度时分隔维度成员，无维度时分隔指标
+  layout.metricDivider ??= !hasDimension && layout.divider
+  const sub = subLayout(style.sub)
+  // 卡片使用浅色 4%、深色 8% 的主色，内层指标使用 8%、16%，保持层次
+  const cardFill = primary + (dark ? '14' : '0a')
+  const fill = primary + (dark ? '29' : '14')
+  // 旧看板用非空背景色表示开启填充
+  if (layout.backgroundEnabled === false) layout.background = ''
+  if (layout.backgroundEnabled) layout.background ||= cardFill
+  if (sub.backgroundEnabled === false) sub.background = ''
+  if (sub.backgroundEnabled) sub.background ||= fill
+  return {
+    ...style,
+    textColor,
+    divider: dark ? '#ffffff38' : '#8997ac42',
+    layout,
+    sub,
+    primary: primaryFrame(style, fill),
+    dimension: {
+      ...defaults.dimension,
+      ...style.dimension,
+      memberDivider: style.dimension?.memberDivider ?? layout.divider,
+      color: style.dimension?.color || textColor
+    },
+    themeColor: primary,
+    trend: { ...defaults.trend, ...style.trend },
+    comparison: {
+      ...style.comparison,
+      labelColor: style.comparison?.labelColor || muted,
+      other: style.comparison?.other || style.comparison?.color || muted,
+      up: style.comparison?.up || (dark ? '#54d69a' : defaults.comparison.up),
+      down: style.comparison?.down || (dark ? '#ff8580' : defaults.comparison.down)
+    }
+  }
+}
+
+export type BoardStyle = ReturnType<typeof boardStyle>
+
+/**
+ * 主指标和独立指标过去没有额外的背景层，缺少配置时保留原有尺寸
+ */
+function primaryFrame(style: BoardAttr, fill: string) {
+  const frame = style.primary
+  return {
+    align: frame?.align || 'inherit',
+    padding: frame?.padding ?? 0,
+    radius: frame?.radius ?? defaults.layout.radius,
+    background: frame?.backgroundEnabled ? frame.background || fill : ''
+  }
+}
+export function metricTrendStyle(style: BoardStyle, scope: MetricScope) {
+  const trend = { ...style.trend, ...style.roleStyle?.[scope]?.trend }
+  trend.color ||= style.themeColor
+  return trend
+}
+export function iconsVisible(style: BoardAttr, scope: MetricScope) {
+  return style.roleStyle?.[scope]?.icons ?? style.icons !== false
+}
+
 export function appearance(
-  style: BoardAttr,
+  style: BoardAttr & { textColor?: string },
   role: 'main' | 'secondary',
   id?: string,
   part = 'current'
@@ -396,8 +616,32 @@ export function appearance(
   const enabled = local?.icon?.enabled ?? base?.icon?.enabled ?? (role === 'main' || !!selected)
   // 仅为原先已显示且未指定图标的旧看板保留默认图形
   const kind = selected ?? (enabled && style.icons !== false ? defaults.icon.kind : 'none')
+  const all = base?.comparison?.all
+  const byType = base?.comparison?.[part]
+  const individual = local?.comparison?.[part]
+  const comparison = {
+    ...defaults.comparison,
+    ...style.comparison,
+    ...all,
+    ...byType,
+    ...individual
+  }
+  // 旧配置清空颜色时存了空字符串，不能让它遮住上一层的颜色
+  for (const key of ['labelColor', 'up', 'down', 'other'] as const) {
+    comparison[key] =
+      individual?.[key] ||
+      byType?.[key] ||
+      all?.[key] ||
+      style.comparison?.[key] ||
+      defaults.comparison[key]
+  }
   return {
-    name: { ...defaults.name, ...base?.name, ...local?.name },
+    name: {
+      ...defaults.name,
+      ...base?.name,
+      ...local?.name,
+      color: local?.name?.color || base?.name?.color || style.textColor
+    },
     icon: {
       ...defaults.icon,
       colorMode:
@@ -415,14 +659,10 @@ export function appearance(
       size: role === 'main' ? defaults.current.size : 18,
       bold: role === 'main',
       ...base?.current,
-      ...local?.current
+      ...local?.current,
+      color: local?.current?.color || base?.current?.color || style.textColor,
+      unitColor: local?.current?.unitColor || base?.current?.unitColor
     },
-    comparison: {
-      ...defaults.comparison,
-      ...style.comparison,
-      ...base?.comparison?.all,
-      ...base?.comparison?.[part],
-      ...local?.comparison?.[part]
-    }
+    comparison
   }
 }

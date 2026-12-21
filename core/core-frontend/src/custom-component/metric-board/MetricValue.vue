@@ -2,16 +2,20 @@
 import { computed, type CSSProperties } from 'vue'
 import { Icon } from '@/components/icon-custom'
 import { useI18n } from '@/hooks/web/useI18n'
+import { getLineLabelColorByCondition } from '@/views/chart/components/js/util'
 import { formattedUnit, valueFormatter } from '@/views/chart/components/js/formatter'
 import {
   orderedComparisons,
   iconPosition,
+  metricTrendStyle,
+  iconsVisible,
   isGroupPosition,
   appearance,
   keyOf,
   uid,
   label,
   defaults,
+  type BoardStyle,
   type ComparisonDetail,
   type TextStyle
 } from './model'
@@ -21,9 +25,11 @@ import InfoIcon from '@/assets/svg/icon_info_outlined.svg'
 
 const props = defineProps<{
   field: Axis
+  conditions?: (Threshold & { fieldId: string })[]
   secondary: boolean
   tooltipEffect: 'dark' | 'light'
   tooltipWidth: string
+  boardStyle: BoardStyle
   chart: ChartObj
   row: Record<string, number | string>
   details?: Record<string, ComparisonDetail>
@@ -38,17 +44,37 @@ const emit = defineEmits(['select'])
 const { t } = useI18n()
 const id = computed(() => uid(props.field))
 const role = computed(() => (props.secondary ? 'secondary' : 'main'))
-const style = computed(() => props.chart.customAttr.metricBoard)
+const style = computed(() => props.boardStyle)
+const scope = computed(() =>
+  props.chart.senior.metricBoard.mode === 'independent' ? 'all' : role.value
+)
+const showTrend = computed(() => {
+  const board = props.chart.senior.metricBoard
+  const pick = board.trendSelections?.[scope.value]
+  return (
+    board.trend.enabled &&
+    (!pick || (pick.enabled && (!pick.chosen || pick.uids.includes(id.value))))
+  )
+})
 const resolved = computed(() => appearance(style.value, role.value, id.value))
 const icon = computed(() => {
   const config = resolved.value.icon
   const groupedMain = !props.secondary && props.chart.senior.metricBoard.mode === 'grouped'
   return { ...config, position: iconPosition(config.position, groupedMain) }
 })
-const name = computed(() => resolved.value.name)
+const name = computed(() => {
+  const config = resolved.value.name
+  // 隐藏名称时让数值占满可用宽度，不让两端对齐等名称布局覆盖数值对齐
+  return config.visible ? config : { ...config, position: defaults.name.position, gap: 0 }
+})
 const iconAnchor = computed(() => {
   const { enabled, kind, position } = icon.value
-  if (style.value.icons === false || !enabled || kind === 'none' || isGroupPosition(position))
+  if (
+    !iconsVisible(style.value, scope.value) ||
+    !enabled ||
+    kind === 'none' ||
+    isGroupPosition(position)
+  )
     return
   if (position === 'valueLeft' || position === 'valueRight') return 'value'
   if (name.value.visible && (position === 'nameLeft' || position === 'nameRight')) return 'name'
@@ -63,14 +89,11 @@ const decorationProps = computed(() => ({
   scale: props.scale,
   images: props.images
 }))
-const trend = computed(() => ({ ...defaults.trend, ...style.value.trend }))
 const value = computed(() => props.row[keyOf(props.field)])
 const px = (n: number) => n * props.scale + 'px'
 const align = computed(() => {
-  const sub = style.value.sub?.align
-  return props.secondary && sub && sub !== 'inherit'
-    ? sub
-    : style.value.layout?.align || defaults.layout.align
+  const local = props.secondary ? style.value.sub.align : style.value.primary.align
+  return local && local !== 'inherit' ? local : style.value.layout.align || defaults.layout.align
 })
 const direction = (position: string): CSSProperties['flexDirection'] =>
   (({ top: 'column', bottom: 'column-reverse', left: 'row', right: 'row-reverse' } as const)[
@@ -84,28 +107,11 @@ const font = (s: TextStyle): CSSProperties => ({
 })
 const currentStyle = computed(() => {
   const result = font(resolved.value.current)
-  const board = props.chart.senior.metricBoard
-  if (value.value == null || value.value === '') return result
-  const threshold = board.thresholds?.[id.value]
-  if ((threshold?.enabled ?? board.rulesEnabled) === false) return result
+  if (!props.conditions?.length || value.value == null || value.value === '') return result
   const raw = Number(value.value)
   if (!Number.isFinite(raw)) return result
-  // 旧看板在首次修改该指标阈值之前仍使用已保存的规则
-  const rules = threshold ? [threshold] : board.rules?.[id.value]
-  const rule = rules?.find(r => {
-    const n = Number(r.value)
-    return {
-      gt: raw > n,
-      lt: raw < n,
-      eq: raw === n,
-      not_eq: raw !== n,
-      le: raw <= n,
-      ge: raw >= n,
-      between: raw >= Number(r.min) && raw <= Number(r.max)
-    }[r.term || r.op]
-  })
-  if (rule?.color) result.color = rule.color
-  if (rule?.backgroundColor) result.backgroundColor = rule.backgroundColor
+  const color = getLineLabelColorByCondition(props.conditions, raw, props.field.id)
+  if (color) result.color = color
   return result
 })
 const note = computed(() => props.field.metricBoard.note?.trim())
@@ -217,7 +223,12 @@ const spreadValue = computed(() => iconAnchor.value === 'value' && icon.value.sp
     :style="{
       flexDirection: icon.position === 'top' ? 'column' : 'row',
       gap: px(icon.gap),
-      justifyContent: align
+      justifyContent: align,
+      ...(!secondary && {
+        padding: px(style.primary.padding),
+        background: style.primary.background,
+        borderRadius: style.primary.background ? px(style.primary.radius) : undefined
+      })
     }"
     @click.stop="emit('select', $event, secondary ? 'sub' : 'current')"
   >
@@ -296,7 +307,7 @@ const spreadValue = computed(() => iconAnchor.value === 'value' && icon.value.sp
       </div>
       <div
         class="mb-items"
-        v-if="items.length"
+        v-if="items.length && style.roleStyle?.[scope]?.comparisons !== false"
         :style="{
           flexDirection: resolved.comparison.direction || style.comparisonDirection,
           marginTop: px(resolved.comparison.gap ?? style.comparisonGap ?? 6),
@@ -327,8 +338,8 @@ const spreadValue = computed(() => iconAnchor.value === 'value' && icon.value.sp
         </span>
       </div>
       <metric-trend
-        v-if="chart.senior.metricBoard.trend.enabled && index > 0 && series?.length"
-        :config="trend"
+        v-if="showTrend && index > 0 && series?.length"
+        :config="metricTrendStyle(style, scope)"
         @click.stop="emit('select', $event, 'trend')"
         :rows="series"
         :name="label(field)"

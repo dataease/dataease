@@ -18,6 +18,8 @@ import {
   periods,
   orderedComparisons,
   trendScope,
+  trendTime,
+  syncTrend,
   type Comparison
 } from './model'
 
@@ -58,16 +60,34 @@ const end = () => {
 }
 const selectedTrend = computed(() => {
   const trend = cfg.value.trend
-  if (!trend.enabled || !trend.timeFieldId) return ''
+  if (!trend.enabled) return ''
   const scope = trendScope(cfg.value)
-  if (scope === 'chosen') return ''
-  const fields =
-    scope === 'all'
-      ? props.chart.yAxis
-      : groups.value.flatMap(group => (scope === 'main' ? [group[0]] : group.slice(1)))
-  return fields.map(uid).sort().join(',')
+  // 角色变化后，展示的字段相同也可能需要切换时间配置
+  return props.chart.yAxis
+    .flatMap(field => {
+      const secondary = !independent.value && !!field.metricBoard.parentUid
+      if (
+        scope === 'chosen'
+          ? !trend.uids?.includes(uid(field))
+          : scope !== 'all' && scope !== (secondary ? 'sub' : 'main')
+      )
+        return []
+      const time = trendTime(cfg.value, secondary)
+      if (!time.timeFieldId) return []
+      return [
+        [
+          uid(field),
+          time.timeFieldId,
+          time.grain || 'y_M_d',
+          time.resultMode === 'recent' ? time.resultCount : 'all'
+        ].join(':')
+      ]
+    })
+    .sort()
+    .join(',')
 })
 const refreshOrder = (before: string) => {
+  syncTrend(cfg.value, chartConfig.value.yAxis)
   if (selectedTrend.value !== before) emit('query')
   else emit('render')
 }
@@ -129,6 +149,7 @@ function drop(group?: Axis[], index = 0, groupHeader = false) {
     target.splice(index, 0, ...additions)
   }
   chartConfig.value.yAxis = independent.value ? next.flat() : flatten(next)
+  syncTrend(cfg.value, chartConfig.value.yAxis)
   emit('change')
   const skipped = fields.length - additions.length
   if (skipped) ElMessage.info(t('chart.mb.skippedDuplicates', { added: additions.length, skipped }))
@@ -153,14 +174,23 @@ async function remove(fields: Axis[], scope: 'field' | 'group' | 'all' = 'field'
   const remaining = grouped.map(list => list.filter(f => !fields.includes(f)))
   const kept = flatten(remaining)
   chart.yAxis = independent.value ? chart.yAxis.filter(f => kept.includes(f)) : kept
+  const threshold = chart.senior.threshold
+  if (threshold?.lineThreshold?.length) {
+    const removed = new Set(fields.map(field => field.id))
+    threshold.lineThreshold = threshold.lineThreshold.filter(item => !removed.has(item.fieldId))
+  }
   for (const field of fields) {
     const id = uid(field)
     delete chart.customAttr.metricBoard.overrides?.[id]
     delete cfg.value.rules?.[id]
     delete cfg.value.thresholds?.[id]
     delete images.value?.[id]
-    cfg.value.trend.uids = cfg.value.trend.uids.filter(k => k !== id)
+    cfg.value.trend.uids = (cfg.value.trend.uids || []).filter(k => k !== id)
+    for (const selection of Object.values(cfg.value.trendSelections || {})) {
+      selection.uids = selection.uids.filter(k => k !== id)
+    }
   }
+  syncTrend(cfg.value, kept)
   if (promoted) ElMessage.info(tr('main') + ' · ' + label(promoted))
   emitter.emit('removeAxis', { axisType: 'yAxis', axis: fields, editType: 'remove' })
   emit('change')

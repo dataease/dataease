@@ -1,6 +1,6 @@
 import { AbstractChartView, ChartLibraryType, ChartRenderType } from '../../types'
 import { useI18n } from '@/hooks/web/useI18n'
-import { newMetric } from '@/custom-component/metric-board/model'
+import { defaults, defaultTrendCount, newMetric } from '@/custom-component/metric-board/model'
 
 const { t } = useI18n()
 
@@ -11,6 +11,7 @@ export class MetricBoardChartView extends AbstractChartView {
     'border-style',
     'title-selector',
     'function-cfg',
+    'threshold',
     'linkage',
     'jump-set'
   ]
@@ -29,7 +30,8 @@ export class MetricBoardChartView extends AbstractChartView {
       'letterSpace',
       'fontShadow'
     ],
-    'function-cfg': ['emptyDataStrategy']
+    'function-cfg': ['emptyDataStrategy'],
+    threshold: ['lineThreshold']
   }
   axis: AxisType[] = ['xAxis', 'yAxis', 'filter']
   axisConfig: AxisConfig = {
@@ -43,12 +45,21 @@ export class MetricBoardChartView extends AbstractChartView {
 
   setupDefaultOptions(chart: ChartObj) {
     chart.senior.metricBoard = {
-      mode: 'grouped',
-      trend: { enabled: false, scope: 'main', uids: [] }
+      mode: 'independent',
+      trend: {
+        enabled: false,
+        scope: 'main',
+        uids: [],
+        resultMode: 'recent',
+        resultCount: defaultTrendCount
+      }
     }
     // 仅新建时明确未选图，保留历史看板的默认图标
     chart.customAttr.metricBoard = {
       icons: false,
+      layout: { metricDivider: true, padding: defaults.layout.padding },
+      primary: { padding: 4 },
+      sub: { padding: 4 },
       main: { icon: { kind: 'none' } },
       secondary: { icon: { kind: 'none' } }
     }

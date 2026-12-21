@@ -281,6 +281,7 @@ watch(
             >
               <component-position :themes="themes" />
             </el-collapse-item>
+            <slot name="after-position" />
             <el-collapse-item
               :effect="themes"
               name="basicStyle"
