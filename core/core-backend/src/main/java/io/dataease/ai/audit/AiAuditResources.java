@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /** Resolve only resource IDs from retained audit rows already authorized for this viewer. */
 @Component
@@ -145,12 +146,22 @@ public class AiAuditResources {
                 if (tree == null) tree = List.of();
             }
             if (!checked.containsAll(ids)) {
-                var candidates = new HashMap<Long, Resource>();
-                collect(tree, "", ids, term, candidates);
-                var allowed = readable(viewer, candidates.keySet());
-                candidates.forEach((id, resource) -> {
-                    if (allowed.contains(id)) verified.put(resource.id(), resource);
-                });
+                var paths = new ArrayList<List<BusiNodeVO>>();
+                collect(tree, new ArrayList<>(), ids, term, paths);
+                // A directly granted leaf does not imply READ on its ancestors.
+                var candidates = new HashSet<Long>();
+                for (var path : paths) {
+                    for (var node : path) candidates.add(node.getId());
+                }
+                var allowed = readable(viewer, candidates);
+                for (var path : paths) {
+                    var leaf = path.getLast();
+                    if (!allowed.contains(leaf.getId())) continue;
+                    String label = path.stream().filter(node -> allowed.contains(node.getId()))
+                            .map(BusiNodeVO::getName).collect(Collectors.joining(" / "));
+                    String id = leaf.getId().toString();
+                    verified.put(id, new Resource(id, label, "AVAILABLE", leaf.getName()));
+                }
             }
             // Only a displayed page needs to distinguish deleted resources from unreadable ones.
             if (term == null) unavailable(ids, type, verified);
@@ -177,20 +188,23 @@ public class AiAuditResources {
             return allowed;
         }
 
-        private void collect(List<BusiNodeVO> nodes, String prefix, Set<String> ids, String term, Map<Long, Resource> candidates) {
+        private void collect(List<BusiNodeVO> nodes, List<BusiNodeVO> path, Set<String> ids, String term,
+                             List<List<BusiNodeVO>> matches) {
             if (nodes == null) return;
             for (var node : nodes) {
                 var id = node.getId();
                 String name = node.getName();
                 boolean visible = !node.isOrgRoot() && id != null && id > 0 && name != null && !name.isBlank()
                         && (node.getWeight() == null || node.getWeight() >= AuthEnum.READ.getWeight());
+                if (visible) path.add(node);
                 if (!Boolean.TRUE.equals(node.getLeaf())) {
-                    collect(node.getChildren(), visible ? prefix + name + " / " : prefix, ids, term, candidates);
+                    collect(node.getChildren(), path, ids, term, matches);
                 } else if (visible && ids.contains(id.toString())
                         && (term == null || name.toLowerCase(Locale.ROOT).contains(term))
                         && checked.add(id.toString())) {
-                    candidates.put(id, new Resource(id.toString(), prefix + name, "AVAILABLE", name));
+                    matches.add(List.copyOf(path));
                 }
+                if (visible) path.removeLast();
             }
         }
     }
