@@ -1,6 +1,5 @@
 package io.dataease.dataset.manage;
 
-import io.dataease.ai.audit.AiAuditDrafts;
 import io.dataease.exception.ErrorCategory;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.querydsl.core.types.Projections;
@@ -69,8 +68,6 @@ import java.util.stream.Collectors;
 public class DatasetGroupManage {
     @Resource
     private ResourceMoveGuard resourceMoveGuard;
-    @Resource
-    private AiAuditDrafts aiAuditDrafts;
     @Resource
     private LockedResourceManageCheck lockedResourceManageCheck;
     @Resource
@@ -169,9 +166,6 @@ public class DatasetGroupManage {
                 datasetTableFieldManage.deleteByDatasetGroupUpdate(datasetGroupInfoDTO.getId(), fieldIds);
                 if (encode) {
                     DatasetUtils.dsEncode(datasetGroupInfoDTO);
-                }
-                if (isCreate && datasetGroupInfoDTO.getAiDatasetDraftId() != null) {
-                    aiAuditDrafts.bind(datasetGroupInfoDTO.getAiDatasetDraftId(), datasetGroupInfoDTO.getId());
                 }
             }
             if (StringUtils.isNotEmpty(datasetGroupInfoDTO.getUnionSql())) {

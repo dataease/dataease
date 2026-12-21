@@ -27,6 +27,7 @@ import io.dataease.api.ai.audit.AiAuditApi.FailedItem;
 import io.dataease.api.ai.audit.AiAuditApi.TaskDiagnostics;
 import io.dataease.api.ai.config.AiConfigDtos.*;
 import io.dataease.api.ai.runtime.AiFeature;
+import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.api.ds.DatasourceApi;
 import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.api.permissions.org.api.OrgApi;
@@ -46,6 +47,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.util.ReflectionTestUtils.setField;
 
 /** Real public dialogue/model HTTP and isolated audit observations; synthetic business resource. */
 public final class AuditRegression {
@@ -1239,6 +1241,13 @@ public final class AuditRegression {
         return page;
     }
 
+    private static DatasetGroupInfoDTO newDataset(String draftId) {
+        var dto = new DatasetGroupInfoDTO();
+        dto.setNodeType("dataset");
+        dto.setAiDatasetDraftId(draftId);
+        return dto;
+    }
+
     private static void verifyDatasetResources(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
             JdbcTemplate jdbc, EntityManager em, PlatformTransactionManager manager, BusiNodeVO folder,
             AiAccess access, Queue<Reply> replies, java.util.concurrent.atomic.AtomicReference<BusiPerCheckDTO> deniedDataset) throws Exception {
@@ -1249,19 +1258,45 @@ public final class AuditRegression {
                 || !"Order _ ledger".equals(original.at("/datasource/path").asText()) || original.toString().contains(draft.toString()))
             throw new AssertionError("A new dataset must keep its source without exposing its draft key: " + original);
 
-        var links = new io.dataease.ai.audit.AiAuditDrafts(em, access);
-        var tx = new org.springframework.transaction.support.TransactionTemplate(manager);
-        tx.executeWithoutResult(status -> {
-            links.bind(draft, 12L);
-            status.setRollbackOnly();
+        var tree = new io.dataease.dataset.server.DatasetTreeServer();
+        setField(tree, "rootFolderCreatePermissionManage", new io.dataease.resource.RootFolderCreatePermissionManage() {
+            @Override public void check(Long pid, BusiResourceEnum type) { }
         });
-        tx.executeWithoutResult(status -> links.bind(UUID.randomUUID(), 13L));
+        var nextId = new java.util.concurrent.atomic.AtomicLong(12L);
+        var tx = new org.springframework.transaction.support.TransactionTemplate(manager);
+        setField(tree, "datasetGroupManage", new DatasetGroupManage(null) {
+            @Override public DatasetGroupInfoDTO save(DatasetGroupInfoDTO dto, boolean rename, boolean encode) {
+                return tx.execute(status -> {
+                    dto.setId(nextId.getAndIncrement());
+                    jdbc.update("insert into core_dataset_group values (?, 'dataset')", dto.getId());
+                    return dto;
+                });
+            }
+        });
+        // Plain saves do not require an audit component. A failed save must not consume the draft.
+        tree.create(newDataset(null));
+        setField(tree, "aiAuditDrafts", new io.dataease.ai.audit.AiAuditDrafts(em, access, manager));
+        nextId.set(12L);
+        try {
+            tree.create(newDataset(draft.toString()));
+            throw new AssertionError("Duplicate dataset ID must fail");
+        } catch (org.springframework.dao.DuplicateKeyException expected) { }
+        tree.save(newDataset(UUID.randomUUID().toString()));
         if (!original.equals(json.readTree(mvc.perform(get(path)).andReturn().getResponse().getContentAsString())))
             throw new AssertionError("A failed save or another draft must not change this dataset");
 
+        // JPA flushes the link at commit. Its failure must not roll back the dataset or fail the request.
+        jdbc.execute("alter table core_ai_audit_draft add constraint reject_link check (dataset_id <> 14)");
+        var created = tree.create(newDataset(draft.toString()));
+        if (created.getId() != 14L || jdbc.queryForObject("select count(*) from core_dataset_group where id = 14", Integer.class) != 1
+                || !original.equals(json.readTree(mvc.perform(get(path)).andReturn().getResponse().getContentAsString())))
+            throw new AssertionError("An audit outage must leave the saved dataset intact and the draft unbound");
+        tree.create(json.readValue("{\"nodeType\":\"dataset\",\"aiDatasetDraftId\":\"invalid\"}", DatasetGroupInfoDTO.class));
+
         long savedId = 9007199254740993L;
-        tx.executeWithoutResult(status -> links.bind(draft, savedId));
-        tx.executeWithoutResult(status -> links.bind(draft, 14L));
+        nextId.set(savedId);
+        tree.create(newDataset(draft.toString()));
+        tree.save(newDataset(draft.toString()));
         long now = System.currentTimeMillis();
         jdbc.update("update core_ai_audit_draft set created_at=?", now - java.util.concurrent.TimeUnit.DAYS.toMillis(2));
         new io.dataease.ai.retention.AiRetentionCleanup(em, manager).clean();
@@ -1271,7 +1306,6 @@ public final class AuditRegression {
         if (!"Sales / Orders".equals(saved.at("/dataset/path").asText())
                 || !saved.path("datasource").equals(original.path("datasource"))) throw new AssertionError("Saved dataset context missing");
 
-        jdbc.update("insert into core_dataset_group values (?, 'dataset')", savedId);
         jdbc.update("insert into per_busi_resource values (?, 3, true, false)", savedId);
         String sql = datasetCall(mvc, json, "dataset-sql", Map.of("datasetId", savedId), false);
         replies.add(new Reply(200, "application/json", """

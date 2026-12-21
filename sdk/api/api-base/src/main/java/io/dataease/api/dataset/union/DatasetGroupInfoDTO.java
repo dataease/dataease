@@ -9,7 +9,6 @@ import lombok.Data;
 
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 /**
  * @Author Junjun
@@ -37,7 +36,7 @@ public class DatasetGroupInfoDTO extends DatasetNodeDTO implements ResourceMoveO
 
     /** Only supplied on first save of a dataset edited with an assistant. */
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
-    private UUID aiDatasetDraftId;
+    private String aiDatasetDraftId;
 
     private Boolean isCross;
 
