@@ -732,6 +732,8 @@ export default {
     structured: '結構化響應',
     test_failed: '模型測試未通過，請檢查連接配置後重試。',
     enable_test: '請先測試模型，通過後再啓用。',
+    unverified: '暫不可用',
+    unverified_test_hint: '目前設定尚未通過測試，暫不可用。請先測試模型。',
     enabled: '已啓用',
     disabled: '已停用',
     unassigned: '未分配',
