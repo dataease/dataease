@@ -280,6 +280,7 @@ export default {
     suggestion: 'SQL suggestion (not saved)',
     explanation: 'Explanation',
     apply: 'Apply to current draft',
+    generating_answer: 'Answering',
 
     single: 'One-time SQL assistance',
     single_request:

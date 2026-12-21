@@ -235,6 +235,7 @@ export default {
     suggestion: 'SQL 建議（未儲存）',
     explanation: '解釋',
     apply: '套用至目前草稿',
+    generating_answer: '回答產生中',
 
     single: '單次 SQL 輔助',
     single_request: '請依據目前 SQL 和授權結構給出 SQL 建議，並使用 propose_sql 提交完整候選。',
