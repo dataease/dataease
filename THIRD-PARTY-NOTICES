@@ -279,6 +279,28 @@ or Apache-2.0.
 
 ---
 
+## SQL Formatter
+
+- Project: https://github.com/sql-formatter-org/sql-formatter
+- Package: `sql-formatter` 15.10.1
+- Copyright (c) 2016-2020 ZeroTurnaround LLC
+- Copyright (c) 2020-2021 George Leslie-Waksman and other contributors
+- Copyright (c) 2021-Present inferrinizzard and other contributors
+- License: MIT
+- Usage: SQL formatting for read-only views in the DataEase web frontend.
+
+---
+
+## nearley
+
+- Project: https://github.com/kach/nearley
+- Package: `nearley` 2.20.1
+- Copyright (c) 2014, 2015, 2016, 2017, 2018, 2019 Kartik Chandra, Tim Radvan
+- License: MIT
+- Usage: Parser runtime for SQL Formatter.
+
+---
+
 ## License texts
 
 ### GNU Lesser General Public License, version 2.1

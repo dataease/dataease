@@ -86,14 +86,14 @@ const nextClick = () => {
           <el-tooltip
             v-if="messagesFor(tab).length"
             placement="top"
-            popper-class="sheet-error-tooltip"
+            popper-class="sheet-tabs-error-tooltip"
           >
             <template #content>
-              <div class="sheet-error-tips">
+              <div class="sheet-tabs-error-tooltip__body">
                 <div
                   v-for="(message, index) in messagesFor(tab)"
                   :key="index"
-                  class="sheet-error-tip-item"
+                  class="sheet-tabs-error-tooltip__item"
                 >
                   {{ message }}
                 </div>
@@ -246,21 +246,21 @@ const nextClick = () => {
   }
 }
 
-:global(.sheet-error-tooltip) {
-  max-width: 480px;
-  max-height: 260px;
-  overflow-y: auto;
+:global(.sheet-tabs-error-tooltip) {
+  max-width: min(480px, calc(100vw - 24px));
   padding: 10px 12px;
   line-height: 20px;
 }
 
-:global(.sheet-error-tooltip .sheet-error-tips) {
+:global(.sheet-tabs-error-tooltip .sheet-tabs-error-tooltip__body) {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
 }
 
-:global(.sheet-error-tooltip .sheet-error-tip-item) {
+:global(.sheet-tabs-error-tooltip .sheet-tabs-error-tooltip__item) {
   white-space: normal;
   word-break: break-all;
 }

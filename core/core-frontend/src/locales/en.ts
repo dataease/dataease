@@ -280,6 +280,7 @@ export default {
     suggestion: 'SQL suggestion (not saved)',
     explanation: 'Explanation',
     apply: 'Apply to current draft',
+    generating_answer: 'Answering',
 
     single: 'One-time SQL assistance',
     single_request:
@@ -389,10 +390,15 @@ export default {
     all_workspaces: 'All organizations',
     all_features: 'All features',
     all_models: 'All models',
-    deleted_model: '{model} (deleted)',
+    deleted_model_suffix: ' (deleted)',
+    deleted_at: 'Deleted {time}',
     all_statuses: 'All results',
     actor_workspace: 'Caller / Organization',
     feature_resource: 'Feature / Resource',
+    resource_prefix: '{type}: ',
+    unsaved_dataset: 'New dataset (unsaved)',
+    deleted_resource: '{id} (deleted)',
+    forbidden_resource: '{id} (no access)',
     result_duration: 'Result / Total time',
     multiple_models: '{count} models ({model} first)',
     list_tokens: 'Total tokens {value}',
@@ -529,8 +535,8 @@ export default {
     actor: 'Caller',
     actor_name: 'Name',
     actor_account: 'Account',
-    resource_name: 'Resource name',
-    resource_id: 'Resource ID',
+    resource_name: 'Name (dataset or data source)',
+    resource_id: 'ID (dataset or data source)',
     global_workspace: 'Global',
     feature_structure: 'Table structure assistant',
     feature_semantics: 'AI semantic completion',
@@ -854,6 +860,9 @@ export default {
     structured: 'Structured response',
     test_failed: 'Model test failed. Check the connection and retry.',
     enable_test: 'Test the model successfully before enabling it.',
+    unverified: 'Unavailable',
+    unverified_test_hint:
+      'This configuration has not passed testing and is unavailable. Test the model first.',
     enabled: 'Enabled',
     disabled: 'Disabled',
     unassigned: 'Unassigned',
@@ -1349,6 +1358,10 @@ export default {
     client: 'Client'
   },
   data_set: {
+    code_original: 'Original',
+    code_formatted: 'Formatted',
+    code_readonly: 'Read-only',
+    code_unavailable: 'Formatting unavailable. Showing the original text.',
     validation_succeeded: 'Field expression validation succeeded',
     to_nth_digits: 'Retain the Mth to Nth digits',
     the_column_permissions: 'Are you sure you want to delete column permissions?',
@@ -1555,6 +1568,8 @@ export default {
     append_field_count: '{count} existing fields',
     append_row_count: '{rows} rows this time',
     append_remove_file: 'Remove file',
+    append_scroll_sheet_tabs_left: 'Scroll sheet tabs left',
+    append_scroll_sheet_tabs_right: 'Scroll sheet tabs right',
     append_validation_result: 'Validation result',
     append_validation_failed: 'Full file validation failed. No data has been written.',
     append_validation_failed_detail:
@@ -3912,6 +3927,8 @@ export default {
     radar_point_size: 'Size',
     radar_area_color: 'Enable area',
     table_freeze_tip: 'After merging cells, column and row freezing is not supported',
+    table_freeze_overflow_tip:
+      'The table may display incorrectly if the frozen area is wider or taller than its container.',
     merge_cells_tips:
       'After merging cells, row and column freezing, automatic line wrapping, and zebra pattern will become invalid, the serial number of the current page will start from 1',
     merge_cells_break_line_tip: 'After merging cells, automatic line wrapping is not supported',
@@ -7304,7 +7321,18 @@ export default {
     binding_user: 'DE user',
     binding_session_missing:
       'The original DE session is unavailable. Sign in again and restart binding.',
-    binding_back: 'Back to personal information',
+    wecom_bind_ip:
+      'WeCom binding failed. Ask your administrator to check the trusted IP settings for the WeCom app. (Error code: 60020)',
+    wecom_bind_member: 'Only members of this organization can bind a WeCom account.',
+    binding_provider_failed:
+      'Could not bind your {0} account. Try again later or contact your administrator.',
+    binding_provider_failed_code:
+      'Could not bind your {0} account. Try again later or contact your administrator. (Error code: {1})',
+    binding_provider_identity_missing:
+      'Could not retrieve your {0} user ID. Ask your administrator to check app permissions.',
+    binding_ldap_credentials:
+      'LDAP verification failed. Check your directory username and password.',
+    binding_failed: 'Account binding failed. Try again later or contact your administrator.',
     binding_enterprise: 'Enterprise authentication',
     binding_office: 'Office platforms',
     binding_disabled: 'Disabled',

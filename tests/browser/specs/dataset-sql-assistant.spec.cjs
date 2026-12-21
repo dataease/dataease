@@ -1372,6 +1372,34 @@ test("multiple SQL candidates in one answer keep evidence next to their own SQL"
   await assertUnrun(page, state);
 });
 
+test("the layout switch never dirties the SQL draft and falls back to editable source", async ({
+  page,
+}) => {
+  const state = await backend(page);
+  await enter(page);
+  const drawer = editor(page);
+  const draft = drawer.locator('.cm-content[contenteditable="true"]');
+  const save = drawer.getByRole("button", { name: "保存", exact: true });
+  const layout = drawer.getByRole("button", { name: "排版", exact: true });
+  const original = drawer.getByRole("button", { name: "原文", exact: true });
+  await expect(save).toBeDisabled();
+  await layout.click();
+  await expect(draft).toBeHidden();
+  await expect(drawer.locator('.cm-content[aria-readonly="true"]')).toBeVisible();
+  await expect(save).toBeDisabled();
+  await original.click();
+  await expect(draft).toHaveText(initial);
+  await expect(save).toBeDisabled();
+  await draft.fill("SELECT * FROM t WHERE $DE_PARAM{id = $[]}");
+  await layout.click();
+  await expect(drawer.getByRole("status")).toContainText("已保留原文");
+  await expect(draft).toBeEditable();
+  await expect(original).toHaveAttribute("aria-pressed", "true");
+  await draft.fill("");
+  await expect(layout).toBeDisabled();
+  await assertUnrun(page, state);
+});
+
 test("system variable suggestions send only editor names and run with mapped identifiers", async ({
   page,
 }) => {
@@ -1394,8 +1422,18 @@ test("system variable suggestions send only editor names and run with mapped ide
   await enter(page, "&assistantBlank=1");
   await expand(page);
   await ask(page, "按订单月份和当前账号筛选");
+  const card = editor(page).locator(".suggestion-code");
+  await expect(card.getByRole("button", { name: "排版" })).toHaveAttribute(
+    "aria-pressed", "true"
+  );
+  expect(await card.locator("code").textContent()).toContain(
+    "$DE_PARAM{order_month = $f2cde[订单月份]}"
+  );
   await control(page, "apply").click();
   await expect(editor(page).locator(".cm-content")).toContainText("订单月份");
+  const input = editor(page).locator(".editor-placeholder");
+  await input.getByRole("button", { name: "排版" }).click();
+  await expect(input.locator('.cm-content[aria-readonly="true"]')).toContainText("订单月份");
   const opening = state.opens[0];
   expect(opening.systemVariableNames).toEqual(
     expect.arrayContaining(["账号", "订单月份"])
@@ -2240,13 +2278,26 @@ test("a checked card appears during explanation and stop catches up the same ans
   await expand(page);
   await ask(page, "解释并优化这段 SQL");
   const article = control(page, "panel").getByRole("article");
+  const apply = control(page, "apply");
+  const reference = control(page, "reference");
+  const copy = article.getByRole("button", { name: "复制 SQL" });
   await expect(article.locator(".suggestion-code")).toContainText(proposal);
   await expect(article.locator(".tool-step > summary")).toContainText("建议 SQL（未运行）");
-  await expect(control(page, "apply")).toBeDisabled();
+  await expect(apply).toHaveText("回答生成中");
+  await expect(apply).toContainClass("is-loading");
+  const loadingWidth = (await apply.boundingBox()).width;
+  await expect(apply).toBeDisabled();
+  await expect(reference).toBeDisabled();
+  await expect(copy).toBeDisabled();
   await control(page, "stop").click();
   await expect(article.locator(".assistant-answer")).toHaveText(["仅汇总已支付订单。", "金额按订单计算"]);
   await expect(article.locator(".suggestion-code")).toHaveCount(1);
-  await expect(control(page, "apply")).toBeEnabled();
+  await expect(apply).toHaveText("应用到当前草稿");
+  await expect(apply).not.toContainClass("is-loading");
+  expect((await apply.boundingBox()).width).toBe(loadingWidth);
+  await expect(apply).toBeEnabled();
+  await expect(reference).toBeEnabled();
+  await expect(copy).toBeEnabled();
   await expect(article.getByRole("alert")).toBeVisible();
   expect(state.starts).toBe(1);
   expect(state.checks).toBe(0);

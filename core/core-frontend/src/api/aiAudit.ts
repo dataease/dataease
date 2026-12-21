@@ -9,6 +9,7 @@ export interface AiAuditFilterValues {
   organizationId?: string
   feature?: string
   modelId?: string
+  modelIdentifier?: string
   status?: string
 }
 
@@ -20,7 +21,9 @@ export interface AiAuditFilterOptions {
     label: string | null
     modelIdentifier?: string | null
     deleted?: boolean
+    deletedAt?: number | null
   }>
+  modelIdentifiers?: string[]
   statuses: string[]
 }
 
@@ -42,6 +45,12 @@ export interface AiAuditFailureDetails {
   expectedType?: string | null
   actualType?: string | null
   reason?: string | null
+}
+
+export interface AiAuditResource {
+  id: string | null
+  path: string | null
+  status: 'AVAILABLE' | 'UNSAVED' | 'DELETED' | 'FORBIDDEN'
 }
 
 export interface AiAuditSummary {
@@ -84,6 +93,8 @@ export interface AiAuditSummary {
   organizationName: string | null
   resourceId: string | null
   resourceName: string | null
+  dataset?: AiAuditResource | null
+  datasource?: AiAuditResource | null
   durationMillis: number | null
   tokenUsage: AiAuditTokenUsage
 }

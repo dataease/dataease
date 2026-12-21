@@ -117,6 +117,13 @@ const sheetFile = computed(() => {
 
 const uploading = ref(false)
 
+const previewColumns = (width: number) => {
+  const count = multipleSelection.value.length
+  if (!count) return []
+  const columnWidth = Math.max(150, width / count)
+  return multipleSelection.value.map(column => ({ ...column, width: columnWidth }))
+}
+
 const fieldType = {
   TEXT: 'text',
   DATETIME: 'time',
@@ -706,8 +713,7 @@ defineExpose({
           <el-auto-resizer v-if="currentMode === 'preview'">
             <template #default="{ height, width }">
               <el-table-v2
-                :columns="multipleSelection"
-                header-class="excel-header-cell"
+                :columns="previewColumns(width)"
                 :data="sheetObj.jsonArray"
                 :width="width"
                 :height="height"
@@ -913,6 +919,9 @@ defineExpose({
       }
       &.info-table_height {
         height: calc(100% - 379px);
+        .ed-table-v2__header-row {
+          border-top: 1px solid #e5e6eb;
+        }
       }
     }
   }

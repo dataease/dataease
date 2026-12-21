@@ -31,6 +31,7 @@ import {
   update,
   previewAppend,
   validateAppend,
+  validateSourceFile,
   getAppendRule
 } from '@/api/datasource'
 import FieldMappingTable from './FieldMappingTable.vue'
@@ -175,6 +176,7 @@ const activeTab = ref('')
 // 追加规则（syncSetting.updateType === 'add_scope' 时使用）
 const appendRule = reactive({
   fileKey: '',
+  fileName: '',
   fileFingerprint: '',
   sheets: [] as any[],
   mappings: {} as Record<string, Record<string, string>>,
@@ -228,6 +230,24 @@ watch(
   () => form.value.configuration?.url,
   () => {
     invalidateValidationState()
+    // URL 变化后作废已加载的远程文件与追加预览，强制下次校验重新拉取，避免沿用旧 fileKey 校验
+    appendRule.loaded = false
+    appendRule.fileKey = ''
+    appendRule.fileName = ''
+    appendRule.fileFingerprint = ''
+    appendRule.sheets = []
+    appendRule.mappings = {}
+    appendRule.dedupChecked = false
+    appendRule.dedupKeys = []
+    appendRule.incrementalConfirmed = true
+    appendRule.notify = true
+    appendRule.missingFields = 0
+    state.excelData = []
+    remoteSourceSheets.value = []
+    tabList.value = []
+    activeTab.value = ''
+    remoteMappingTab.value = 'preview'
+    currentMode.value = 'preview'
   }
 )
 watch(
@@ -400,6 +420,7 @@ const initForm = type => {
   remoteMappingTab.value = 'preview'
   Object.assign(appendRule, {
     fileKey: '',
+    fileName: '',
     fileFingerprint: '',
     sheets: [],
     mappings: {},
@@ -481,6 +502,11 @@ const submitSyncSettingForm = () => {
 }
 
 const validateExcel = () => {
+  // 编辑态追加使用追加规则（字段匹配）校验，字段选择表不展示，
+  // 不应再按来源 sheet 的 checked 状态拦截“下一步”。
+  if (isEdit.value && !isReplaceMode.value) {
+    return true
+  }
   let selectedSheet = []
   let sheetFileMd5 = []
   let selectNode = state.excelData[0]?.sheets
@@ -532,6 +558,64 @@ const validateExcel = () => {
   return true
 }
 
+const buildSourceValidatePayload = () => {
+  const fileData = state.excelData?.[0]
+  const sheets = (fileData?.sheets || [])
+    .filter(sheet => sheet.sheet)
+    .map(sheet => ({
+      sheetName: sheet.excelLabel,
+      fields: (sheet.fields || [])
+        .filter(field => field.checked)
+        .map(field => ({
+          name: field.name || field.originName,
+          fieldType: field.fieldType,
+          length: field.length
+        }))
+    }))
+  return { fileKey: fileData?.path, sheets }
+}
+
+const showSourceValidateErrors = data => {
+  const messages = (data?.sheets || []).flatMap(sheet =>
+    (sheet.errors || []).map(error => error.message).filter(Boolean)
+  )
+  ElMessage({
+    message: messages[0] || t('data_source.append_validation_failed'),
+    type: 'error'
+  })
+}
+
+const runSourceValidate = () => {
+  const ok = validateExcel()
+  if (!ok) {
+    appendValidateSuccess.value = false
+    return Promise.resolve(false)
+  }
+  return validateSourceFile(buildSourceValidatePayload())
+    .then(res => {
+      if (res?.code !== 0) {
+        appendValidateSuccess.value = false
+        return false
+      }
+      const data = res.data
+      const failed = (data?.sheets || []).some(
+        sheet => sheet.status === 'FAILED' || (sheet.errorRows || 0) > 0
+      )
+      if (failed) {
+        appendValidateSuccess.value = false
+        showSourceValidateErrors(data)
+        return false
+      }
+      appendValidateSuccess.value = true
+      ElMessage.success(t('data_source.verification_successful'))
+      return true
+    })
+    .catch(() => {
+      appendValidateSuccess.value = false
+      return false
+    })
+}
+
 const validateRemoteExcel = () => {
   if (isReplaceMode.value) {
     const runReplaceValidate = () => {
@@ -549,17 +633,15 @@ const validateRemoteExcel = () => {
   if (!isEdit.value) {
     const hasData = state.excelData?.[0]?.sheets?.length
     if (!hasData) {
-      return loadData().then(() => {
-        const ok = validateExcel()
-        appendValidateSuccess.value = ok
-        if (ok) ElMessage.success(t('data_source.verification_successful'))
-        return ok
+      return loadData().then(loaded => {
+        if (!loaded) {
+          appendValidateSuccess.value = false
+          return false
+        }
+        return runSourceValidate()
       })
     }
-    const ok = validateExcel()
-    appendValidateSuccess.value = ok
-    if (ok) ElMessage.success(t('data_source.verification_successful'))
-    return Promise.resolve(ok)
+    return runSourceValidate()
   }
   if (!appendRule.loaded || !appendRule.fileKey) {
     return loadData().then(loaded => {
@@ -572,9 +654,26 @@ const validateRemoteExcel = () => {
 
 const clearForm = () => {
   state.excelData = []
+  remoteSourceSheets.value = []
   activeTab.value = ''
   tabList.value = []
   Object.assign(sheetObj, cloneDeep(defaultSheetObj))
+  invalidateValidationState()
+  remoteMappingTab.value = 'preview'
+  currentMode.value = 'preview'
+  Object.assign(appendRule, {
+    fileKey: '',
+    fileName: '',
+    fileFingerprint: '',
+    sheets: [],
+    mappings: {},
+    dedupChecked: false,
+    dedupKeys: [],
+    incrementalConfirmed: true,
+    notify: true,
+    missingFields: 0,
+    loaded: false
+  })
   return remoteExcelForm.value.clearValidate()
 }
 
@@ -795,6 +894,11 @@ const uploadSuccess = response => {
     form.value.name = response.data.excelLabel
   }
   remoteSourceSheets.value = response.data.sheets || []
+  state.excelData = [response.data]
+  if (isEdit.value && !isReplaceMode.value) {
+    // 编辑态追加：目标表 tabs 由 loadAppendPreview 设置，这里先不展示来源 Sheet tabs，避免 7 个 Sheet 闪跳成目标表数量。
+    return
+  }
   tabList.value = response.data.sheets.map(ele => {
     const { sheetId, tableName, newSheet } = ele
     return {
@@ -803,7 +907,6 @@ const uploadSuccess = response => {
       newSheet: newSheet
     }
   })
-  state.excelData = [response.data]
   const [sheet] = tabList.value
   sheet && handleTabClick(sheet)
 }
@@ -812,7 +915,13 @@ const loadAppendPreview = async response => {
   if (!response?.data?.path) return
   invalidateValidationState()
   appendRule.fileKey = response.data.path
+  appendRule.fileName =
+    response.data?.sheets?.[0]?.fileName ||
+    response.data?.fileName ||
+    response.data?.excelLabel ||
+    ''
   let confirmedMappings = []
+  let confirmedSheets = []
   if (isEdit.value && form.value.id) {
     try {
       const ruleRes = await getAppendRule(form.value.id)
@@ -824,6 +933,7 @@ const loadAppendPreview = async response => {
             sourceColumn: mapping.sourceColumn
           }))
         )
+        confirmedSheets = ruleRes.data?.sheets || []
       }
     } catch (e) {
       // 读取已有规则失败时，按无确认映射处理
@@ -832,7 +942,9 @@ const loadAppendPreview = async response => {
   return previewAppend({
     datasourceId: form.value.id || 0,
     fileKey: response.data.path,
-    confirmedMappings
+    fileName: appendRule.fileName || undefined,
+    confirmedMappings,
+    confirmedSheets
   }).then(pr => {
     if (pr?.code !== 0) return
     const sheetList = pr.data?.sheets || []
@@ -1278,6 +1390,7 @@ const validateAppendRuleData = () => {
   return validateAppend({
     datasourceId: form.value.id || 0,
     fileKey: appendRule.fileKey,
+    fileName: appendRule.fileName || undefined,
     fileFingerprint: appendRule.fileFingerprint,
     force: false,
     sheets: buildAppendRuleSheets()

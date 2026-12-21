@@ -15,6 +15,7 @@ import AssistantProcess from './AssistantProcess.vue'
 import AssistantSqlEvidence from './AssistantSqlEvidence.vue'
 import AssistantAnswer from '@/components/assistant/AssistantAnswer.vue'
 import AssistantFailure from './AssistantFailure.vue'
+import { useAssistantDataset } from './assistantDataset'
 import { conversationFailureReason, terminalFailure, type AnswerFailure } from './assistantFailure'
 import {
   applyProcessEvent,
@@ -61,6 +62,7 @@ import {
   type AiGenerationBasis,
   type AiSuggestionReference
 } from '@/api/aiConversation'
+import CodeLayout from './CodeLayout.vue'
 
 const props = defineProps<{
   host: HTMLElement
@@ -71,6 +73,7 @@ const props = defineProps<{
   systemVariableNames: string[]
   resourceId: string
   resourceLabel: string
+  dialect?: string
   draftRevision: number
   targetRevision?: number
   preview?: AiSqlPreview & { sql: string; executedSql: string; sourceLabel: string }
@@ -84,6 +87,7 @@ const emit = defineEmits<{
   (event: 'resize', width: number): void
 }>()
 const { t } = useI18n()
+const assistantDataset = useAssistantDataset()
 const tr = (key: string) => t(`ai_conversation.${key}`)
 const canApplyCalcField = (validation: AiCalcFieldSuggestion['validation']) =>
   validation === 'MANUAL_VALIDATION_REQUIRED' ||
@@ -121,6 +125,7 @@ interface Turn {
   draftRevision: number
   targetRevision?: number
   isCross: boolean
+  dialect?: string
   question: string
   answer: string
   choices?: string[]
@@ -553,6 +558,10 @@ const singleSqlSuggestion = (turn: Turn) => {
 }
 const primarySuggestion = (turn?: Turn) =>
   turn && (suggestionText(turn.result) ? turn.result : turn.suggestions?.at(-1))
+const generatingSuggestion = computed(() => {
+  const turn = turns.value.at(-1)
+  return busy.value && turn?.status === 'RUNNING' ? primarySuggestion(turn) : undefined
+})
 const suggestionSource = (turn: Turn, result: AiAssistanceResult): SuggestionSource =>
   result === primarySuggestion(turn) ||
   (!!result.candidateId && result.candidateId === primarySuggestion(turn)?.candidateId)
@@ -578,6 +587,8 @@ const originalMode = (turn: Turn) => targetOf(turn)?.isCross ?? turn.isCross
 const onCurrentTarget = (turn: Turn) =>
   targetOf(turn)?.resourceId === props.resourceId &&
   (!!props.calcFieldDraft || originalMode(turn) === props.isCross)
+const applyLabel = (turn: Turn, result: AiAssistanceResult) =>
+  tr(result.sql && !onCurrentTarget(turn) ? 'copy_to_draft' : 'apply')
 const sameTargetRevision = (turn: Turn) =>
   onCurrentTarget(turn) && turn.targetRevision === props.targetRevision
 const targetLabel = (id: string, name: string, isCross: boolean) =>
@@ -1098,6 +1109,7 @@ const send = async (choice?: number) => {
       draftRevision,
       targetRevision,
       isCross: basis.preview?.isCross ?? isCross,
+      dialect: props.dialect,
       process: { entries: [] },
       answer: '',
       status: 'SUBMITTING'
@@ -1152,6 +1164,7 @@ const send = async (choice?: number) => {
           basis.preview.revision === draftRevision))
     const opening = {
       scene: calcField ? ('dataset-calc-field' as const) : ('dataset-sql' as const),
+      ...(calcField?.dataset.id ? undefined : assistantDataset?.forConversation()),
       calcField:
         calcField && draft !== sql ? { ...calcField, currentExpression: draft } : calcField,
       resourceId: basis.preview?.resourceId ?? source,
@@ -1384,6 +1397,7 @@ const retryAnswer = async (source: Turn) => {
         draftRevision: source.draftRevision,
         targetRevision: source.targetRevision,
         isCross: source.isCross,
+        dialect: source.dialect,
         calcScope: source.calcScope,
         session,
         executionId: run.executionId,
@@ -1817,14 +1831,18 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
               </el-tooltip>
             </div>
             <small class="suggestion-meta">{{ validationLabel(result) }}</small>
-            <pre
-              :class="{ 'formula-preview': result.calcField }"
-            ><code>{{ suggestionText(result) }}</code></pre>
+            <CodeLayout
+              suggestion
+              :source="suggestionText(result)"
+              :kind="result.calcField ? 'formula' : 'sql'"
+              :dialect="turn.dialect"
+            />
           </div>
           <div v-if="!turn.archived" class="suggestion-actions">
             <el-button
               secondary
               :data-testid="result.sql ? 'dataset-sql-assistant-apply' : undefined"
+              :loading="result === generatingSuggestion"
               :disabled="
                 busy ||
                 applying ||
@@ -1840,7 +1858,13 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
                   /></Icon>
                 </el-icon>
               </template>
-              {{ tr(result.sql && !onCurrentTarget(turn) ? 'copy_to_draft' : 'apply') }}
+              <span
+                v-if="result === generatingSuggestion"
+                class="generating-label"
+                :data-action="applyLabel(turn, result)"
+                >{{ tr('generating_answer') }}</span
+              >
+              <template v-else>{{ applyLabel(turn, result) }}</template>
             </el-button>
             <el-button
               secondary
@@ -2141,34 +2165,12 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 }
 .suggestion-code {
   width: 100%;
-  height: 188px;
   box-sizing: border-box;
   padding: 16px;
   border: 1px solid #dee0e3;
   border-radius: 12px;
   background: var(--ed-bg-color);
   overflow: hidden;
-  pre {
-    width: 100%;
-    height: 90px;
-    box-sizing: border-box;
-    margin: 0;
-    padding: 12px 16px;
-    border-radius: 12px;
-    background: #f5f6f7;
-    overflow-y: auto;
-    white-space: pre;
-  }
-  code {
-    color: #1f2329;
-    font-weight: 400;
-    font-size: 14px;
-    line-height: 22px;
-  }
-  .formula-preview {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
 }
 .suggestion-heading {
   display: flex;
@@ -2203,7 +2205,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 }
 .suggestion-meta {
   display: block;
-  margin: 4px 0 16px;
+  margin: 4px 0 8px;
   font-weight: 400;
   font-size: 14px;
   line-height: 22px;
@@ -2217,6 +2219,18 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 
   .ed-button + .ed-button {
     margin-left: 0;
+  }
+
+  .generating-label {
+    display: inline-grid;
+    color: var(--ed-text-color-primary);
+
+    // Reserve the localized action's width while the answer is streaming.
+    &::before {
+      height: 0;
+      visibility: hidden;
+      content: attr(data-action);
+    }
   }
 }
 .answer-status {

@@ -45,7 +45,15 @@ public final class AiConversationDtos {
                        @Size(max = 64) java.util.List<@NotBlank @Size(max = 256) String> systemVariableNames, @Valid SqlPreview preview, CalcFieldDraft calcField,
                        @Size(max = 100) String previousExecutionId, @Valid SuggestionReference suggestionReference,
                        @JsonInclude(JsonInclude.Include.NON_NULL) Boolean lookupOnly,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) String sqlVariableDetails) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) String sqlVariableDetails,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) Long datasetId,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) java.util.UUID datasetDraftId) {
+        public Open(String scene, String resourceId, String editorId, String sql, String openKey, String previousSessionId, Boolean isCross,
+                    java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField, String previousExecutionId,
+                    SuggestionReference suggestionReference, Boolean lookupOnly, String sqlVariableDetails) {
+            this(scene, resourceId, editorId, sql, openKey, previousSessionId, isCross, systemVariableNames, preview, calcField,
+                    previousExecutionId, suggestionReference, lookupOnly, sqlVariableDetails, null, null);
+        }
         public Open(String scene, String resourceId, String editorId, String sql, String openKey, String previousSessionId, Boolean isCross,
                     java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField, String previousExecutionId,
                     SuggestionReference suggestionReference, Boolean lookupOnly) {

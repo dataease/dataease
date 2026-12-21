@@ -1194,17 +1194,35 @@ public class DatasourceServer implements DatasourceApi {
         }
         String fileKey = request.getFileKey();
         String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
-        ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName);
+        ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName,
+                StringUtils.defaultIfBlank(request.getFileName(), fileName));
         DatasourceRequest targetRequest = new DatasourceRequest();
         targetRequest.setDatasource(transDTO(ds));
         List<DatasetTableDTO> targetTables = ExcelUtils.getTables(targetRequest);
         List<ExcelSheetData> sourceSheets = fileData.getSheets();
         List<ExcelSheetAppendPreview> sheets = new ArrayList<>();
+        Map<String, String> confirmedSheetByTarget = new HashMap<>();
+        if (request.getConfirmedSheets() != null) {
+            for (ExcelSheetAppendConfirm confirm : request.getConfirmedSheets()) {
+                if (StringUtils.isNotBlank(confirm.getTargetSheetName()) && StringUtils.isNotBlank(confirm.getSheetName())) {
+                    confirmedSheetByTarget.put(confirm.getTargetSheetName(), confirm.getSheetName());
+                }
+            }
+        }
         // 本地与远程 Excel 追加统一按目标表组织预览：顶层 tab 是已有数据表，
-        // 每个目标表默认按名称匹配来源 Sheet，未匹配时来源留空并标记异常。
+        // 每个目标表默认按名称匹配来源 Sheet，未匹配时优先恢复用户上次保存的来源 Sheet。
         for (int i = 0; i < targetTables.size(); i++) {
             DatasetTableDTO target = targetTables.get(i);
-            ExcelSheetData sourceSheet = findDefaultSourceSheet(sourceSheets, target, i);
+            String confirmedSheetName = confirmedSheetByTarget.get(excelDataTableName(target.getTableName()));
+            ExcelSheetData sourceSheet = null;
+            if (StringUtils.isNotBlank(confirmedSheetName)) {
+                sourceSheet = sourceSheets.stream()
+                    .filter(s -> confirmedSheetName.equals(s.getExcelLabel()))
+                    .findFirst().orElse(null);
+            }
+            if (sourceSheet == null) {
+                sourceSheet = findDefaultSourceSheet(sourceSheets, target, i);
+            }
             sheets.add(buildTargetSheetAppendPreview(target, sourceSheet, targetRequest, request.getConfirmedMappings()));
         }
         ExcelAppendPreviewVO preview = new ExcelAppendPreviewVO();
@@ -1320,7 +1338,9 @@ public class DatasourceServer implements DatasourceApi {
                                                        List<ExcelFieldMapping> confirmedMappings) {
         preview.setTargetSheetName(excelDataTableName(matched.getTableName()));
         targetRequest.setTable(matched.getTableName());
-        List<TableField> targetTableFields = ExcelUtils.getTableFields(targetRequest);
+        List<TableField> targetTableFields = ExcelUtils.getTableFields(targetRequest).stream()
+                .filter(TableField::isChecked)
+                .toList();
         List<String> targetFields = targetTableFields.stream()
                 .map(TableField::getName).collect(Collectors.toList());
         preview.setTargetFields(targetFields);
@@ -1415,7 +1435,8 @@ public class DatasourceServer implements DatasourceApi {
             try {
                 String fileKey = request.getFileKey();
                 String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
-                ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName);
+                ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName,
+                        StringUtils.defaultIfBlank(request.getFileName(), fileName));
                 datasourceSyncManage.appendUploadedExcel(ds, fileData, request, MANUAL.toString(), false);
             } catch (IllegalStateException e) {
                 LogUtil.error("async append failed: " + e.getMessage(), e);
@@ -1442,7 +1463,8 @@ public class DatasourceServer implements DatasourceApi {
         }
         String fileKey = request.getFileKey();
         String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
-        ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName);
+        ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName,
+                StringUtils.defaultIfBlank(request.getFileName(), fileName));
         try {
             ExcelAppendBatchResult batch = datasourceSyncManage.appendUploadedExcel(
                 ds, fileData, request, MANUAL.toString(), true);
@@ -1461,6 +1483,25 @@ public class DatasourceServer implements DatasourceApi {
         } catch (Exception e) {
             throw DEException.of(io.dataease.exception.ErrorCategory.INTERNAL, e.getMessage());
         }
+    }
+
+    public ExcelAppendBatchResult validateSourceFile(ExcelSourceValidateRequest request) throws DEException {
+        if (request == null || StringUtils.isBlank(request.getFileKey())) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        String fileKey = request.getFileKey();
+        String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
+        ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName);
+        ExcelAppendBatchResult batch = datasourceSyncManage.validateSourceFile(fileData, request.getSheets());
+        if (batch != null && batch.getSheets() != null) {
+            for (ExcelSheetAppendResult sheet : batch.getSheets()) {
+                if (sheet.getErrors() != null && sheet.getErrors().size() > APPEND_VALIDATE_MAX_ERRORS_PER_SHEET) {
+                    sheet.setErrors(new ArrayList<>(
+                            sheet.getErrors().subList(0, APPEND_VALIDATE_MAX_ERRORS_PER_SHEET)));
+                }
+            }
+        }
+        return batch;
     }
 
     public void exportAppendErrors(Long batchId, HttpServletResponse response) throws Exception {
@@ -1870,6 +1911,9 @@ public class DatasourceServer implements DatasourceApi {
                 return;
             }
             ExcelAppendRuleSaveRequest incoming = JsonUtil.parseObject(ruleNode.asText(), ExcelAppendRuleSaveRequest.class);
+            if (incoming == null) {
+                return;
+            }
             ExcelAppendRuleSaveRequest existing = null;
             if (StringUtils.isNotBlank(storedConfiguration)) {
                 JsonNode storedRoot = JsonUtil.parseObject(storedConfiguration, JsonNode.class);
@@ -1886,6 +1930,7 @@ public class DatasourceServer implements DatasourceApi {
             incoming.setVersion(existingVersion + 1);
             incoming.setSavedAt(System.currentTimeMillis());
             incoming.setDatasourceId(dto.getId());
+            alignExcelAppendFields(root, incoming);
             ((ObjectNode) root).put("excelAppendRule", JsonUtil.toJSONString(incoming).toString());
             dto.setConfiguration(root.toString());
         } catch (DEException e) {
@@ -1893,6 +1938,84 @@ public class DatasourceServer implements DatasourceApi {
         } catch (Exception e) {
             LogUtil.warn("Unable to normalize excel append rule: " + e.getMessage());
         }
+    }
+
+    /**
+     * 追加规则是追加模式下字段勾选结果的唯一来源。保存时用它回写配置 sheets 中字段的
+     * checked 状态，避免「字段选择里取消勾选，但配置里仍为勾选」导致建表/追加时目标字段
+     * 与映射不一致（例如 append uploaded excel failed: missing mapping for target field）。
+     */
+    private void alignExcelAppendFields(JsonNode root, ExcelAppendRuleSaveRequest rule) {
+        JsonNode sheetsNode = root.get("sheets");
+        if (sheetsNode == null || !sheetsNode.isArray() || rule == null || rule.getSheets() == null) {
+            return;
+        }
+        for (ExcelSheetAppendConfirm confirm : rule.getSheets()) {
+            if (confirm == null || confirm.getMappings() == null || confirm.getMappings().isEmpty()) {
+                continue;
+            }
+            JsonNode sheetNode = findExcelConfigSheet(sheetsNode, confirm);
+            if (sheetNode == null) {
+                continue;
+            }
+            Set<String> mappedFields = new HashSet<>();
+            for (ExcelFieldMapping mapping : confirm.getMappings()) {
+                if (StringUtils.isNotBlank(mapping.getTargetField())) {
+                    mappedFields.add(normalizeExcelAppendField(mapping.getTargetField()));
+                }
+            }
+            JsonNode fieldsNode = sheetNode.get("fields");
+            if (fieldsNode == null || !fieldsNode.isArray()) {
+                continue;
+            }
+            for (JsonNode fieldNode : fieldsNode) {
+                if (!(fieldNode instanceof ObjectNode fieldObj)) {
+                    continue;
+                }
+                String name = fieldNode.path("name").asText(fieldNode.path("originName").asText(null));
+                fieldObj.put("checked", StringUtils.isNotBlank(name)
+                        && mappedFields.contains(normalizeExcelAppendField(name)));
+            }
+        }
+    }
+
+    private JsonNode findExcelConfigSheet(JsonNode sheetsNode, ExcelSheetAppendConfirm confirm) {
+        String targetSheetName = confirm.getTargetSheetName();
+        if (StringUtils.isNotBlank(targetSheetName)) {
+            for (JsonNode sheetNode : sheetsNode) {
+                if (targetSheetName.equals(excelDataTableDisplayName(sheetNode.path("deTableName").asText(null)))) {
+                    return sheetNode;
+                }
+            }
+            for (JsonNode sheetNode : sheetsNode) {
+                if (targetSheetName.equals(sheetNode.path("excelLabel").asText(null))) {
+                    return sheetNode;
+                }
+            }
+        }
+        String sourceSheetName = confirm.getSheetName();
+        if (StringUtils.isNotBlank(sourceSheetName)) {
+            for (JsonNode sheetNode : sheetsNode) {
+                if (sourceSheetName.equals(sheetNode.path("excelLabel").asText(null))) {
+                    return sheetNode;
+                }
+            }
+        }
+        return null;
+    }
+
+    private String excelDataTableDisplayName(String tableName) {
+        if (tableName == null) {
+            return null;
+        }
+        if (tableName.startsWith("excel_") && tableName.length() > 17) {
+            return tableName.substring(6, tableName.length() - 11);
+        }
+        return tableName;
+    }
+
+    private String normalizeExcelAppendField(String name) {
+        return StringUtils.defaultString(name).replace("\uFEFF", "");
     }
 
     public void checkDatasourceStatus(DatasourceDTO coreDatasource) {

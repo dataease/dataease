@@ -160,10 +160,16 @@ public class AiAuditManage {
             this.row = row; this.recovery = recovery;
         }
         public void bindConversation(String conversationId) {
+            bindConversation(conversationId, null);
+        }
+        public void bindConversation(String conversationId, String datasetRef) {
             if (conversationId == null || conversationId.isBlank() || conversationId.length() > 100) return;
             lock.lock();
             try {
-                if (row.getConversationId() == null && row.getFinishedAt() == null) row.setConversationId(conversationId);
+                if (row.getConversationId() == null && row.getFinishedAt() == null) {
+                    row.setConversationId(conversationId);
+                    row.setDatasetRef(datasetRef);
+                }
             } finally { lock.unlock(); }
         }
         /** Bind the durable attempt clocks before the first exchange. No evidence is created here. */
@@ -628,11 +634,14 @@ public class AiAuditManage {
             access.audit(identity, identity.organization());
             return tx.execute(status -> {
                 var results = new ArrayList<Summary>();
+                // Retries returned by a single lookup usually refer to the same editor resources.
+                var sources = new HashMap<String, Resource>();
+                var datasets = new HashMap<String, Resource>();
                 for (var row : diagnosticExecutions(number)) {
                     if (expired(row)) continue;
                     try {
                         access.audit(identity, row.getOrganizationId());
-                        var result = query.namedSummary(identity, row);
+                        var result = query.namedSummary(identity, row, sources, datasets);
                         access.audit(identity, row.getOrganizationId());
                         if (!expired(row)) results.add(result);
                     } catch (AiErrors.Failure denied) {
@@ -804,7 +813,7 @@ public class AiAuditManage {
 
     public Summary summary(String executionId) {
         var identity = access.capture();
-        return withExecution(identity, executionId, row -> query.namedSummary(identity, row));
+        return withExecution(identity, executionId, row -> query.namedSummary(identity, row, new HashMap<>(), new HashMap<>()));
     }
 
     public EntryPage entries(String executionId, EntrySearch search) {

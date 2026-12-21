@@ -243,7 +243,10 @@ public class Regression {
         String url="jdbc:h2:mem:ai_regression;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=2000";
         Configuration hibernate=new Configuration().addAnnotatedClass(CoreAiSetting.class).addAnnotatedClass(CoreAiModel.class)
                 .addAnnotatedClass(CoreAiOrgPolicy.class).addAnnotatedClass(CoreMenu.class)
-                .addAnnotatedClass(CoreAiAuditRequest.class).addAnnotatedClass(CoreAiAuditRetired.class).addAnnotatedClass(CoreAiAuditExecution.class).addAnnotatedClass(CoreAiAuditEntry.class)
+                .addAnnotatedClass(io.dataease.dao.auto.entity.CoreDatasource.class)
+                .addAnnotatedClass(io.dataease.dao.auto.entity.CoreDatasetGroup.class)
+                .addAnnotatedClass(io.dataease.dao.auto.entity.PerBusiResource.class)
+                .addAnnotatedClass(CoreAiAuditRequest.class).addAnnotatedClass(CoreAiAuditRetired.class).addAnnotatedClass(CoreAiAuditDraft.class).addAnnotatedClass(CoreAiAuditExecution.class).addAnnotatedClass(CoreAiAuditEntry.class)
                 .addAnnotatedClass(CoreAiTask.class).addAnnotatedClass(CoreAiTaskAttempt.class).addAnnotatedClass(CoreAiTaskNode.class).addAnnotatedClass(CoreAiTaskSchedule.class).addAnnotatedClass(CoreAiTaskResource.class)
                 .setProperty("hibernate.connection.url",url).setProperty("hibernate.connection.driver_class","org.h2.Driver")
                 .setProperty("hibernate.connection.username","sa").setProperty("hibernate.connection.password","")
@@ -308,6 +311,7 @@ public class Regression {
             inject(manage,"access",access);inject(manage,"secrets",keys);inject(manage,"admission",limiter);inject(manage,"outbound",outbound);
 
             new io.dataease.listener.sql.AiAuditInit(jdbc,factory,em,manager).execute();
+            new io.dataease.listener.sql.AiAuditDatasetInit(jdbc,factory,em,manager).execute();
             new io.dataease.listener.sql.AiAuditRequestInit(jdbc,factory,em,manager).execute();
             new io.dataease.listener.sql.AiRetentionInit(jdbc,factory,em,manager).execute();
             rejects(() -> tx.executeWithoutResult(status -> manage.saveSettings(new SettingsChange(0L,false,null,false,60,30000,4096,5,2,null))),"configuration cannot publish before an outer transaction commits");
@@ -361,12 +365,14 @@ public class Regression {
             s=manage.setting();String clear=manage.impact("SETTINGS","null:true").token();
             manage.saveSettings(new SettingsChange(s.getRowVersion(),true,null,false,60,30000,4096,5,2,clear));
             Model before=manage.detail(saved.id());manage.action(saved.id(),new ModelAction(before.rowVersion(),null,null),true);
-            check(models.findById(saved.id()).orElseThrow().getDeletedAt()!=null,"deleted ID tombstone");
-            check(models.findById(saved.id()).orElseThrow().getKeyEnvelope()==null,"deleted key cleared");
+            var deleted = models.findById(saved.id()).orElseThrow();
+            check(deleted.getDeletedAt() != null && before.name().equals(deleted.getName())
+                    && before.modelIdentifier().equals(deleted.getModelIdentifier()), "deleted model keeps its last name and identifier");
+            check(deleted.getKeyEnvelope() == null && "deleted".equals(deleted.getBaseUrl()), "deleted connection and key cleared");
             rejects(() -> sensitive.loadAuthorized(saved.id().toString()), "deleted model key rejected");
             rejects(() -> manage.save(c,true),"old create cannot resurrect deleted ID");
             Draft next=manage.draft();c.setId(next.id());c.setDraftHandle(next.draftHandle());c.setName("Renamed");c.setTestProof(manage.testProof(manage.candidate(c,true)));manage.save(c,true);
-            check(models.count()==2,"soft delete releases name but preserves ID");
+            check(models.count() == 2 && !next.id().equals(deleted.getId()), "soft delete releases name but preserves ID");
             CoreAiSetting runtimeSetting=manage.setting();
             String runtimeImpact=manage.impact("SETTINGS",next.id()+":true").token();
             manage.saveSettings(new SettingsChange(runtimeSetting.getRowVersion(),true,next.id(),false,60,30000,4096,5,2,runtimeImpact));

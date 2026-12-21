@@ -613,14 +613,15 @@ test("missing original session produces an actionable error instead of permanent
   await page.goto(
     "/casbi/?verified=1&state=de_bind_" + "S".repeat(43) + "#/login"
   );
+  await expect(page).toHaveURL("http://127.0.0.1:4203/#/login");
   await expect(
-    page.getByText("原 DE 登录会话已失效，请返回后重新登录并发起绑定。", {
+    page.getByText("原 DE 登录会话已失效，请重新登录后发起绑定。", {
       exact: true,
     })
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "返回个人信息", exact: true })
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(page.locator(".preheat-container")).toHaveCount(0);
   await expect(page.getByRole("status")).toHaveCount(0);
   expect(calls.some((call) => call.path.includes("platformBinding"))).toBe(
@@ -628,33 +629,60 @@ test("missing original session produces an actionable error instead of permanent
   );
 });
 
-test("callback API failure releases login loading and offers a way back", async ({
-  page,
-}) => {
-  await fixture(page);
-  await page.goto("/");
-  await begin(page, "CAS");
-  await expect(
-    page.getByRole("heading", { name: "模拟企业 SSO 登录页", exact: true })
-  ).toBeVisible();
-  await page.route("**/login/platformBinding/3", (route) =>
-    route.fulfill({
-      status: 400,
-      json: { code: 10001, msg: "合成回调验证失败" },
-    })
+for (const origin of [2, 3, 9, 10]) {
+  test(
+    names[origin] +
+      " callback API failure returns to binding settings with a safe message",
+    async ({ page }) => {
+      await fixture(page);
+      const gateway = origin === 2 || origin === 3;
+      const path = gateway ? (origin === 2 ? "/oidcbi/" : "/casbi/") : "/";
+      await page.route(/^https?:\/\/identity\.example\.test\//, (route) =>
+        route.fulfill({
+          contentType: "text/html",
+          body: "<h1>Mock IdP</h1>",
+        })
+      );
+      await page.goto("/");
+      await begin(page, names[origin]);
+      await page
+        .getByRole("heading", {
+          name: gateway ? "模拟企业 SSO 登录页" : "Mock IdP",
+        })
+        .waitFor();
+      const endpoint = gateway
+        ? "/login/platformBinding/" + origin
+        : "/platform/bind/exchange";
+      await page.route("**" + endpoint, (route) =>
+        route.fulfill({
+          status: 400,
+          json: { code: 10001, msg: "合成回调验证失败" },
+        })
+      );
+      await page.goto(
+        "http://127.0.0.1:4203" +
+          path +
+          "?state=de_bind_" +
+          "S".repeat(43) +
+          (gateway ? "&verified=1#/login" : "&code=synthetic-code")
+      );
+      await expect(page).toHaveURL(
+        "http://127.0.0.1:4203/#/user-center/index?tab=1"
+      );
+      await expect(
+        page.getByText(names[origin] + "绑定失败，请稍后重试或联系管理员。", {
+          exact: true,
+        })
+      ).toBeVisible();
+      await expect(page.getByText("合成回调验证失败")).toHaveCount(0);
+      await expect(
+        page.getByRole("button", { name: "返回个人信息", exact: true })
+      ).toHaveCount(0);
+      await expect(page.locator(".preheat-container")).toHaveCount(0);
+      await expect(page.getByRole("status")).toHaveCount(0);
+    }
   );
-  await page.goto(
-    "/casbi/?verified=1&state=de_bind_" + "S".repeat(43) + "#/login"
-  );
-  await expect(
-    page.getByText("合成回调验证失败", { exact: true })
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "返回个人信息", exact: true })
-  ).toBeVisible();
-  await expect(page.locator(".preheat-container")).toHaveCount(0);
-  await expect(page.getByRole("status")).toHaveCount(0);
-});
+}
 
 test("binding dialog follows compact system spacing with inline step labels", async ({
   page,
@@ -1204,13 +1232,23 @@ for (const origin of [2, 3]) {
       await page
         .getByRole("heading", { name: "模拟企业 SSO 登录页" })
         .waitFor();
-      await page.evaluate(() => {
+      await page.evaluate((returnPath) => {
+        sessionStorage.setItem(
+          "de-binding-failure",
+          JSON.stringify({
+            noticeId: "abandoned",
+            key: "binding_session_missing",
+            origin: 6,
+            path: returnPath,
+            expiresAt: Date.now() + 30000,
+          })
+        );
         sessionStorage.setItem(
           "de-platform-bind-active",
           new URLSearchParams(location.search).get("state")
         );
         sessionStorage.setItem("mock-normal-login", "1");
-      });
+      }, path);
       await page.goto(
         path + "?verified=1#/login?redirect=%2Fworkbranch%2Findex"
       );
@@ -1376,9 +1414,9 @@ for (const name of ["CAS", "LDAP", "飞书"]) {
   );
 }
 
-for (const action of ["取消", "刷新"]) {
+for (const name of ["企业微信", "飞书"]) {
   test(
-    action + " sends a single cancellation while the QR request is pending",
+    name + " QR dialog supports cancellation without a refresh button",
     async ({ page }) => {
       const calls = await fixture(page);
       let release;
@@ -1391,41 +1429,34 @@ for (const action of ["取消", "刷新"]) {
       });
       await page.goto("/");
       await page.getByRole("tab", { name: "办公平台", exact: true }).click();
-      await begin(page, "飞书");
+      await begin(page, name);
       await expect(
         page.getByRole("img", { name: "模拟平台二维码" })
       ).toBeVisible();
       const dialog = page.getByRole("dialog");
       const button = (name) =>
         dialog.getByRole("button", { name, exact: true });
+      await expect(button("刷新")).toHaveCount(0);
       const pending = page.waitForRequest("**/platform/bind/cancel");
       try {
-        await button(action).evaluate((el) => {
+        await button("取消").evaluate((el) => {
           el.click();
           el.click();
         });
         await pending;
         await expect(button("取消")).toBeDisabled();
-        await expect(button("刷新")).toBeDisabled();
         await page.keyboard.press("Escape");
         await expect(dialog).toBeVisible();
       } finally {
         release();
       }
-      if (action === "刷新") {
-        await expect(
-          page.getByLabel("当前 DE 登录密码", { exact: true })
-        ).toBeVisible();
-        await expect(button("下一步")).toBeEnabled();
-      } else {
-        await expect(dialog).not.toBeVisible();
-      }
+      await expect(dialog).not.toBeVisible();
       expect(
         calls.filter((c) => c.path === "/platform/bind/cancel")
       ).toHaveLength(1);
       expect(
         calls.filter((c) => c.path === "/platform/bind/verificationMethod")
-      ).toHaveLength(action === "刷新" ? 2 : 1);
+      ).toHaveLength(1);
     }
   );
 }
@@ -1447,7 +1478,7 @@ test("LDAP credentials can be corrected without restarting DE verification", asy
   await password.fill("synthetic-wrong");
   await verify.click();
   await expect(
-    page.getByText("用户名或密码错误", { exact: true })
+    page.getByText("LDAP 验证失败，请检查目录账号和密码。", { exact: true })
   ).toBeVisible();
   await expect(name).toHaveValue("directory-synthetic");
   await expect(password).toHaveValue("");
@@ -1464,3 +1495,156 @@ test("LDAP credentials can be corrected without restarting DE verification", asy
     calls.some((c) => c.path.endsWith("/cancel") || c.path.endsWith("/confirm"))
   ).toBe(false);
 });
+
+for (const [name, endpoint, messageKey, args, expected] of [
+  [
+    "企业微信",
+    "wecom",
+    "i18n_wecom_bind_ip",
+    [],
+    "可信 IP 配置。（错误码：60020）",
+  ],
+  ["企业微信", "wecom", "i18n_wecom_bind_code", ["41234"], "错误码：41234"],
+  [
+    "企业微信",
+    "wecom",
+    "i18n_wecom_bind_code",
+    ["invalid-code"],
+    "企业微信绑定失败，请稍后重试或联系管理员。",
+  ],
+  [
+    "企业微信",
+    "wecom",
+    "i18n_wecom_bind_member",
+    [],
+    "当前账号不是该企业的成员，无法绑定。",
+  ],
+  [
+    "企业微信",
+    "wecom",
+    undefined,
+    [],
+    "企业微信绑定失败，请稍后重试或联系管理员。",
+  ],
+  ["钉钉", "dingtalk", undefined, [], "钉钉绑定失败，请稍后重试或联系管理员。"],
+  [
+    "飞书",
+    "lark",
+    "i18n_bind_identity_missing",
+    [],
+    "未能获取飞书用户标识，请联系管理员检查应用授权。",
+  ],
+  [
+    "国际飞书",
+    "larksuite",
+    "i18n_bind_identity_missing",
+    [],
+    "未能获取国际飞书用户标识，请联系管理员检查应用授权。",
+  ],
+  [
+    "飞书",
+    "lark",
+    "i18n_platform_bind_invalid",
+    [],
+    "绑定请求无效或已过期，请重新发起绑定。",
+  ],
+]) {
+  test(
+    name + " callback notification " + messageKey + " " + args,
+    async ({ page }) => {
+      const calls = await fixture(page);
+      await page.route("**/" + endpoint + "/bind", (route) =>
+        route.fulfill({
+          status: 502,
+          json: {
+            code: 60002,
+            messageKey,
+            args,
+            msg: "private-detail https://example.invalid/debug?e=60020",
+          },
+        })
+      );
+      await page.goto("/");
+      await page.getByRole("tab", { name: "办公平台", exact: true }).click();
+      await begin(page, name);
+      await page.getByRole("img", { name: "模拟平台二维码" }).waitFor();
+      await page.goto(
+        "/?state=de_bind_" + "S".repeat(43) + "&code=synthetic-office-code"
+      );
+      await expect(page).toHaveURL(
+        "http://127.0.0.1:4203/#/user-center/index?tab=1"
+      );
+      await expect(page.getByText(expected)).toBeVisible();
+      await expect(page.getByRole("tab", { name: "办公平台" })).toHaveAttribute(
+        "aria-selected",
+        "true"
+      );
+      await expect(page.locator(".binding-callback-error")).toHaveCount(0);
+      await expect(page.getByText(/private-detail|invalid-code/)).toHaveCount(
+        0
+      );
+      expect(
+        await page.evaluate(() =>
+          Object.keys(sessionStorage).filter(
+            (k) =>
+              k.startsWith("de-platform-bind:") || k === "de-binding-failure"
+          )
+        )
+      ).toEqual([]);
+      expect(
+        calls.some(
+          (c) => c.path.endsWith("/preview") || c.path.endsWith("/confirm")
+        )
+      ).toBe(false);
+      await page.reload();
+      await expect(page.locator(".account-binding")).toBeVisible();
+      await expect(page.getByText(expected)).toHaveCount(0);
+    }
+  );
+}
+
+for (const refreshed of [false, true]) {
+  test(
+    "rejected CAS binding session with concurrent refresh=" + refreshed,
+    async ({ page, context }) => {
+      await fixture(page);
+      await page.goto("/");
+      await begin(page, "CAS");
+      await page
+        .getByRole("heading", { name: "模拟企业 SSO 登录页" })
+        .waitFor();
+      const other = await context.newPage();
+      await fixture(other);
+      await other.goto("/");
+      await page.route("**/login/platformBinding/3", async (route) => {
+        if (refreshed) {
+          await other.evaluate(async () => {
+            window.bindingFixture.ageSession();
+            await window.bindingFixture.requestStatus();
+          });
+        }
+        await route.fulfill({
+          status: 401,
+          json: {
+            code: 20001,
+            category: "UNAUTHENTICATED",
+            msg: "private-detail",
+          },
+        });
+      });
+      await page.goto(
+        "/casbi/?verified=1&state=de_bind_" + "S".repeat(43) + "#/login"
+      );
+      const target = refreshed ? "/user-center/index?tab=1" : "/login";
+      await expect(page).toHaveURL("http://127.0.0.1:4203/#" + target);
+      const message = refreshed
+        ? "绑定请求无效或已过期，请重新发起绑定。"
+        : "原 DE 登录会话已失效，请重新登录后发起绑定。";
+      await expect(page.locator(".ed-message")).toHaveText([message]);
+      expect(await other.evaluate(() => window.bindingFixture.read("/"))).toBe(
+        refreshed ? "synthetic-renewed-session-1" : null
+      );
+      await other.close();
+    }
+  );
+}

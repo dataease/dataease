@@ -27,7 +27,7 @@ export const dsTypes = [
     type: 'impala',
     name: 'Apache Impala',
     catalog: 'OLAP',
-    extraParams: ''
+    extraParams: 'auth=noSasl'
   },
   {
     type: 'mariadb',

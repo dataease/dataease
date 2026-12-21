@@ -1,11 +1,13 @@
 <script lang="tsx" setup>
-import { ref, reactive, computed, watch } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { ElMessage } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
 import { previewAppend, validateAppend, confirmAppend } from '@/api/datasource'
 import { Icon } from '@/components/icon-custom'
 import icon_excel from '@/assets/svg/icon_excel.svg'
 import icon_delete_trash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
+import icon_expandLeft_filled from '@/assets/svg/icon_expand-left_filled.svg'
+import icon_expandRight_filled from '@/assets/svg/icon_expand-right_filled.svg'
 import icon_warning_colorful_red from '@/assets/svg/icon_warning_colorful_red.svg'
 import icon_info_outlined from '@/assets/svg/icon_info_outlined.svg'
 import field_text from '@/assets/svg/field_text.svg'
@@ -17,6 +19,8 @@ const { t } = useI18n()
 const visible = ref(false)
 const loading = ref(false)
 const saving = ref(false)
+const validating = ref(false)
+const validationPassed = ref(false)
 
 const datasourceId = ref<string | number>('')
 const fileName = ref('')
@@ -27,6 +31,11 @@ const fileFingerprint = ref('')
 const sheets = ref<any[]>([])
 const currentSheet = ref('')
 const activeTab = ref<'preview' | 'mapping'>('preview')
+const sheetTabsScroller = ref<HTMLElement | null>(null)
+const sheetTabsCanScrollLeft = ref(false)
+const sheetTabsCanScrollRight = ref(false)
+const sheetTabRefs = new Map<string, HTMLElement>()
+let sheetTabsResizeObserver: ResizeObserver | undefined
 
 // 每个目标表：targetField -> sourceColumn
 const mappingState = reactive<Record<string, Record<string, string>>>({})
@@ -129,6 +138,7 @@ const invalidateValidationState = () => {
   validateResult.value = null
   initialValidateResult.value = null
   validationFailed.value = false
+  validationPassed.value = false
   confirmVisible.value = false
   confirmSubmitting.value = false
   confirmValidating.value = false
@@ -210,8 +220,7 @@ const previewRows = computed(() => {
 
 const previewTableStyle = computed(() => {
   const count = currentSheetData.value?.sourceColumns?.length || 1
-  const width = Math.max(count * 150, 800)
-  return { width: `${width}px`, minWidth: `${width}px` }
+  return { minWidth: `${count * 150}px` }
 })
 
 const sheetErrorMessages = (sheet: any) => {
@@ -353,13 +362,119 @@ const targetSheets = computed(() => {
   })
 })
 
+const hasOverflowingSheetTabs = computed(
+  () => sheetTabsCanScrollLeft.value || sheetTabsCanScrollRight.value
+)
+
+const setSheetTabRef = (name: string, el: unknown) => {
+  if (el instanceof HTMLElement) {
+    sheetTabRefs.set(name, el)
+  } else {
+    sheetTabRefs.delete(name)
+  }
+}
+
+const updateSheetTabsState = () => {
+  const scroller = sheetTabsScroller.value
+  if (!scroller) {
+    sheetTabsCanScrollLeft.value = false
+    sheetTabsCanScrollRight.value = false
+    return
+  }
+  const maxScrollLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth)
+  sheetTabsCanScrollLeft.value = scroller.scrollLeft > 1
+  sheetTabsCanScrollRight.value = scroller.scrollLeft < maxScrollLeft - 1
+}
+
+const scrollActiveSheetTabIntoView = (behavior: ScrollBehavior = 'smooth') => {
+  const scroller = sheetTabsScroller.value
+  const tab = sheetTabRefs.get(currentSheet.value)
+  if (!scroller || !tab) return
+  const scrollerRect = scroller.getBoundingClientRect()
+  const tabRect = tab.getBoundingClientRect()
+  if (tabRect.left < scrollerRect.left - 1) {
+    scroller.scrollBy({ left: tabRect.left - scrollerRect.left, behavior })
+  } else if (tabRect.right > scrollerRect.right + 1) {
+    scroller.scrollBy({ left: tabRect.right - scrollerRect.right, behavior })
+  }
+}
+
+const scrollSheetTabs = (direction: -1 | 1) => {
+  const scroller = sheetTabsScroller.value
+  if (!scroller) return
+  const distance = Math.max(scroller.clientWidth * 0.8, 120)
+  scroller.scrollBy({ left: distance * direction, behavior: 'smooth' })
+}
+
+const selectSheet = (name: string) => {
+  if (currentSheet.value === name) {
+    nextTick(() => {
+      scrollActiveSheetTabIntoView()
+      updateSheetTabsState()
+    })
+    return
+  }
+  currentSheet.value = name
+}
+
+const observeSheetTabsScroller = () => {
+  if (!sheetTabsResizeObserver) return
+  sheetTabsResizeObserver.disconnect()
+  if (sheetTabsScroller.value) sheetTabsResizeObserver.observe(sheetTabsScroller.value)
+}
+
+onMounted(() => {
+  sheetTabsResizeObserver = new ResizeObserver(() => {
+    updateSheetTabsState()
+    scrollActiveSheetTabIntoView('auto')
+  })
+  observeSheetTabsScroller()
+  updateSheetTabsState()
+})
+
+onBeforeUnmount(() => {
+  sheetTabsResizeObserver?.disconnect()
+  sheetTabsResizeObserver = undefined
+  sheetTabRefs.clear()
+})
+
+watch(
+  sheetTabsScroller,
+  () => {
+    observeSheetTabsScroller()
+    nextTick(updateSheetTabsState)
+  },
+  { flush: 'post' }
+)
+
+watch(
+  targetSheets,
+  async () => {
+    await nextTick()
+    if (sheetTabsScroller.value) sheetTabsScroller.value.scrollLeft = 0
+    updateSheetTabsState()
+    scrollActiveSheetTabIntoView('auto')
+  },
+  { flush: 'post' }
+)
+
+watch(
+  currentSheet,
+  async () => {
+    await nextTick()
+    scrollActiveSheetTabIntoView()
+    updateSheetTabsState()
+  },
+  { flush: 'post' }
+)
+
 const reupload = () => {
   emit('reupload')
 }
 
 const open = async (node: any, fileData: any) => {
   datasourceId.value = node?.id || ''
-  fileName.value = fileData?.excelLabel || fileData?.fileName || ''
+  fileName.value = fileData?.fileName || fileData?.excelLabel || ''
   fileSize.value = fileData?.sheets?.[0]?.size || ''
   fileKey.value = fileData?.path || ''
   uploadedFileData.value = fileData
@@ -369,6 +484,7 @@ const open = async (node: any, fileData: any) => {
   validateResult.value = null
   initialValidateResult.value = null
   validationFailed.value = false
+  validationPassed.value = false
   confirmVisible.value = false
   confirmValidating.value = false
   await loadPreview()
@@ -379,7 +495,8 @@ const loadPreview = async () => {
   try {
     const res: any = await previewAppend({
       datasourceId: datasourceId.value,
-      fileKey: fileKey.value
+      fileKey: fileKey.value,
+      fileName: fileName.value || undefined
     })
     if (res?.code !== 0) return
     sheets.value = res.data?.sheets || []
@@ -421,8 +538,46 @@ const buildSheets = () => {
     })
 }
 
+const blockingIssue = () => {
+  for (const sheet of sheets.value) {
+    const target = targetName(sheet)
+    if (isSkippedTarget(target)) continue
+    const displayName = target || sheet.sheetName || ''
+    const sourceName = sourceSheetNameOf(sheet)
+    if (!sourceName) {
+      return {
+        name: displayName,
+        message: t('data_source.append_missing_target_sheet', { sheet: displayName })
+      }
+    }
+    const source =
+      sheets.value.find(x => x.sheetName === sourceName) || sourceSheetFromUpload(sourceName)
+    if (!source) {
+      return {
+        name: displayName,
+        message: t('data_source.append_missing_target_sheet', { sheet: displayName })
+      }
+    }
+    const columns = source.sourceColumns || []
+    const seen = new Set<string>()
+    for (const col of columns) {
+      const key = normalizeField(col)
+      if (seen.has(key)) {
+        return { name: displayName, message: t('data_source.append_duplicate_source') }
+      }
+      seen.add(key)
+    }
+  }
+  return { name: '', message: t('data_source.append_handle_diff') }
+}
+
 const checkMapping = (): boolean => {
   if (hasBlockingSheetIssue.value) {
+    const issue = blockingIssue()
+    ElMessage.warning(issue.message)
+    if (issue.name) {
+      selectSheet(issue.name)
+    }
     return false
   }
   for (const sheet of sheets.value) {
@@ -446,6 +601,7 @@ const checkMapping = (): boolean => {
 const buildPayload = (force: boolean, sheetNames?: string[]) => ({
   datasourceId: datasourceId.value,
   fileKey: fileKey.value,
+  fileName: fileName.value || undefined,
   fileFingerprint: fileFingerprint.value,
   force,
   sheets: buildSheets().filter(
@@ -453,35 +609,63 @@ const buildPayload = (force: boolean, sheetNames?: string[]) => ({
   )
 })
 
-const onSave = async () => {
+const runValidation = async () => {
   if (!hasAppendableSheets.value) {
     ElMessage.warning(t('data_source.append_nothing'))
-    return
+    validationPassed.value = false
+    return false
   }
-  if (!checkMapping()) return
+  if (!checkMapping()) {
+    validationPassed.value = false
+    return false
+  }
   const requestId = ++validationRequestId
+  const res: any = await validateAppend(buildPayload(false))
+  if (requestId !== validationRequestId) return false
+  if (res?.code !== 0) {
+    validationPassed.value = false
+    ElMessage.error(res?.msg || t('data_source.append_validation_failed'))
+    return false
+  }
+  validateResult.value = res.data
+  initialValidateResult.value = res.data
+  const failed = (res.data?.sheets || []).some(
+    (s: any) => s.status === 'FAILED' || (s.errorRows || 0) > 0
+  )
+  if (failed) {
+    validationPassed.value = false
+    validationFailed.value = true
+    confirmVisible.value = false
+    ElMessage.error(t('data_source.append_validation_failed'))
+    return false
+  }
+  validationPassed.value = true
+  validationFailed.value = false
+  forceAppend.value = false
+  selectedSheets.value = (res.data?.sheets || [])
+    .filter((s: any) => s.status !== 'FAILED')
+    .map((s: any) => resultTargetName(s))
+  return true
+}
+
+const onValidate = async () => {
+  validating.value = true
+  try {
+    const ok = await runValidation()
+    if (ok) {
+      ElMessage.success(t('data_source.verification_successful'))
+    }
+  } finally {
+    validating.value = false
+  }
+}
+
+const onSave = async () => {
   saving.value = true
   try {
-    const res: any = await validateAppend(buildPayload(false))
-    if (requestId !== validationRequestId) return
-    if (res?.code !== 0) return
-    validateResult.value = res.data
-    initialValidateResult.value = res.data
-    const failed = (res.data?.sheets || []).some(
-      (s: any) => s.status === 'FAILED' || (s.errorRows || 0) > 0
-    )
-    if (failed) {
-      validationFailed.value = true
-      confirmVisible.value = false
-      ElMessage.error(t('data_source.append_validation_failed'))
-    } else {
-      validationFailed.value = false
-      forceAppend.value = false
-      selectedSheets.value = (res.data?.sheets || [])
-        .filter((s: any) => s.status !== 'FAILED')
-        .map((s: any) => resultTargetName(s))
-      confirmVisible.value = true
-    }
+    const ok = await runValidation()
+    if (!ok) return
+    confirmVisible.value = true
   } finally {
     saving.value = false
   }
@@ -556,6 +740,7 @@ defineExpose({ open })
     :close-on-click-modal="false"
     append-to-body
     class="append-data-drawer"
+    body-class="append-drawer-body"
     @closed="emit('refresh')"
   >
     <div v-loading="loading" class="excel-append">
@@ -586,35 +771,68 @@ defineExpose({ open })
       <template v-if="currentSheetData">
         <h3 class="section-title">{{ t('data_source.append_data_preview') }}</h3>
         <div class="sheet-tabs">
-          <button
-            v-for="sheet in targetSheets"
-            :key="targetName(sheet)"
-            :class="currentSheet === targetName(sheet) ? 'active' : ''"
-            @click="currentSheet = targetName(sheet)"
+          <div
+            ref="sheetTabsScroller"
+            class="sheet-tabs-scroller"
+            @scroll.passive="updateSheetTabsState"
           >
-            <span class="sheet-tab-content">
-              <span class="sheet-tab-name">{{ targetName(sheet) }}</span>
-              <el-tooltip
-                v-if="sheetErrorMessages(sheet).length"
-                placement="top"
-                popper-class="sheet-error-tooltip"
-              >
-                <template #content>
-                  <div class="sheet-error-tips">
-                    <div
-                      v-for="(message, index) in sheetErrorMessages(sheet)"
-                      :key="index"
-                      class="sheet-error-tip-item"
-                    >
-                      {{ message }}
+            <button
+              v-for="sheet in targetSheets"
+              :key="targetName(sheet)"
+              :ref="el => setSheetTabRef(targetName(sheet), el)"
+              type="button"
+              :class="['sheet-tab', { active: currentSheet === targetName(sheet) }]"
+              :title="targetName(sheet)"
+              :aria-current="currentSheet === targetName(sheet) ? 'true' : undefined"
+              @click="selectSheet(targetName(sheet))"
+            >
+              <span class="sheet-tab-content">
+                <span class="sheet-tab-name">{{ targetName(sheet) }}</span>
+                <el-tooltip
+                  v-if="sheetErrorMessages(sheet).length"
+                  placement="top"
+                  popper-class="excel-append-error-tooltip"
+                >
+                  <template #content>
+                    <div class="excel-append-error-tooltip__body">
+                      <div
+                        v-for="(message, index) in sheetErrorMessages(sheet)"
+                        :key="index"
+                        class="excel-append-error-tooltip__item"
+                      >
+                        {{ message }}
+                      </div>
                     </div>
-                  </div>
-                </template>
-                <component :is="icon_warning_colorful_red" class="sheet-error-icon" />
-              </el-tooltip>
-            </span>
-          </button>
-          <span class="spacer" />
+                  </template>
+                  <component :is="icon_warning_colorful_red" class="sheet-error-icon" />
+                </el-tooltip>
+              </span>
+            </button>
+          </div>
+          <div v-if="hasOverflowingSheetTabs" class="sheet-tab-nav">
+            <button
+              type="button"
+              :disabled="!sheetTabsCanScrollLeft"
+              :aria-label="t('data_source.append_scroll_sheet_tabs_left')"
+              :title="t('data_source.append_scroll_sheet_tabs_left')"
+              @click="scrollSheetTabs(-1)"
+            >
+              <Icon name="icon_expand-left_filled"
+                ><icon_expandLeft_filled class="svg-icon"
+              /></Icon>
+            </button>
+            <button
+              type="button"
+              :disabled="!sheetTabsCanScrollRight"
+              :aria-label="t('data_source.append_scroll_sheet_tabs_right')"
+              :title="t('data_source.append_scroll_sheet_tabs_right')"
+              @click="scrollSheetTabs(1)"
+            >
+              <Icon name="icon_expand-right_filled"
+                ><icon_expandRight_filled class="svg-icon"
+              /></Icon>
+            </button>
+          </div>
         </div>
         <div class="preview-actions">
           <div class="inline-tabs">
@@ -765,6 +983,9 @@ defineExpose({ open })
         <span class="footer-note">{{ footerNote }}</span>
         <span class="flex" />
         <el-button @click="close">取消</el-button>
+        <el-button :loading="validating" @click="onValidate">
+          {{ t('datasource.validate') }}
+        </el-button>
         <el-button
           type="primary"
           :loading="saving"
@@ -773,7 +994,8 @@ defineExpose({ open })
             hasUnmatched ||
             hasDuplicateSource ||
             hasBlockingSheetIssue ||
-            validationFailed
+            validationFailed ||
+            !validationPassed
           "
           @click="onSave"
         >
@@ -842,7 +1064,6 @@ defineExpose({ open })
     </div>
     <template #footer>
       <el-button @click="confirmVisible = false">取消</el-button>
-      <span class="spacer" />
       <el-button
         type="primary"
         :loading="confirmSubmitting"
@@ -872,31 +1093,34 @@ defineExpose({ open })
     font-size: 16px;
     font-weight: 500;
   }
-  :deep(.ed-drawer__body) {
-    padding: 0;
-    overflow: auto;
-    scrollbar-gutter: stable;
-  }
-  :deep(.ed-drawer__footer) {
-    height: 64px;
-    padding: 0 24px;
-    border-top: 1px solid #dee0e3;
-    display: flex;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 12px;
-  }
-  :deep(.ed-drawer__footer .ed-button) {
-    min-width: 80px;
-    border-radius: 6px;
-  }
+}
+
+:global(.append-data-drawer .ed-drawer__footer) {
+  position: static;
+  flex: 0 0 auto;
+  height: 64px;
+  padding: 0 24px;
+  border-top: 1px solid #dee0e3;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+}
+
+:global(.append-data-drawer .ed-drawer__footer .ed-button) {
+  min-width: 80px;
+  border-radius: 6px;
+}
+
+:global(.append-drawer-body) {
+  padding: 0;
 }
 
 .excel-append {
   width: 800px;
   max-width: calc(100% - 48px);
   margin: 0 auto;
-  padding: 25px 0 88px;
+  padding: 25px 0 0;
   min-height: 100%;
 }
 
@@ -980,15 +1204,32 @@ defineExpose({ open })
 
 .sheet-tabs {
   display: flex;
+  align-items: flex-start;
+  width: 100%;
+  min-width: 0;
   flex-shrink: 0;
   min-height: 36px;
   border-bottom: 1px solid #dee0e3;
 }
 
-.sheet-tabs button {
+.sheet-tabs-scroller {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.sheet-tabs-scroller::-webkit-scrollbar {
+  display: none;
+}
+
+.sheet-tab {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: 0 0 auto;
   gap: 4px;
   height: 36px;
   padding: 0 20px;
@@ -999,6 +1240,10 @@ defineExpose({ open })
   max-width: 200px;
   cursor: pointer;
   color: #646a73;
+}
+
+.sheet-tab:hover {
+  color: #3370ff;
 }
 
 .sheet-tab-content {
@@ -1022,26 +1267,26 @@ defineExpose({ open })
   flex-shrink: 0;
 }
 
-:global(.sheet-error-tooltip) {
-  max-width: 480px;
-  max-height: 260px;
-  overflow-y: auto;
+:global(.excel-append-error-tooltip) {
+  max-width: min(480px, calc(100vw - 24px));
   padding: 10px 12px;
   line-height: 20px;
 }
 
-:global(.sheet-error-tooltip .sheet-error-tips) {
+:global(.excel-append-error-tooltip .excel-append-error-tooltip__body) {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
 }
 
-:global(.sheet-error-tooltip .sheet-error-tip-item) {
+:global(.excel-append-error-tooltip .excel-append-error-tooltip__item) {
   white-space: normal;
   word-break: break-all;
 }
 
-.sheet-tabs button.active {
+.sheet-tab.active {
   color: #3370ff;
   border-color: #dee0e3;
   border-top: 2px solid #3370ff;
@@ -1049,6 +1294,50 @@ defineExpose({ open })
   border-bottom: 1px solid #fff;
   margin-bottom: -1px;
   border-radius: 3px 3px 0 0;
+}
+
+.sheet-tab-nav {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 4px;
+  height: 36px;
+  padding-left: 8px;
+}
+
+.sheet-tab-nav button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid #dee0e3;
+  border-radius: 4px;
+  background: #fff;
+  color: #646a73;
+  cursor: pointer;
+}
+
+.sheet-tab-nav button:hover:not(:disabled) {
+  border-color: #3370ff;
+  background: #f0f5ff;
+  color: #3370ff;
+}
+
+.sheet-tab-nav button:disabled {
+  border-color: #edeef0;
+  background: #f5f6f7;
+  color: #bbbfc4;
+  cursor: not-allowed;
+}
+
+.sheet-tab-nav button .svg-icon {
+  width: 12px;
+  height: 12px;
+  display: block;
+  flex-shrink: 0;
 }
 
 .preview-actions {
@@ -1300,25 +1589,28 @@ defineExpose({ open })
   font-size: 12px;
 }
 
-.append-confirm-dialog {
-  :deep(.ed-dialog__header) {
-    padding: 18px 24px;
-    border-bottom: 1px solid #dee0e3;
-  }
-  :deep(.ed-dialog__body) {
-    padding: 24px;
-  }
-  :deep(.ed-dialog__footer) {
-    padding: 14px 24px;
-    border-top: 1px solid #dee0e3;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-  :deep(.ed-dialog__footer .ed-button) {
-    min-width: 80px;
-    border-radius: 6px;
-  }
+// 弹窗挂载到 body，不继承当前组件的 scoped 属性，通过唯一类名限定全局样式
+:global(.append-confirm-dialog .ed-dialog__header) {
+  padding: 18px 24px;
+  border-bottom: 1px solid #dee0e3;
+}
+:global(.append-confirm-dialog .ed-dialog__body) {
+  padding: 24px;
+}
+:global(.append-confirm-dialog .ed-dialog__footer) {
+  padding: 14px 24px;
+  border-top: 1px solid #dee0e3;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+:global(.append-confirm-dialog .ed-dialog__footer .ed-button) {
+  min-width: 80px;
+  border-radius: 6px;
+}
+:global(.append-confirm-dialog .ed-dialog__footer .ed-button + .ed-button) {
+  margin-left: 0;
 }
 
 .confirm-body {

@@ -19,6 +19,7 @@ import {
 import AiAuditFilters from './AiAuditFilters.vue'
 import SettingPageHeader from '@/views/system/common/SettingPageHeader.vue'
 import AiAuditDiagnosticSearch from './AiAuditDiagnosticSearch.vue'
+import AiAuditResource from './AiAuditResource.vue'
 import AiAuditSummaryDrawer from './AiAuditSummaryDrawer.vue'
 import { useAuditLabels } from './auditLabels'
 
@@ -71,6 +72,7 @@ const emptyOptions: AiAuditFilterOptions = {
   organizations: [],
   features: [],
   models: [],
+  modelIdentifiers: [],
   statuses: []
 }
 
@@ -80,6 +82,7 @@ const appliedFilters = shallowRef<AiAuditFilterValues>({})
 const showAdvanced = ref(false)
 const showLookup = ref(false)
 const advancedFields = [
+  'modelIdentifier',
   'actorName',
   'actorAccount',
   'resourceName',
@@ -311,12 +314,18 @@ onBeforeUnmount(() => request?.abort())
                 </div>
               </template>
             </el-table-column>
-            <el-table-column :label="tr('feature_resource')" min-width="158">
+            <el-table-column :label="tr('feature_resource')" min-width="240">
               <template #default="{ row }">
                 <div class="ai-records-item">
                   <span :title="featureLabel(row)">{{ featureLabel(row) }}</span>
+                  <AiAuditResource
+                    v-if="row.dataset || row.datasource"
+                    class="ai-records-secondary"
+                    :type="row.dataset ? 'dataset' : 'datasource'"
+                    :resource="row.dataset || row.datasource"
+                  />
                   <span
-                    v-if="row.resourceName || row.resourceId || row.resourceReference"
+                    v-else-if="row.resourceName || row.resourceId || row.resourceReference"
                     class="ai-records-secondary"
                     :title="row.resourceName ?? row.resourceId ?? row.resourceReference"
                   >

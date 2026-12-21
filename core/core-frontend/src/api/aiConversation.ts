@@ -88,6 +88,8 @@ export const getConversationResources = () =>
 export const openConversation = (
   value: {
     scene: 'sql' | 'dataset-sql' | 'dataset-calc-field'
+    datasetId?: string
+    datasetDraftId?: string
     calcField?: AiCalcFieldDraft
     resourceId: string
     editorId: string
