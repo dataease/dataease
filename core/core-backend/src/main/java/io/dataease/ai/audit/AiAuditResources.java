@@ -31,6 +31,7 @@ import java.util.Set;
 /** Resolve only resource IDs from retained audit rows already authorized for this viewer. */
 @Component
 public class AiAuditResources {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(AiAuditResources.class);
     private static final int IN_BATCH = 500;
     private final EntityManager em;
     private final AiAccess access;
@@ -68,7 +69,7 @@ public class AiAuditResources {
                 return null;
             return id.toString();
         } catch (RuntimeException unavailable) {
-            // Never record an unverified ID. The authorized datasource remains available in the audit.
+            LOG.warn("AI audit dataset verification unavailable, keeping datasource only ({})", unavailable.getClass().getSimpleName());
             return null;
         }
     }

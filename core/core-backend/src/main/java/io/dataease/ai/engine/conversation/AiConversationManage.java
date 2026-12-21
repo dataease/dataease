@@ -437,7 +437,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             else if (request.datasetDraftId() != null)
                 created.datasetRef = AiAuditDrafts.key(owner, request.datasetDraftId());
             else if (request.datasetId() != null)
-                created.datasetRef = auditResources.sqlDataset(owner, request.datasetId());
+                created.datasetRef = authorized(created, () -> auditResources.sqlDataset(owner, request.datasetId()));
         }
         // Resolution reads physical metadata. Only the final idempotency, history and capacity checks share the registry lock.
         OperationBinding duplicate;
