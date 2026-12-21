@@ -336,6 +336,9 @@ public class DatasourceSyncManage {
                             for (String requiredField : requiredFields) {
                                 Integer requiredIdx = targetIndex.get(requiredField);
                                 if (requiredIdx != null && StringUtils.isBlank(row[requiredIdx])) {
+                                    if (targetFields.get(requiredIdx).isPrimaryKey()) {
+                                        throw new IllegalArgumentException(Translator.get("i18n_excel_primary_key_empty", requiredField, r + 2));
+                                    }
                                     throw new IllegalArgumentException("required field is empty: " + requiredField);
                                 }
                             }
