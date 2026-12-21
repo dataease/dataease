@@ -1200,11 +1200,28 @@ public class DatasourceServer implements DatasourceApi {
         List<DatasetTableDTO> targetTables = ExcelUtils.getTables(targetRequest);
         List<ExcelSheetData> sourceSheets = fileData.getSheets();
         List<ExcelSheetAppendPreview> sheets = new ArrayList<>();
+        Map<String, String> confirmedSheetByTarget = new HashMap<>();
+        if (request.getConfirmedSheets() != null) {
+            for (ExcelSheetAppendConfirm confirm : request.getConfirmedSheets()) {
+                if (StringUtils.isNotBlank(confirm.getTargetSheetName()) && StringUtils.isNotBlank(confirm.getSheetName())) {
+                    confirmedSheetByTarget.put(confirm.getTargetSheetName(), confirm.getSheetName());
+                }
+            }
+        }
         // 本地与远程 Excel 追加统一按目标表组织预览：顶层 tab 是已有数据表，
-        // 每个目标表默认按名称匹配来源 Sheet，未匹配时来源留空并标记异常。
+        // 每个目标表默认按名称匹配来源 Sheet，未匹配时优先恢复用户上次保存的来源 Sheet。
         for (int i = 0; i < targetTables.size(); i++) {
             DatasetTableDTO target = targetTables.get(i);
-            ExcelSheetData sourceSheet = findDefaultSourceSheet(sourceSheets, target, i);
+            String confirmedSheetName = confirmedSheetByTarget.get(excelDataTableName(target.getTableName()));
+            ExcelSheetData sourceSheet = null;
+            if (StringUtils.isNotBlank(confirmedSheetName)) {
+                sourceSheet = sourceSheets.stream()
+                    .filter(s -> confirmedSheetName.equals(s.getExcelLabel()))
+                    .findFirst().orElse(null);
+            }
+            if (sourceSheet == null) {
+                sourceSheet = findDefaultSourceSheet(sourceSheets, target, i);
+            }
             sheets.add(buildTargetSheetAppendPreview(target, sourceSheet, targetRequest, request.getConfirmedMappings()));
         }
         ExcelAppendPreviewVO preview = new ExcelAppendPreviewVO();

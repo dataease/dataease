@@ -885,6 +885,11 @@ const uploadSuccess = response => {
     form.value.name = response.data.excelLabel
   }
   remoteSourceSheets.value = response.data.sheets || []
+  state.excelData = [response.data]
+  if (isEdit.value && !isReplaceMode.value) {
+    // 编辑态追加：目标表 tabs 由 loadAppendPreview 设置，这里先不展示来源 Sheet tabs，避免 7 个 Sheet 闪跳成目标表数量。
+    return
+  }
   tabList.value = response.data.sheets.map(ele => {
     const { sheetId, tableName, newSheet } = ele
     return {
@@ -893,7 +898,6 @@ const uploadSuccess = response => {
       newSheet: newSheet
     }
   })
-  state.excelData = [response.data]
   const [sheet] = tabList.value
   sheet && handleTabClick(sheet)
 }
@@ -903,6 +907,7 @@ const loadAppendPreview = async response => {
   invalidateValidationState()
   appendRule.fileKey = response.data.path
   let confirmedMappings = []
+  let confirmedSheets = []
   if (isEdit.value && form.value.id) {
     try {
       const ruleRes = await getAppendRule(form.value.id)
@@ -914,6 +919,7 @@ const loadAppendPreview = async response => {
             sourceColumn: mapping.sourceColumn
           }))
         )
+        confirmedSheets = ruleRes.data?.sheets || []
       }
     } catch (e) {
       // 读取已有规则失败时，按无确认映射处理
@@ -922,7 +928,8 @@ const loadAppendPreview = async response => {
   return previewAppend({
     datasourceId: form.value.id || 0,
     fileKey: response.data.path,
-    confirmedMappings
+    confirmedMappings,
+    confirmedSheets
   }).then(pr => {
     if (pr?.code !== 0) return
     const sheetList = pr.data?.sheets || []

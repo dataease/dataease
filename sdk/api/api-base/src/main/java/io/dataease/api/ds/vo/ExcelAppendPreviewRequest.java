@@ -11,4 +11,6 @@ public class ExcelAppendPreviewRequest {
     private String fileKey;
     private String fileFingerprint;
     private List<ExcelFieldMapping> confirmedMappings;
+    /** 已保存的追加 Sheet 匹配（targetSheetName -> sheetName），用于名称不一致时恢复用户上次选择的来源 Sheet。 */
+    private List<ExcelSheetAppendConfirm> confirmedSheets;
 }
