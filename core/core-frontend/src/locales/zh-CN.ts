@@ -5599,6 +5599,11 @@ export default {
     saved_definition: '任务保存配置',
     actual_definition: '数据库实际结构',
     actual_column_missing: '未找到对应字段',
+    repair_mappings: '恢复字段配置',
+    remove_mapping: '清理映射',
+    mapping_only_effect: '仅移除任务中的失效映射，不修改目标表',
+    confirm_mapping_repair: '我已核对恢复内容及目标字段实际容量',
+    confirm_remove_mapping: '我确认移除所列失效映射，不删除目标列',
     align_precision: '按实际精度校准配置',
     precision_alignment_help:
       '本次仅将任务中未指定的数值精度校准为数据库实际值，不修改目标表、不扩大字段容量，也不执行数据同步。请先确认实际容量满足业务需要',

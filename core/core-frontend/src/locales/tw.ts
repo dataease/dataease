@@ -5585,6 +5585,11 @@ export default {
     saved_definition: '任務已儲存設定',
     actual_definition: '資料庫實際結構',
     actual_column_missing: '找不到對應欄位',
+    repair_mappings: '復原欄位設定',
+    remove_mapping: '清理對應',
+    mapping_only_effect: '僅移除任務中失效的對應，不修改目標表',
+    confirm_mapping_repair: '我已核對復原內容及目標欄位實際容量',
+    confirm_remove_mapping: '我確認移除所列失效對應，不刪除目標欄位',
     align_precision: '依實際精度校準設定',
     precision_alignment_help:
       '本次僅將任務中未指定的數值精度校準為資料庫實際值，不修改目標表、不擴大欄位容量，也不執行資料同步。請先確認實際容量符合業務需求',

@@ -29,14 +29,14 @@ export const getFieldChanges = (
       .map(step => [step.before.fieldName, step.after.fieldName] as const)
   )
   const matched = new Set<string>()
-  const result: { before?: ITableField; after?: ITableField }[] = []
+  const result: { before?: ITableField; after?: ITableField; mappingOnly?: boolean }[] = []
   before.forEach(field => {
     const next = after.find(
       item => item.fieldName === (renames.get(field.fieldName) || field.fieldName)
     )
     if (next) matched.add(next.fieldName)
     if (!next || fieldSignature(field) !== fieldSignature(next))
-      result.push({ before: field, after: next })
+      result.push({ before: field, after: next, mappingOnly: !next && steps.length === 0 })
   })
   after
     .filter(field => !matched.has(field.fieldName))
