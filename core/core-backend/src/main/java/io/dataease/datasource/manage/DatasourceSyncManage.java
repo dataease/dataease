@@ -220,6 +220,19 @@ public class DatasourceSyncManage {
                     if (sourceSheet == null || target == null) {
                         result.setStatus("FAILED");
                         result.setErrors(List.of());
+                        if (!dryRun) {
+                            String message = sourceSheet == null
+                                ? Translator.get("i18n_excel_sheet_match_failed", confirm.getSheetName())
+                                : Translator.get("i18n_excel_target_match_failed",
+                                    StringUtils.defaultIfBlank(confirm.getTargetSheetName(), confirm.getSheetName()));
+                            CoreDatasourceTaskLog log = datasourceTaskServer.initTaskLog(coreDatasource.getId(), null,
+                                confirm.getSheetName(), triggerType);
+                            log.setTaskStatus(TaskStatus.Error.toString());
+                            log.setInfo("append uploaded excel failed: " + message);
+                            log.setFileFingerprint(fileFingerprint);
+                            log.setEndTime(System.currentTimeMillis());
+                            datasourceTaskServer.saveLog(log);
+                        }
                         sheetResults.add(result);
                         continue;
                     }

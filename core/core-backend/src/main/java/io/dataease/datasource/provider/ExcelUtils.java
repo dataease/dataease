@@ -324,15 +324,20 @@ public class ExcelUtils {
         if (includeColumnIndexes != null && !includeColumnIndexes.isEmpty()) {
             readOptions.setIncludeColumnIndexes(includeColumnIndexes);
         }
+        boolean matched = false;
         try (ExcelReadSession session = ExcelIO.openRead(inputStream, readOptions)) {
             for (ExcelSheetInfo sheet : session.getSheets()) {
                 if (!sheetName.equalsIgnoreCase(sheet.getSheetName())) {
                     continue;
                 }
+                matched = true;
                 session.read(sheet, handler);
                 handler.throwIfEmptyHeaderHasData(sheet.getSheetName());
                 break;
             }
+        }
+        if (!matched) {
+            throw new IllegalArgumentException(Translator.get("i18n_excel_sheet_match_failed", sheetName));
         }
         handler.flush();
     }
