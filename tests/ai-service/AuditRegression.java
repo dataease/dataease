@@ -14,6 +14,7 @@ import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.security.credential.AiSecrets;
 import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.security.identity.AiDeploymentMode;
+import io.dataease.ai.security.identity.AiOwnerContext;
 import io.dataease.ai.server.AiConversationServer;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.ai.audit.AiAuditResources;
@@ -31,6 +32,8 @@ import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.api.permissions.org.api.OrgApi;
 import io.dataease.api.permissions.org.vo.OrgPageVO;
 import io.dataease.api.permissions.user.api.UserApi;
+import io.dataease.constant.AuthEnum;
+import io.dataease.constant.BusiResourceEnum;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
 import io.dataease.model.BusiNodeVO;
@@ -184,6 +187,7 @@ public final class AuditRegression {
             beans.addBean("conversation", conversations);
             var decision = new java.util.concurrent.atomic.AtomicReference<Boolean>(true);
             var readRevoked = new java.util.concurrent.atomic.AtomicBoolean();
+            var deniedDataset = new java.util.concurrent.atomic.AtomicReference<AuthEnum>();
             var resourceChecks = new java.util.concurrent.atomic.AtomicInteger();
             var checkedTarget = new java.util.concurrent.atomic.AtomicReference<Long>();
             var restriction = new java.util.concurrent.atomic.AtomicReference<Set<Long>>();
@@ -215,7 +219,11 @@ public final class AuditRegression {
                         if (method.getName().equals("checkAuth")) {
                             var request = (BusiPerCheckDTO) args[0];
                             resourceChecks.incrementAndGet();
-                            if (readRevoked.get() && request.getId().equals(11L)) {
+                            // Outside the session's organization another role would grant MANAGE.
+                            boolean denied = request.getBusiEnum() == BusiResourceEnum.DATASET
+                                    && request.getAuthEnum() == deniedDataset.get()
+                                    && (request.getAuthEnum() == AuthEnum.READ || AiOwnerContext.active(access.capture().actor()));
+                            if (denied || readRevoked.get() && request.getId().equals(11L)) {
                                 throw new DEException(50001, "Legacy resource authorization error").causedBy(
                                         DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden"));
                             }
@@ -688,7 +696,7 @@ public final class AuditRegression {
             mode.set("dataset-editor");
             var editors = MockMvcBuilders.standaloneSetup(new ToolConversationRegression.ConnectedEditor(conversations),
                     new io.dataease.ai.server.AiAuditServer(audit)).build();
-            verifyDatasetResources(editors, json, jdbc, em, manager, folder, auditAccess, replies);
+            verifyDatasetResources(editors, json, jdbc, em, manager, folder, auditAccess, replies, deniedDataset);
             try {
                 mode.set("text-only");
                 replies.add(new Reply("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":false}}]}\n\n"));
@@ -1190,7 +1198,7 @@ public final class AuditRegression {
                 .param("resourceName", "ordERS").param("pageSize", "1").param("page", "2"))
                 .andReturn().getResponse().getContentAsString());
         if (byDataset.path("total").asInt() != 2 || !"audit-names-12193".equals(byDataset.at("/items/0/executionId").asText())
-                || !"Other source 12193".equals(byDataset.at("/items/0/datasource/name").asText()) || resourceChecks.get() > 2)
+                || !"Other source 12193".equals(byDataset.at("/items/0/datasource/name").asText()) || resourceChecks.get() != 2)
             throw new AssertionError("Check only the matching dataset and the displayed source: " + resourceChecks + " checks, " + byDataset);
         restriction.set(null);
         System.out.println("PASS resource search over " + BATCH_NAME_ROWS + " calls, stable second page, " + resourceChecks + " resource checks for selective name");
@@ -1210,7 +1218,7 @@ public final class AuditRegression {
         return "/ai/audit/" + execution.get("executionId").asText() + "/summary";
     }
 
-    private static void assertResourceCount(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+    private static JsonNode assertResourceCount(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
             String name, String id, int expected) throws Exception {
         var query = get("/ai/audit");
         if (name != null) query.param("resourceName", name);
@@ -1218,11 +1226,12 @@ public final class AuditRegression {
         var page = json.readTree(mvc.perform(query).andReturn().getResponse().getContentAsString());
         if (page.path("total").asInt(-1) != expected)
             throw new AssertionError("Unexpected resource matches for " + name + " / " + id + ": " + page.path("total"));
+        return page;
     }
 
     private static void verifyDatasetResources(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
             JdbcTemplate jdbc, EntityManager em, PlatformTransactionManager manager, BusiNodeVO folder,
-            AiAccess access, Queue<Reply> replies) throws Exception {
+            AiAccess access, Queue<Reply> replies, java.util.concurrent.atomic.AtomicReference<AuthEnum> deniedDataset) throws Exception {
         var draft = UUID.randomUUID();
         String path = datasetCall(mvc, json, "dataset-sql", Map.of("datasetDraftId", draft), false);
         var original = json.readTree(mvc.perform(get(path)).andReturn().getResponse().getContentAsString());
@@ -1273,21 +1282,28 @@ public final class AuditRegression {
                     || !String.valueOf(savedId).equals(current.at("/dataset/id").asText()))
                 throw new AssertionError("Both editors must show the current resource path: " + current);
         }
-        jdbc.update("delete from per_busi_resource where id=?", savedId);
+        deniedDataset.set(AuthEnum.MANAGE);
         String denied = datasetCall(mvc, json, "dataset-sql", Map.of("datasetId", savedId), false);
-        if (json.readTree(mvc.perform(get(denied)).andReturn().getResponse().getContentAsString()).hasNonNull("dataset"))
-            throw new AssertionError("An unverified dataset must not block SQL or be attributed to its audit");
-        folder.setChildren(List.of());
+        var fallback = json.readTree(mvc.perform(get(denied)).andReturn().getResponse().getContentAsString());
+        if (fallback.hasNonNull("dataset") || !"11".equals(fallback.at("/datasource/id").asText()))
+            throw new AssertionError("SQL must keep only its datasource when the session owner lacks dataset MANAGE");
+        deniedDataset.set(AuthEnum.READ);
         assertResourceCount(mvc, json, "Orders", null, 0);
         assertResourceCount(mvc, json, null, datasetId, 3);
         jdbc.update("update core_ai_audit_execution set resource_reference='dataset-sql:19@v1' where dataset_ref=?", String.valueOf(savedId));
         var unavailable = json.readTree(mvc.perform(get(sql)).andReturn().getResponse().getContentAsString());
         if (!"FORBIDDEN".equals(unavailable.at("/dataset/status").asText())
                 || !"DELETED".equals(unavailable.at("/datasource/status").asText())
-                || unavailable.at("/dataset/path").isTextual() || unavailable.at("/datasource/path").isTextual())
+                || unavailable.at("/dataset/name").isTextual() || unavailable.at("/dataset/path").isTextual()
+                || unavailable.at("/datasource/path").isTextual())
             throw new AssertionError("Do not conflate missing resources with denied resources: " + unavailable);
+        deniedDataset.set(null);
+        folder.setChildren(List.of());
+        jdbc.update("delete from per_busi_resource where id=?", savedId);
         jdbc.update("delete from core_dataset_group where id=?", savedId);
-        assertResourceCount(mvc, json, null, datasetId, 3);
+        var deleted = assertResourceCount(mvc, json, null, datasetId, 3);
+        if (!"DELETED".equals(deleted.at("/items/0/dataset/status").asText()))
+            throw new AssertionError("A deleted dataset must still match its recorded ID and show the deletion");
         System.out.println("PASS editor audit, rollback and isolated first save, current paths, same-resource filters, deletion and denied access");
     }
 
