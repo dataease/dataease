@@ -387,6 +387,9 @@ public class ExcelUtils {
         if (!matched) {
             throw new IllegalArgumentException(Translator.get("i18n_excel_sheet_match_failed", sheetName));
         }
+        if (expectedColumns != null && !handler.headerSeen()) {
+            throw new IllegalArgumentException(Translator.get("i18n_excel_first_row_empty"));
+        }
         handler.flush();
     }
 
@@ -424,6 +427,7 @@ public class ExcelUtils {
         private final List<Integer> emptyHeaderKeys = new ArrayList<>();
         private final Set<Integer> emptyHeaderColumnsWithData = new LinkedHashSet<>();
         private final List<String[]> batch = new ArrayList<>();
+        private boolean headerSeen = false;
 
         BatchSheetHandler(int batchSize, int columnCount, List<Integer> includeColumnIndexes,
                           List<String> expectedColumns, ExcelBatchConsumer consumer) {
@@ -436,6 +440,7 @@ public class ExcelUtils {
 
         @Override
         public void onHeader(Map<Integer, ExcelCell> headMap) {
+            headerSeen = true;
             List<Integer> keys = new ArrayList<>(headMap.keySet());
             Collections.sort(keys);
             List<String> sourceHeader = new ArrayList<>();
@@ -471,6 +476,14 @@ public class ExcelUtils {
                 return cellData.getNumberValue() == null ? null : cellData.getNumberValue().toString();
             }
             return cellData.getStringValue();
+        }
+
+        private String normalizeHeader(String value) {
+            return StringUtils.defaultString(value).replace(UFEFF, "");
+        }
+
+        private boolean headerSeen() {
+            return headerSeen;
         }
 
         private void validateSourceHeader(List<String> sourceHeader) {
