@@ -277,6 +277,10 @@ public class DatasourceSyncManage {
                         if (!mappingByTarget.containsKey(targetField.getName())) {
                             throw new IllegalArgumentException("missing mapping for target field: " + targetField.getName());
                         }
+                        String sourceColumn = mappingByTarget.get(targetField.getName());
+                        if (!sourceIndex.containsKey(sourceColumn)) {
+                            throw new IllegalArgumentException(Translator.get("i18n_excel_source_column_not_found", sourceColumn));
+                        }
                     }
                     List<String> primaryKeys = targetFields.stream()
                         .filter(TableField::isPrimaryKey)
