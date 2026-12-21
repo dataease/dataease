@@ -6,6 +6,7 @@ import com.github.xiaoymin.knife4j.annotations.ApiSupport;
 import io.dataease.api.permissions.auth.dto.*;
 import io.dataease.api.permissions.auth.vo.PermissionValVO;
 import io.dataease.api.permissions.auth.vo.ResourceNodeVO;
+import io.dataease.constant.BusiResourceEnum;
 import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
 import io.dataease.model.ExportTaskDTO;
@@ -45,6 +46,11 @@ public interface InteractiveAuthApi {
             }
         }
         return allowed;
+    }
+
+    /** Internal only. Older extensions require the caller to check READ for each candidate. */
+    default Set<Long> readableAiAuditResources(BusiResourceEnum type, Set<Long> candidates) {
+        throw new UnsupportedOperationException("Batch audit resource authorization unavailable");
     }
 
     /** Explicit internal AI authorization. Missing capabilities and intercepted null results deny. */

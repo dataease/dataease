@@ -144,14 +144,40 @@ public class AiAuditResources {
                 tree = type == BusiResourceEnum.DATASOURCE ? datasources.getObject().tree(request) : datasets.getObject().tree(request);
                 if (tree == null) tree = List.of();
             }
-            if (!checked.containsAll(ids))
-                collect(tree, "", ids, term, viewer);
+            if (!checked.containsAll(ids)) {
+                var candidates = new HashMap<Long, Resource>();
+                collect(tree, "", ids, term, candidates);
+                var allowed = readable(viewer, candidates.keySet());
+                candidates.forEach((id, resource) -> {
+                    if (allowed.contains(id)) verified.put(resource.id(), resource);
+                });
+            }
             // Only a displayed page needs to distinguish deleted resources from unreadable ones.
             if (term == null) unavailable(ids, type, verified);
             access.verify(viewer, false);
         }
 
-        private void collect(List<BusiNodeVO> nodes, String prefix, Set<String> ids, String term, AiAccess.Identity viewer) {
+        private Set<Long> readable(AiAccess.Identity viewer, Set<Long> ids) {
+            if (ids.isEmpty()) return Set.of();
+            if (viewer.deployment().organizations()) {
+                var auth = authorization.getIfAvailable();
+                if (auth == null) throw AiErrors.error("permission_unconfirmed");
+                try {
+                    var allowed = auth.readableAiAuditResources(type, ids);
+                    if (allowed == null) throw AiErrors.error("permission_unconfirmed");
+                    return allowed;
+                } catch (UnsupportedOperationException legacy) {
+                    // The previous extension only supports individual READ checks.
+                }
+            }
+            var allowed = new HashSet<Long>();
+            for (Long id : ids) {
+                if (permitted(viewer, type, id, AuthEnum.READ)) allowed.add(id);
+            }
+            return allowed;
+        }
+
+        private void collect(List<BusiNodeVO> nodes, String prefix, Set<String> ids, String term, Map<Long, Resource> candidates) {
             if (nodes == null) return;
             for (var node : nodes) {
                 var id = node.getId();
@@ -159,11 +185,11 @@ public class AiAuditResources {
                 boolean visible = !node.isOrgRoot() && id != null && id > 0 && name != null && !name.isBlank()
                         && (node.getWeight() == null || node.getWeight() >= AuthEnum.READ.getWeight());
                 if (!Boolean.TRUE.equals(node.getLeaf())) {
-                    collect(node.getChildren(), visible ? prefix + name + " / " : prefix, ids, term, viewer);
+                    collect(node.getChildren(), visible ? prefix + name + " / " : prefix, ids, term, candidates);
                 } else if (visible && ids.contains(id.toString())
                         && (term == null || name.toLowerCase(Locale.ROOT).contains(term))
-                        && checked.add(id.toString()) && permitted(viewer, type, id, AuthEnum.READ)) {
-                    verified.put(id.toString(), new Resource(id.toString(), prefix + name, "AVAILABLE", name));
+                        && checked.add(id.toString())) {
+                    candidates.put(id, new Resource(id.toString(), prefix + name, "AVAILABLE", name));
                 }
             }
         }
