@@ -247,9 +247,7 @@ const nextClick = () => {
 }
 
 :global(.sheet-error-tooltip) {
-  max-width: 480px;
-  max-height: 260px;
-  overflow-y: auto;
+  max-width: min(480px, calc(100vw - 24px));
   padding: 10px 12px;
   line-height: 20px;
 }
@@ -258,6 +256,8 @@ const nextClick = () => {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
 }
 
 :global(.sheet-error-tooltip .sheet-error-tip-item) {
