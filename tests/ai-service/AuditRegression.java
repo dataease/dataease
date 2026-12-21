@@ -216,13 +216,18 @@ public final class AuditRegression {
                             checkedTarget.set(target);
                             return restriction.get() != null && target != null ? restriction.get().contains(target) : decision.get();
                         }
+                        // Exercise the older extension's individual checks in the revoked datasource case.
+                        if (method.getName().equals("readableAiAuditResources") && !readRevoked.get()) {
+                            resourceChecks.incrementAndGet();
+                            return args[0] == BusiResourceEnum.DATASET && deniedDataset.get() == AuthEnum.READ
+                                    ? Set.of() : args[1];
+                        }
                         if (method.getName().equals("checkAuth")) {
                             var request = (BusiPerCheckDTO) args[0];
                             resourceChecks.incrementAndGet();
                             // Outside the session's organization another role would grant MANAGE.
                             boolean denied = request.getBusiEnum() == BusiResourceEnum.DATASET
-                                    && request.getAuthEnum() == deniedDataset.get()
-                                    && (request.getAuthEnum() == AuthEnum.READ || AiOwnerContext.active(access.capture().actor()));
+                                    && request.getAuthEnum() == deniedDataset.get() && AiOwnerContext.active(access.capture().actor());
                             if (denied || readRevoked.get() && request.getId().equals(11L)) {
                                 throw new DEException(50001, "Legacy resource authorization error").causedBy(
                                         DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden"));
@@ -1182,6 +1187,7 @@ public final class AuditRegression {
                 + "values (?,?,?,'development-assistant',?,?,?,?,'COMPLETED',0)", rows);
         restriction.set(Set.of(29L));
         for (int page : List.of(2, 551)) {
+            resourceChecks.set(0);
             var result = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(start))
                     .param("startedBefore", String.valueOf(start + 1)).param("actorName", "large roster")
                     .param("actorAccount", "batch-user").param("resourceName", "included source")
@@ -1190,6 +1196,7 @@ public final class AuditRegression {
             var expectedIds = page == 2 ? List.of("audit-names-12194", "audit-names-12192") : List.of();
             if (result.path("total").asLong(-1) != 1100 || !expectedIds.equals(result.path("items").findValuesAsText("executionId")))
                 throw new AssertionError("large name filters must preserve exact intersection, stable page order and authorized total: " + result);
+            if (resourceChecks.get() != 1) throw new AssertionError("Expected a single batch READ for matching sources");
         }
         jdbc.update("update core_ai_audit_execution set dataset_ref='9007199254740993' where id in ('audit-names-12193','audit-names-12194')");
         resourceChecks.set(0);
