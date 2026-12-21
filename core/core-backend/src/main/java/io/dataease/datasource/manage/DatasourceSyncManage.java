@@ -295,6 +295,7 @@ public class DatasourceSyncManage {
                     Set<String> existingPrimaryKeys = primaryKeys.isEmpty() ? Set.of()
                         : loadExistingKeys(provider, engineRequest, target.getTableName(), primaryKeys);
                     Set<String> seenKeys = new HashSet<>();
+                    Set<String> seenPrimaryKeys = new HashSet<>();
                     List<String[]> rows = new ArrayList<>();
                     List<ExcelAppendError> errors = new ArrayList<>();
                     int readRows = 0;
@@ -366,6 +367,9 @@ public class DatasourceSyncManage {
                                     pkJoiner.add(pkIdx == null || row[pkIdx] == null ? "" : row[pkIdx]);
                                 }
                                 String primaryKey = pkJoiner.toString();
+                                if (!seenPrimaryKeys.add(primaryKey)) {
+                                    throw new IllegalArgumentException(Translator.get("i18n_excel_duplicate_primary_key"));
+                                }
                                 if (existingPrimaryKeys.contains(primaryKey)) {
                                     updated++;
                                 } else {
@@ -399,9 +403,16 @@ public class DatasourceSyncManage {
                         mergeAppendFailure(coreDatasource.getId(), result.getSheetName(), result);
                         if (!dryRun) {
                             CoreDatasourceTaskLog log = datasourceTaskServer.initTaskLog(coreDatasource.getId(), null,
-                                result.getSheetName(), triggerType);
+                                target.getTableName(), triggerType);
                             log.setTaskStatus(TaskStatus.Error.toString());
-                            log.setInfo("append uploaded excel failed: " + errors.size() + " rows invalid");
+                            String errorDetail = errors.stream()
+                                    .map(ExcelAppendError::getMessage)
+                                    .filter(StringUtils::isNotBlank)
+                                    .distinct()
+                                    .limit(3)
+                                    .collect(Collectors.joining("; "));
+                            log.setInfo("append uploaded excel failed: " + errors.size() + " rows invalid"
+                                    + (StringUtils.isNotBlank(errorDetail) ? ": " + errorDetail : ""));
                             log.setFileFingerprint(fileFingerprint);
                             log.setInsertedRows(0);
                             log.setUpdatedRows(0);
@@ -637,6 +648,13 @@ public class DatasourceSyncManage {
             int readRows = 0;
             int blankRows = 0;
             int errorRows = 0;
+            List<String> primaryKeyFields = reqSheet.getFields() == null ? List.of()
+                    : reqSheet.getFields().stream()
+                        .filter(f -> f != null && Boolean.TRUE.equals(f.getPrimaryKey())
+                                && StringUtils.isNotBlank(f.getName()))
+                        .map(ExcelSourceFieldValidate::getName)
+                        .toList();
+            Set<String> seenPrimaryKeys = new HashSet<>();
             List<String[]> data = sheet.getData();
             if (reqSheet.getFields() != null && data != null) {
                 for (int r = 0; r < data.size(); r++) {
@@ -674,6 +692,28 @@ public class DatasourceSyncManage {
                             error.setField(f.getName());
                             error.setErrorType("VALIDATION");
                             error.setMessage(e.getMessage());
+                            errors.add(error);
+                        }
+                    }
+                    if (!primaryKeyFields.isEmpty()) {
+                        StringJoiner pkJoiner = new StringJoiner("\u0000");
+                        boolean allBlank = true;
+                        for (String pkField : primaryKeyFields) {
+                            Integer pkIdx = colIndex.get(pkField);
+                            String pkValue = pkIdx != null && pkIdx < row.length ? StringUtils.defaultString(row[pkIdx]) : "";
+                            if (StringUtils.isNotBlank(pkValue)) {
+                                allBlank = false;
+                            }
+                            pkJoiner.add(pkValue);
+                        }
+                        if (!allBlank && !seenPrimaryKeys.add(pkJoiner.toString())) {
+                            errorRows++;
+                            ExcelAppendError error = new ExcelAppendError();
+                            error.setSheet(sheet.getExcelLabel());
+                            error.setRowNumber(r + 2);
+                            error.setField(String.join(",", primaryKeyFields));
+                            error.setErrorType("DUPLICATE_PRIMARY_KEY");
+                            error.setMessage(Translator.get("i18n_excel_duplicate_primary_key"));
                             errors.add(error);
                         }
                     }

@@ -569,7 +569,8 @@ const buildSourceValidatePayload = () => {
         .map(field => ({
           name: field.name || field.originName,
           fieldType: field.fieldType,
-          length: field.length
+          length: field.length,
+          primaryKey: field.primaryKey
         }))
     }))
   return { fileKey: fileData?.path, sheets }
