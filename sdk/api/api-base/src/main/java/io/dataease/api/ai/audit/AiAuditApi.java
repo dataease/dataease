@@ -15,7 +15,14 @@ public interface AiAuditApi {
     record Search(Integer page, Integer pageSize, Long startedFrom, Long startedBefore,
             String actorName, String actorAccount, String resourceName, String resourceId,
             String organizationId, String feature, String modelId, String status,
-            String sortBy, String sortDirection) {
+            String sortBy, String sortDirection, String modelIdentifier) {
+        public Search(Integer page, Integer pageSize, Long startedFrom, Long startedBefore,
+                String actorName, String actorAccount, String resourceName, String resourceId,
+                String organizationId, String feature, String modelId, String status,
+                String sortBy, String sortDirection) {
+            this(page, pageSize, startedFrom, startedBefore, actorName, actorAccount, resourceName, resourceId,
+                    organizationId, feature, modelId, status, sortBy, sortDirection, null);
+        }
         public Search(Integer page, Integer pageSize, Long startedFrom, Long startedBefore) {
             this(page, pageSize, startedFrom, startedBefore, null, null, null, null,
                     null, null, null, null, null, null);
@@ -23,10 +30,19 @@ public interface AiAuditApi {
     }
     record Option(String id, String label,
             @JsonInclude(JsonInclude.Include.NON_NULL) String modelIdentifier,
-            @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean deleted) {
+            @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean deleted,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Long deletedAt) {
+        public Option(String id, String label, String modelIdentifier, boolean deleted) {
+            this(id, label, modelIdentifier, deleted, null);
+        }
         public Option(String id, String label) { this(id, label, null, false); }
     }
-    record FilterOptions(List<Option> organizations, List<String> features, List<Option> models, List<String> statuses) { }
+    record FilterOptions(List<Option> organizations, List<String> features, List<Option> models, List<String> statuses,
+            List<String> modelIdentifiers) {
+        public FilterOptions(List<Option> organizations, List<String> features, List<Option> models, List<String> statuses) {
+            this(organizations, features, models, statuses, List.of());
+        }
+    }
     record Page(List<Summary> items, long total, int page, int pageSize, FilterOptions options) {
         public Page(List<Summary> items, long total, int page, int pageSize) {
             this(items, total, page, pageSize, new FilterOptions(List.of(), List.of(), List.of(), List.of()));

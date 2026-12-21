@@ -365,12 +365,14 @@ public class Regression {
             s=manage.setting();String clear=manage.impact("SETTINGS","null:true").token();
             manage.saveSettings(new SettingsChange(s.getRowVersion(),true,null,false,60,30000,4096,5,2,clear));
             Model before=manage.detail(saved.id());manage.action(saved.id(),new ModelAction(before.rowVersion(),null,null),true);
-            check(models.findById(saved.id()).orElseThrow().getDeletedAt()!=null,"deleted ID tombstone");
-            check(models.findById(saved.id()).orElseThrow().getKeyEnvelope()==null,"deleted key cleared");
+            var deleted = models.findById(saved.id()).orElseThrow();
+            check(deleted.getDeletedAt() != null && before.name().equals(deleted.getName())
+                    && before.modelIdentifier().equals(deleted.getModelIdentifier()), "deleted model keeps its last name and identifier");
+            check(deleted.getKeyEnvelope() == null && "deleted".equals(deleted.getBaseUrl()), "deleted connection and key cleared");
             rejects(() -> sensitive.loadAuthorized(saved.id().toString()), "deleted model key rejected");
             rejects(() -> manage.save(c,true),"old create cannot resurrect deleted ID");
             Draft next=manage.draft();c.setId(next.id());c.setDraftHandle(next.draftHandle());c.setName("Renamed");c.setTestProof(manage.testProof(manage.candidate(c,true)));manage.save(c,true);
-            check(models.count()==2,"soft delete releases name but preserves ID");
+            check(models.count() == 2 && !next.id().equals(deleted.getId()), "soft delete releases name but preserves ID");
             CoreAiSetting runtimeSetting=manage.setting();
             String runtimeImpact=manage.impact("SETTINGS",next.id()+":true").token();
             manage.saveSettings(new SettingsChange(runtimeSetting.getRowVersion(),true,next.id(),false,60,30000,4096,5,2,runtimeImpact));

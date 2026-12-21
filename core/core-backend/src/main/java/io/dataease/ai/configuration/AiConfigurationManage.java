@@ -382,7 +382,7 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 if (Objects.equals(id, s.getDefaultModelId())) throw AiErrors.error("referenced");
                 if (references(id) != 0) throw AiErrors.error(access.mode().organizations() ? "referenced" : "historical_referenced");
                 m.setDeletedAt(System.currentTimeMillis()); m.setEnabled(false); m.setKeyEnvelope(null);
-                m.setName("[deleted]"); m.setNameKey("deleted:" + id); m.setBaseUrl("deleted"); m.setModelIdentifier("deleted");
+                m.setNameKey(CoreAiModel.retiredNameKey(id)); m.setBaseUrl("deleted");
                 m.setProcessingNote(null); m.setProcessingLocation("UNKNOWN"); m.setValidatedRevision(null); m.setLastTestTime(null); m.setLastTestStatus("UNTESTED"); m.setLastTestErrorCode(null);
             } else {
                 if (a.enabled() == null) throw AiErrors.error("invalid");

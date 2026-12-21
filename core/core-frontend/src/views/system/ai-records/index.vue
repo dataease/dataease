@@ -72,6 +72,7 @@ const emptyOptions: AiAuditFilterOptions = {
   organizations: [],
   features: [],
   models: [],
+  modelIdentifiers: [],
   statuses: []
 }
 
@@ -81,6 +82,7 @@ const appliedFilters = shallowRef<AiAuditFilterValues>({})
 const showAdvanced = ref(false)
 const showLookup = ref(false)
 const advancedFields = [
+  'modelIdentifier',
   'actorName',
   'actorAccount',
   'resourceName',
