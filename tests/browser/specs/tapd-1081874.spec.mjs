@@ -17,10 +17,10 @@ test("sheet error tooltip wraps short messages and scrolls only overflow content
   await page.evaluate(() => {
     // 提示通过 body 挂载，仅继承组件库默认浮层样式；贴边的提示将由真实 tooltip 定位器移入视口。
     const popper = document.createElement("div");
-    popper.className = "ed-popper is-dark sheet-error-tooltip";
+    popper.className = "ed-popper is-dark excel-append-error-tooltip";
     popper.setAttribute("role", "tooltip");
     const tips = document.createElement("div");
-    tips.className = "sheet-error-tips";
+    tips.className = "excel-append-error-tooltip__body";
     popper.append(tips);
     document.body.append(popper);
     Object.assign(window, { __tips: tips, __popper: popper });
@@ -42,7 +42,7 @@ test("sheet error tooltip wraps short messages and scrolls only overflow content
       window.__tips.replaceChildren(
         ...entries.map((text) => {
           const item = document.createElement("span");
-          item.className = "sheet-error-tip-item";
+          item.className = "excel-append-error-tooltip__item";
           item.textContent = text;
           return item;
         })
@@ -98,6 +98,33 @@ test("sheet error tooltip wraps short messages and scrolls only overflow content
         tips.clientHeight + layout.padding + layout.border,
         1
       );
+      // 两个气泡使用互不重合的类名；并存时只影响各自节点，规则不应跨组件串用。
+      const scopes = await page.evaluate(() => {
+        const roots = [...document.querySelectorAll(".ed-popper.is-dark")];
+        return roots.map((root) => ({
+          tooltipClass: [...root.classList].find((name) =>
+            name.endsWith("-error-tooltip")
+          ),
+          padding: getComputedStyle(root).paddingTop,
+          lineHeight: getComputedStyle(root).lineHeight,
+          bodyClass: root.firstElementChild.className,
+          bodyDisplay: getComputedStyle(root.firstElementChild).display,
+          itemWrap: getComputedStyle(root.firstElementChild.firstElementChild)
+            .wordBreak,
+        }));
+      });
+      // 两个页面使用各自独立命名空间；仅匹配 append 的命名，不复用共用样式。
+      expect(scopes).toHaveLength(1);
+      expect(scopes[0].tooltipClass).toBe("excel-append-error-tooltip");
+      expect(scopes[0].bodyClass).toBe("excel-append-error-tooltip__body");
+      expect(await page.locator(".sheet-tabs-error-tooltip").count()).toBe(0);
+      expect(await page.locator(".sheet-error-tooltip").count()).toBe(0);
+      for (const scope of scopes) {
+        expect(scope.padding).toBe("10px");
+        expect(scope.lineHeight).toBe("20px");
+        expect(scope.bodyDisplay).toBe("flex");
+        expect(scope.itemWrap).toBe("break-all");
+      }
       if (tips.scrollHeight > tips.clientHeight) {
         expect(tips.scrollHeight).toBeGreaterThan(tips.clientHeight);
         await page.evaluate(() => {

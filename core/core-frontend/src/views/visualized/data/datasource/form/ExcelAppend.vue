@@ -789,14 +789,14 @@ defineExpose({ open })
                 <el-tooltip
                   v-if="sheetErrorMessages(sheet).length"
                   placement="top"
-                  popper-class="sheet-error-tooltip"
+                  popper-class="excel-append-error-tooltip"
                 >
                   <template #content>
-                    <div class="sheet-error-tips">
+                    <div class="excel-append-error-tooltip__body">
                       <div
                         v-for="(message, index) in sheetErrorMessages(sheet)"
                         :key="index"
-                        class="sheet-error-tip-item"
+                        class="excel-append-error-tooltip__item"
                       >
                         {{ message }}
                       </div>
@@ -1265,13 +1265,13 @@ defineExpose({ open })
   flex-shrink: 0;
 }
 
-:global(.sheet-error-tooltip) {
+:global(.excel-append-error-tooltip) {
   max-width: min(480px, calc(100vw - 24px));
   padding: 10px 12px;
   line-height: 20px;
 }
 
-:global(.sheet-error-tooltip .sheet-error-tips) {
+:global(.excel-append-error-tooltip .excel-append-error-tooltip__body) {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1279,7 +1279,7 @@ defineExpose({ open })
   overflow-y: auto;
 }
 
-:global(.sheet-error-tooltip .sheet-error-tip-item) {
+:global(.excel-append-error-tooltip .excel-append-error-tooltip__item) {
   white-space: normal;
   word-break: break-all;
 }

@@ -18,10 +18,15 @@ test("shared error tooltip keeps short messages readable and scrolls long errors
   await page.goto("/");
   await expect(page.locator(".sheet-error-icon")).toHaveCount(1);
   await page.locator(".sheet-error-icon").click();
-  const tooltip = page.locator(".sheet-error-tooltip:visible");
-  const tips = tooltip.locator(".sheet-error-tips");
+  const tooltip = page.locator(".sheet-tabs-error-tooltip:visible");
+  const tips = tooltip.locator(".sheet-tabs-error-tooltip__body");
   await expect(tooltip).toBeVisible();
-  await expect(tips.locator(".sheet-error-tip-item")).toHaveText(expectedShort);
+  await expect(tooltip).not.toHaveClass(/excel-append-error-tooltip/);
+  await expect(tips).toHaveClass(/sheet-tabs-error-tooltip__body/);
+  await expect(page.locator(".sheet-error-tooltip")).toHaveCount(0);
+  await expect(tips.locator(".sheet-tabs-error-tooltip__item")).toHaveText(
+    expectedShort
+  );
   const inspect = async (page, locator) => {
     return locator.evaluate((el) => {
       const style = getComputedStyle(el);
@@ -62,16 +67,18 @@ test("shared error tooltip keeps short messages readable and scrolls long errors
     single.clientHeight + single.outerHeight,
     1
   );
-  await expect(page.locator("body > .sheet-error-tooltip:visible")).toHaveCount(
-    0
-  );
+  await expect(
+    page.locator("body > .sheet-tabs-error-tooltip:visible")
+  ).toHaveCount(0);
   expect(errors).toEqual([]);
 
   await page.goto("/?list-only");
   await expect(page.locator(".sheet-error-icon")).toHaveCount(1);
   await page.locator(".sheet-error-icon").click();
   await expect(tooltip).toBeVisible();
-  await expect(tips.locator(".sheet-error-tip-item")).toHaveText(expectedLong);
+  await expect(tips.locator(".sheet-tabs-error-tooltip__item")).toHaveText(
+    expectedLong
+  );
   const list = await inspect(page, tips);
   expect(list.messages).toEqual(expectedLong);
   expect(list.rootOverflow).toEqual(["visible", "visible"]);
@@ -97,18 +104,20 @@ test("shared error tooltip keeps short messages readable and scrolls long errors
   try {
     await narrow.goto(new URL(page.url()).origin);
     await narrow.locator(".sheet-error-icon").click();
-    const popup = narrow.locator(".sheet-error-tooltip:visible");
+    const popup = narrow.locator(".sheet-tabs-error-tooltip:visible");
     await expect(popup).toBeVisible();
-    const bounds = await popup.locator(".sheet-error-tips").evaluate((el) => {
-      const root = el.parentElement;
-      const box = root.getBoundingClientRect();
-      return {
-        box,
-        children: [...el.children].map((item) =>
-          item.getBoundingClientRect().toJSON()
-        ),
-      };
-    });
+    const bounds = await popup
+      .locator(".sheet-tabs-error-tooltip__body")
+      .evaluate((el) => {
+        const root = el.parentElement;
+        const box = root.getBoundingClientRect();
+        return {
+          box,
+          children: [...el.children].map((item) =>
+            item.getBoundingClientRect().toJSON()
+          ),
+        };
+      });
     expect(bounds.box.x).toBeGreaterThanOrEqual(0);
     expect(bounds.box.x + bounds.box.width).toBeLessThanOrEqual(360);
     expect(bounds.children).toHaveLength(1);
