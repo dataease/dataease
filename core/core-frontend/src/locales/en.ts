@@ -858,6 +858,9 @@ export default {
     structured: 'Structured response',
     test_failed: 'Model test failed. Check the connection and retry.',
     enable_test: 'Test the model successfully before enabling it.',
+    unverified: 'Unavailable',
+    unverified_test_hint:
+      'This configuration has not passed testing and is unavailable. Test the model first.',
     enabled: 'Enabled',
     disabled: 'Disabled',
     unassigned: 'Unassigned',

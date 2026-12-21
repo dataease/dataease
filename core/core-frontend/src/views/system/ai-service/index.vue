@@ -453,13 +453,15 @@ onMounted(load)
         <el-table-column :label="tr('status')" min-width="125"
           ><template #default="{ row }"
             ><div class="ai-status">
-              <el-tooltip :disabled="row.validated" :content="tr('enable_test')"
+              <el-tooltip :disabled="row.validated" :content="tr('unverified_test_hint')"
                 ><el-switch
-                  :model-value="row.enabled"
+                  :model-value="row.validated && row.enabled"
                   :disabled="busy || !row.validated"
                   :aria-label="row.name"
                   @change="value => toggleModel(row, value)" /></el-tooltip
-              ><span>{{ tr(row.enabled ? 'enabled' : 'disabled') }}</span>
+              ><span>{{
+                tr(!row.validated ? 'unverified' : row.enabled ? 'enabled' : 'disabled')
+              }}</span>
             </div></template
           ></el-table-column
         >

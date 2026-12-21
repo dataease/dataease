@@ -423,6 +423,25 @@ test('未测试模型可以编辑，已验证模型改连接有失效提示且�
   ).toBe('')
 })
 
+test('已启用模型修改连接未测试保存后状态显示暂不可用且开关关闭', async ({ page }) => {
+  state.models[0] = makeModel('1001', '通用模型', {
+    systemDefault: true,
+    enabled: true,
+    validated: false,
+    lastTestStatus: 'UNTESTED',
+    lastTestTime: null
+  })
+  await page.reload()
+  const row = page.getByRole('row').filter({ hasText: '通用模型' }).first()
+  await expect(row).toContainText('暂不可用')
+  await expect(row).not.toContainText('已启用')
+  const statusSwitch = row.getByRole('switch')
+  await expect(statusSwitch).not.toBeChecked()
+  await expect(statusSwitch).toBeDisabled()
+  await row.locator('.ed-switch').hover()
+  await expect(page.getByRole('tooltip')).toContainText('当前配置尚未通过测试，暂不可用。请先测试模型。')
+})
+
 test('模型抽屉使用标准必填标记和密码输入，手动切换位于模型标识字段', async ({ page }) => {
   const dialog = await openNew(page)
   const field = dialog.locator('.ai-identifier-field')

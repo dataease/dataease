@@ -730,6 +730,8 @@ export default {
     structured: '结构化响应',
     test_failed: '模型测试未通过，请检查连接配置后重试。',
     enable_test: '请先测试模型，通过后再启用。',
+    unverified: '暂不可用',
+    unverified_test_hint: '当前配置尚未通过测试，暂不可用。请先测试模型。',
     enabled: '已启用',
     disabled: '已停用',
     unassigned: '未分配',
