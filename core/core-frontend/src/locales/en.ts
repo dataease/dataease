@@ -3696,6 +3696,8 @@ export default {
     radar_point_size: 'Size',
     radar_area_color: 'Enable area',
     table_freeze_tip: 'After merging cells, column and row freezing is not supported',
+    table_freeze_overflow_tip:
+      'The table may display incorrectly if the frozen area is wider or taller than its container.',
     merge_cells_tips:
       'After merging cells, row and column freezing, automatic line wrapping, and zebra pattern will become invalid, the serial number of the current page will start from 1',
     merge_cells_break_line_tip: 'After merging cells, automatic line wrapping is not supported',
