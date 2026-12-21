@@ -146,7 +146,7 @@ def main():
             'sdk/api/api-base/src/main/java/io/dataease/api/dataset/dto/SqlOutputFields.java',
             'sdk/api/api-base/src/main/java/io/dataease/api/dataset/dto/PreviewSqlDTO.java',
             'sdk/api/api-base/src/main/java/io/dataease/api/dataset/union/DatasetGroupInfoDTO.java',
-            'core/core-backend/src/main/java/io/dataease/dataset/manage/DatasetGroupManage.java',
+            'core/core-backend/src/main/java/io/dataease/dataset/server/DatasetTreeServer.java',
             'sdk/api/api-base/src/main/java/io/dataease/api/dataset/union/UnionDTO.java',
             'core/core-backend/src/main/java/io/dataease/dataset/server/DatasetDataServer.java',
             'core/core-backend/src/main/java/io/dataease/dataset/manage/DatasetDataManage.java',
