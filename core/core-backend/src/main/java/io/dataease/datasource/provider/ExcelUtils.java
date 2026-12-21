@@ -644,6 +644,10 @@ public class ExcelUtils {
             throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
         String parseFileName = StringUtils.isNotBlank(originalFileName) ? originalFileName : fileName;
+        if (StringUtils.isNotBlank(parseFileName) && parseFileName.lastIndexOf('.') < 0
+                && StringUtils.isNotBlank(fileName) && fileName.lastIndexOf('.') >= 0) {
+            parseFileName = parseFileName + fileName.substring(fileName.lastIndexOf('.'));
+        }
         List<ExcelSheetData> parsed;
         try (InputStream inputStream = new FileInputStream(file)) {
             parsed = parseExcel(parseFileName, inputStream, false, parseFileName);
@@ -1323,7 +1327,10 @@ public class ExcelUtils {
                             DEException.throwException(Translator.get("i18n_excel_empty_header_with_data", sheet.getSheetName(), emptyHeaderColumn + 1));
                         }
                         for (String s : collector.getHeader()) {
-                            EngineProvider.validateIdentifier(s);
+                            if (!EngineProvider.isValidIdentifier(s)) {
+                                throw DEException.of(ErrorCategory.VALIDATION,
+                                        "i18n_excel_illegal_identifier", sheet.getSheetName(), s);
+                            }
                             TableField tableFiled = new TableField();
                             tableFiled.setFieldType(null);
                             tableFiled.setName(s);
@@ -1377,7 +1384,13 @@ public class ExcelUtils {
                     if (filedName.startsWith(UFEFF)) {
                         filedName = filedName.replace(UFEFF, "");
                     }
-                    EngineProvider.validateIdentifier(filedName);
+                    if (!EngineProvider.isValidIdentifier(filedName)) {
+                        String excelLabel = originFilename.lastIndexOf('.') > 0
+                                ? originFilename.substring(0, originFilename.lastIndexOf('.'))
+                                : originFilename;
+                        throw DEException.of(ErrorCategory.VALIDATION,
+                                "i18n_excel_illegal_identifier", excelLabel, filedName);
+                    }
                     TableField tableFiled = new TableField();
                     tableFiled.setName(filedName);
                     tableFiled.setOriginName(filedName);

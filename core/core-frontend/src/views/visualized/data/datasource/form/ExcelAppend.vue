@@ -474,7 +474,8 @@ const reupload = () => {
 
 const open = async (node: any, fileData: any) => {
   datasourceId.value = node?.id || ''
-  fileName.value = fileData?.fileName || fileData?.excelLabel || ''
+  fileName.value =
+    fileData?.sheets?.[0]?.fileName || fileData?.fileName || fileData?.excelLabel || ''
   fileSize.value = fileData?.sheets?.[0]?.size || ''
   fileKey.value = fileData?.path || ''
   uploadedFileData.value = fileData
