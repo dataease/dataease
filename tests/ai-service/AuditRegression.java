@@ -311,7 +311,8 @@ public final class AuditRegression {
             }
             mode.set("records-reader");
             var empty = json.readTree(mvc.perform(get("/ai/audit")).andReturn().getResponse().getContentAsString());
-            if (empty.path("total").asLong(-1) != 0 || !modelOptions(empty).equals(currentModels))
+            if (empty.path("total").asLong(-1) != 0 || !modelOptions(empty).equals(currentModels)
+                    || !empty.at("/options/modelIdentifiers").equals(json.createArrayNode()))
                 throw new AssertionError("Without audit rows, readers must see only the ID, name and identifier of every current model");
             decision.set(false);
             denied(mvc, "/ai/audit");
@@ -972,6 +973,17 @@ public final class AuditRegression {
         return options;
     }
 
+    private static void assertModelFilter(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
+            long start, Long modelId, String identifier, String... expected) throws Exception {
+        var request = get("/ai/audit").param("startedFrom", String.valueOf(start))
+                .param("startedBefore", String.valueOf(start + 1)).param("modelIdentifier", identifier);
+        if (modelId != null) request.param("modelId", modelId.toString());
+        var page = json.readTree(mvc.perform(request).andReturn().getResponse().getContentAsString());
+        if (page.path("total").asLong(-1) != expected.length
+                || !page.path("items").findValuesAsText("executionId").equals(List.of(expected)))
+            throw new AssertionError("Unexpected executions for model " + modelId + " and identifier " + identifier + ": " + page);
+    }
+
     private static void verifyAuditPage(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json, JdbcTemplate jdbc,
             java.util.concurrent.atomic.AtomicReference<String> mode,
             java.util.concurrent.atomic.AtomicReference<Boolean> decision,
@@ -985,16 +997,18 @@ public final class AuditRegression {
         insertExecution(jdbc, "audit-page-other", 30L, old, expires);
         insertExecution(jdbc, "audit-page-expired", 29L, old, now - 1);
         jdbc.update("update core_ai_audit_execution set actor_id=101, finished_at=finished_at+1, feature='development-assistant', resource_reference='sql:11@v1', model_id=9007199254740993, model_identifier='historical-model', last_sequence=3 where id='audit-page-a'");
-        jdbc.update("update core_ai_audit_execution set actor_id=102, feature='development-assistant', resource_reference='sql:110@v1', model_id=9007199254740993, model_identifier='historical-model' where id='audit-page-b'");
+        jdbc.update("update core_ai_audit_execution set actor_id=102, feature='development-assistant', resource_reference='sql:110@v1', model_id=9007199254740993, model_identifier='historical-model', last_sequence=1 where id='audit-page-b'");
         jdbc.update("update core_ai_audit_execution set actor_id=103, feature='development-assistant', resource_reference='sql:12@v1', model_id=9007199254740994, model_identifier='out-of-scope-model' where id in ('audit-page-other','audit-page-expired')");
         // The configuration regression already retired a model. Only its historical step remains visible here.
         Long deletedId = jdbc.queryForObject("select min(id) from core_ai_model where deleted_at is not null", Long.class);
+        Long deletedAt = jdbc.queryForObject("select deleted_at from core_ai_model where id=?", Long.class, deletedId);
         jdbc.update("""
                 insert into core_ai_audit_entry (id,execution_id,sequence,kind,model_id,model_identifier) values
                 (69001,'audit-page-a',1,'MODEL',?,'earlier-identifier'),
                 (69002,'audit-page-a',2,'MODEL',?,'retired-model'),
-                (69003,'audit-page-a',3,'TOOL',9007199254740995,'tool-only')
-                """, modelId, deletedId);
+                (69003,'audit-page-a',3,'TOOL',9007199254740995,'tool-only'),
+                (69007,'audit-page-b',1,'MODEL',?,'retired-model')
+                """, modelId, deletedId, modelId);
         var previousMode = mode.getAndSet("records-reader");
         var all = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(old))
                 .param("startedBefore", String.valueOf(old + 1))).andReturn().getResponse().getContentAsString());
@@ -1016,7 +1030,7 @@ public final class AuditRegression {
         var filtered = json.readTree(mvc.perform(get("/ai/audit").param("startedFrom", String.valueOf(old))
                 .param("startedBefore", String.valueOf(old + 1)).param("organizationId", "29")
                 .param("feature", "sql").param("status", "COMPLETED").param("modelId", "9007199254740993")
-                .param("resourceId", "11")).andReturn().getResponse().getContentAsString());
+                .param("modelIdentifier", "historical-model").param("resourceId", "11")).andReturn().getResponse().getContentAsString());
         if (filtered.path("total").asLong(-1) != 1 || !"audit-page-a".equals(filtered.at("/items/0/executionId").asText())
                 || !"11".equals(filtered.at("/items/0/resourceId").asText())
                 || !filtered.at("/items/0/modelName").isNull() || !"historical-model".equals(filtered.at("/items/0/modelIdentifier").asText())
@@ -1026,9 +1040,19 @@ public final class AuditRegression {
             throw new AssertionError("Combined audit filters must match exact selected resource ID and expose only in-scope, retained models: " + filtered);
         var visibleModels = new HashSet<>(currentModels);
         visibleModels.add(json.createObjectNode().put("id", "9007199254740993").put("label", "historical-model").put("deleted", true));
-        visibleModels.add(json.createObjectNode().put("id", deletedId.toString()).put("label", "retired-model").put("deleted", true));
+        visibleModels.add(json.createObjectNode().put("id", deletedId.toString()).put("label", "Renamed")
+                .put("modelIdentifier", "general-chat").put("deleted", true).put("deletedAt", deletedAt));
         if (!modelOptions(filtered).equals(visibleModels))
             throw new AssertionError("Only missing or deleted models may add historical options from retained, authorized calls");
+        var identifiers = filtered.at("/options/modelIdentifiers");
+        var actual = new HashSet<String>();
+        identifiers.forEach(value -> actual.add(value.asText()));
+        if (identifiers.size() != actual.size() || !actual.equals(Set.of("audit-model", "earlier-identifier", "historical-model", "retired-model")))
+            throw new AssertionError("Identifiers must come only from retained, authorized executions and model steps: " + identifiers);
+        assertModelFilter(mvc, json, old, null, "retired-model", "audit-page-b", "audit-page-a");
+        assertModelFilter(mvc, json, old, modelId, "retired-model", "audit-page-b");
+        assertModelFilter(mvc, json, old, 9007199254740993L, "retired-model");
+        assertModelFilter(mvc, json, old, null, "retired");
         var steps = json.readTree(mvc.perform(get("/ai/audit/audit-page-a/entries")).andReturn().getResponse().getContentAsString());
         if (!"Audit fixture".equals(steps.at("/items/0/modelName").asText()) || !"earlier-identifier".equals(steps.at("/items/0/modelIdentifier").asText())
                 || !steps.at("/items/1/modelName").isNull() || !"retired-model".equals(steps.at("/items/1/modelIdentifier").asText()))
@@ -1061,7 +1085,7 @@ public final class AuditRegression {
         }
         var recent = json.readTree(mvc.perform(get("/ai/audit")).andReturn().getResponse().getContentAsString());
         if (recent.path("items").findValuesAsText("executionId").stream().anyMatch(id -> id.startsWith("audit-page-"))
-                || !modelOptions(recent).equals(visibleModels))
+                || !modelOptions(recent).equals(visibleModels) || !recent.at("/options/modelIdentifiers").equals(identifiers))
             throw new AssertionError("The default week must exclude older rows but retain their model options: " + recent);
 
         assertDiagnosticMatch(mvc, json, "audit-page-a", "audit-page-a");

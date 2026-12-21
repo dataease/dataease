@@ -14,7 +14,6 @@ import io.dataease.api.ai.audit.AiAuditApi.Search;
 import io.dataease.api.ai.audit.AiAuditApi.Summary;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Tuple;
-import jakarta.persistence.criteria.AbstractQuery;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Expression;
@@ -22,6 +21,9 @@ import jakarta.persistence.criteria.Order;
 import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
+import org.hibernate.dialect.MySQLDialect;
+import org.hibernate.dialect.SQLServerDialect;
+import org.hibernate.engine.spi.SessionFactoryImplementor;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -74,7 +76,7 @@ final class AiAuditQuery {
         var cb = em.getCriteriaBuilder();
         var expiries = firstExpiryByOrganization(identity, window, cb);
         var organizations = access.auditOrganizations(identity, expiries.keySet());
-        // Deleted model options can depend on records outside the list dates.
+        // Both model filters include retained calls outside the list dates.
         long nextExpiry = organizations.stream().map(expiries::get).filter(Objects::nonNull)
                 .mapToLong(Long::longValue).min().orElse(Long.MAX_VALUE);
         var partitions = partitions(organizations);
@@ -117,8 +119,7 @@ final class AiAuditQuery {
 
         var organizationNames = organizationNames(identity, organizations);
         var models = configuredModels();
-        var options = options(cb, window, partitions, organizationNames, identity.deployment().organizations(),
-                modelOptions(cb, window, partitions, models));
+        var options = options(cb, window, partitions, organizationNames, identity.deployment().organizations(), models);
         var actorNames = actorMatches == null ? actors(identity, ids(rows, CoreAiAuditExecution::getActorId)) : actors;
         Map<String, Resource> resourceNames = sources == null ? Map.of() : sources.resolve(ids(rows, AiAuditQuery::resourceId));
         Map<String, Resource> datasetNames = datasets == null ? Map.of() : datasets.resolve(ids(rows, CoreAiAuditExecution::getDatasetRef));
@@ -209,9 +210,9 @@ final class AiAuditQuery {
         Path<Long> organization = row.get("organizationId");
         var steps = query.subquery(Integer.class);
         var step = steps.from(CoreAiAuditEntry.class);
-        steps.select(cb.literal(1)).where(modelStep(cb, step, row), deletedModel(cb, steps, step.get("modelId")));
-        var retained = cb.and(retained(cb, row, window), cb.or(inWindow(cb, row, window),
-                deletedModel(cb, query, row.get("modelId")), cb.exists(steps)));
+        steps.select(cb.literal(1)).where(modelStep(cb, step, row), hasModel(cb, step));
+        var retained = cb.and(retained(cb, row, window),
+                cb.or(inWindow(cb, row, window), hasModel(cb, row), cb.exists(steps)));
         if (!identity.deployment().organizations()) retained = cb.and(retained, cb.isNull(organization));
         var expiry = cb.<Long>selectCase().when(cb.isNotNull(row.get("finishedAt")), row.<Long>get("retentionExpiresAt"))
                 .otherwise(cb.nullLiteral(Long.class));
@@ -224,7 +225,7 @@ final class AiAuditQuery {
     }
 
     private FilterOptions options(CriteriaBuilder cb, Window window, List<Set<Long>> partitions,
-            Map<Long, String> organizationNames, boolean workspaces, List<Option> models) {
+            Map<Long, String> organizationNames, boolean workspaces, Map<Long, Option> configured) {
         var organizations = new TreeMap<String, Option>();
         var features = new TreeSet<String>();
         var statuses = new TreeSet<String>();
@@ -245,8 +246,10 @@ final class AiAuditQuery {
                 if (status != null) statuses.add(status);
             }
         }
+        var identifiers = new TreeSet<String>();
+        var models = modelOptions(cb, window, partitions, configured, identifiers);
         return new FilterOptions(List.copyOf(organizations.values()), List.copyOf(features),
-                models, List.copyOf(statuses));
+                models, List.copyOf(statuses), List.copyOf(identifiers));
     }
 
     private Map<Long, Option> configuredModels() {
@@ -260,47 +263,70 @@ final class AiAuditQuery {
         return models;
     }
 
-    private static Predicate deletedModel(CriteriaBuilder cb, AbstractQuery<?> query, Path<Long> id) {
-        var configured = query.subquery(Long.class);
-        var model = configured.from(CoreAiModel.class);
-        configured.select(model.get("id")).where(model.get("deletedAt").isNull());
-        return cb.and(id.isNotNull(), id.in(configured).not());
+    private static Predicate hasModel(CriteriaBuilder cb, Path<?> row) {
+        return cb.or(cb.isNotNull(row.get("modelId")), cb.isNotNull(row.get("modelIdentifier")));
+    }
+
+    // Use the same case-sensitive comparison for DISTINCT and equality on both audit tables.
+    private Expression<String> modelIdentifier(Path<?> source) {
+        Path<String> value = source.get("modelIdentifier");
+        var factory = em.getEntityManagerFactory().unwrap(SessionFactoryImplementor.class);
+        var dialect = factory.getJdbcServices().getDialect();
+        if (dialect instanceof MySQLDialect) return factory.getCriteriaBuilder().collate(value, "utf8mb4_bin");
+        if (dialect instanceof SQLServerDialect) return factory.getCriteriaBuilder().collate(value, "Latin1_General_100_BIN2");
+        return value;
     }
 
     private List<Option> modelOptions(CriteriaBuilder cb, Window window, List<Set<Long>> partitions,
-            Map<Long, Option> configured) {
-        var models = new TreeMap<Long, Set<String>>();
-        // Keep different revisions distinct even when the database compares their identifiers as equal.
+            Map<Long, Option> configured, Set<String> identifiers) {
+        var history = new TreeMap<Long, Set<String>>();
         for (var partition : partitions) {
             var executions = cb.createTupleQuery();
             var row = executions.from(CoreAiAuditExecution.class);
-            executions.multiselect(row.get("modelId"), row.get("modelIdentifier"), row.get("modelRevision")).distinct(true)
-                    .where(retained(cb, row, window), scope(cb, row, partition), deletedModel(cb, executions, row.get("modelId")));
-            collectModels(models, executions);
+            executions.where(retained(cb, row, window), scope(cb, row, partition), hasModel(cb, row));
+            collectModels(executions, row, identifiers, history);
 
             var steps = cb.createTupleQuery();
             var execution = steps.from(CoreAiAuditExecution.class);
             var step = steps.from(CoreAiAuditEntry.class);
-            steps.multiselect(step.get("modelId"), step.get("modelIdentifier"), step.get("modelRevision")).distinct(true)
-                    .where(retained(cb, execution, window), scope(cb, execution, partition),
-                            modelStep(cb, step, execution), deletedModel(cb, steps, step.get("modelId")));
-            collectModels(models, steps);
+            steps.where(retained(cb, execution, window), scope(cb, execution, partition),
+                    modelStep(cb, step, execution), hasModel(cb, step));
+            collectModels(steps, step, identifiers, history);
         }
+        history.keySet().removeAll(configured.keySet());
         var options = new ArrayList<>(configured.values());
-        models.forEach((id, identifiers) -> {
-            if (!configured.containsKey(id)) {
-                var label = identifiers.isEmpty() ? id.toString() : String.join(" · ", identifiers);
-                options.add(new Option(id.toString(), label, null, true));
+        var deleted = new HashMap<Long, Tuple>();
+        for (var partition : partitions(history.keySet())) {
+            var query = cb.createTupleQuery();
+            var model = query.from(CoreAiModel.class);
+            query.multiselect(model.get("id"), model.get("nameKey"), model.get("name"),
+                            model.get("modelIdentifier"), model.get("deletedAt"))
+                    .where(in(cb, model.get("id"), partition), cb.isNotNull(model.get("deletedAt")));
+            for (var row : em.createQuery(query).getResultList()) {
+                deleted.put(row.get(0, Long.class), row);
             }
+        }
+        history.forEach((id, values) -> {
+            var model = deleted.get(id);
+            boolean named = model != null && CoreAiModel.retiredNameKey(id).equals(model.get(1));
+            var label = named ? model.get(2, String.class) : values.isEmpty() ? id.toString() : String.join(" · ", values);
+            options.add(new Option(id.toString(), label, named ? model.get(3, String.class) : null,
+                    true, model == null ? null : model.get(4, Long.class)));
         });
         return options;
     }
 
-    private void collectModels(Map<Long, Set<String>> models, CriteriaQuery<Tuple> query) {
+    private void collectModels(CriteriaQuery<Tuple> query, Path<?> source,
+            Set<String> identifiers, Map<Long, Set<String>> history) {
+        query.multiselect(source.get("modelId"), modelIdentifier(source)).distinct(true);
         for (var model : em.createQuery(query).getResultList()) {
-            var identifiers = models.computeIfAbsent(model.get(0, Long.class), id -> new TreeSet<>());
+            var id = model.get(0, Long.class);
             var identifier = model.get(1, String.class);
-            if (identifier != null && !identifier.isBlank()) identifiers.add(identifier);
+            var values = id == null ? null : history.computeIfAbsent(id, key -> new TreeSet<>());
+            if (identifier != null && !identifier.isBlank()) {
+                identifiers.add(identifier);
+                if (values != null) values.add(identifier);
+            }
         }
     }
 
@@ -373,18 +399,26 @@ final class AiAuditQuery {
         return cb.and(cb.equal(step.get("executionId"), row.get("id")), cb.equal(step.get("kind"), "MODEL"));
     }
 
-    private static Predicate selected(CriteriaBuilder cb, CriteriaQuery<?> query, Root<CoreAiAuditExecution> row, Filters f) {
+    private Predicate matchesModel(CriteriaBuilder cb, Path<?> source, Filters filters) {
+        var id = filters.modelId();
+        var identifier = filters.modelIdentifier();
+        if (identifier == null) return cb.equal(source.get("modelId"), id);
+        var matches = cb.equal(modelIdentifier(source), identifier);
+        return id == null ? matches : cb.and(cb.equal(source.get("modelId"), id), matches);
+    }
+
+    private Predicate selected(CriteriaBuilder cb, CriteriaQuery<?> query, Root<CoreAiAuditExecution> row, Filters f) {
         var clauses = new ArrayList<Predicate>();
         if (f.organizationId() != null) {
             clauses.add(GLOBAL.equals(f.organizationId()) ? cb.isNull(row.get("organizationId"))
                     : cb.equal(row.get("organizationId"), Long.valueOf(f.organizationId())));
         }
         if (f.feature() != null) clauses.add(cb.equal(feature(cb, row), f.feature()));
-        if (f.modelId() != null) {
+        if (f.modelId() != null || f.modelIdentifier() != null) {
             var models = query.subquery(Integer.class);
             var step = models.from(CoreAiAuditEntry.class);
-            models.select(cb.literal(1)).where(modelStep(cb, step, row), cb.equal(step.get("modelId"), f.modelId()));
-            clauses.add(cb.or(cb.equal(row.get("modelId"), f.modelId()), cb.exists(models)));
+            models.select(cb.literal(1)).where(modelStep(cb, step, row), matchesModel(cb, step, f));
+            clauses.add(cb.or(matchesModel(cb, row, f), cb.exists(models)));
         }
         if (f.status() != null) clauses.add(cb.equal(row.get("status"), f.status()));
         if (f.resourceId() != null) {
@@ -499,7 +533,8 @@ final class AiAuditQuery {
     }
 
     private record Filters(String actorName, String actorAccount, String resourceName, String resourceId,
-            String organizationId, String feature, Long modelId, String status, boolean duration, boolean ascending) {
+            String organizationId, String feature, Long modelId, String modelIdentifier, String status,
+            boolean duration, boolean ascending) {
         static Filters of(Search search) {
             String sort = term(search.sortBy(), 16);
             String direction = term(search.sortDirection(), 8);
@@ -510,8 +545,15 @@ final class AiAuditQuery {
             String resource = term(search.resourceId(), 24);
             id(resource);
             return new Filters(term(search.actorName(), 256), term(search.actorAccount(), 256), term(search.resourceName(), 256),
-                    resource, organization, term(search.feature(), 100), id(term(search.modelId(), 24)), term(search.status(), 24),
+                    resource, organization, term(search.feature(), 100), id(term(search.modelId(), 24)),
+                    exactIdentifier(search.modelIdentifier()), term(search.status(), 24),
                     "duration".equals(sort), "asc".equals(direction));
+        }
+
+        private static String exactIdentifier(String value) {
+            if (value == null || value.isBlank()) return null;
+            if (value.length() > 256) throw AiErrors.error("invalid");
+            return value;
         }
 
         private static Long id(String value) {

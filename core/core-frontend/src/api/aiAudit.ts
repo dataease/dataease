@@ -9,6 +9,7 @@ export interface AiAuditFilterValues {
   organizationId?: string
   feature?: string
   modelId?: string
+  modelIdentifier?: string
   status?: string
 }
 
@@ -20,7 +21,9 @@ export interface AiAuditFilterOptions {
     label: string | null
     modelIdentifier?: string | null
     deleted?: boolean
+    deletedAt?: number | null
   }>
+  modelIdentifiers?: string[]
   statuses: string[]
 }
 

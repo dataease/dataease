@@ -7,23 +7,42 @@ import { useAuditLabels } from './auditLabels'
 const props = defineProps<{ options: AiAuditFilterOptions; showAdvanced: boolean }>()
 const filters = defineModel<AiAuditFilterValues>({ required: true })
 const { t } = useI18n()
-const { statusLabel, featureName } = useAuditLabels()
+const { statusLabel, featureName, formatTime } = useAuditLabels()
 const tr = (key: string) => t(`ai_records.${key}`)
 
-const modelOptions = computed(() =>
-  props.options.models.map(({ id, label, modelIdentifier, deleted }) => {
+const modelOptions = computed(() => {
+  const deletionTimes = new Map<string, string[]>()
+  for (const { label, deleted, deletedAt } of props.options.models) {
+    if (!deleted || !label) continue
+    const times = deletionTimes.get(label) ?? []
+    times.push(deletedAt ? formatTime(deletedAt) : '')
+    deletionTimes.set(label, times)
+  }
+  return props.options.models.map(({ id, label, modelIdentifier, deleted, deletedAt }) => {
     const model = label ?? id
+    const suffix = deleted ? tr('deleted_model_suffix') : ''
+    const times = deletionTimes.get(model)
+    let detail = ''
+    if (deleted && times?.length > 1) {
+      const time = deletedAt ? formatTime(deletedAt) : ''
+      detail =
+        time && times.indexOf(time) === times.lastIndexOf(time)
+          ? t('ai_records.deleted_at', { time })
+          : `ID ${id}`
+    }
     return {
       id,
-      label: deleted ? t('ai_records.deleted_model', { model }) : model,
+      model,
+      suffix,
+      label: model + suffix,
+      modelIdentifier: modelIdentifier !== model ? modelIdentifier : null,
+      detail,
       searchLabel: modelIdentifier ? `${model} ${modelIdentifier}` : model
     }
   })
-)
-const selectedModelLabel = computed(
-  () =>
-    modelOptions.value.find(option => option.id === filters.value.modelId)?.label ??
-    filters.value.modelId
+})
+const selectedModel = computed(() =>
+  modelOptions.value.find(option => option.id === filters.value.modelId)
 )
 
 const textFields = ['actorName', 'actorAccount', 'resourceName', 'resourceId'] as const
@@ -63,15 +82,30 @@ const textLabels = {
       filterable
     >
       <template #label>
-        <span>{{ selectedModelLabel }}</span>
+        <span :title="[selectedModel?.label, selectedModel?.detail].filter(Boolean).join(' · ')">{{
+          selectedModel?.label ?? filters.modelId
+        }}</span>
       </template>
       <el-option
         v-for="option in modelOptions"
         :key="option.id"
+        class="audit-model-option"
         :label="option.searchLabel"
         :value="option.id"
       >
-        <span>{{ option.label }}</span>
+        <span class="audit-model-line" :title="option.label">
+          <span>{{ option.model }}</span
+          >{{ option.suffix }}
+        </span>
+        <span
+          v-if="option.modelIdentifier || option.detail"
+          class="audit-model-line audit-model-detail"
+        >
+          <span v-if="option.modelIdentifier" :title="option.modelIdentifier">{{
+            option.modelIdentifier
+          }}</span>
+          <span v-if="option.detail" class="audit-model-time">{{ option.detail }}</span>
+        </span>
       </el-option>
     </el-select>
     <el-select
@@ -88,6 +122,22 @@ const textLabels = {
       />
     </el-select>
     <div v-show="showAdvanced" id="ai-audit-more-filters" class="audit-filter-advanced">
+      <el-select
+        v-model="filters.modelIdentifier"
+        :aria-label="t('ai_service.identifier')"
+        :placeholder="t('ai_service.identifier')"
+        clearable
+        filterable
+      >
+        <el-option
+          v-for="identifier in options.modelIdentifiers"
+          :key="identifier"
+          :label="identifier"
+          :value="identifier"
+          :title="identifier"
+          class="audit-identifier-option"
+        />
+      </el-select>
       <el-input
         v-for="field in textFields"
         :key="field"
@@ -146,6 +196,38 @@ const textLabels = {
   min-width: 0;
 }
 
+.audit-model-option {
+  height: auto;
+  padding-block: 6px;
+  line-height: 20px;
+}
+
+.audit-model-line {
+  display: flex;
+  max-width: min(360px, 75vw);
+}
+
+.audit-model-line > span,
+.audit-identifier-option {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audit-identifier-option {
+  max-width: min(400px, 90vw);
+}
+
+.audit-model-detail {
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ed-text-color-secondary);
+}
+
+.audit-model-time {
+  flex: none;
+}
+
 .audit-filter-actions {
   grid-area: 1 / 5;
 }
@@ -153,7 +235,9 @@ const textLabels = {
 .audit-filter-advanced {
   display: grid;
   grid-column: 1 / -1;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 144px), 1fr));
+  grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 0.8fr)) repeat(2, minmax(0, 1.4fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
@@ -169,6 +253,11 @@ const textLabels = {
 }
 
 @container (width < 960px) {
+  .audit-filter-advanced {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-auto-flow: row;
+  }
+
   .audit-filter-row {
     grid-template-columns: minmax(244px, 1.4fr) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 0.9fr);
     gap: 12px;
@@ -182,6 +271,10 @@ const textLabels = {
 }
 
 @container (width < 680px) {
+  .audit-filter-advanced {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .audit-filter-row {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -192,7 +285,8 @@ const textLabels = {
 }
 
 @container (width < 400px) {
-  .audit-filter-row {
+  .audit-filter-row,
+  .audit-filter-advanced {
     grid-template-columns: minmax(0, 1fr);
   }
 }
