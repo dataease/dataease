@@ -840,6 +840,11 @@ public class DatasourceSyncManage {
             return;
         }
         datasourceTaskServer.checkTaskIsStopped(coreDatasourceTask);
+        Long taskEndTime = coreDatasourceTask.getEndTime();
+        if (taskEndTime != null && taskEndTime > 0 && System.currentTimeMillis() > taskEndTime) {
+            LogUtil.info("Skip synchronization task: {} ,due to end time reached", coreDatasourceTask.getId());
+            return;
+        }
         if (StringUtils.isNotEmpty(coreDatasourceTask.getTaskStatus()) && (coreDatasourceTask.getTaskStatus().equalsIgnoreCase(TaskStatus.Stopped.name()) || coreDatasourceTask.getTaskStatus().equalsIgnoreCase(TaskStatus.Suspend.name()))) {
             LogUtil.info("Skip synchronization task: {} ,due to task status is {}", coreDatasourceTask.getId(), coreDatasourceTask.getTaskStatus());
             return;
@@ -1438,10 +1443,13 @@ public class DatasourceSyncManage {
             TriggerKey trigger = new TriggerKey(job.getName(), job.getGroup());
             var data = scheduleManager.getDefaultJobDataMap(job.getGroup(), task.getCron(), job.getName(), task.getUpdateType());
             Date start = task.getStartTime() == null ? new Date() : new Date(task.getStartTime());
+            Date end = task.getEndTime() == null || task.getEndTime() == 0 ? null : new Date(task.getEndTime());
+            if (end != null && start.after(end)) {
+                throw DEException.of(ErrorCategory.VALIDATION, "i18n_sync_start_after_end");
+            }
             if (StringUtils.equalsIgnoreCase(task.getSyncRate(), DatasourceTaskServer.ScheduleType.RIGHTNOW.toString())) {
                 scheduleManager.addSingleJob(job, trigger, ExtractDataJob.class, start, data);
             } else {
-                Date end = task.getEndTime() == null || task.getEndTime() == 0 ? null : new Date(task.getEndTime());
                 if (end != null && end.before(new Date())) {
                     datasourceTaskServer.markScheduleRegistered(task.getId());
                     return;
@@ -1521,6 +1529,9 @@ public class DatasourceSyncManage {
             return;
         }
         var start = new Date(datasourceTask.getStartTime() == null ? System.currentTimeMillis() : datasourceTask.getStartTime());
+        if (endTime != null && start.after(endTime)) {
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_sync_start_after_end");
+        }
         var triggerData = new JobDataMap();
         Runnable publish = immediate
             ? () -> scheduleManager.addOrUpdateSingleJob(job, trigger, ExtractDataJob.class, start, data, triggerData)

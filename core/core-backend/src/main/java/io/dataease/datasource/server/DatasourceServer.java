@@ -360,6 +360,7 @@ public class DatasourceServer implements DatasourceApi {
             dataSourceDTO.setConfiguration(restoreConfiguration(dataSourceDTO.getConfiguration(),
                     credentialSourceId(busiDsRequest), busiDsRequest.getType()));
         }
+        validateSyncSetting(dataSourceDTO.getSyncSetting());
         validateExcelFiles(dataSourceDTO, null);
         preCheckDs(dataSourceDTO);
         dataSourceDTO.setId(IDUtils.snowID());
@@ -433,6 +434,7 @@ public class DatasourceServer implements DatasourceApi {
         dataSourceDTO.setConfiguration(restoreConfiguration(dataSourceDTO.getConfiguration(),
                 credentialSourceId(busiDsRequest), busiDsRequest.getType()));
         dataSourceDTO.setPid(sourceData.getPid());
+        validateSyncSetting(dataSourceDTO.getSyncSetting());
         normalizeExcelAppendRule(dataSourceDTO, sourceData.getConfiguration());
         validateExcelFiles(dataSourceDTO, sourceData);
         preCheckDs(dataSourceDTO);
@@ -1840,6 +1842,15 @@ public class DatasourceServer implements DatasourceApi {
         }
         return ConfigurationCredentials.restore(requested, stored == null ? null
                 : configurationForEdit(type, stored.getConfiguration()));
+    }
+
+    private void validateSyncSetting(TaskDTO syncSetting) {
+        if (syncSetting == null || syncSetting.getStartTime() == null || syncSetting.getEndTime() == null) {
+            return;
+        }
+        if (syncSetting.getEndTime() > 0 && syncSetting.getStartTime() > syncSetting.getEndTime()) {
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_sync_start_after_end");
+        }
     }
 
     private void validateExcelFiles(DatasourceDTO requested, DatasourceDTO stored) {
