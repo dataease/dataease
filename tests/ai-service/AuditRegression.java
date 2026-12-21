@@ -187,7 +187,7 @@ public final class AuditRegression {
             beans.addBean("conversation", conversations);
             var decision = new java.util.concurrent.atomic.AtomicReference<Boolean>(true);
             var readRevoked = new java.util.concurrent.atomic.AtomicBoolean();
-            var deniedDataset = new java.util.concurrent.atomic.AtomicReference<AuthEnum>();
+            var deniedDataset = new java.util.concurrent.atomic.AtomicReference<BusiPerCheckDTO>();
             var resourceChecks = new java.util.concurrent.atomic.AtomicInteger();
             var checkedTarget = new java.util.concurrent.atomic.AtomicReference<Long>();
             var restriction = new java.util.concurrent.atomic.AtomicReference<Set<Long>>();
@@ -219,15 +219,18 @@ public final class AuditRegression {
                         // Exercise the older extension's individual checks in the revoked datasource case.
                         if (method.getName().equals("readableAiAuditResources") && !readRevoked.get()) {
                             resourceChecks.incrementAndGet();
-                            return args[0] == BusiResourceEnum.DATASET && deniedDataset.get() == AuthEnum.READ
-                                    ? Set.of() : args[1];
+                            var denied = deniedDataset.get();
+                            if (denied == null || args[0] != denied.getBusiEnum() || denied.getAuthEnum() != AuthEnum.READ)
+                                return args[1];
+                            var allowed = new HashSet<>((Set<?>) args[1]);
+                            allowed.remove(denied.getId());
+                            return allowed;
                         }
                         if (method.getName().equals("checkAuth")) {
                             var request = (BusiPerCheckDTO) args[0];
                             resourceChecks.incrementAndGet();
                             // Outside the session's organization another role would grant MANAGE.
-                            boolean denied = request.getBusiEnum() == BusiResourceEnum.DATASET
-                                    && request.getAuthEnum() == deniedDataset.get() && AiOwnerContext.active(access.capture().actor());
+                            boolean denied = request.equals(deniedDataset.get()) && AiOwnerContext.active(access.capture().actor());
                             if (denied || readRevoked.get() && request.getId().equals(11L)) {
                                 throw new DEException(50001, "Legacy resource authorization error").causedBy(
                                         DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden"));
@@ -1238,7 +1241,7 @@ public final class AuditRegression {
 
     private static void verifyDatasetResources(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
             JdbcTemplate jdbc, EntityManager em, PlatformTransactionManager manager, BusiNodeVO folder,
-            AiAccess access, Queue<Reply> replies, java.util.concurrent.atomic.AtomicReference<AuthEnum> deniedDataset) throws Exception {
+            AiAccess access, Queue<Reply> replies, java.util.concurrent.atomic.AtomicReference<BusiPerCheckDTO> deniedDataset) throws Exception {
         var draft = UUID.randomUUID();
         String path = datasetCall(mvc, json, "dataset-sql", Map.of("datasetDraftId", draft), false);
         var original = json.readTree(mvc.perform(get(path)).andReturn().getResponse().getContentAsString());
@@ -1289,12 +1292,16 @@ public final class AuditRegression {
                     || !String.valueOf(savedId).equals(current.at("/dataset/id").asText()))
                 throw new AssertionError("Both editors must show the current resource path: " + current);
         }
-        deniedDataset.set(AuthEnum.MANAGE);
+        deniedDataset.set(new BusiPerCheckDTO(folder.getId(), BusiResourceEnum.DATASET, AuthEnum.READ));
+        var leafOnly = assertResourceCount(mvc, json, "Orders", datasetId, 3);
+        if (!"Orders".equals(leafOnly.at("/items/0/dataset/path").asText()) || leafOnly.toString().contains("Retail"))
+            throw new AssertionError("A readable dataset must not expose a denied parent directory");
+        deniedDataset.set(new BusiPerCheckDTO(savedId, BusiResourceEnum.DATASET, AuthEnum.MANAGE));
         String denied = datasetCall(mvc, json, "dataset-sql", Map.of("datasetId", savedId), false);
         var fallback = json.readTree(mvc.perform(get(denied)).andReturn().getResponse().getContentAsString());
         if (fallback.hasNonNull("dataset") || !"11".equals(fallback.at("/datasource/id").asText()))
             throw new AssertionError("SQL must keep only its datasource when the session owner lacks dataset MANAGE");
-        deniedDataset.set(AuthEnum.READ);
+        deniedDataset.set(new BusiPerCheckDTO(savedId, BusiResourceEnum.DATASET, AuthEnum.READ));
         assertResourceCount(mvc, json, "Orders", null, 0);
         assertResourceCount(mvc, json, null, datasetId, 3);
         jdbc.update("update core_ai_audit_execution set resource_reference='dataset-sql:19@v1' where dataset_ref=?", String.valueOf(savedId));
