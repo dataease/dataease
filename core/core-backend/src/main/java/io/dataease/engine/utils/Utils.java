@@ -3,6 +3,7 @@ package io.dataease.engine.utils;
 import io.dataease.constant.SQLConstants;
 import io.dataease.engine.calc.CalcFieldValidator;
 import io.dataease.engine.constant.ExtFieldConstant;
+import io.dataease.engine.func.FunctionConstant;
 import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.constant.SqlPlaceholderConstants;
@@ -337,6 +338,42 @@ public class Utils {
         }
     }
 
+    // 字段列表只检查公式及其引用链，不能为了识别聚合函数查询数据源或生成执行 SQL。
+    public static boolean isAggregateCalcField(DatasetTableFieldDTO field, List<DatasetTableFieldDTO> fields) {
+        if (!Objects.equals(field.getExtField(), ExtFieldConstant.EXT_CALC)) return false;
+        return containsAggregate(field, fields, mergeParam(getParams(fields), null), new HashSet<>(), new HashMap<>());
+    }
+
+    private static boolean containsAggregate(DatasetTableFieldDTO field, List<DatasetTableFieldDTO> fields,
+                                             Map<String, String> params, Set<Long> path, Map<Long, Boolean> checked) {
+        String expression = field.getOriginName();
+        if (expression == null || path.size() >= 100 || path.contains(field.getId())) {
+            throw DEException.getException(Translator.get("i18n_field_circular_error"));
+        }
+        if (expression.isBlank()) return false;
+        path.add(field.getId());
+        var scope = calcFieldScope(field.getId(), fields, params);
+        var refs = CalcFieldValidator.referencesForAggregation(expression, scope.fieldIds(), scope.paramIds());
+        if (expression.contains("[")) params.values().forEach(Utils::validateCalcParamValue);
+        boolean aggregate = false;
+        for (String func : FunctionConstant.AGG_FUNC) {
+            if (matchFunction(func, expression)) {
+                aggregate = true;
+                break;
+            }
+        }
+        // 即使已找到聚合函数，仍须检查其他引用的权限、参数及循环依赖。
+        for (DatasetTableFieldDTO nested : fields) {
+            if (!refs.contains(String.valueOf(nested.getId()))
+                    || Objects.equals(nested.getExtField(), ExtFieldConstant.EXT_NORMAL)) continue;
+            Boolean result = checked.get(nested.getId());
+            aggregate |= result != null ? result : containsAggregate(nested, fields, params, path, checked);
+        }
+        path.remove(field.getId());
+        checked.put(field.getId(), aggregate);
+        return aggregate;
+    }
+
     public static boolean matchFunction(String func, String originField) {
         String pattern = func + "\\s*\\((.*?)\\)";
         Pattern r = Pattern.compile(pattern, Pattern.CASE_INSENSITIVE);
@@ -587,6 +624,13 @@ public class Utils {
     private static String prepareCalcFieldExpression(Long ownerId, String expression, List<DatasetTableFieldDTO> originFields,
                                                      Map<String, String> paramMap, boolean directDoris) {
         if (StringUtils.isBlank(expression)) return expression;
+        var scope = calcFieldScope(ownerId, originFields, paramMap);
+        return CalcFieldValidator.prepare(expression, scope.fieldIds(), scope.paramIds(), directDoris);
+    }
+
+    private record CalcFieldScope(Set<String> fieldIds, Set<String> paramIds) {}
+
+    private static CalcFieldScope calcFieldScope(Long ownerId, List<DatasetTableFieldDTO> originFields, Map<String, String> paramMap) {
         Set<String> fieldIds = new HashSet<>();
         Set<String> paramIds = new HashSet<>();
         // 参数值可由图表覆盖，但每层公式只能引用自己声明的参数。
@@ -601,7 +645,7 @@ public class Utils {
         // 参数先于字段替换，碰到同名 ID 时不能把它当成可用的字段或参数。
         paramIds.removeAll(fieldIds);
         if (paramMap != null) fieldIds.removeAll(paramMap.keySet());
-        return CalcFieldValidator.prepare(expression, fieldIds, paramIds, directDoris);
+        return new CalcFieldScope(fieldIds, paramIds);
     }
 
     private static DsTypeDTO getDs(PluginManageApi pluginManage, String type) {
