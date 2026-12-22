@@ -719,6 +719,14 @@ public final class ToolConversationRegression {
                 } else if (mode.get().equals("dataset-suggest") && sent.size() == 2
                         || mode.get().equals("unsupported-dialect") && sent.size() == 1) {
                     content = call("proposal", "propose_sql", JSON.writeValueAsString(Map.of("sql", editorProposal.get())));
+                } else if (mode.get().equals("dataset-suggest") && sent.size() == 3) {
+                    var messages = body.path("messages");
+                    var feedback = JSON.readTree(messages.path(messages.size() - 1).path("content").asText());
+                    content = "parameters_required".equals(feedback.path("code").asText())
+                            ? call("keep-runtime-filter", "propose_sql", JSON.writeValueAsString(Map.of("sql", editorProposal.get(), "followUp", true)))
+                            : frame(Map.of("content", "Cannot submit this query."), "stop");
+                } else if (mode.get().equals("dataset-suggest") && sent.size() == 4) {
+                    content = frame(Map.of("content", "Dashboard parameters are supplied at runtime, so this query was not previewed."), "stop");
                 } else if (mode.get().equals("suggest") && sent.size() == 1) {
                     content = call("proposal", "propose_sql", "{\"sql\":\"SELECT ID FROM AI_PROBE\"}");
                 } else if (Set.of("validate-stop", "validate-revoke").contains(mode.get()) && sent.size() == 1) {
@@ -1334,7 +1342,10 @@ public final class ToolConversationRegression {
                     .content(JSON.writeValueAsBytes(Map.of("contextVersion", editor.path("contextVersion").asText(),
                             "draftVersion", editor.path("draftVersion").asText())));
             var replacement = JSON.readTree(mvc.perform(application).andReturn().getResponse().getContentAsString());
-            if (!"SQL_SUGGESTION".equals(proposed.path("result").path("type").asText())
+            if (!"SQL_SUGGESTION".equals(proposed.path("result").path("type").asText()) || proposed.path("suggestions").size() != 1
+                    || !"parameters_required".equals(proposed.at("/suggestions/0/sqlValidationReason").asText())
+                    || !modelRequest.contains("serverDate") || !modelRequest.contains("serverTimeZone") || sent.size() != 4
+                    || !proposed.toString().contains("Dashboard parameters are supplied at runtime")
                     || !editorProposal.get().equals(replacement.path("sql").asText()) || !reads.equals(List.of("tables", "fields")))
                 throw new AssertionError("editor must offer the complete unrun query without running a preview or a Demo validation: " + proposed);
             var deniedTarget = post(editorRun + "/check-application").contentType(MediaType.APPLICATION_JSON)

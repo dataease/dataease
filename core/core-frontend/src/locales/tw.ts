@@ -150,8 +150,7 @@ export default {
     suggested_sql: '建議 SQL',
     sql_preview_pass: '建議 SQL（1 列預覽通過）',
     sql_preview_empty: '建議 SQL（預覽成功，未傳回資料列）',
-    sql_preview_parameters_required:
-      '建議 SQL 需要參數值。請套用至草稿，核對參數和系統變數後點選「運行」。',
+    sql_preview_parameters_required: '建議 SQL 需要執行時參數，本次未執行預覽。',
     sql_preview_timeout: '建議 SQL 預覽逾時。請套用至草稿，縮小查詢範圍後點選「運行」。',
     sql_preview_connection_failed:
       '預覽時無法連線至資料來源。連線恢復後，請將建議 SQL 套用至草稿並點選「運行」。',

@@ -230,7 +230,7 @@ flowchart TD
     Invalid -->|解释或追问| Explain
     Invalid -->|重新提交| Propose
     ReadOnly -->|是| CheckPreview{"按自定义 SQL 运行逻辑只读预览一行"}
-    CheckPreview -->|确认查询错误| Invalid
+    CheckPreview -->|查询报错、原因未明的预览失败或首次缺参| Invalid
     CheckPreview -->|通过、无数据或需手动验证| Suggest["展示 SQL 建议、预览状态和表列依据"]
     CheckPreview -->|权限失效| Denied["停止交付建议"]
     Suggest -->|基于此建议追问| Ask
@@ -316,7 +316,11 @@ sequenceDiagram
 
 自动预览复用自定义 SQL「运行」的参数处理、方言转换和数据源选择。所有可查询的内置数据源和已注册插件都从当前节点的 [Provider](../../sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/provider/Provider.java) 进入预览。导入源使用配置的数据引擎，跨源节点按 Calcite 模式处理。跨源常量查询没有 `FROM` 时跳过表名限定。直连查询先清理分页模板，再插入原始 SQL。助手和手动查询重排 `WITH` 时保留引号内的连续空格。转换标识符的反引号时，保留字符串常量里的反引号。需要排序才能分页的方言会先读取输出字段。助手检查危险调用，在参数展开后及每次向 Provider 提交查询前检查单条只读语句，并传递执行期限。
 
-参数以提问时的编辑器草稿为准。作者应用建议后，编辑器按名称和大小写保留参数。参数缺少默认值、大小写不一致或存在同名歧义时，服务端不执行预览。只有在无需执行候选 SQL 就能核实表引用时，助手才提供可应用的建议并提示手动验证。若省略限定名后无法核实目标表，助手须先补全表引用。没有参数时沿用只包含 SQL 的草稿版本，有参数的草稿不能关联缺少参数快照的后台任务。
+参数以提问时的编辑器草稿为准。作者应用建议后，编辑器按名称和大小写保留参数。没有参数时沿用只包含 SQL 的草稿版本，有参数的草稿不能关联缺少参数快照的后台任务。
+
+参数缺少默认值、大小写不一致、有同名歧义或需要当前身份时，服务端不执行候选 SQL。若省略限定名后无法核实目标表，助手须先补全表引用。表引用核实后，同一条 SQL 在本轮首次缺参时，工具向模型返回 `INVALID / parameters_required`，不生成建议卡。
+
+模型结合作者要求、所选 SQL 和本轮服务器日期、时区（`serverDate`、`serverTimeZone`）判断。能确定条件时，修正后重新预览。例如“今年”可用当前方言的日期函数表示。确需运行时传值时，模型原样重提 SQL 并设置 `followUp=true`。服务端再次核对权限和引用，模型在卡片后说明参数来源和未能预览的原因。仍无法确定的业务值由模型追问。
 
 助手在查询外层限制一行，不改写作者的 SQL 草稿，不保存结果，也不写手动运行记录。手动「运行」仍按原入口预览最多 100 行。支持显式只读事务的内置连接还会开启只读事务并在结束时回滚。如果只读事务启动失败，助手不会改用普通连接重试。ES 使用标准 SQL 端点，当前仅能自动预览无需绑定参数的直连查询。其他直连 JDBC 查询在驱动支持时设置只读提示并在结束后恢复。提示可能被驱动忽略。其他跨源连接和插件默认复用各自的查询实现。单行限制约束返回行数，聚合、排序等仍可能扫描大量数据。
 
@@ -326,7 +330,7 @@ sequenceDiagram
 
 预览失败但无法确认原因时，工具向模型返回 `INVALID / preview_failed`。模型可以解释失败或依据其他证据修正，纠错机会耗尽也不会把失败的候选交付为建议卡。旧记录中的 `MANUAL_VALIDATION_REQUIRED / FAILED` 只显示预览失败。
 
-表引用已核实后，若参数缺失、连接异常、超时或无法保证受控预览，草稿标为 `MANUAL_VALIDATION_REQUIRED`。已知的参数缺失、超时、连接失败等原因由 `sqlValidationReason` 传递，界面据此提示下一步，旧记录保留 `NOT_RUN`。
+表引用已核实后，若模型确认保留运行时参数，或遇到连接异常、超时、无法保证受控预览的情况，草稿标为 `MANUAL_VALIDATION_REQUIRED`。界面按 `sqlValidationReason` 说明预览限制。旧记录保留 `NOT_RUN`。
 
 若单源 SQL 省略了已配置的限定名，且在确认目标表之前发生数据源连接失败或超时，工具返回 `INVALID / namespace` 和 `expectedTableReference`，并在 `reason` 中保留 `CONNECTION` 或 `TIMEOUT`。这表示核对未完成，不能据此判定表名错误或越权。该建议不可应用。[预览与错误分类](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlValidation.java)
 
