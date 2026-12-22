@@ -355,6 +355,30 @@ public class CalcFieldValidatorTest {
     }
 
     @Test
+    public void followsSignedFieldAndParameterReferencesAndPreservesLiteralText() {
+        assertFalse(CalcFieldValidator.BOUND_REFERENCE.matcher("[display name] [params_] [123456789012345678901]").find());
+        var parameter = new CalParam();
+        parameter.setId("params_-12345678901234567890");
+        parameter.setValue("42");
+        var nested = new DatasetTableFieldDTO();
+        nested.setId(-7L);
+        nested.setExtField(2);
+        nested.setParams(List.of(parameter));
+        nested.setOriginName("vendor_fn([" + parameter.getId() + "], Mode)");
+        var label = new DatasetTableFieldDTO();
+        label.setId(8L);
+        label.setExtField(2);
+        label.setOriginName("CONCAT('value -7 = ', [-7])");
+
+        assertEquals(Set.of("MODE"), Utils.collectCalcArguments(label, List.of(nested)));
+        var meta = new SQLMeta();
+        Table2SQLObj.datasetTable(meta, "SELECT 1 AS f_a", true,
+                Map.of("field", List.of(new DatasetTableFieldDTO()), "projectedColumns", List.of("f_a")));
+        assertEquals("CONCAT('value -7 = ', (vendor_fn(42, Mode)))", Utils.calcFieldRegex(label, meta.getTable(),
+                List.of(label, nested), true, null, Map.of(parameter.getId(), parameter.getValue()), null));
+    }
+
+    @Test
     public void scopesParametersToEachStoredFormulaAndPreservesChartOverrides() {
         var field = new DatasetTableFieldDTO();
         field.setId(1L);

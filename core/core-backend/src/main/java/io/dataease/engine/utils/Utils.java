@@ -26,7 +26,6 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public class Utils {
-    private static final Pattern CALC_REFERENCE = Pattern.compile("\\[(.*?)]");
     private static final int MAX_CALC_DEPTH = 100;
     private static final Pattern CALC_PARAM_VALUE = Pattern.compile(
             "^-?\\d+(\\.\\d+)?$|^\\d{4}-\\d{2}-\\d{2}([ T]\\d{2}:\\d{2}(:\\d{2})?)?$");
@@ -118,7 +117,7 @@ public class Utils {
         String expression = field.getOriginName();
         if (StringUtils.isBlank(expression)) DEException.throwException(Translator.get("i18n_sql_invalid"));
         validateCalcFieldExpression(field.getId(), expression, fields.values(), params, (owner, names) -> arguments.addAll(names));
-        var matcher = CALC_REFERENCE.matcher(expression);
+        var matcher = CalcFieldValidator.BOUND_REFERENCE.matcher(expression);
         while (matcher.find()) {
             var dependency = fields.get(matcher.group(1));
             if (dependency != null && !Objects.equals(dependency.getExtField(), ExtFieldConstant.EXT_NORMAL)) {
@@ -157,7 +156,7 @@ public class Utils {
             String originField = getCalcField(chartField, originFields, isFirst, fieldExpression);
             // Validate the actual stored formula, before substituting any SQL identifiers.
             if (isFirst) validateCalcFieldExpression(chartField.getId(), originField, originFields, paramMap, checkArguments);
-            if (!CALC_REFERENCE.matcher(originField).find()) {
+            if (!CalcFieldValidator.BOUND_REFERENCE.matcher(originField).find()) {
                 return originField;
             }
             // 替换参数：仅接受已声明的参数，按字面量替换并严格校验数值/日期格式。

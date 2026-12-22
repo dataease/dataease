@@ -30,6 +30,8 @@ public final class CalcFieldValidator {
     // WITH also occurs in type names. Nested queries are rejected by the expression tree check.
     private static final Set<String> QUERY_KEYWORDS = Set.of("SELECT", "VALUES", "TABLE");
     private static final Pattern REFERENCE_ID = Pattern.compile("(?:params_)?-?[0-9]{1,20}");
+    // After binding, references contain only IDs. Keep the scan bounded even on expanded formulas.
+    public static final Pattern BOUND_REFERENCE = Pattern.compile("\\[(" + REFERENCE_ID.pattern() + ")]");
     // Quoted text must remain opaque to the later DE field and placeholder expansion.
     private static final Pattern TOKEN = Pattern.compile(
             "\\[([^\\[\\]]+)]|'(?:''|[^'\\[\\]()$\\\\\\p{Cc}])*+'|[A-Za-z_][A-Za-z_0-9]*"
