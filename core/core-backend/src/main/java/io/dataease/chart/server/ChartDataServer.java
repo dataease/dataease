@@ -296,7 +296,7 @@ public class ChartDataServer implements ChartDataApi {
     public void innerExportDataSetDetails(ChartExcelRequest request, HttpServletResponse response) throws Exception {
         HttpServletRequest httpServletRequest = ((ServletRequestAttributes) RequestContextHolder.getRequestAttributes()).getRequest();
         if (StringUtils.isNotEmpty(httpServletRequest.getHeader(AuthConstant.LINK_TOKEN_KEY))) {
-            DEException.throwException("Anonymous public share links cannot export underlying raw dataset tables");
+            DEException.throwException(Translator.get("i18n_share_raw_export_denied"));
         }
         doExportDetails(request, response, true);
     }
