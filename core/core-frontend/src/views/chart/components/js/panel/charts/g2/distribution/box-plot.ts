@@ -642,7 +642,7 @@ export class BoxPlot extends Bar {
   }
 
   protected configTooltip(chart: Chart, options: ViewSpec): ViewSpec {
-    const { tooltip: tooltipAttr, basicStyle, label } = parseJson(chart.customAttr)
+    const { tooltip: tooltipAttr } = parseJson(chart.customAttr)
     if (!tooltipAttr?.show) {
       return {
         ...options,
@@ -744,12 +744,7 @@ export class BoxPlot extends Bar {
                 }
               )
             }
-            if (
-              label.show &&
-              basicStyle.showMean &&
-              sourceData.mean !== null &&
-              sourceData.mean !== undefined
-            ) {
+            if (sourceData.mean !== null && sourceData.mean !== undefined) {
               rows.push({
                 label: t('chart.box_plot_mean'),
                 value: formatBoxPlotValue(Number(sourceData.mean), tooltipAttr.tooltipFormatter),
