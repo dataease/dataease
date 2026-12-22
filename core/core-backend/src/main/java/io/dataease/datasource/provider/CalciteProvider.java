@@ -1300,7 +1300,7 @@ public class CalciteProvider extends Provider {
 
     private static Statement previewStatement(Connection connection, String sql, List<TableFieldWithValue> values) throws SQLException {
         // Preparing parameterized SQL can itself return the engine's query diagnostic.
-        if (CollectionUtils.isNotEmpty(values)) return connection.prepareStatement(sql);
+        if (CollectionUtils.isNotEmpty(values)) return getPreparedStatement(connection, sql, null);
         try {
             return connection.createStatement();
         } catch (SQLException | RuntimeException failure) {
@@ -2633,24 +2633,22 @@ public class CalciteProvider extends Provider {
         if (connection == null) {
             throw new Exception("Failed to get connection!");
         }
-        if (CollectionUtils.isNotEmpty(values)) {
-            PreparedStatement stat = null;
-            String pkName = autoIncrementPkName;
-            try {
-                if (StringUtils.isNotBlank(autoIncrementPkName)) {
-                    String[] generatedColumns = {pkName};
-                    stat = connection.prepareStatement(sql, generatedColumns);
-                } else {
-                    stat = connection.prepareStatement(sql);
-                }
-                stat.setQueryTimeout(queryTimeout);
-            } catch (Exception e) {
-                DEException.throwException(e);
-            }
-            return stat;
-        } else {
-            return getStatement(connection, queryTimeout);
+        if (CollectionUtils.isEmpty(values)) return getStatement(connection, queryTimeout);
+        PreparedStatement stat = null;
+        try {
+            stat = getPreparedStatement(connection, sql, autoIncrementPkName);
+            stat.setQueryTimeout(queryTimeout);
+        } catch (Exception e) {
+            DEException.throwException(e);
         }
+        return stat;
+    }
+
+    private static PreparedStatement getPreparedStatement(Connection connection, String sql, String autoIncrementPkName) throws SQLException {
+        if (StringUtils.isNotBlank(autoIncrementPkName)) {
+            return connection.prepareStatement(sql, new String[]{autoIncrementPkName});
+        }
+        return connection.prepareStatement(sql);
     }
 
     private volatile Connection connection = null;
