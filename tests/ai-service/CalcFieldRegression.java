@@ -330,7 +330,7 @@ final class CalcFieldRegression {
                         return "DETAIL_PASS";
                     }
                     if (CONCAT_FORMULA.replace("[Price]", "[102]").equals(value))
-                        throw new java.sql.SQLSyntaxErrorException("line 1:5: error building [CONCAT]: expects exactly two arguments", "42601");
+                        throw new java.sql.SQLException("line 1:5: error building [CONCAT]: expects exactly two arguments", "XX000");
                     if (CORRECTED_CONCAT.replace("[Price]", "[102]").equals(value)) return "DETAIL_PASS";
                     throw new AssertionError("Unexpected price label preview: " + value);
                 }

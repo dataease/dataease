@@ -289,8 +289,11 @@ public final class DatasetSqlDialectRegression {
         batch.setNextException(new java.sql.SQLException(new java.sql.SQLException("private-value", "42000", 1033)));
         preview.failure = batch;
         checkOutcome(ordered, bare.get("sql"), "native_syntax");
-        preview.failure = new java.sql.SQLException("private-value", "S0001", 9999);
-        checkOutcome(ordered, bare.get("sql"), "MANUAL_VALIDATION_REQUIRED");
+        String detail = "The ltrim function requires 1 to 2 arguments.";
+        preview.failure = new java.sql.SQLException(detail, "S0001", 9999);
+        var failed = JSON.readTree(ordered.execute("propose_sql", bare, () -> {}, Long.MAX_VALUE));
+        if (!"INVALID".equals(failed.path("status").asText()) || !detail.equals(failed.path("databaseError").asText()))
+            throw new AssertionError("An unknown driver code must retain its explanation: " + failed);
         preview.failure = null;
         var fixed = Map.of("sql", bare.get("sql") + " OFFSET 0 ROWS");
         String valid = ordered.execute("propose_sql", fixed, () -> {}, Long.MAX_VALUE);
@@ -302,12 +305,12 @@ public final class DatasetSqlDialectRegression {
         var compatible = scene.beginTurn(scene.resolve(request), "Show orders by oid");
         compatible.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
         preview.failure = orderFailure;
-        checkOutcome(compatible, bare.get("sql"), "MANUAL_VALIDATION_REQUIRED");
+        checkOutcome(compatible, bare.get("sql"), "native_syntax");
         connector.set("mysql");
         var context = scene.resolve(request);
         var turn = scene.beginTurn(context, "Show orders");
         turn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
-        checkOutcome(turn, "SELECT oid FROM orders ORDER BY oid", "MANUAL_VALIDATION_REQUIRED");
+        checkOutcome(turn, "SELECT oid FROM orders ORDER BY oid", "native_syntax");
         preview.failure = null;
         preview.outcome = "PREVIEW_PASS";
         for (String expression : List.of("JSON_EXTRACT(oid, '$[0]')", "TIMESTAMPDIFF(DAY, created_at, NOW())",
