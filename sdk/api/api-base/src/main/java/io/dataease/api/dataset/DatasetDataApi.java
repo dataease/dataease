@@ -51,10 +51,6 @@ public interface DatasetDataApi {
     @PostMapping("enumValueObj")
     List<Map<String, Object>> getFieldEnumObj(@RequestBody EnumValueRequest request) throws Exception;
 
-    @Operation(summary = "获取数据集总数据量", hidden = true)
-    @PostMapping("getDatasetCount")
-    Long getDatasetCount(@RequestBody DatasetGroupInfoDTO datasetGroupInfoDTO) throws Exception;
-
     @Operation(summary = "获取数据集数据量", hidden = true)
     @PostMapping("getDatasetTotal")
     Long getDatasetTotal(@RequestBody DatasetGroupInfoDTO datasetGroupInfoDTO) throws Exception;
