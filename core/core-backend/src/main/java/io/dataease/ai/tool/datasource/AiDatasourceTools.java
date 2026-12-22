@@ -12,6 +12,7 @@ import io.dataease.ai.dialect.AiQueryDialect.Execution;
 import io.dataease.datasource.provider.PhysicalTableCatalog;
 import io.dataease.datasource.server.DatasourceMetadataSource;
 import io.dataease.extensions.datasource.dto.TableField;
+import io.dataease.extensions.datasource.factory.ProviderFactory;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
 import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
@@ -116,7 +117,13 @@ public class AiDatasourceTools {
         private final Map<String, TableFields> fields = new HashMap<>();
         private final Map<String, Set<String>> checked = new HashMap<>();
     }
-    public record Datasource(String id, String name, String revision, String type) { }
+    public record Datasource(String id, String name, String revision, String type) {
+        public void checkExecutionMode(boolean isCross) {
+            if (isCross && !ProviderFactory.isCalciteDatasource(type)) {
+                throw AiErrors.located("cross_unsupported", Objects.toString(name, ""));
+            }
+        }
+    }
     public record Table(String name, String comment) { }
     public record Field(String name, String type, String comment) { }
     public record TableFields(String table, List<Field> fields) {

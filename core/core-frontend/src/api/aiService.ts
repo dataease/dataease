@@ -226,6 +226,7 @@ const safeFailureCodes = new Set([
   'calc_sql_manual',
   'calc_dialect_manual',
   'calc_canvas_manual',
+  'cross_unsupported',
   'calc_parameter_conflict',
   'calc_parameter_duplicate',
   'calc_parameter_invalid',

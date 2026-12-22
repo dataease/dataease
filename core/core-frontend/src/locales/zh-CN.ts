@@ -522,6 +522,7 @@ export default {
       '请重新取得自定义 SQL 节点的输出字段或先保存节点，再使用计算字段助手。',
     failure_calc_dialect_manual: '当前执行方言暂不支持计算字段自动校验。',
     failure_calc_canvas_manual: '当前数据集的画布结构或执行模式不支持自动预览计算字段。',
+    failure_cross_unsupported: '当前数据源不支持跨源查询。',
     failure_calc_parameter_conflict:
       '多个计算字段中的同一参数使用了不同的默认值。请检查这些字段并统一参数默认值。',
     failure_calc_parameter_duplicate:

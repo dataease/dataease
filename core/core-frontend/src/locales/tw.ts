@@ -522,6 +522,7 @@ export default {
     failure_calc_sql_manual: '請重新取得自訂 SQL 節點的輸出欄位或先儲存節點，再使用計算欄位助手。',
     failure_calc_dialect_manual: '目前的執行方言暫不支援計算欄位自動驗證。',
     failure_calc_canvas_manual: '目前資料集的畫布結構或執行模式不支援自動預覽計算欄位。',
+    failure_cross_unsupported: '目前的資料來源不支援跨源查詢。',
     failure_calc_parameter_conflict:
       '多個計算欄位中的同一參數使用了不同的預設值。請檢查這些欄位並統一參數預設值。',
     failure_calc_parameter_duplicate:

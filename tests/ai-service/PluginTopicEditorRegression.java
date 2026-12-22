@@ -118,9 +118,10 @@ final class PluginTopicEditorRegression {
         PluginManageApi plugins = () -> visible.get() ? ProviderFactory.getDsConfigList() : List.of();
         var dialects = new AiQueryDialect(null, plugins);
         var metadata = new AiDatasourceTools(null, null, null, null) {
+            String connector = type;
             @Override public Datasource resolve(String id) {
                 if (!allowed.get()) throw AiErrors.error("forbidden");
-                return new Datasource(id, "Orders", "same-resource-version", type);
+                return new Datasource(id, "Orders", "same-resource-version", connector);
             }
             @Override public TableFields fields(Scope scope, String table, boolean nativeType) {
                 return new TableFields(table, List.of(new Field("ID", "INTEGER", "")));
@@ -185,6 +186,8 @@ final class PluginTopicEditorRegression {
                     }
                 }
                 if (checkDraft) checkPluginDraft(scene, direct, turn, calcFixture, registeredSql);
+                denied("cross_unsupported", () -> open(scene, true));
+                metadata.connector = "mysql";
                 var crossContext = open(scene, true);
                 revisions.add(direct.revision());
                 revisions.add(crossContext.revision());
@@ -192,6 +195,7 @@ final class PluginTopicEditorRegression {
                 check("Apache Calcite".equals(list(cross, "*").path("dialect").asText())
                         && "UNKNOWN_TOPIC".equals(read(cross, "order-pages").path("status").asText()), "Cross-source leaked plugin topics");
                 if (checkDraft) checkPluginDraft(scene, crossContext, cross, calcFixture, null);
+                metadata.connector = type;
                 allowed.set(false);
                 denied("forbidden", () -> list(turn, "*"));
                 if (checkDraft) denied("forbidden", () -> propose(scene, turn, registeredSql));

@@ -113,6 +113,7 @@ public final class AssistantSqlQueryRegression {
         new Translator().setMessageSource(new StaticMessageSource());
         var source = new CoreDatasource();
         source.setId(11L);
+        source.setName("Orders");
         source.setConfiguration("{\"dataBase\":\"PUBLIC\",\"schema\":\"PUBLIC\",\"queryTimeout\":7}");
         var data = new DatasetDataManage();
         ReflectionTestUtils.setField(data, "dataSourceManage", new DataSourceManage(null) {
@@ -506,10 +507,10 @@ public final class AssistantSqlQueryRegression {
                     return sql.replace("LIMIT 1 OFFSET 0", "FETCH FIRST 1 ROWS ONLY");
                 }
                 @Override public Map<String, Object> fetchResultField(DatasourceRequest request) {
-                    boolean cross = request.getIsCross();
+                    require(!request.getIsCross(), "unsupported cross-source query reached the plugin");
                     require(request.getFetchSize() == 1 && request.getExecutionDeadline() > System.currentTimeMillis()
-                            && request.getQuery().endsWith(cross ? "LIMIT 1 OFFSET 0" : "FETCH FIRST 1 ROWS ONLY"), "plugin limits or dialect");
-                    if (!cross && !request.getQuery().contains("vendorDate")) require(request.getQuery().contains("?") && request.getTableFieldWithValues().size() == 1,
+                            && request.getQuery().endsWith("FETCH FIRST 1 ROWS ONLY"), "plugin limits or dialect");
+                    if (!request.getQuery().contains("vendorDate")) require(request.getQuery().contains("?") && request.getTableFieldWithValues().size() == 1,
                             "missing plugin parameter");
                     if (failure instanceof DEException legacy) throw legacy;
                     if (failure != null) throw DEException.of(ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(failure);
@@ -518,7 +519,7 @@ public final class AssistantSqlQueryRegression {
             };
             ProviderFactory.loadPlugin(source.getType(), plugin);
             expect(data, FILTER, false, "PREVIEW_PASS");
-            expect(data, SQL, true, "PREVIEW_PASS");
+            checkUnsupportedCrossSql(data);
             plugin.result = Map.of("fields", fields, "data", List.of());
             expect(data, FILTER, false, "NO_PREVIEW_ROWS");
             plugin.failure = new SQLInvalidAuthorizationSpecException(null, "28000");
@@ -709,7 +710,7 @@ public final class AssistantSqlQueryRegression {
             failure(data, SQL, Long.MAX_VALUE, SQLTimeoutException.class);
             int before = requests.get();
             expect(data, FILTER, false, MANUAL);
-            expect(data, SQL, true, MANUAL);
+            checkUnsupportedCrossSql(data);
             source.setConfiguration(source.getConfiguration().replace("_sql", "_bulk"));
             expect(data, SQL, false, MANUAL);
             require(requests.get() == before, "unexpected ES requests");
@@ -724,6 +725,24 @@ public final class AssistantSqlQueryRegression {
             var diagnosis = AiPreviewFailure.diagnose(failure, "es");
             require(diagnosis.reason() == AiPreviewFailure.CONNECTION && diagnosis.databaseError() == null,
                     "ES refusal must not expose the endpoint or implicate the SQL");
+        }
+    }
+
+    private static void checkUnsupportedCrossSql(DatasetDataManage data) throws Exception {
+        expectUnsupportedCross(() -> data.previewSqlWithLog(request(SQL, true), failure -> {
+            throw new AssertionError("Unsupported cross-source SQL produced preview evidence");
+        }), "i18n_ds_cross_error", "Orders");
+        expectUnsupportedCross(() -> data.previewAssistantSql(request(SQL, true), Long.MAX_VALUE), "i18n_ds_cross_error", "Orders");
+    }
+
+    static void expectUnsupportedCross(java.util.concurrent.Callable<?> preview, String key, String name) throws Exception {
+        try {
+            preview.call();
+            throw new AssertionError("Unsupported cross-source preview accepted");
+        } catch (DEException rejected) {
+            if (rejected.getCategory() != ErrorCategory.VALIDATION || rejected.getCode() != ErrorCategory.VALIDATION.code()
+                    || !key.equals(rejected.getMessageKey())
+                    || !java.util.Arrays.equals(rejected.getArgs(), new Object[]{name}) || rejected.getErrorData() != null) throw rejected;
         }
     }
 

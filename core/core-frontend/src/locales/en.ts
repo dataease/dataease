@@ -578,6 +578,7 @@ export default {
       'Automatic calculated-field validation is unavailable for this execution dialect.',
     failure_calc_canvas_manual:
       'The current canvas structure or execution mode does not support automatic previews of calculated fields.',
+    failure_cross_unsupported: 'The current data source does not support cross-source queries.',
     failure_calc_parameter_conflict:
       'The same parameter has different default values across calculated fields. Check both fields and make the defaults match.',
     failure_calc_parameter_duplicate:

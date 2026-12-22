@@ -3,8 +3,13 @@ package io.dataease.ai;
 import io.dataease.ai.support.AiPreviewFailure;
 import io.dataease.api.chart.dto.DeSortField;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
+import io.dataease.api.dataset.union.UnionDTO;
 import io.dataease.api.permissions.dataset.dto.DataSetRowPermissionsTreeDTO;
+import io.dataease.dao.auto.entity.CoreDatasource;
 import io.dataease.dataset.manage.DatasetDataManage;
+import io.dataease.dataset.manage.DatasetSqlCompiler;
+import io.dataease.datasource.manage.DataSourceManage;
+import io.dataease.system.manage.CorePermissionManage;
 import io.dataease.dataset.manage.DatasetSQLManage;
 import io.dataease.dataset.manage.DatasetTableFieldManage;
 import io.dataease.datasource.provider.CalciteProvider;
@@ -23,6 +28,7 @@ import io.dataease.extensions.datasource.model.SQLMeta;
 import io.dataease.exception.DEException;
 import io.dataease.i18n.Translator;
 import io.dataease.extensions.datasource.dto.ConnectionObj;
+import io.dataease.extensions.datasource.dto.DatasetTableDTO;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.datasource.dto.DatasourceDTO;
 import io.dataease.extensions.datasource.dto.DatasourceRequest;
@@ -48,6 +54,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import static io.dataease.ai.AssistantSqlQueryRegression.expectUnsupportedCross;
 import static io.dataease.engine.calc.CalcFieldValidator.bind;
 
 /** Exercise the built-in provider and Calcite against the same synthetic dates.
@@ -111,12 +118,47 @@ public final class CalcFieldPreviewRegression {
             @Override public DatasetTableFieldDTO selectById(Long id) { return null; }
         });
         var empty = new java.util.concurrent.atomic.AtomicBoolean();
-        ReflectionTestUtils.setField(data, "datasetSQLManage", new DatasetSQLManage() {
+        var compiler = new DatasetSqlCompiler();
+        ReflectionTestUtils.setField(compiler, "corePermissionManage", new CorePermissionManage());
+        ReflectionTestUtils.setField(compiler, "dataSourceManage", new DataSourceManage(null) {
+            @Override public CoreDatasource getCoreDatasource(Long id) {
+                var ds = new CoreDatasource();
+                ds.setId(id);
+                ds.setConfiguration("{}");
+                ds.setType(id == 11L ? "mysql" : "es");
+                ds.setName(id == 11L ? "Orders" : "Logs");
+                return ds;
+            }
+        });
+        var sqlManage = new DatasetSQLManage() {
             @Override public Map<String, Object> getUnionSQLForEdit(DatasetGroupInfoDTO dto, ChartExtRequest request) {
+                if (dto.getUnion() != null) throw new AssertionError("Unsupported preview reached compilation");
                 return Map.of("sql", "SELECT 7 AS price, '-' AS label WHERE 'SYMMETRIC' <> ''" + (empty.get() ? " AND 1 = 0" : ""), "field", List.of(raw, text),
                         "dsMap", Map.of(11L, schema), "isFullJoin", false);
             }
-        });
+        };
+        ReflectionTestUtils.setField(sqlManage, "datasetSqlCompiler", compiler);
+        ReflectionTestUtils.setField(data, "datasetSQLManage", sqlManage);
+
+        // The ES child must be rejected before the compiler loads the index list.
+        draft.setIsCross(true);
+        var rootNode = new UnionDTO();
+        rootNode.setCurrentDs(new DatasetTableDTO());
+        rootNode.getCurrentDs().setDatasourceId(11L);
+        rootNode.getCurrentDs().setType("db");
+        var index = new UnionDTO();
+        index.setCurrentDs(new DatasetTableDTO());
+        index.getCurrentDs().setType("es");
+        index.getCurrentDs().setDatasourceId(12L);
+        rootNode.setChildrenDs(List.of(index));
+        draft.setUnion(List.of(rootNode));
+        String key = "i18n_ds_cross_error_multiple";
+        expectUnsupportedCross(() -> data.previewDataWithLimit(draft, 0, 100, false, false), key, "Logs");
+        draft.setPreviewFieldId(201L);
+        expectUnsupportedCross(() -> data.previewDataWithLimit(draft, 0, 100, false, false), key, "Logs");
+        expectUnsupportedCross(() -> data.previewCalcField(draft, 201, Long.MAX_VALUE), key, "Logs");
+        draft.setUnion(null);
+        draft.setIsCross(false);
 
         var failOnBorrow = new java.util.concurrent.atomic.AtomicInteger();
         try (var context = new GenericApplicationContext();
@@ -168,7 +210,6 @@ public final class CalcFieldPreviewRegression {
             } catch (DEException expected) {
                 if (!(expected.getCause() instanceof java.sql.SQLTimeoutException)) throw expected;
             }
-            draft.setPreviewFieldId(201L);
             if (!"AGGREGATE_PLACEHOLDER".equals(data.previewDataWithLimit(draft, 0, 100, false, false).get("validation")))
                 throw new AssertionError("The manual preview must identify the selected aggregate");
             draft.setPreviewFieldId(null);

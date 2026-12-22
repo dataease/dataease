@@ -1942,7 +1942,7 @@ final class CalcFieldRegression {
         expectDenied(mvc, legacy);
         connector = "es";
         try {
-            expectManualValidation(mvc, index.replace("\"isCross\":false", "\"isCross\":true"), "calc_canvas_manual");
+            expectManualValidation(mvc, index.replace("\"isCross\":false", "\"isCross\":true"), "cross_unsupported");
             var joined = (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(index);
             var root = (com.fasterxml.jackson.databind.node.ObjectNode) joined.at("/calcField/dataset/union/0");
             root.putArray("childrenDs").addObject();
@@ -1981,6 +1981,9 @@ final class CalcFieldRegression {
         mode.set("calc-es-index");
         verifyElasticsearchIndex(mvc, opening);
         mode.set("calc-mysql");
+        connector = "warehouse";
+        expectManualValidation(mvc, opening.replace("\"isCross\":false", "\"isCross\":true"), "cross_unsupported");
+        connector = "mysql";
         var noTables = JSON.readValue(opening, com.fasterxml.jackson.databind.node.ObjectNode.class);
         ((com.fasterxml.jackson.databind.node.ObjectNode) noTables.at("/calcField/dataset")).putArray("union");
         expectManualValidation(mvc, noTables.toString(), "calc_canvas_manual");
@@ -1990,7 +1993,7 @@ final class CalcFieldRegression {
         for (var example : List.of(new Example("mysql", false, "mysql"), new Example("mysql", true, "calcite"),
                 new Example("API", false, "mysql"), new Example("orders-plugin", false, "calcite"),
                 new Example("pg", false, "pg"), new Example("orders-plugin", false, "pg"),
-                new Example("warehouse", false, "plugin"), new Example("warehouse", true, "calcite"))) {
+                new Example("warehouse", false, "plugin"))) {
             connector = example.source();
             ordersPlugin.setAiSqlBaseDialect(example.dialect());
             boolean independent = "plugin".equals(example.dialect());

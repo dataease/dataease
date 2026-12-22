@@ -2259,6 +2259,8 @@ test('editor and audit messages distinguish draft, permission and metadata failu
     assert.match(reason('calc_field_selection_mismatch'), /勾选|勾選|select/i)
     assert.match(reason('calc_field_type_mismatch'), /类型|類型|type/i)
     assert.match(reason('sql_preview_invalid', 'dataset-sql'), /预览|預覽|preview/i)
+    assert.match(reason('cross_unsupported'), /跨源|cross-source/i)
+    assert.equal(reason('cross_unsupported', 'dataset-sql'), reason('cross_unsupported'))
     assert.match(reason('permission_unconfirmed'), /暂时无法|暫時無法|could not be verified/i)
     assert.match(reason('calc_table_invalid'), /重新选择|重新選擇|select the table again/i)
     assert.match(

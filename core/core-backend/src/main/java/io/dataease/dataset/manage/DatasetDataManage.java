@@ -243,13 +243,17 @@ public class DatasetDataManage {
     }
 
     public Map<String, Object> previewDataWithLimit(DatasetGroupInfoDTO datasetGroupInfoDTO, Integer start, Integer count, boolean checkPermission, boolean encode) throws Exception {
-        return previewDataWithLimit(datasetGroupInfoDTO, start, count, checkPermission, encode, null, 0);
+        return previewDataWithLimit(datasetGroupInfoDTO, start, count, checkPermission, encode, null, 0, false);
+    }
+
+    void validateForSave(DatasetGroupInfoDTO dataset) throws Exception {
+        previewDataWithLimit(dataset, 0, 1, false, false, null, 0, true);
     }
 
     /** Runs the editor's actual query on an isolated draft. Only a finite verdict leaves this boundary. */
     public String previewCalcField(DatasetGroupInfoDTO draft, long fieldId, long deadline) throws Exception {
         try {
-            return (String) previewDataWithLimit(draft, 0, 1, draft.getId() != null, false, fieldId, deadline).get("validation");
+            return (String) previewDataWithLimit(draft, 0, 1, draft.getId() != null, false, fieldId, deadline, false).get("validation");
         } catch (DEException error) {
             if (error.getCategory() != null) throw error;
             // Legacy Providers may include the JDBC message when obtaining the database version.
@@ -258,7 +262,7 @@ public class DatasetDataManage {
     }
 
     private Map<String, Object> previewDataWithLimit(DatasetGroupInfoDTO datasetGroupInfoDTO, Integer start, Integer count,
-                                                       boolean checkPermission, boolean encode, Long fieldId, long deadline) throws Exception {
+                                                       boolean checkPermission, boolean encode, Long fieldId, long deadline, boolean saving) throws Exception {
         if (encode) {
             DatasetUtils.dsDecode(datasetGroupInfoDTO);
         }
@@ -269,7 +273,8 @@ public class DatasetDataManage {
             DEException.throwException(Translator.get("i18n_no_fields"));
         }
 
-        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, null);
+        Map<String, Object> sqlMap = saving ? datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, null)
+                : datasetSQLManage.getUnionSQLForPreview(datasetGroupInfoDTO);
         String sql = (String) sqlMap.get("sql");
 
         Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
@@ -384,7 +389,7 @@ public class DatasetDataManage {
     public Long getDatasetCountWithWhere(Long datasetGroupId) {
         try {
             DatasetGroupInfoDTO datasetGroupInfoDTO = datasetQueryManage.getForCount(datasetGroupId);
-            Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, null);
+            Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForPreview(datasetGroupInfoDTO);
             String sql = (String) sqlMap.get("sql");
 
             // 获取allFields
@@ -492,6 +497,9 @@ public class DatasetDataManage {
             sqlLogDTO.setSpend(sqlLogDTO.getEndTime() - sqlLogDTO.getStartTime());
             sqlLogDTO.setStatus("Completed");
         } catch (Exception e) {
+            if (e instanceof DEException failure && "i18n_ds_cross_error".equals(failure.getMessageKey())) {
+                throw failure;
+            }
             LogUtil.error(e);
             sqlLogDTO.setStatus("Error");
             var previewError = new DEException(ResultCode.SYSTEM_INNER_ERROR.code(), e.getMessage());
@@ -562,6 +570,7 @@ public class DatasetDataManage {
             BeanUtils.copyBean(datasourceSchemaDTO, coreDatasource);
         }
 
+        if (Boolean.TRUE.equals(dto.getIsCross())) DatasetSqlCompiler.checkCrossSource(datasourceSchemaDTO, false);
         if (StringUtils.isNotEmpty(datasourceSchemaDTO.getStatus()) && "Error".equalsIgnoreCase(datasourceSchemaDTO.getStatus())) {
             DEException.throwException(Translator.get("i18n_invalid_ds"));
         }

@@ -163,7 +163,8 @@ public final class DatasetSqlDialectRegression {
                 nativeGuides.put(type, guide);
             }
             checkBinding(scene, false, type.getName(), execution.getName(), nativeGuides.get(execution));
-            checkBinding(scene, true, type.getName(), "Apache Calcite", calcite);
+            if (type == DatasourceType.es) expectCrossUnsupported(scene);
+            else checkBinding(scene, true, type.getName(), "Apache Calcite", calcite);
         }
         engineType.set("mysql");
         for (var imported : List.of(DatasourceType.API, DatasourceType.Excel, DatasourceType.ExcelRemote)) {
@@ -171,7 +172,7 @@ public final class DatasetSqlDialectRegression {
             checkBinding(scene, false, imported.getName(), DatasourceType.mysql.getName(), mysql);
         }
 
-        pluginReferences(source, engine, connector, authorized, mysql, calcite);
+        pluginReferences(source, engine, connector, authorized, mysql);
         connector.set("unregistered_mysql");
         checkBinding(scene, false, "Unspecified plugin dialect", "Unspecified plugin dialect", null);
         connector.set(plugin.getType());
@@ -195,7 +196,18 @@ public final class DatasetSqlDialectRegression {
         } catch (AiErrors.Failure changed) {
             if (!"scope_changed".equals(changed.safeCode())) throw changed;
         }
-        checkBinding(scene, true, plugin.getName(), "Apache Calcite", calcite);
+        expectCrossUnsupported(scene);
+    }
+
+    private static void expectCrossUnsupported(AiDatasetSqlScene scene) {
+        try {
+            scene.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, true));
+            throw new AssertionError("Unsupported cross-source SQL editor opened");
+        } catch (AiErrors.Failure failure) {
+            if (!"cross_unsupported".equals(failure.safeCode()) || !"i18n_ai_cross_unsupported".equals(failure.getMessageKey())
+                    || failure.getCategory() != io.dataease.exception.ErrorCategory.VALIDATION
+                    || !failure.getMessage().contains("orders")) throw failure;
+        }
     }
 
     private static void checkPreview(AiDatasourceTools metadata, AiQueryDialect dialects,
@@ -454,7 +466,7 @@ public final class DatasetSqlDialectRegression {
     }
 
     private static void pluginReferences(AiDatasourceTools source, EngineManage engine, AtomicReference<String> connector,
-                                         AtomicBoolean authorized, JsonNode mysql, JsonNode calcite) throws Exception {
+                                         AtomicBoolean authorized, JsonNode mysql) throws Exception {
         connector.set("warehouse");
         String name = "Warehouse";
         String identifiers = "Quote physical names with backticks, for example `OrderDate`.";
@@ -477,7 +489,7 @@ public final class DatasetSqlDialectRegression {
                 || guide.has("example"))
             throw new AssertionError("An independent reference must supply both topics without a built-in monthly query: " + guide);
         checkProposal(scene, direct, false);
-        checkBinding(scene, true, name, "Apache Calcite", calcite);
+        expectCrossUnsupported(scene);
         config.setPrefix("`");
         config.setSuffix("`");
         var quoted = scene.resolve("11", "");

@@ -20,6 +20,7 @@ import io.dataease.datasource.manage.EngineConfigManage;
 import io.dataease.engine.constant.ExtFieldConstant;
 import io.dataease.engine.utils.Utils;
 import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.dto.*;
 import io.dataease.extensions.datasource.factory.ProviderFactory;
@@ -124,7 +125,36 @@ public class DatasetSqlCompiler {
     }
 
     public Map<String, Object> getUnionSQLForEdit(DatasetGroupInfoDTO dataTableInfoDTO, ChartExtRequest chartExtRequest, CoreDatasource coreDatasource, boolean isFromDataSet) throws Exception {
-        Map<Long, DatasourceSchemaDTO> dsMap = new LinkedHashMap<>();
+        return compile(dataTableInfoDTO, chartExtRequest, coreDatasource, isFromDataSet, new LinkedHashMap<>());
+    }
+
+    Map<String, Object> compileCrossPreview(DatasetGroupInfoDTO dataset) throws Exception {
+        // Resolve authorized sources before compiling SQL or looking up remote index names.
+        Map<Long, DatasourceSchemaDTO> sources = new LinkedHashMap<>();
+        collectPreviewSources(dataset.getUnion(), sources);
+        for (var source : sources.values()) {
+            checkCrossSource(source, sources.size() > 1);
+        }
+        return compile(dataset, null, null, true, sources);
+    }
+
+    private void collectPreviewSources(List<UnionDTO> nodes, Map<Long, DatasourceSchemaDTO> sources) {
+        for (var node : nodes) {
+            var table = node.getCurrentDs();
+            if (!sources.containsKey(table.getDatasourceId())) putObj2Map(sources, table, true);
+            if (node.getChildrenDs() != null) collectPreviewSources(node.getChildrenDs(), sources);
+        }
+    }
+
+    static void checkCrossSource(DatasourceSchemaDTO source, boolean multiple) {
+        if (!ProviderFactory.isCalciteDatasource(source.getType())) {
+            throw DEException.of(ErrorCategory.VALIDATION, multiple ? "i18n_ds_cross_error_multiple" : "i18n_ds_cross_error",
+                    source.getName());
+        }
+    }
+
+    private Map<String, Object> compile(DatasetGroupInfoDTO dataTableInfoDTO, ChartExtRequest chartExtRequest, CoreDatasource coreDatasource,
+                                        boolean isFromDataSet, Map<Long, DatasourceSchemaDTO> dsMap) throws Exception {
         // 获取所有字段，将dataeaseName赋值给currentField中的dataeaseName
         List<DatasetTableFieldDTO> allFields = dataTableInfoDTO.getAllFields();
         List<UnionDTO> union = dataTableInfoDTO.getUnion();
