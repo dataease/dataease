@@ -6,10 +6,12 @@ import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.api.dataset.union.UnionDTO;
 import io.dataease.api.permissions.dataset.dto.DataSetRowPermissionsTreeDTO;
 import io.dataease.dao.auto.entity.CoreDatasource;
+import io.dataease.dataset.manage.DatasetCacheManage;
 import io.dataease.dataset.manage.DatasetDataManage;
 import io.dataease.dataset.manage.DatasetSqlCompiler;
 import io.dataease.datasource.manage.DataSourceManage;
 import io.dataease.system.manage.CorePermissionManage;
+import io.dataease.system.manage.SysParameterManage;
 import io.dataease.dataset.manage.DatasetSQLManage;
 import io.dataease.dataset.manage.DatasetTableFieldManage;
 import io.dataease.datasource.provider.CalciteProvider;
@@ -159,6 +161,7 @@ public final class CalcFieldPreviewRegression {
         expectUnsupportedCross(() -> data.previewCalcField(draft, 201, Long.MAX_VALUE), key, "Logs");
         draft.setUnion(null);
         draft.setIsCross(false);
+        verifyCompiledNames(compiler, rootNode, index);
 
         var failOnBorrow = new java.util.concurrent.atomic.AtomicInteger();
         try (var context = new GenericApplicationContext();
@@ -343,6 +346,41 @@ public final class CalcFieldPreviewRegression {
         System.out.println("PASS JDBC and Calcite amount previews apply discounts, rounding, NULL handling and a zero floor");
     }
 
+    private static void verifyCompiledNames(DatasetSqlCompiler compiler, UnionDTO table, UnionDTO index) throws Exception {
+        ReflectionTestUtils.setField(compiler, "sysParameterManage", new SysParameterManage() {
+            @Override public String singleVal(String key) { return "false"; }
+        });
+        ReflectionTestUtils.setField(compiler, "datasetCacheManage", new DatasetCacheManage() {
+            @Override public List<String> getCachedTablesByDatasource(Long id) { return List.of("events"); }
+        });
+        var draft = new DatasetGroupInfoDTO();
+        draft.setIsCross(false);
+        var value = field(101, 0, "amount");
+        value.setDataeaseName("f_amount");
+        var other = field(102, 0, "mode");
+        other.setDataeaseName("f_mode");
+        var skipped = field(103, 0, "ignored");
+        skipped.setChecked(false);
+        draft.setAllFields(List.of(value, other, skipped));
+        for (var node : List.of(table, index)) {
+            node.setChildrenDs(List.of());
+            node.getCurrentDs().setId(1L);
+            node.getCurrentDs().setInfo("{\"table\":\"events\"}");
+            node.setCurrentDsFields(draft.getAllFields());
+            draft.setUnion(List.of(node));
+            var compiled = compiler.getUnionSQLForEdit(draft, null);
+            var expected = node == index ? List.of("amount", "mode") : List.of("f_amount", "f_mode");
+            if (!expected.equals(compiled.get("projectedColumns"))) throw new AssertionError("Wrong output names: " + compiled.get("sql"));
+            Table2SQLObj.validateArguments(compiled, Set.of("INTEGER", "IGNORED"));
+            try {
+                Table2SQLObj.validateArguments(compiled, Set.of("MODE"));
+                if (node == index) throw new AssertionError("Physical column accepted as a bare argument");
+            } catch (DEException conflict) {
+                if (node != index) throw conflict;
+            }
+        }
+    }
+
     private static void verifyNativeArguments(DatasetDataManage data, DatasourceSchemaDTO schema) throws Exception {
         var start = field(101, 0, "started_at");
         var end = field(102, 0, "ended_at");
@@ -355,7 +393,8 @@ public final class CalcFieldPreviewRegression {
             @Override public Map<String, Object> getUnionSQLForEdit(DatasetGroupInfoDTO dto, ChartExtRequest request) {
                 return Map.of("sql", "SELECT TIMESTAMP '2026-02-21 23:00:00' AS started_at, "
                                 + "TIMESTAMP '2026-02-22 01:00:00' AS ended_at",
-                        "field", List.of(start, end), "dsMap", Map.of(11L, schema), "isFullJoin", false);
+                        "field", List.of(start, end), "projectedColumns", List.of("started_at", "ended_at"),
+                        "dsMap", Map.of(11L, schema), "isFullJoin", false);
             }
         });
         var hours = field(201, 2, "TIMESTAMPDIFF(HOUR, [101], [102])");

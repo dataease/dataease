@@ -20,7 +20,7 @@ import org.springframework.util.CollectionUtils;
 
 import java.text.SimpleDateFormat;
 import java.util.*;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -99,7 +99,7 @@ public class Utils {
         if (!Objects.equals(field.getExtField(), ExtFieldConstant.EXT_CALC)) return false;
         SQLObj table = SQLObj.builder().tableAlias("").build();
         String expression = expandCalcField(field, table, fields, 0, true, null, mergeParam(getParams(fields), null),
-                true, field.getOriginName(), names -> {});
+                true, field.getOriginName(), (owner, names) -> {});
         for (String function : FunctionConstant.AGG_FUNC) {
             if (matchFunction(function, expression)) return true;
         }
@@ -108,12 +108,12 @@ public class Utils {
 
     public static String buildCalcField(DatasetTableFieldDTO chartField, SQLObj tableObj, List<DatasetTableFieldDTO> originFields, int i, boolean isCross, DsTypeDTO datasourceType, Map<String, String> paramMap, boolean isFirst, String fieldExpression) throws Exception {
         return expandCalcField(chartField, tableObj, originFields, i, isCross, datasourceType, paramMap,
-                isFirst, fieldExpression, names -> Table2SQLObj.validateArguments(tableObj, names));
+                isFirst, fieldExpression, (owner, names) -> Table2SQLObj.validateArguments(tableObj, owner, names));
     }
 
     private static String expandCalcField(DatasetTableFieldDTO chartField, SQLObj tableObj, List<DatasetTableFieldDTO> originFields,
                                           int i, boolean isCross, DsTypeDTO datasourceType, Map<String, String> paramMap,
-                                          boolean isFirst, String fieldExpression, Consumer<Set<String>> checkArguments) {
+                                          boolean isFirst, String fieldExpression, BiConsumer<Long, Set<String>> checkArguments) {
         try {
             i++;
             if (i > 100) {
@@ -592,7 +592,7 @@ public class Utils {
      * 防止修复前已持久化的恶意 originName 继续被执行。
      */
     private static void validateCalcFieldExpression(Long ownerId, String expression, List<DatasetTableFieldDTO> originFields,
-                                                    Map<String, String> paramMap, Consumer<Set<String>> checkArguments) {
+                                                    Map<String, String> paramMap, BiConsumer<Long, Set<String>> checkArguments) {
         if (StringUtils.isBlank(expression)) return;
         Set<String> fieldIds = new HashSet<>();
         Set<String> paramIds = new HashSet<>();
@@ -608,7 +608,7 @@ public class Utils {
         // 参数先于字段替换，碰到同名 ID 时不能把它当成可用的字段或参数。
         paramIds.removeAll(fieldIds);
         if (paramMap != null) fieldIds.removeAll(paramMap.keySet());
-        checkArguments.accept(CalcFieldValidator.validateAndCollectArguments(expression, fieldIds, paramIds));
+        checkArguments.accept(ownerId, CalcFieldValidator.validateAndCollectArguments(expression, fieldIds, paramIds));
     }
 
     private static DsTypeDTO getDs(PluginManageApi pluginManage, String type) {

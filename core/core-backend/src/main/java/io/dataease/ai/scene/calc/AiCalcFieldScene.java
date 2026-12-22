@@ -164,6 +164,9 @@ public class AiCalcFieldScene implements AiConversationScene {
                 return verdict("PREVIEW_FAILED", "dataset_preview_failed", display);
             }
             if (scope.requiresManualValidation()) {
+                // These SQL nodes cannot be compiled for preview. Never offer an unchecked identifier.
+                if (!fields.candidateArguments.isEmpty()) return invalid();
+                if (!fields.dependencyArguments.isEmpty()) return verdict("PREVIEW_FAILED", "dataset_preview_failed", display);
                 return boundVerdict(MANUAL_VALIDATION_REQUIRED, display, bound);
             }
             // Keep the diagnostic baseline independent of aliases/SQL expansion mutated by a failed preview.
@@ -204,6 +207,8 @@ public class AiCalcFieldScene implements AiConversationScene {
                 return verdict("INVALID", reason, display, diagnosis.databaseError());
             }
             guard.run();
+            if ("INVALID".equals(validation)) return invalid();
+            if ("DATASET_PREVIEW_FAILED".equals(validation)) return verdict("PREVIEW_FAILED", "dataset_preview_failed", display);
             if (context.isCross() && MANUAL_VALIDATION_REQUIRED.equals(validation))
                 return verdict("PREVIEW_FAILED", "preview_unavailable", display);
             return boundVerdict(validation, display, bound);

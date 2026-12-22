@@ -254,6 +254,8 @@ public class DatasetDataManage {
     public String previewCalcField(DatasetGroupInfoDTO draft, long fieldId, long deadline) throws Exception {
         try {
             return (String) previewDataWithLimit(draft, 0, 1, draft.getId() != null, false, fieldId, deadline, false).get("validation");
+        } catch (Table2SQLObj.ArgumentConflict conflict) {
+            return conflict.belongsTo(fieldId) ? "INVALID" : "DATASET_PREVIEW_FAILED";
         } catch (DEException error) {
             if (error.getCategory() != null) throw error;
             // Legacy Providers may include the JDBC message when obtaining the database version.

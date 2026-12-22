@@ -19,8 +19,19 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 final class CalcFieldCorrectionBatchRegression {
     private static final String TOOL = "propose_calc_field";
     private static final String REJECTED = "[Missing] + 1";
+    private static final String HOURS = "TIMESTAMPDIFF(HOUR, '2026-02-21 23:00:00', '2026-02-22 01:00:00')";
 
     static String respond(String scenario, int step) throws Exception {
+        if (scenario.startsWith("projection-")) {
+            if (step > 1) return frame(Map.of("content", "The dataset preview failed."), "stop");
+            String first = switch (scenario) {
+                case "projection-target" -> "[Price] * " + HOURS;
+                case "projection-dependency" -> "[Price] * [Hours]";
+                default -> "[Price] + [Price]";
+            };
+            return frame(Map.of("tool_calls", List.of(tool(0, "first", TOOL, arguments(first)),
+                    tool(1, "second", TOOL, arguments("[Price] * 2")))), "tool_calls");
+        }
         if ("read-topics".equals(scenario)) {
             if (step == 1) {
                 var calls = new ArrayList<Map<String, Object>>();
@@ -98,6 +109,7 @@ final class CalcFieldCorrectionBatchRegression {
                 "originName", "ID", "deType", 2, "extField", 0, "checked", true);
         var node = Map.of("id", "1", "datasourceId", "11", "type", "db", "tableName", "AI_PROBE", "info", "{\"table\":\"AI_PROBE\"}");
         for (var scenario : List.of("dialect-proposal", "dialect-extended", "next", "reused", "invalid", "duplicate-invalid", "initial",
+                "projection-target", "projection-sibling", "projection-dependency",
                 "clarify", "empty", "outage", "unknown", "mixed", "truncated", "read-topics", "over-budget")) {
             sent.clear();
             int previews = fixture.previews.get();
@@ -105,12 +117,16 @@ final class CalcFieldCorrectionBatchRegression {
             fixture.previewMode = switch (scenario) {
                 case "outage" -> "calc-outage";
                 case "empty" -> "calc-empty";
+                case "projection-target", "projection-sibling", "projection-dependency" -> "calc-projection";
                 default -> "";
             };
             var params = "clarify".equals(scenario) ? List.of(Map.of("id", "params_88", "name", "Price", "value", "10")) : List.of();
             var target = Map.of("id", "301", "name", "", "extField", 2, "deType", 2, "checked", true, "params", params);
+            var fields = new ArrayList<>(List.of(field, target));
+            if ("projection-sibling".equals(scenario) || "projection-dependency".equals(scenario))
+                fields.add(Map.of("id", "302", "name", "Hours", "extField", 2, "deType", 2, "checked", true, "originName", HOURS));
             var dataset = Map.of("pid", "0", "isCross", false, "union", List.of(Map.of("currentDs", node, "currentDsFields", List.of(field))),
-                    "allFields", List.of(field, target));
+                    "allFields", fields);
             var opening = Map.of("scene", "dataset-calc-field", "resourceId", "11", "editorId", mode.get(), "sql", "",
                     "isCross", false, "calcField", Map.of("fieldId", "301", "dataset", dataset));
             var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
@@ -119,11 +135,19 @@ final class CalcFieldCorrectionBatchRegression {
                 var page = terminal(mvc, start(mvc, session, "empty".equals(scenario)
                         ? "Double the price and explain what the preview tells us." : "Double the price"));
                 var result = page.at("/result/calcField");
-                var checked = new ArrayList<String>();
-                for (var event : page.path("events"))
-                    if ("SUCCEEDED".equals(event.at("/tool/status").asText())) checked.add(event.at("/tool/callId").asText());
-                boolean success = List.of("read-topics", "dialect-proposal", "dialect-extended", "next", "reused", "initial", "empty").contains(scenario);
+                var completed = page.path("events").findValues("tool").stream()
+                        .filter(tool -> "SUCCEEDED".equals(tool.path("status").asText())).toList();
+                var checked = completed.stream().map(tool -> tool.path("callId").asText()).toList();
+                boolean success = List.of("read-topics", "dialect-proposal", "dialect-extended", "next", "reused", "initial",
+                        "empty", "projection-target").contains(scenario);
                 if (success) {
+                    if ("projection-target".equals(scenario)) {
+                        var rejection = JSON.readTree(completed.getFirst().path("result").asText());
+                        if (!"INVALID".equals(rejection.path("status").asText()) || !"invalid_formula".equals(rejection.path("code").asText())
+                                || !checked.equals(List.of("first", "second")) || page.path("suggestions").size() != 1
+                                || sent.size() != 1 || page.at("/recovery/corrections").asInt() != 0)
+                            throw new AssertionError("Only the corrected formula should pass in the same batch: " + page);
+                    }
                     if ("reused".equals(scenario) && checked.contains("first"))
                         throw new AssertionError("Reusing a rejected candidate must not invoke validation again");
                     String verdict = "empty".equals(scenario) ? "NO_PREVIEW_ROWS" : "DETAIL_PASS";
@@ -161,6 +185,12 @@ final class CalcFieldCorrectionBatchRegression {
                             || !"invalid_formula".equals(result.path("reason").asText()) || result.hasNonNull("boundExpression")
                             || page.at("/recovery/corrections").asInt() != 2 || duplicate && checked.contains("second"))
                         throw new AssertionError("Failed alternatives must return their validation: " + page);
+                } else if (scenario.startsWith("projection-")) {
+                    var feedback = sent.getLast().path("messages").toString();
+                    if (!"PREVIEW_FAILED".equals(result.path("validation").asText()) || !"dataset_preview_failed".equals(result.path("reason").asText())
+                            || !checked.equals(List.of("first")) || !page.path("suggestions").isEmpty()
+                            || sent.size() != 2 || !feedback.contains("dataset_preview_failed") || !feedback.contains("DEFERRED"))
+                        throw new AssertionError("A rejected sibling must stop the batch for " + scenario + ": " + page);
                 } else if ("outage".equals(scenario)) {
                     if (!"PREVIEW_FAILED".equals(result.path("validation").asText()) || !"preview_connection_failed".equals(result.path("reason").asText())
                             || !page.at("/result/text").asText().contains("preview connection failed")
