@@ -1515,6 +1515,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                     if (scene.applicable(candidate)) {
                         run.suggestions.computeIfAbsent(candidate, ignored -> UUID.randomUUID().toString());
                         recorded = true;
+                        // A retained runtime parameter needs an explanation even if the model omitted followUp.
+                        finish = !request.followUp() && !"parameters_required".equals(candidate.sqlValidationReason());
                         toolEvent(run, call, "SUCCEEDED", arguments, result, null);
                     }
                 }
@@ -1553,7 +1555,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 run.toolRequests.remove(canonical);
             }
         }
-        return finish || recorded && !request.followUp() ? null : modelResult;
+        return finish ? null : modelResult;
     }
     private void fail(Run run, Throwable failure) {
         synchronized (run.state) {

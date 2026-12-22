@@ -723,7 +723,7 @@ public final class ToolConversationRegression {
                     var messages = body.path("messages");
                     var feedback = JSON.readTree(messages.path(messages.size() - 1).path("content").asText());
                     content = "parameters_required".equals(feedback.path("code").asText())
-                            ? call("keep-runtime-filter", "propose_sql", JSON.writeValueAsString(Map.of("sql", editorProposal.get(), "followUp", true)))
+                            ? call("keep-runtime-filter", "propose_sql", JSON.writeValueAsString(Map.of("sql", editorProposal.get())))
                             : frame(Map.of("content", "Cannot submit this query."), "stop");
                 } else if (mode.get().equals("dataset-suggest") && sent.size() == 4) {
                     content = frame(Map.of("content", "Dashboard parameters are supplied at runtime, so this query was not previewed."), "stop");
