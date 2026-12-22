@@ -49,6 +49,7 @@ final class CalcFieldCanvas {
     }
 
     private AiDatasourceTools.Scope registerSource(AiDatasourceTools.Datasource resource, boolean isCross) {
+        resource.checkExecutionMode(isCross);
         if (DatasourceConfiguration.usesDeEngine(resource.type())) importedSources.add(resource.id());
         return AiDatasourceTools.Scope.editor(resource.id(), resource.revision(), isCross);
     }

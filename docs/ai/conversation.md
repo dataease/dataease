@@ -286,7 +286,7 @@ sequenceDiagram
     end
 ```
 
-服务端按节点的实际执行引擎选择方言。跨源节点使用 Apache Calcite。单源直连 MySQL 和 PostgreSQL 分别使用各自的方言，Excel 和 API 等导入源取当前配置的数据引擎。单源插件可声明兼容的基础方言。独立方言插件和旧插件可依据注册的标识符定界符与授权物理表生成建议，并通过插件自己的查询入口预览。无法确定大小写折叠规则时，使用定界符按元数据原名逐段引用。无法核对标识符、内置方言尚未适配或插件方言声明无效时返回 `UNSUPPORTED_DIALECT`。[场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-dataset-sql.md) · [执行方言选择](../../core/core-backend/src/main/java/io/dataease/ai/dialect/AiQueryDialect.java)
+服务端按节点的实际执行引擎选择方言。支持跨源的节点在跨源模式下使用 Apache Calcite。单源直连 MySQL 和 PostgreSQL 分别使用各自的方言，Excel 和 API 等导入源取当前配置的数据引擎。单源插件可声明兼容的基础方言。独立方言插件和旧插件可依据注册的标识符定界符与授权物理表生成建议，并通过插件自己的查询入口预览。无法确定大小写折叠规则时，使用定界符按元数据原名逐段引用。无法核对标识符、内置方言尚未适配或插件方言声明无效时返回 `UNSUPPORTED_DIALECT`。[场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-dataset-sql.md) · [执行方言选择](../../core/core-backend/src/main/java/io/dataease/ai/dialect/AiQueryDialect.java)
 
 两个编辑器可以直接起草常规投影、筛选或算术。遇到专有函数、版本差异、容易产生歧义的运算，或已有校验反馈指向方言问题时，通过 `list_dialect_topics` 查询本次执行方言的目录。目录分页，仅返回 ID、标题和读取条件。模型用 `read_dialect_guide` 按 ID 取单篇正文。DataEase 的粒度、关联及参数等通用示例由 `read_sql_guide` 提供。
 
@@ -314,7 +314,11 @@ sequenceDiagram
 
 已读字段为作者提供建议依据。服务端按需从查询中提取有把握的字段与关联，缺少字段说明时仍可预览。日期单位、函数、字段和别名解析、通配符展开、类型及分组是否合法由实际查询引擎判断。
 
-自动预览复用自定义 SQL「运行」的参数处理、方言转换和数据源选择。所有可查询的内置数据源和已注册插件都从当前节点的 [Provider](../../sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/provider/Provider.java) 进入预览。导入源使用配置的数据引擎，跨源节点按 Calcite 模式处理。跨源常量查询没有 `FROM` 时跳过表名限定。直连查询先清理分页模板，再插入原始 SQL。助手和手动查询重排 `WITH` 时保留引号内的连续空格。转换标识符的反引号时，保留字符串常量里的反引号。需要排序才能分页的方言会先读取输出字段。助手检查危险调用，在参数展开后及每次向 Provider 提交查询前检查单条只读语句，并传递执行期限。
+**跨源查询的支持范围。** Elasticsearch（ES）和插件数据源仅支持单源。SQL 编辑器检查当前节点，计算字段和数据集预览检查整棵关联树。只要开启了跨源模式，即使只有一个数据源，也按 [ProviderFactory.isCalciteDatasource](../../sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/factory/ProviderFactory.java) 判断。选择数据源、切换模式、拖拽和保存沿用原流程。
+
+点击「运行」「校验」或预览数据集时，服务端在查询前指出不支持跨源的数据源。预览页并行请求的总行数也停止查询。向任一助手提问时，服务端在创建会话时核对已授权的数据源。遇到不支持的组合，对话区直接说明原因并保留输入，调用记录显示「请求未受理」和 `cross_unsupported`，不调用模型、不生成建议卡。
+
+自动预览复用自定义 SQL「运行」的参数处理、方言转换和数据源选择。支持当前模式的数据源从当前节点的 [Provider](../../sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/provider/Provider.java) 进入预览。导入源使用配置的数据引擎，跨源节点按 Calcite 模式处理。跨源常量查询没有 `FROM` 时跳过表名限定。直连查询先清理分页模板，再插入原始 SQL。助手和手动查询重排 `WITH` 时保留引号内的连续空格。转换标识符的反引号时，保留字符串常量里的反引号。需要排序才能分页的方言会先读取输出字段。助手检查危险调用，在参数展开后及每次向 Provider 提交查询前检查单条只读语句，并传递执行期限。
 
 参数以提问时的编辑器草稿为准。作者应用建议后，编辑器按名称和大小写保留参数。没有参数时沿用只包含 SQL 的草稿版本，有参数的草稿不能关联缺少参数快照的后台任务。
 
@@ -334,7 +338,7 @@ SQL 助手、手动运行追问和计算字段助手均保留报错中出现的�
 
 预览失败但无法确认原因时，工具向模型返回 `INVALID / preview_failed`。模型可以解释失败或依据其他证据修正，纠错机会耗尽也不会把失败的候选交付为建议卡。旧记录中的 `MANUAL_VALIDATION_REQUIRED / FAILED` 只显示预览失败。
 
-跨源 SQL 沿用编辑器实际的执行路径。DataEase 先按 Calcite 语法改写查询，再交给当前数据源的执行器。预览出错时，工具提示模型区分候选内容和执行时附加的标识符定界符、表前缀、分页及排序。若执行器无法提供跨源预览，助手说明限制，不交付未经验证的跨源 SQL。能正常执行的插件仍走原路径。助手不会改用单源结果代替跨源校验。
+支持跨源的 SQL 在跨源模式下交给 Calcite 执行。预览出错时，工具提示模型区分候选内容和执行时附加的标识符定界符、表前缀、分页及排序。若执行器无法提供跨源预览，助手说明限制，不交付未经验证的跨源 SQL。助手不会改用单源结果代替跨源校验。
 
 表引用已核实后，若模型确认保留运行时参数，或遇到连接异常、超时、只读事务初始化失败等允许保留草稿的情况，草稿标为 `MANUAL_VALIDATION_REQUIRED`。界面按 `sqlValidationReason` 说明预览限制。旧记录保留 `NOT_RUN`。
 

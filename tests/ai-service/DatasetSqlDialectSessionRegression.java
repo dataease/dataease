@@ -33,7 +33,7 @@ public final class DatasetSqlDialectSessionRegression {
                 return new TableFields(table, List.of(new Field("created_at", "DATE", "")));
             }
             @Override public Datasource resolve(String id) {
-                return new Datasource(id, "orders", "same-source-revision", "orders_fixture");
+                return new Datasource(id, "orders", "same-source-revision", "11".equals(id) ? "orders_fixture" : "mysql");
             }
         };
         var dialects = new AiQueryDialect(new EngineManage(), plugins);
@@ -81,6 +81,6 @@ public final class DatasetSqlDialectSessionRegression {
     }
 
     private static Context open(AiDatasetSqlScene scene, boolean cross) {
-        return scene.resolve(new Open("dataset-sql", "11", "node", "", null, null, cross));
+        return scene.resolve(new Open("dataset-sql", cross ? "12" : "11", "node", "", null, null, cross));
     }
 }

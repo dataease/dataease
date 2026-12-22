@@ -269,6 +269,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     }
 
     @Override protected Context boundContext(AiDatasourceTools.Datasource source, String sql, boolean isCross) {
+        source.checkExecutionMode(isCross);
         var execution = dialects.execution(source.type(), isCross);
         var version = metadata.editorDatabaseVersion(source, execution);
         var dialect = dialects.withVersion(execution, version);
