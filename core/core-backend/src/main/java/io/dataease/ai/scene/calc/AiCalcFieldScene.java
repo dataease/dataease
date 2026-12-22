@@ -166,12 +166,12 @@ public class AiCalcFieldScene implements AiConversationScene {
             } catch (IllegalArgumentException invalidSibling) {
                 return verdict("PREVIEW_FAILED", "dataset_preview_failed", display);
             }
-            if (!Collections.disjoint(fields.candidateArguments, scope.originalOutputs())) return invalid();
+            if (!Collections.disjoint(fields.candidateArguments, scope.originalOutputs())) return invalidArgument();
             if (!Collections.disjoint(fields.dependencyArguments, scope.originalOutputs()))
                 return verdict("PREVIEW_FAILED", "dataset_preview_failed", display);
             if (scope.requiresManualValidation()) {
                 // These SQL nodes cannot be compiled for preview. Never offer an unchecked identifier.
-                if (!fields.candidateArguments.isEmpty()) return invalid();
+                if (!fields.candidateArguments.isEmpty()) return invalidArgument();
                 if (!fields.dependencyArguments.isEmpty()) return verdict("PREVIEW_FAILED", "dataset_preview_failed", display);
                 return boundVerdict(MANUAL_VALIDATION_REQUIRED, display, bound);
             }
@@ -213,7 +213,7 @@ public class AiCalcFieldScene implements AiConversationScene {
                 return verdict("INVALID", reason, display, diagnosis.databaseError());
             }
             guard.run();
-            if ("INVALID".equals(validation)) return invalid();
+            if ("INVALID".equals(validation)) return invalidArgument();
             if ("DATASET_PREVIEW_FAILED".equals(validation)) return verdict("PREVIEW_FAILED", "dataset_preview_failed", display);
             if (context.isCross() && MANUAL_VALIDATION_REQUIRED.equals(validation))
                 return verdict("PREVIEW_FAILED", "preview_unavailable", display);
@@ -254,6 +254,10 @@ public class AiCalcFieldScene implements AiConversationScene {
         return AiToolProtocol.result(feedback);
     }
 
+    private static String invalidArgument() {
+        return AiToolProtocol.result(Map.of("status", "INVALID", "code", "invalid_formula", "argumentRejected", true));
+    }
+
     private static String invalid() {
         return AiToolProtocol.result(Map.of("status", "INVALID", "code", "invalid_formula"));
     }
@@ -270,6 +274,8 @@ public class AiCalcFieldScene implements AiConversationScene {
             var correction = new LinkedHashMap<String, Object>();
             correction.put("status", feedback.path("status").asText());
             correction.put("code", feedback.path("code").asText());
+            if (feedback.path("argumentRejected").asBoolean())
+                correction.put("message", AiPromptResources.section("tools/editor.md", "calc_argument_invalid"));
             if (feedback.hasNonNull("function")) correction.put("function", feedback.get("function").asText());
             if (feedback.hasNonNull("databaseError")) correction.put("databaseError", feedback.get("databaseError").asText());
             return AiToolProtocol.result(correction);
@@ -294,7 +300,7 @@ public class AiCalcFieldScene implements AiConversationScene {
     @Override public String visibleToolResult(String name, String result) {
         try {
             var visible = (com.fasterxml.jackson.databind.node.ObjectNode) CalcFieldCanvas.JSON.readTree(result);
-            visible.remove(List.of("boundExpression", "databaseError"));
+            visible.remove(List.of("boundExpression", "databaseError", "argumentRejected"));
             return visible.toString();
         } catch (java.io.IOException invalid) { throw AiErrors.error("tool_result_invalid"); }
     }
