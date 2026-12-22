@@ -106,7 +106,7 @@ public enum AiPreviewFailure {
     private static final Pattern DENIAL = Pattern.compile("(?i)permission denied|access denied|lacks privileges");
     private static final Pattern PRIVATE = Pattern.compile(
             "(?i)jdbc:|://|password|passwd|token\\s*[:=]|secret|authorization|bearer|credential|[{}@]|\\b(?:select|where)\\s+"
-                    + "|\\b(?:input|value|argument)\\s*[:=]");
+                    + "|\\b(?:input|value|argument)\\s*[:=]|\\binvalid\\s+(?:input|argument|value)\\s+");
     private static final Pattern REFERENCE = Pattern.compile(
             "('[^']*'|\"[^\"]*\"|`[^`]*`|\\[[^\\]]*])"
                     + "|(?i:\\b(?:column|field|table|relation|identifier|(?:invalid|unknown|unresolved) function)\\s+)([\\p{L}_][\\p{L}\\d_.]*)");
@@ -125,7 +125,6 @@ public enum AiPreviewFailure {
             boolean known = Pattern.compile("(?iU)(?<!\\w)" + Pattern.quote(name) + "(?!\\w)").matcher(draft).find();
             return known ? Matcher.quoteReplacement(match.group()) : "[…]";
         });
-        safe = safe.replaceAll("(?i)\\b(invalid (?:input|argument|value))\\s+[\\w.-]+", "$1 […]");
         return safe.length() > 512 ? safe.substring(0, 512) + "…" : safe;
     }
 

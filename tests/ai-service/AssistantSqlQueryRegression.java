@@ -562,11 +562,11 @@ public final class AssistantSqlQueryRegression {
             require(failureResult.contains("INVALID") && failureResult.contains(syntax), "lost plugin diagnosis: " + failureResult);
             for (var unsafe : List.of("invalid input 'private_data'", "invalid argument [unbound_value]",
                     "Unknown column private_column", "Unknown column privateColumn", "unknown function [vendor]", "Invalid function private_name",
-                    "invalid input Acme42", "invalid input: Acme42", "invalid integer: \"O'Reilly\"", "Invalid argument 48261 for function vendorDate",
+                    "invalid input 张三", "invalid input: Acme42", "invalid integer: \"O'Reilly\"", "Invalid argument 48261 for function vendorDate",
                     "failed at SELECT ID FROM ORDERS", "password: private", "jdbc:postgresql://internal")) {
                 var failure = new SQLSyntaxErrorException(unsafe, "42601");
                 var diagnostic = AiPreviewFailure.diagnose(failure, "plugin", args.get("sql")).databaseError();
-                require(diagnostic == null || !diagnostic.matches(".*(private|unbound_value|\\[vendor]|Acme42|Reilly|48261|SELECT|jdbc).*"),
+                require(diagnostic == null || !diagnostic.matches(".*(private|unbound_value|\\[vendor]|张三|Acme42|Reilly|48261|SELECT|jdbc).*"),
                         "unexpected driver detail");
             }
             plugin.failure = new SQLTransientConnectionException("Cannot connect to db-internal:5432");
