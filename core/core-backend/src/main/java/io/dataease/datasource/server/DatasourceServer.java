@@ -848,7 +848,8 @@ public class DatasourceServer implements DatasourceApi {
         DatasourceDTO datasourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(datasourceDTO, coreDatasource);
         datasourceDTO.setConfiguration(configuration);
-        if (coreDatasource.getType().equals(DatasourceConfiguration.DatasourceType.Excel.name())) {
+        if (coreDatasource.getType().equals(DatasourceConfiguration.DatasourceType.Excel.name())
+                || coreDatasource.getType().equals(DatasourceConfiguration.DatasourceType.ExcelRemote.name())) {
             DatasourceRequest datasourceRequest = new DatasourceRequest();
             datasourceRequest.setDatasource(datasourceDTO);
             List<DatasetTableDTO> tables = ExcelUtils.getTables(datasourceRequest);
@@ -860,6 +861,7 @@ public class DatasourceServer implements DatasourceApi {
                     DEException.throwException("Failed to drop table " + datasourceRequest.getTable());
                 }
             }
+            datasourceTaskServer.deleteByDSId(datasourceId);
         }
         if (coreDatasource.getType().contains(DatasourceConfiguration.DatasourceType.API.name())) {
             DatasourceRequest datasourceRequest = new DatasourceRequest();
