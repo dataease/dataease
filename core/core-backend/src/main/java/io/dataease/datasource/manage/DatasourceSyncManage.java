@@ -733,6 +733,27 @@ public class DatasourceSyncManage {
             }
             results.add(result);
         }
+        if (requestSheets != null && !requestSheets.isEmpty()) {
+            for (ExcelSourceSheetValidate requested : requestSheets) {
+                if (requested == null || StringUtils.isBlank(requested.getSheetName())) {
+                    continue;
+                }
+                boolean matched = results.stream()
+                        .anyMatch(result -> requested.getSheetName().equals(result.getSheetName()));
+                if (!matched) {
+                    ExcelSheetAppendResult result = new ExcelSheetAppendResult();
+                    result.setSheetName(requested.getSheetName());
+                    result.setStatus("FAILED");
+                    ExcelAppendError error = new ExcelAppendError();
+                    error.setSheet(requested.getSheetName());
+                    error.setErrorType("MATCH_FAILED");
+                    error.setMessage(Translator.get("i18n_excel_sheet_match_failed", requested.getSheetName()));
+                    result.setErrors(List.of(error));
+                    results.add(result);
+                    failed = true;
+                }
+            }
+        }
         batch.setSheets(results);
         if (failed) {
             batch.setStatus("FAILED");

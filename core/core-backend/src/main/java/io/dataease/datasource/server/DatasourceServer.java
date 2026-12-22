@@ -1493,7 +1493,14 @@ public class DatasourceServer implements DatasourceApi {
         }
         String fileKey = request.getFileKey();
         String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
-        ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName);
+        String originalFileName = StringUtils.defaultIfBlank(request.getFileName(), fileName);
+        if (StringUtils.isBlank(request.getFileName()) && request.getSheets() != null
+                && !request.getSheets().isEmpty()
+                && StringUtils.isNotBlank(request.getSheets().get(0).getSheetName())) {
+            // CSV 的 excelLabel 来自文件名；重读时若没有原文件名，使用选中表名作为稳定标识。
+            originalFileName = request.getSheets().get(0).getSheetName();
+        }
+        ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName, originalFileName);
         ExcelAppendBatchResult batch = datasourceSyncManage.validateSourceFile(fileData, request.getSheets());
         if (batch != null && batch.getSheets() != null) {
             for (ExcelSheetAppendResult sheet : batch.getSheets()) {
