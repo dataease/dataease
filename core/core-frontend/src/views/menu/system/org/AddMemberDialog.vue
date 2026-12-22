@@ -46,6 +46,7 @@
           </div>
           <el-empty
             v-if="!filteredCandidates.length"
+            :image="emptyStateIcons['no-results']"
             :description="t('commons.no_result')"
             :image-size="60"
           />
@@ -110,6 +111,7 @@
           </div>
           <el-empty
             v-if="!selectedUsers.length"
+            :image="emptyStateIcons['no-data']"
             :description="t('org.no_selected_member')"
             :image-size="60"
           />
@@ -133,6 +135,7 @@
 </template>
 
 <script lang="ts" setup>
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { ref, computed } from "vue";
 import { useI18n } from "@/hooks/web/useI18n";
 import { User, Close, Search } from '@element-plus/icons-vue'

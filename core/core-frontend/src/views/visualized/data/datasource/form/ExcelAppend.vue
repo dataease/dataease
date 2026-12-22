@@ -1,4 +1,5 @@
 <script lang="tsx" setup>
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { ElMessage } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
@@ -979,7 +980,11 @@ defineExpose({ open })
           />
         </div>
       </template>
-      <el-empty v-else-if="!loading" :description="t('data_source.append_nothing')" />
+      <el-empty
+        v-else-if="!loading"
+        :image="emptyStateIcons['no-data']"
+        :description="t('data_source.append_nothing')"
+      />
     </div>
 
     <template #footer>

@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { getHighlightSegments } from '@/utils/utils'
 import APIDs from "@/assets/svg/API-ds.svg";
 import ExcelDs from "@/assets/svg/Excel-ds.svg";
@@ -1265,7 +1266,7 @@ defineExpose({
             <template #empty>
               <empty-background
                 :description="t('data_set.no_data')"
-                img-type="tree"
+                img-type="none"
               />
             </template>
             <vxe-column
@@ -1448,7 +1449,7 @@ defineExpose({
         >
           <empty-background
             :description="t('data_set.relevant_content_found')"
-            img-type="tree"
+            img-type="no-results"
           />
         </div>
       </div>

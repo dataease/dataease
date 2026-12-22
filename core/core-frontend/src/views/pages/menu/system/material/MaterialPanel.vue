@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import folder from '@/assets/svg/dv-folder.svg'
 import newFolder from '@/assets/svg/dv-new-folder.svg'
@@ -523,6 +524,7 @@ onBeforeUnmount(() => gridObserver?.disconnect())
           <el-empty
             v-if="!loading && !items.length"
             class="material-empty"
+            :image="emptyStateIcons['no-data']"
             :description="t('material.empty')"
           />
         </div>

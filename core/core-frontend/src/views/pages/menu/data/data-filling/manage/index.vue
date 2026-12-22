@@ -1516,7 +1516,10 @@ function getMultipleValueList(data) {
         </div>
       </template>
       <template v-else-if="mounted">
-        <empty-background :description="t('data_fill.on_the_left')" img-type="select" />
+        <empty-background
+          :description="t('data_fill.on_the_left')"
+          img-type="select-left-resource"
+        />
       </template>
     </div>
   </div>

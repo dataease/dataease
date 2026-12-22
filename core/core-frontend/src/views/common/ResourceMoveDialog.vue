@@ -25,7 +25,7 @@ import dvSortAsc from '@/assets/svg/dv-sort-asc.svg'
 import dvSortDesc from '@/assets/svg/dv-sort-desc.svg'
 import infoIcon from '@/assets/svg/icon_info_outlined.svg'
 import searchIcon from '@/assets/svg/icon_search-outline_outlined.svg'
-import nothingTree from '@/assets/img/nothing-tree.png'
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 
 const emit = defineEmits(['moved', 'refresh'])
 const { t } = useI18n()
@@ -339,7 +339,10 @@ defineExpose({ open })
       </div>
       <div ref="treePanel" v-loading="loading" class="move-tree" :aria-busy="loading">
         <div v-if="!loading && (loadFailed || !displayed.length)" class="move-empty" role="status">
-          <img v-if="!loadFailed" :src="nothingTree" alt="" />
+          <img
+            :src="loadFailed ? emptyStateIcons['load-failed'] : emptyStateIcons['no-data']"
+            alt=""
+          />
           <span>{{
             t(loadFailed ? 'resource_move.load_failed' : 'visualization.no_content')
           }}</span>

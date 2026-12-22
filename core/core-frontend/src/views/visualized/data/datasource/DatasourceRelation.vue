@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_delete_trash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
 import { computed, h, onMounted, reactive, ref, watch } from 'vue'
@@ -237,7 +238,11 @@ const fieldLabel = (field: PhysicalField) =>
 
 <template>
   <section v-loading="loading" class="metadata-panel">
-    <el-empty v-if="loadFailed" :description="tr('loadFailed')">
+    <el-empty
+      v-if="loadFailed"
+      :image="emptyStateIcons['load-failed']"
+      :description="tr('loadFailed')"
+    >
       <el-button @click="load">{{ tr('retry') }}</el-button>
     </el-empty>
     <template v-else>

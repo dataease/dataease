@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_delete_trash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
 import icon_refresh_outlined from '@/assets/svg/icon_refresh_outlined.svg'
@@ -390,7 +391,11 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
 
 <template>
   <section v-loading="loading" class="metadata-panel metadata-semantic-panel">
-    <el-empty v-if="loadFailed" :description="tr('loadFailed')">
+    <el-empty
+      v-if="loadFailed"
+      :image="emptyStateIcons['load-failed']"
+      :description="tr('loadFailed')"
+    >
       <el-button @click="load">{{ tr('retry') }}</el-button>
     </el-empty>
     <template v-else>
@@ -635,7 +640,12 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
           </div>
         </div>
         <div v-loading="detailLoading" class="metadata-virtual-list">
-          <el-empty v-if="detailFailed" :description="tr('loadFailed')" :image-size="64">
+          <el-empty
+            v-if="detailFailed"
+            :image="emptyStateIcons['load-failed']"
+            :description="tr('loadFailed')"
+            :image-size="64"
+          >
             <el-button @click="loadDetail">{{ tr('retry') }}</el-button>
           </el-empty>
           <el-auto-resizer v-else-if="detail">
@@ -772,7 +782,11 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
                   </template>
                 </template>
                 <template #empty>
-                  <el-empty :description="tr('noFields')" :image-size="64" />
+                  <el-empty
+                    :image="emptyStateIcons['no-data']"
+                    :description="tr('noFields')"
+                    :image-size="64"
+                  />
                 </template>
               </el-table-v2>
             </template>
@@ -883,6 +897,7 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
         </div>
         <el-empty
           v-else
+          :image="emptyStateIcons[membershipOptions.length ? 'no-results' : 'no-data']"
           :image-size="72"
           :description="
             tr(membershipOptions.length ? 'noMatchingPhysicalTables' : 'noPhysicalTables')

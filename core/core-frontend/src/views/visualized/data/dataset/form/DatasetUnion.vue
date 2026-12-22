@@ -9,7 +9,7 @@ import referenceTable from '@/assets/svg/reference-table.svg'
 import { reactive, computed, ref, nextTick, inject, type Ref, watch, unref } from 'vue'
 import AddSql from './AddSql.vue'
 import { useI18n } from '@/hooks/web/useI18n'
-import zeroNodeImg from '@/assets/img/drag.png'
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { ElMessageBox, type Action } from 'element-plus-secondary'
 import { presentError } from '@/config/axios/errorPresenter'
 import { guid } from './util'
@@ -1232,7 +1232,7 @@ const emits = defineEmits([
       v-if="maskShow"
     ></div>
     <div class="zero" v-if="!state.nodeList.length">
-      <img :src="zeroNodeImg" alt="" />
+      <img :src="emptyStateIcons['relate-table']" alt="" />
       <p>{{ t('data_set.on_the_left') }}</p>
       <p>{{ t('data_set.a_data_set') }}</p>
     </div>

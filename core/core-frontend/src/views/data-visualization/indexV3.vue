@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { useCanvasEditSession } from '@/hooks/web/useCanvasEditSession'
 const canvasQuery = useLatestQuery('canvas-load')
@@ -698,7 +699,11 @@ eventBus.on('tabSort', tabSort)
 </script>
 
 <template>
-  <el-empty v-if="templateLoadError" :description="t('visualization.template_load_failed')" />
+  <el-empty
+    v-if="templateLoadError"
+    :image="emptyStateIcons['load-failed']"
+    :description="t('visualization.template_load_failed')"
+  />
   <!-- 全屏期间移出编辑器布局树，只保留全屏预览画布 -->
   <div
     v-show="!fullscreenFlag"

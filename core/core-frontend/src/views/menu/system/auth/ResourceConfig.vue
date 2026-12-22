@@ -1282,7 +1282,7 @@ defineExpose({
             header-cell-class-name="header-cell"
           >
             <template #empty>
-              <empty-background :description="t('data_set.no_data')" img-type="tree" />
+              <empty-background :description="t('data_set.no_data')" img-type="none" />
             </template>
             <vxe-column
               field="name"
