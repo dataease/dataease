@@ -287,10 +287,10 @@ details[open] > summary .expand-icon {
 
 .tool-step > summary {
   display: flex;
-  height: 22px;
+  min-height: 22px;
   padding: 0 8px 0 0;
   font-size: 12px;
-  line-height: 20px;
+  line-height: 22px;
   color: var(--ed-text-color-secondary);
   list-style: none;
   border-radius: inherit;
