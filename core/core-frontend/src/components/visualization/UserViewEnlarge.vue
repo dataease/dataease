@@ -419,7 +419,8 @@ const downloadViewDetails = (downloadType = 'view') => {
     busiFlag: sourceRuntime?.canvasInfo?.type || dvInfo.value.type
   }
   exportLoading.value = true
-  exportExcelDownload(chart, sourceRuntime?.canvasInfo?.name || dvInfo.value.name, () => {
+  exportExcelDownload(chart, sourceRuntime?.canvasInfo?.name || dvInfo.value.name, res => {
+    if (res === 'error') return
     openMessageLoading(exportData)
   })
   exportLoading.value = false
