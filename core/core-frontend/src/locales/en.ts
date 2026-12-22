@@ -76,7 +76,7 @@ export default {
     unknown_failure:
       'The specific cause is unknown. Contact your AI service administrator to investigate.',
     no_formula: 'No formula was generated.',
-    check_proposal: 'Review the proposal and validation details before retrying.',
+    check_proposal: 'This suggestion cannot be applied to the draft.',
     copy_diagnostic: 'Copy diagnostics',
     retry_answer: 'Retry',
     previous_answer: 'Previous answer',
@@ -102,8 +102,7 @@ export default {
     new_formula: 'New formula',
     replace_formula: 'Replace the current formula with this suggestion?',
     detail_pass: 'Preview validation passed',
-    calc_manual_validation_required:
-      'Formula not validated. Apply it to the draft, then run validation in the editor.',
+    calc_manual_validation_required: 'The assistant could not preview this formula automatically.',
     calc_sql_manual:
       'Retrieve the custom SQL output fields again or save the node before using the calculated-field assistant.',
     no_preview_rows: 'The preview returned no rows to validate the detail formula.',
@@ -113,18 +112,15 @@ export default {
     calc_failed: 'Preview validation failed',
     copy_formula: 'Copy formula',
     unsupported_formula_function: 'The calculated field assistant does not support {name}.',
-    invalid_formula: 'Check the field references, functions and formula syntax.',
-    formula_execution_failed:
-      'The data source could not evaluate this formula. Check its function arguments, types and arithmetic.',
+    invalid_formula: 'The formula or field settings failed validation.',
+    formula_execution_failed: 'The data source could not evaluate this formula.',
     dataset_preview_failed:
-      'The dataset draft could not be previewed. Check its other fields and joins.',
-    preview_authentication_failed:
-      'Database authentication failed. Check the credentials configured for this data source, then validate again.',
-    preview_permission_denied:
-      'The database denied the preview. Check the data source account’s read permissions.',
-    preview_connection_failed:
-      'The data source connection failed. Restore the connection and validate again.',
-    preview_timeout: 'The dataset preview timed out. Narrow the query and try again.',
+      'The dataset draft preview failed, so the assistant could not validate the formula.',
+    preview_authentication_failed: 'Database authentication failed, so the preview could not run.',
+    preview_permission_denied: 'The database denied permission to run the preview.',
+    preview_connection_failed: 'The preview could not connect to the data source.',
+    preview_timeout:
+      'The dataset preview timed out before the assistant could validate the formula.',
     preview_unavailable: 'Dataset preview failed. The cause is unknown.',
     failed_preview: 'Last preview SQL · Failed',
     successful_preview: 'Last preview SQL · Succeeded',
@@ -183,13 +179,11 @@ export default {
     sql_preview_empty: 'Suggested SQL (preview succeeded, no rows returned)',
     sql_preview_parameters_required:
       'The suggested SQL requires runtime parameters and was not previewed.',
-    sql_preview_timeout:
-      'The SQL preview timed out. Apply the suggestion to the draft, narrow the query, then click Run.',
-    sql_preview_connection_failed:
-      'The preview could not connect to the data source. Once the connection is restored, apply the suggested SQL to the draft and click Run.',
+    sql_preview_timeout: 'The SQL preview timed out.',
+    sql_preview_connection_failed: 'The SQL preview could not connect to the data source.',
     sql_preview_failed: 'SQL preview failed.',
     sql_manual_validation_required:
-      'To verify the suggested SQL, apply it to the draft and click Run.',
+      'The assistant could not complete the automatic preview of the suggested SQL.',
     unrun_sql: 'Suggested SQL (not run)',
     mutex_accepted:
       'Controlled background task {id} accepted. See background tasks for the result.',
@@ -581,9 +575,9 @@ export default {
     failure_calc_sql_manual:
       'Retrieve the custom SQL output fields again or save the node before using the calculated-field assistant.',
     failure_calc_dialect_manual:
-      'Automatic calculated-field validation is unavailable for this execution dialect. Use manual validation in the calculated-field editor.',
+      'Automatic calculated-field validation is unavailable for this execution dialect.',
     failure_calc_canvas_manual:
-      'Automatic validation requires one dataset join tree containing physical tables or custom SQL nodes. Check the data source and canvas, or use manual validation in the calculated-field editor.',
+      'The current canvas structure or execution mode does not support automatic previews of calculated fields.',
     failure_calc_parameter_conflict:
       'The same parameter has different default values across calculated fields. Check both fields and make the defaults match.',
     failure_calc_parameter_duplicate:

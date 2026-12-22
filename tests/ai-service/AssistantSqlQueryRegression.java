@@ -221,6 +221,11 @@ public final class AssistantSqlQueryRegression {
             } catch (DEException invalid) {
                 require(invalid.getCause() instanceof org.apache.calcite.sql.parser.SqlParseException, "lost Calcite parse failure");
             }
+            var validator = new org.apache.calcite.sql.validate.SqlValidatorException("Object 's_a_11' not found", null);
+            var wrapped = new SQLException("Error while executing SQL \"SELECT ID FROM s_a_11.ORDERS\"", validator);
+            var diagnostic = AiPreviewFailure.diagnose(wrapped, "calcite");
+            require(diagnostic.reason() == AiPreviewFailure.SYNTAX && "Object '<schema>' not found".equals(diagnostic.databaseError()),
+                    "keep the Calcite cause without generated SQL or the internal schema");
             var scene = scene(data, source, null);
             var turn = scene.beginTurn(scene.resolve("11", ""));
             pool.timeoutSetupFailure = new SQLFeatureNotSupportedException("driver setup", "0A000");
@@ -560,16 +565,29 @@ public final class AssistantSqlQueryRegression {
             connection.setNextException(new SQLException(new SQLException("private-driver", "42501")));
             plugin.failure = connection;
             requireDenied(turn, args.get("sql"));
-            var error = new SQLException("private-driver-message");
+            var error = new SQLException("jdbc:plugin://private-driver-message");
             error.setNextException(new SQLSyntaxErrorException("password=private-driver-message", "42601"));
             plugin.failure = error;
             String rejected = turn.execute("propose_sql", args, () -> {}, Long.MAX_VALUE);
             require(rejected.contains("INVALID") && rejected.contains("SYNTAX") && !rejected.contains("private-driver-message"),
                     "plugin SQL error classification: " + rejected);
-            error.setNextException(new SQLSyntaxErrorException("Unknown function [vendorDate]\nprivate-driver-message", "42601"));
+            error.setNextException(new SQLSyntaxErrorException("Unknown function [vendorDate]\nPWD=private-driver-message", "42601"));
             String diagnosis = propose(turn, args.get("sql"));
             require(diagnosis.contains("Unknown function [vendorDate]") && !diagnosis.contains("private-driver-message"),
                     "plugin next exception lost the query error: " + diagnosis);
+            var batch = new SQLException("'ABSS' is not a recognized built-in function name.", "S0001", 195);
+            batch.setNextException(new SQLException("Incorrect syntax near 'AS'.", "S0001", 156));
+            batch.setNextException(new SQLException("Invalid usage of NEXT in the FETCH statement.", "S0002", 153));
+            plugin.failure = batch;
+            var related = JsonParser.parseString(propose(turn, args.get("sql"))).getAsJsonObject();
+            require(("'ABSS' is not a recognized built-in function name.\nIncorrect syntax near 'AS'.\n"
+                            + "Invalid usage of NEXT in the FETCH statement.").equals(related.get("databaseError").getAsString()),
+                    "preserve the first and related errors in driver order: " + related);
+            var plain = new SQLException("Bad value", new NumberFormatException());
+            plain.setNextException(new SQLException("Expected integer"));
+            var wrapper = new SQLException("db-internal", new IllegalStateException(plain));
+            require("Bad value\nExpected integer".equals(AiPreviewFailure.diagnose(wrapper, "plugin").databaseError()),
+                    "retain driver errors without codes and skip the enclosing wrapper");
             // A plugin may preserve only the exception text returned by its SQL compiler.
             String compiler = "SQL ERROR: Error while compiling statement: FAILED: SemanticException [Error 10011]: ";
             plugin.failure = new DEException(40001, compiler + "Invalid function vendorDate");
@@ -585,6 +603,7 @@ public final class AssistantSqlQueryRegression {
             var failureResult = propose(turn, args.get("sql"));
             require(failureResult.contains("INVALID") && failureResult.contains(syntax), "lost plugin diagnosis: " + failureResult);
             for (var failure : List.of(new SQLDataException("invalid input: \"O'Reilly\"", "22018"),
+                    new DEException(40001, "SQL ERROR: 第1 行附近出现错误:\n无法解析的成员访问表达式[ABSS]"),
                     new SQLException("Unknown column 'OLD_ID' in 'where clause'", "42S22"),
                     new SQLException("无法将客户值 张三 转换为整数", "XX000"),
                     new SQLException("Cannot convert Acme Holdings to integer", "HY000"))) {
@@ -593,8 +612,12 @@ public final class AssistantSqlQueryRegression {
                 require(failure.getMessage().equals(feedback.get("databaseError").getAsString()), "lost engine diagnostic");
             }
             for (var unsafe : List.of("failed at SELECT ID FROM ORDERS", "password: private", "jdbc:postgresql://internal",
-                    "host=db-internal", "Driver options {UID=demo;PWD=fixture}", "at org.example.Driver.query(Driver.java:15)"))
+                    "host=db-internal", "Driver options {UID=demo;PWD=fixture}", "at org.example.Driver.query(Driver.java:15)")) {
                 require(AiPreviewFailure.diagnose(new SQLException(unsafe), "plugin").databaseError() == null, "unexpected driver detail");
+                var appended = new SQLException("Invalid expression\n" + unsafe + "\nprivate-driver-message");
+                require("Invalid expression".equals(AiPreviewFailure.diagnose(appended, "plugin").databaseError()),
+                        "driver context appended after the query error");
+            }
             plugin.failure = new SQLTransientConnectionException("Cannot connect to db-internal:5432");
             String unavailable = propose(turn, args.get("sql"));
             require(unavailable.contains(MANUAL) && unavailable.contains("CONNECTION") && !unavailable.contains("db-internal"), unavailable);
