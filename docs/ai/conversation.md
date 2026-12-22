@@ -316,7 +316,7 @@ sequenceDiagram
 
 **跨源查询的支持范围。** Elasticsearch（ES）和插件数据源仅支持单源。SQL 编辑器检查当前节点，计算字段和数据集预览检查整棵关联树。只要开启了跨源模式，即使只有一个数据源，也按 [ProviderFactory.isCalciteDatasource](../../sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/factory/ProviderFactory.java) 判断。选择数据源、切换模式、拖拽和保存沿用原流程。
 
-点击「运行」「校验」或预览数据集时，服务端在查询前指出不支持跨源的数据源。预览页并行请求的总行数也停止查询。向任一助手提问时，服务端在创建会话时核对已授权的数据源。遇到不支持的组合，对话区直接说明原因并保留输入，调用记录显示「请求未受理」和 `cross_unsupported`，不调用模型、不生成建议卡。
+点击「运行」「校验」或预览数据集时，提示会指出不支持跨源的数据源并说明本次未执行。提示本身不会清空已有预览结果。预览页并行请求的总行数也停止查询。向任一助手提问时，服务端在创建会话时核对已授权的数据源。遇到不支持的组合，对话区直接说明跨源限制和处理方式，保留历史问答、会话上下文、建议、引用和当前输入。调用记录显示「请求未受理」和 `cross_unsupported`，不调用模型、不生成建议卡。
 
 自动预览复用自定义 SQL「运行」的参数处理、方言转换和数据源选择。支持当前模式的数据源从当前节点的 [Provider](../../sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/provider/Provider.java) 进入预览。导入源使用配置的数据引擎，跨源节点按 Calcite 模式处理。跨源常量查询没有 `FROM` 时跳过表名限定。直连查询先清理分页模板，再插入原始 SQL。助手和手动查询重排 `WITH` 时保留引号内的连续空格。转换标识符的反引号时，保留字符串常量里的反引号。需要排序才能分页的方言会先读取输出字段。助手检查危险调用，在参数展开后及每次向 Provider 提交查询前检查单条只读语句，并传递执行期限。
 
