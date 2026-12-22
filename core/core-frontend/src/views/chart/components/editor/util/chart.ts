@@ -846,6 +846,35 @@ export const DEFAULT_YAXIS_STYLE: ChartAxisStyle = {
     thousandSeparator: true
   }
 }
+
+/**
+ * 旧箱线图的平均值开关独立于标签总开关，迁移时不能额外显示中位数
+ */
+export function initBoxPlotLabels(
+  attr: ChartAttr,
+  yAxis?: DeepPartial<ChartAxisStyle>,
+  typeChange = false
+) {
+  const { label, basicStyle } = attr
+  if (label.boxPlotShowMedian === undefined) {
+    // 旧图的通用标签开关和位置可能来自其他图表，仅主动切换类型时沿用已开启的标签
+    const showMedian = typeChange && label.show
+    label.show = showMedian || !!basicStyle?.showMean
+    label.boxPlotShowMedian = showMedian || !label.show
+    label.position = 'top'
+  }
+  label.boxPlotMean ??= {
+    position: 'top',
+    fontSize: DEFAULT_LABEL.fontSize,
+    color:
+      basicStyle?.themeContrastColor ??
+      yAxis?.axisLabel?.color ??
+      DEFAULT_YAXIS_STYLE.axisLabel.color,
+    fullDisplay: false,
+    labelFormatter: { ...DEFAULT_YAXIS_STYLE.axisLabelFormatter, ...yAxis?.axisLabelFormatter }
+  }
+}
+
 export const DEFAULT_YAXIS_EXT_STYLE: ChartAxisStyle = {
   show: true,
   position: 'right',

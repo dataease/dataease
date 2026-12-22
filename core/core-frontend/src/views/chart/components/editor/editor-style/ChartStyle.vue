@@ -2,6 +2,7 @@
 import { useI18n } from '@/hooks/web/useI18n'
 import { PropType, toRefs, nextTick, watch, ref, computed } from 'vue'
 import MiscSelector from '@/views/chart/components/editor/editor-style/components/MiscSelector.vue'
+import BoxPlotLabelSelector from './components/BoxPlotLabelSelector.vue'
 import LabelSelector from '@/views/chart/components/editor/editor-style/components/LabelSelector.vue'
 import CenterContentSelector from '@/views/chart/components/editor/editor-style/components/CenterContentSelector.vue'
 import TooltipSelector from '@/views/chart/components/editor/editor-style/components/TooltipSelector.vue'
@@ -501,7 +502,18 @@ watch(
               :title="t('chart.label')"
               name="label"
             >
+              <box-plot-label-selector
+                v-if="chart.type === 'box-plot'"
+                :key="chart.id"
+                :property-inner="propertyInnerAll['label-selector']"
+                :themes="themes"
+                class="attr-selector"
+                :chart="chart"
+                @onLabelChange="onLabelChange"
+                @onBasicStyleChange="onBasicStyleChange"
+              />
               <label-selector
+                v-else
                 :property-inner="propertyInnerAll['label-selector']"
                 :themes="themes"
                 class="attr-selector"

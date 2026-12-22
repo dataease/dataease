@@ -4,7 +4,7 @@
  * 不解析后端 JSON、不分配 ID、不删除字段；图表专用的新建和切换逻辑仍由图表类负责
  */
 import { cloneDeep, isPlainObject } from 'lodash-es'
-import { BASE_VIEW_CONFIG } from '@/views/chart/components/editor/util/chart'
+import { BASE_VIEW_CONFIG, initBoxPlotLabels } from '@/views/chart/components/editor/util/chart'
 
 /**
  * dvMain 和图表渲染入口共用，先按图表类型准备默认值，再补齐缺失配置
@@ -25,7 +25,11 @@ export function normalizeChartConfig<T extends Partial<ChartObj>>(source: T): T 
       result[key] = cloneDeep(defaults[key])
     }
   }
-  return result as T
+  const chart = result as T
+  if (chart.type === 'box-plot' && chart.customAttr?.label) {
+    initBoxPlotLabels(chart.customAttr, chart.customStyle?.yAxis)
+  }
+  return chart
 }
 
 /**
