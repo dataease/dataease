@@ -26,6 +26,8 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public class Utils {
+    private static final Pattern CALC_REFERENCE = Pattern.compile("\\[(.*?)]");
+    private static final int MAX_CALC_DEPTH = 100;
     private static final Pattern CALC_PARAM_VALUE = Pattern.compile(
             "^-?\\d+(\\.\\d+)?$|^\\d{4}-\\d{2}-\\d{2}([ T]\\d{2}:\\d{2}(:\\d{2})?)?$");
 
@@ -94,6 +96,39 @@ public class Utils {
         return null;
     }
 
+    // Validate a chart draft against the same fields and parameter owners as query expansion.
+    // Visit each dependency once without expanding repeated references into a SQL string.
+    public static Set<String> collectCalcArguments(DatasetTableFieldDTO candidate, List<DatasetTableFieldDTO> fields) {
+        Map<String, DatasetTableFieldDTO> byId = new HashMap<>();
+        for (var field : fields) byId.put(field.getId().toString(), field);
+        byId.put(candidate.getId().toString(), candidate);
+        var params = mergeParam(getParams(new ArrayList<>(byId.values())), null);
+        Set<String> arguments = new HashSet<>();
+        collectCalcArguments(candidate, byId, params, new HashSet<>(), new HashSet<>(), arguments);
+        return arguments;
+    }
+
+    private static void collectCalcArguments(DatasetTableFieldDTO field, Map<String, DatasetTableFieldDTO> fields,
+                                             Map<String, String> params, Set<Long> path, Set<Long> done, Set<String> arguments) {
+        if (done.contains(field.getId())) return;
+        if (path.size() >= MAX_CALC_DEPTH || !path.add(field.getId())) {
+            DEException.throwException(Translator.get("i18n_field_circular_error"));
+        }
+        validateCalcParams(field.getParams());
+        String expression = field.getOriginName();
+        if (StringUtils.isBlank(expression)) DEException.throwException(Translator.get("i18n_sql_invalid"));
+        validateCalcFieldExpression(field.getId(), expression, fields.values(), params, (owner, names) -> arguments.addAll(names));
+        var matcher = CALC_REFERENCE.matcher(expression);
+        while (matcher.find()) {
+            var dependency = fields.get(matcher.group(1));
+            if (dependency != null && !Objects.equals(dependency.getExtField(), ExtFieldConstant.EXT_NORMAL)) {
+                collectCalcArguments(dependency, fields, params, path, done, arguments);
+            }
+        }
+        path.remove(field.getId());
+        done.add(field.getId());
+    }
+
     // Field lists only need an aggregate flag. Do not return executable SQL without a projection.
     public static boolean isAggregateCalcField(DatasetTableFieldDTO field, List<DatasetTableFieldDTO> fields) {
         if (!Objects.equals(field.getExtField(), ExtFieldConstant.EXT_CALC)) return false;
@@ -116,22 +151,13 @@ public class Utils {
                                           boolean isFirst, String fieldExpression, BiConsumer<Long, Set<String>> checkArguments) {
         try {
             i++;
-            if (i > 100) {
+            if (i > MAX_CALC_DEPTH) {
                 DEException.throwException(Translator.get("i18n_field_circular_error"));
             }
             String originField = getCalcField(chartField, originFields, isFirst, fieldExpression);
             // Validate the actual stored formula, before substituting any SQL identifiers.
             if (isFirst) validateCalcFieldExpression(chartField.getId(), originField, originFields, paramMap, checkArguments);
-            // 正则提取[xxx]
-            String regex = "\\[(.*?)]";
-            Pattern pattern = Pattern.compile(regex);
-            Matcher matcher = pattern.matcher(originField);
-            Set<String> ids = new HashSet<>();
-            while (matcher.find()) {
-                String id = matcher.group(1);
-                ids.add(id);
-            }
-            if (CollectionUtils.isEmpty(ids)) {
+            if (!CALC_REFERENCE.matcher(originField).find()) {
                 return originField;
             }
             // 替换参数：仅接受已声明的参数，按字面量替换并严格校验数值/日期格式。
@@ -591,7 +617,7 @@ public class Utils {
      * 构建期兜底校验：在公式展开进 SQL 前核对表达式边界、危险调用和引用范围，
      * 防止修复前已持久化的恶意 originName 继续被执行。
      */
-    private static void validateCalcFieldExpression(Long ownerId, String expression, List<DatasetTableFieldDTO> originFields,
+    private static void validateCalcFieldExpression(Long ownerId, String expression, Collection<DatasetTableFieldDTO> originFields,
                                                     Map<String, String> paramMap, BiConsumer<Long, Set<String>> checkArguments) {
         if (StringUtils.isBlank(expression)) return;
         Set<String> fieldIds = new HashSet<>();

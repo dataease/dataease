@@ -19,6 +19,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.springframework.context.support.StaticMessageSource;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import java.util.Collections;
 import java.util.HashMap;
@@ -32,6 +33,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -164,9 +166,11 @@ public class CalcFieldValidatorTest {
                 "vendor_fn(Unit_A, Unit_B)",
                 "DATEADD(HOUR + 1, 1, [1])", "COALESCE([1], raw_column * 2)",
                 "CASE WHEN [1] > 0 THEN HOUR ELSE 0 END",
-                "vendor_fn(f_abc123, [1])", "vendor_fn([1], T_A_0)", "vendor_fn([1], F_ax_0, [2])")) {
+                "vendor_fn(f_abc123, [1])", "vendor_fn([1], T_A_0)", "vendor_fn([1], F_ax_0, [2])",
+                "vendor_fn([1], s_a_11)", "vendor_fn(S_a_123, [2])")) {
             assertInvalid(formula);
         }
+        assertValid("vendor_fn([1], S_A_MODE)");
     }
 
     @Test
@@ -268,6 +272,7 @@ public class CalcFieldValidatorTest {
     @Test
     public void checksTheProjectionWhenSavingAChartFieldWithoutPreview() throws Exception {
         var manage = new DatasetTableFieldManage(null);
+        ReflectionTestUtils.setField(manage, "transactionManager", mock(PlatformTransactionManager.class));
         var query = mock(DatasetQueryManage.class);
         var compiler = mock(DatasetSQLManage.class);
         ReflectionTestUtils.setField(manage, "datasetQueryManage", query);
@@ -303,6 +308,50 @@ public class CalcFieldValidatorTest {
         assertThrows(DEException.class, () -> manage.chartFieldSave(field));
         compiled.put("projectedColumns", List.of("f_input"));
         assertEquals(field, manage.chartFieldSave(field));
+    }
+
+    @Test
+    public void checksOnlyReachableChartDependenciesBeforeSaving() throws Exception {
+        var nested = new DatasetTableFieldDTO();
+        nested.setId(7L);
+        nested.setExtField(2);
+        nested.setOriginName("vendor_fn([params_1], Mode)");
+        var parameter = new CalParam();
+        parameter.setId("params_1");
+        parameter.setValue("1");
+        nested.setParams(List.of(parameter));
+        var candidate = new DatasetTableFieldDTO();
+        candidate.setId(8L);
+        candidate.setExtField(2);
+        candidate.setName("total");
+        candidate.setChartId(10L);
+        candidate.setDatasetGroupId(5L);
+        candidate.setOriginName("[7] + [7]");
+        var manage = new DatasetTableFieldManage(null) {
+            @Override public List<DatasetTableFieldDTO> getChartCalcFields(Long chartId) {
+                return List.of(nested);
+            }
+        };
+        var query = mock(DatasetQueryManage.class);
+        var compiler = mock(DatasetSQLManage.class);
+        var repository = mock(CoreDatasetTableFieldRepository.class);
+        ReflectionTestUtils.setField(manage, "transactionManager", mock(PlatformTransactionManager.class));
+        ReflectionTestUtils.setField(manage, "datasetQueryManage", query);
+        ReflectionTestUtils.setField(manage, "datasetSQLManage", compiler);
+        ReflectionTestUtils.setField(manage, "coreDatasetTableFieldRepository", repository);
+        var dataset = new DatasetGroupInfoDTO();
+        when(query.getDatasetGroupInfoDTO(5L, null)).thenReturn(dataset);
+        when(compiler.getUnionSQLForEdit(dataset, null)).thenReturn(
+                Map.of("field", List.of(new DatasetTableFieldDTO()), "projectedColumns", List.of("mode")));
+        assertThrows(Table2SQLObj.ArgumentConflict.class, () -> manage.chartFieldSave(candidate));
+        verify(compiler).getUnionSQLForEdit(dataset, null);
+        nested.setOriginName("[8] + 1");
+        assertThrows(DEException.class, () -> manage.chartFieldSave(candidate));
+        candidate.setOriginName("[params_1]");
+        assertThrows(DEException.class, () -> manage.chartFieldSave(candidate));
+        candidate.setOriginName("ABS(1)");
+        assertEquals(candidate, manage.chartFieldSave(candidate));
+        verify(query).getDatasetGroupInfoDTO(5L, null);
     }
 
     @Test
