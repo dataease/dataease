@@ -865,6 +865,7 @@ final class CalcFieldRegression {
                         || !"[单价(元)] * 2".equals(candidate.path("expression").asText())
                         || !"[102] * 2".equals(candidate.path("boundExpression").asText())
                         || requests.size() != 2 || !requests.getLast().toString().contains("invalid_formula")
+                        || !requests.getLast().toString().contains(io.dataease.ai.support.AiPromptResources.section("tools/editor.md", "calc_argument_invalid"))
                         || !requests.getFirst().toString().contains("Draft orders")
                         || requests.getFirst().toString().contains(response.at("/evidence/token").asText()))
                     throw new AssertionError("Expected a bound, manual-validation-only draft from existing fields: " + candidate);

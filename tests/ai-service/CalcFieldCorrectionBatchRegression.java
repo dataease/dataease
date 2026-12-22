@@ -23,6 +23,11 @@ final class CalcFieldCorrectionBatchRegression {
     enum ProjectionResult { ORIGINAL, CORRECTED, DATASET_FAILED }
 
     static String respond(String scenario, int step) throws Exception {
+        if ("projection-retry".equals(scenario)) {
+            if (step == 1) return call("current", "revalidate_current_formula", "{}");
+            if (step == 2) return call("conflict", TOOL, arguments(HOURS + " * [Price]"));
+            return call("corrected", TOOL, arguments("[Price] * 2"));
+        }
         if (scenario.startsWith("projection-")) {
             if (step > 1) return frame(Map.of("content", "The dataset preview failed."), "stop");
             String first = switch (scenario) {
@@ -141,7 +146,7 @@ final class CalcFieldCorrectionBatchRegression {
                 "originName", "ID", "deType", 2, "extField", 0, "checked", true);
         var node = Map.of("id", "1", "datasourceId", "11", "type", "db", "tableName", "AI_PROBE", "info", "{\"table\":\"AI_PROBE\"}");
         for (var scenario : List.of("dialect-proposal", "dialect-extended", "next", "reused", "invalid", "duplicate-invalid", "initial",
-                "projection-target", "projection-sibling", "projection-dependency",
+                "projection-target", "projection-sibling", "projection-dependency", "projection-retry",
                 "clarify", "empty", "outage", "unknown", "mixed", "truncated", "read-topics", "over-budget")) {
             sent.clear();
             int previews = fixture.previews.get();
@@ -149,7 +154,7 @@ final class CalcFieldCorrectionBatchRegression {
             fixture.previewMode = switch (scenario) {
                 case "outage" -> "calc-outage";
                 case "empty" -> "calc-empty";
-                case "projection-target", "projection-sibling", "projection-dependency" -> "calc-projection";
+                case "projection-target", "projection-sibling", "projection-dependency", "projection-retry" -> "calc-projection";
                 default -> "";
             };
             var params = "clarify".equals(scenario) ? List.of(Map.of("id", "params_88", "name", "Price", "value", "10")) : List.of();
@@ -159,7 +164,8 @@ final class CalcFieldCorrectionBatchRegression {
                 fields.add(Map.of("id", "302", "name", "Hours", "extField", 2, "deType", 2, "checked", true, "originName", HOURS));
             var dataset = Map.of("pid", "0", "isCross", false, "union", List.of(Map.of("currentDs", node, "currentDsFields", List.of(field))),
                     "allFields", fields);
-            var opening = Map.of("scene", "dataset-calc-field", "resourceId", "11", "editorId", mode.get(), "sql", "",
+            String draft = "projection-retry".equals(scenario) ? "[Price] * " + HOURS : "";
+            var opening = Map.of("scene", "dataset-calc-field", "resourceId", "11", "editorId", mode.get(), "sql", draft,
                     "isCross", false, "calcField", Map.of("fieldId", "301", "dataset", dataset));
             var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(opening))).andReturn().getResponse().getContentAsString());
@@ -169,9 +175,21 @@ final class CalcFieldCorrectionBatchRegression {
                 var result = page.at("/result/calcField");
                 var checked = completedTools(page).stream().map(tool -> tool.path("callId").asText()).toList();
                 boolean success = List.of("read-topics", "dialect-proposal", "dialect-extended", "next", "reused", "initial",
-                        "empty", "projection-target").contains(scenario);
+                        "empty", "projection-target", "projection-retry").contains(scenario);
                 if (success) {
                     if ("projection-target".equals(scenario)) verifyProjection(page, sent, ProjectionResult.CORRECTED);
+                    if ("projection-retry".equals(scenario)) {
+                        String hint = io.dataease.ai.support.AiPromptResources.section("tools/editor.md", "calc_argument_invalid");
+                        if (!checked.equals(List.of("current", "conflict", "corrected")) || sent.size() != 3
+                                || page.toString().contains(hint) || page.toString().contains("argumentRejected"))
+                            throw new AssertionError("Expected model-only guidance for the rejected arguments");
+                        for (var request : sent.subList(1, 3)) {
+                            var messages = request.path("messages");
+                            var feedback = JSON.readTree(messages.get(messages.size() - 1).path("content").asText());
+                            if (!feedback.equals(JSON.valueToTree(Map.of("status", "INVALID", "code", "invalid_formula", "message", hint))))
+                                throw new AssertionError("Unexpected argument feedback: " + feedback);
+                        }
+                    }
                     if ("reused".equals(scenario) && checked.contains("first"))
                         throw new AssertionError("Reusing a rejected candidate must not invoke validation again");
                     String verdict = "empty".equals(scenario) ? "NO_PREVIEW_ROWS" : "DETAIL_PASS";

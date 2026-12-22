@@ -253,7 +253,9 @@ npm --prefix tests/browser test -- --config=playwright.dataset-calc-assistant.co
 
 在[列权限回归](CalcFieldRegression.java)中同时隐藏同名列和包含冲突参数的存量计算字段。候选即使只引用可见列，也应返回 `dataset_preview_failed`，不执行查询、不给出建议。另用[实际编译器](CalcFieldPreviewRegression.java)验证草稿省略已保存的别名时，手动预览与保存校验都在查询前拒绝重名参数，每次只读取一次对应字段。
 
-用真实模型核对纠错时，分别验证正确公式、错误单位 `HOURR`、自主选择函数和目标参数与输出列重名。在 H2 上保留两个可见时间字段，让第三列以 `hour` 输出并保持勾选，分别设置禁用和脱敏。草稿中省略第三列的别名。要求助手先复核 `TIMESTAMPDIFF(HOUR, [开始时间], [结束时间])`，失败后换用带引号的单位。检查下一次模型请求，重名应收到 `invalid_formula`，拼写错误应收到数据库诊断。核对受限字段没有进入模型上下文或助手预览 SQL。记录修正公式、预览值和应用结果，再将建议回填到原画布，分别验证手动预览和保存。用未勾选列和已更名的输出列作为对照。
+用真实模型核对纠错时，分别验证正确公式、错误单位 `HOURR`、自主选择函数和目标参数与输出列重名。以 MySQL 或 MariaDB 为例，保留两个可见时间字段，让第三列以 `hour` 输出并保持勾选，分别设置禁用和脱敏。草稿中省略第三列的别名。按编辑器当前草稿传入 `TIMESTAMPDIFF(HOUR, [开始时间], [结束时间])`，只要求复核、计算完整小时数并在需要时修正和验证。提问中不指定替代函数、单位或引号。
+
+检查下一次模型请求。目标参数冲突和无法确认输出列的独立参数应收到相同的 `invalid_formula` 和等价改写提示，拼写错误应收到可披露的数据库诊断。检查受限字段没有进入模型上下文或助手预览 SQL。建议通过后，将同一条预览 SQL 放到不同样本上核对。09:50 到 14:10 应得 4，反向应得 -4。09:50 到 10:10 正反向均应得 0，23:25 到次日 01:26 应得 2。记录建议、应用检查和回填原画布后的手动预览及保存校验结果。用未勾选列和已更名的输出列作为对照。H2 的带引号时间单位写法仅适用于支持该语法的引擎。
 
 When reusing an older `CoreApplication.jar`, `--ai-classpath` may include current compiled SDK/dependency directories as well as jars. The runner prioritizes the compiled test/source overlay and those current directories before the packaged baseline. The installed license SDK must match the current parent version. No product Maven lifecycle or dependency download is performed by the runner.
 
