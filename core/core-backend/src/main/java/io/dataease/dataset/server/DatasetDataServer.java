@@ -105,7 +105,7 @@ public class DatasetDataServer implements DatasetDataApi {
 
     @Override
     public Long getDatasetCount(DatasetGroupInfoDTO datasetGroupInfoDTO) throws Exception {
-        return datasetDataManage.getDatasetTotal(datasetGroupInfoDTO.getId());
+        return datasetDataManage.getDatasetCountWithWhere(datasetGroupInfoDTO.getId());
     }
 
     @Override
