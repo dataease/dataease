@@ -1221,7 +1221,8 @@ const autoStyle = computed(() => {
     }
 
     :deep(.ed-select__selection .ed-tag .ed-tag__content),
-    :deep(.ed-select__selection .ed-tag .ed-tag__close) {
+    :deep(.ed-select__selection .ed-tag .ed-tag__close),
+    :deep(.ed-select__selection .ed-tag .ed-select__tags-text) {
       color: v-bind(tagTextColor) !important;
     }
   }
