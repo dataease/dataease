@@ -21,9 +21,14 @@ import io.dataease.api.permissions.dataset.api.ColumnPermissionsApi;
 import io.dataease.api.permissions.dataset.api.RowPermissionsApi;
 import io.dataease.extensions.view.dto.ColumnPermissionItem;
 import io.dataease.dataset.manage.DatasetGroupManage;
+import io.dataease.dataset.manage.DatasetSQLManage;
 import io.dataease.dataset.manage.DatasetTableFieldManage;
 import io.dataease.dataset.manage.PermissionManage;
+import io.dataease.datasource.provider.CalciteProvider;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
+import io.dataease.extensions.datasource.dto.DatasourceRequest;
+import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
+import io.dataease.extensions.datasource.utils.SpringContextUtil;
 import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.vo.DatasourceAiDialect;
 import io.dataease.extensions.datasource.vo.XpackPluginsDatasourceVO;
@@ -35,7 +40,9 @@ import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.dataset.manage.DatasetDataManage;
 import io.dataease.exception.ErrorResponses;
+import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.http.MediaType;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import java.util.*;
 import java.util.concurrent.atomic.*;
@@ -177,6 +184,7 @@ final class CalcFieldRegression {
                 permissions, destinations, groups, fields, policies);
         var preview = new DatasetDataManage() {
             @Override public String previewCalcField(DatasetGroupInfoDTO draft, long fieldId, long deadline) throws Exception {
+                if ("calc-projection".equals(previewMode)) return previewProjection(draft, fieldId, deadline);
                 if ("calc-unsafe-sibling".equals(previewMode)) throw new AssertionError("Unsafe sibling reached preview");
                 String value = draft.getAllFields().stream().filter(f -> f.getId() == fieldId).findFirst().orElseThrow().getOriginName();
                 if ("missing-verdict".equals(previewMode)) return null;
@@ -372,6 +380,43 @@ final class CalcFieldRegression {
                 registeredDialects == null ? new AiQueryDialect(engine(), dialectRegistry) : registeredDialects, sqlOutputProof);
     }
 
+    // Exercise the actual projection check between the compiled inner query and the provider.
+    private String previewProjection(DatasetGroupInfoDTO draft, long fieldId, long deadline) throws Exception {
+        var data = new DatasetDataManage();
+        ReflectionTestUtils.setField(data, "datasetTableFieldManage", new DatasetTableFieldManage(null) {
+            @Override public DatasetTableFieldDTO selectById(Long id) { return null; }
+        });
+        ReflectionTestUtils.setField(data, "datasetSQLManage", new DatasetSQLManage() {
+            @Override public Map<String, Object> getUnionSQLForPreview(DatasetGroupInfoDTO dataset) {
+                var source = new DatasourceSchemaDTO();
+                source.setId(11L);
+                source.setType("mysql");
+                source.setConfiguration("{}");
+                var price = dataset.getAllFields().getFirst();
+                price.setDataeaseName("hour");
+                return Map.of("sql", "SELECT 23 AS `hour`", "field", List.of(price), "projectedColumns", List.of("hour"),
+                        "dsMap", Map.of(11L, source), "isFullJoin", false);
+            }
+        });
+        var previous = SpringContextUtil.getApplicationContext();
+        try (var context = new GenericApplicationContext()) {
+            context.getBeanFactory().registerSingleton("calciteProvider", new CalciteProvider() {
+                @Override public String transSqlDialect(String sql, Map<Long, DatasourceSchemaDTO> sources, boolean forSqlbot) {
+                    return sql;
+                }
+                @Override public Optional<Boolean> previewSingleRow(DatasourceRequest request) {
+                    previews.incrementAndGet();
+                    return Optional.of(true);
+                }
+            });
+            context.refresh();
+            new SpringContextUtil().setApplicationContext(context);
+            return data.previewCalcField(draft, fieldId, deadline);
+        } finally {
+            new SpringContextUtil().setApplicationContext(previous);
+        }
+    }
+
     String respond(String mode, int step) throws Exception {
         if ("calc-escaped-key".equals(mode))
             return call("escaped", "propose_calc_field", JSON.writeValueAsString(Map.of("expression", "[Price]",
@@ -467,7 +512,7 @@ final class CalcFieldRegression {
             case "calc-scalar-function-session" -> "IFNULL([Price], AbOrT_SeSsIoN(1))";
             case "calc-scalar-function-query" -> "IFNULL([Price], (SELECT(1)))";
             case "calc-scalar-function-zero" -> "IFNULL([Price], RAND())";
-            case "calc-draft-output" -> "[单价(元)] * 2";
+            case "calc-draft-output" -> step == 1 ? "COALESCE(raw_price, 0)" : "[单价(元)] * 2";
             case "calc-invalid" -> "[Unknown] * 2";
             case "calc-exhaust" -> "[Missing" + step + "] + 1";
             case "calc-repair" -> step == 1 ? "[Missing] + 1" : formula;
@@ -476,7 +521,7 @@ final class CalcFieldRegression {
             default -> formula;
         };
         return step == 1 || "calc-invalid".equals(mode) || "calc-exhaust".equals(mode)
-                || Set.of("calc-unit-cents", "calc-repair", "calc-db-repair", "calc-mysql", "calc-calcite", "calc-pg", "calc-plugin", "calc-legacy").contains(mode) && step == 2
+                || Set.of("calc-unit-cents", "calc-repair", "calc-db-repair", "calc-mysql", "calc-calcite", "calc-pg", "calc-plugin", "calc-legacy", "calc-draft-output").contains(mode) && step == 2
                 ? call("formula-" + step, "propose_calc_field", JSON.writeValueAsString(Map.of("expression", candidate,
                         "name", "Double price", "groupType", "q", "deType", "3",
                         "followUp", mode.startsWith("calc-unit-") || Set.of("calc-scalar-function", "calc-before-stop").contains(mode))))
@@ -809,6 +854,7 @@ final class CalcFieldRegression {
                 if (!"MANUAL_VALIDATION_REQUIRED".equals(candidate.path("validation").asText())
                         || !"[单价(元)] * 2".equals(candidate.path("expression").asText())
                         || !"[102] * 2".equals(candidate.path("boundExpression").asText())
+                        || requests.size() != 2 || !requests.getLast().toString().contains("invalid_formula")
                         || !requests.getFirst().toString().contains("Draft orders")
                         || requests.getFirst().toString().contains(response.at("/evidence/token").asText()))
                     throw new AssertionError("Expected a bound, manual-validation-only draft from existing fields: " + candidate);
@@ -829,6 +875,20 @@ final class CalcFieldRegression {
                     allowedSource.set(true);
                 }
                 mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+
+                // Signed outputs authorize binding, but cannot prove which names an uncompiled query exposes.
+                var withSibling = editor.deepCopy();
+                withSibling.withArray("/calcField/dataset/allFields").addObject()
+                        .put("id", "302").put("extField", 2).put("deType", 2).put("checked", true)
+                        .put("name", "Other").put("originName", "COALESCE(raw_price, 0)");
+                requests.clear();
+                var other = openCanvas(mvc, withSibling);
+                var blocked = terminal(mvc, start(mvc, other, "Double the unit price"));
+                if (!"dataset_preview_failed".equals(blocked.at("/result/calcField/reason").asText())
+                        || !blocked.path("suggestions").isEmpty() || previews.get() != beforePreview
+                        || fieldLookups.get() != beforeLookup + 1)
+                    throw new AssertionError("Unverified sibling must block the suggestion without executing the SQL");
+                mvc.perform(delete("/ai/conversations/" + other.path("sessionId").asText()));
 
                 int modelCalls = requests.size();
                 evidence.set("99", evidence.remove("1"));

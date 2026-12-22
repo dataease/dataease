@@ -162,6 +162,8 @@ public class DatasetSqlCompiler {
         Map<String, String[]> checkedInfo = new LinkedHashMap<>();
         List<UnionParamDTO> unionList = new ArrayList<>();
         List<DatasetTableFieldDTO> checkedFields = new ArrayList<>();
+        // Capture the name emitted by each SELECT item before permission filtering or alias updates.
+        List<String> projectedColumns = new ArrayList<>();
         List<TableFieldWithValue> tableFieldWithValues = new ArrayList<>();
         String sql = "";
         if (ObjectUtils.isEmpty(union)) {
@@ -232,8 +234,10 @@ public class DatasetSqlCompiler {
                             }
                         }
                         if (StringUtils.equalsIgnoreCase(datasourceType.getType(), "es")) {
+                            projectedColumns.add(f.getOriginName());
                             return table.getTableAlias() + "." + prefix + f.getOriginName() + suffix;
                         } else {
+                            projectedColumns.add(alias);
                             return table.getTableAlias() + "." + prefix + f.getOriginName() + suffix + " AS " + prefix + alias + suffix;
                         }
                     })
@@ -242,7 +246,7 @@ public class DatasetSqlCompiler {
             checkedFields.addAll(fields);
             // 获取child的fields和union
             if (!CollectionUtils.isEmpty(unionDTO.getChildrenDs())) {
-                getUnionForEdit(datasetTable, table, unionDTO.getChildrenDs(), checkedInfo, unionList, checkedFields, dsMap, chartExtRequest, isCross, allFields, tableFieldWithValues);
+                getUnionForEdit(datasetTable, table, unionDTO.getChildrenDs(), checkedInfo, unionList, checkedFields, projectedColumns, dsMap, chartExtRequest, isCross, allFields, tableFieldWithValues);
             }
         }
         // build sql
@@ -359,6 +363,7 @@ public class DatasetSqlCompiler {
         Map<String, Object> map = new HashMap<>();
         map.put("sql", sql);
         map.put("field", checkedFields);
+        map.put("projectedColumns", projectedColumns);
         map.put("join", unionList);
         map.put("dsMap", dsMap);
         map.put("isFullJoin", isFullJoin);
@@ -369,7 +374,7 @@ public class DatasetSqlCompiler {
     // 递归计算出所有子级的checkedFields和unionParam
     private void getUnionForEdit(DatasetTableDTO parentTable, SQLObj parentSQLObj,
                                  List<UnionDTO> childrenDs, Map<String, String[]> checkedInfo,
-                                 List<UnionParamDTO> unionList, List<DatasetTableFieldDTO> checkedFields,
+                                 List<UnionParamDTO> unionList, List<DatasetTableFieldDTO> checkedFields, List<String> projectedColumns,
                                  Map<Long, DatasourceSchemaDTO> dsMap, ChartExtRequest chartExtRequest,
                                  boolean isCross, List<DatasetTableFieldDTO> allFields,
                                  List<TableFieldWithValue> tableFieldWithValues) throws Exception {
@@ -422,6 +427,7 @@ public class DatasetSqlCompiler {
                                 suffix = datasourceType.getSuffix();
                             }
                         }
+                        projectedColumns.add(alias);
                         return table.getTableAlias() + "." + prefix + f.getOriginName() + suffix + " AS " + prefix + alias + suffix;
                     })
                     .toArray(String[]::new);
@@ -436,7 +442,7 @@ public class DatasetSqlCompiler {
             unionToParent.setCurrentSQLObj(table);
             unionList.add(unionToParent);
             if (!CollectionUtils.isEmpty(unionDTO.getChildrenDs())) {
-                getUnionForEdit(datasetTable, table, unionDTO.getChildrenDs(), checkedInfo, unionList, checkedFields, dsMap, chartExtRequest, isCross, allFields, tableFieldWithValues);
+                getUnionForEdit(datasetTable, table, unionDTO.getChildrenDs(), checkedInfo, unionList, checkedFields, projectedColumns, dsMap, chartExtRequest, isCross, allFields, tableFieldWithValues);
             }
         }
     }

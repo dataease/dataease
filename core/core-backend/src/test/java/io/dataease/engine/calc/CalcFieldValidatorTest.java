@@ -8,6 +8,7 @@ import io.dataease.dataset.manage.DatasetTableFieldManage;
 import io.dataease.engine.trans.Table2SQLObj;
 import io.dataease.engine.utils.Utils;
 import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.extensions.datasource.dto.CalParam;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
@@ -20,6 +21,7 @@ import org.springframework.context.support.StaticMessageSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -213,7 +215,8 @@ public class CalcFieldValidatorTest {
         source.setType("mysql");
         var meta = new SQLMeta();
         Table2SQLObj.datasetTable(meta, "SELECT 1 AS f_input, 2 AS Secret", true,
-                Map.of("field", List.of(input, hidden), "dsMap", Map.of(11L, source)));
+                Map.of("field", List.of(input, hidden), "projectedColumns", List.of("f_input", "Secret"),
+                        "dsMap", Map.of(11L, source)));
         assertTrue(Utils.isAggregateCalcField(total, visible));
         assertFalse(Utils.isAggregateCalcField(calculated, visible));
         assertEquals("SUM((vendor_fn(t_a_0.`f_input`, Mode)))",
@@ -227,6 +230,23 @@ public class CalcFieldValidatorTest {
     }
 
     @Test
+    public void checksActualOutputNamesAndPreservesTheLegacyErrorCode() {
+        var column = new DatasetTableFieldDTO();
+        column.setOriginName("mode");
+        column.setDataeaseName("f_a");
+        var map = new HashMap<String, Object>();
+        map.put("field", List.of(column));
+        map.put("projectedColumns", List.of("mode"));
+        Table2SQLObj.validateArguments(map, Set.of("INTEGER"));
+        var conflict = assertThrows(DEException.class, () -> Table2SQLObj.validateArguments(map, Set.of("MODE")));
+        assertEquals(40001, conflict.getCode());
+        assertEquals(ErrorCategory.VALIDATION, conflict.getCategory());
+        assertEquals("i18n_sql_invalid", conflict.getMessageKey());
+        map.put("projectedColumns", List.of("f_a"));
+        Table2SQLObj.validateArguments(map, Set.of("MODE"));
+    }
+
+    @Test
     public void keepsStrictColumnChecksWhenTheProjectionIsUnknown() {
         var field = new DatasetTableFieldDTO();
         field.setId(1L);
@@ -236,10 +256,10 @@ public class CalcFieldValidatorTest {
         var meta = new SQLMeta();
         var column = new DatasetTableFieldDTO();
         column.setDataeaseName("f_a");
-        for (String type : List.of("es", "plugin", "mysql")) {
-            source.setType(type);
-            Table2SQLObj.datasetTable(meta, "SELECT 1 AS f_a", false, type.equals("mysql") ? Map.of()
-                    : Map.of("field", List.of(column), "dsMap", Map.of(11L, source)));
+        source.setType("mysql");
+        for (var names : List.of(List.of(), List.of(" "), List.of("*"), List.of("f_a", "extra"))) {
+            Table2SQLObj.datasetTable(meta, "SELECT 1 AS f_a", false, Map.of("field", List.of(column),
+                    "dsMap", Map.of(11L, source), "projectedColumns", names));
             assertThrows(DEException.class, () ->
                     Utils.calcFieldRegex(field, meta.getTable(), List.of(field), false, null, null, null));
         }
@@ -269,8 +289,11 @@ public class CalcFieldValidatorTest {
         var column = new DatasetTableFieldDTO();
         column.setDataeaseName("Mode");
         when(query.getDatasetGroupInfoDTO(5L, null)).thenReturn(dataset);
-        when(compiler.getUnionSQLForEdit(dataset, null)).thenReturn(
-                Map.of("field", List.of(column), "dsMap", Map.of(11L, source)));
+        var compiled = new HashMap<String, Object>();
+        compiled.put("field", List.of(column));
+        compiled.put("dsMap", Map.of(11L, source));
+        compiled.put("projectedColumns", List.of("Mode"));
+        when(compiler.getUnionSQLForEdit(dataset, null)).thenReturn(compiled);
         field.setOriginName("vendor_fn(1, MODE)");
         assertThrows(DEException.class, () -> manage.chartFieldSave(field));
         field.setDatasetGroupId(5L);
@@ -278,7 +301,7 @@ public class CalcFieldValidatorTest {
         column.setDataeaseName("f_input");
         source.setType("plugin");
         assertThrows(DEException.class, () -> manage.chartFieldSave(field));
-        source.setType("h2");
+        compiled.put("projectedColumns", List.of("f_input"));
         assertEquals(field, manage.chartFieldSave(field));
     }
 

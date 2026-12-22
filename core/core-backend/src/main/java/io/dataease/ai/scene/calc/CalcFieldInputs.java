@@ -16,6 +16,8 @@ final class CalcFieldInputs {
     private final Map<String, Integer> nameCounts = new HashMap<>();
     private final Map<String, List<String>> choices = new HashMap<>();
     final DatasetTableFieldDTO target;
+    final Set<String> candidateArguments = new HashSet<>();
+    final Set<String> dependencyArguments = new HashSet<>();
     final List<Map<String,Object>> projection = new ArrayList<>();
 
     static void checkFieldList(List<DatasetTableFieldDTO> fields, Map<Long, DatasetTableFieldDTO> physical) {
@@ -145,23 +147,23 @@ final class CalcFieldInputs {
         var f = available.get(id);
         if (f == null || path.size() >= 8 || ++expanded[0] > 128 || !path.add(id)) throw new IllegalArgumentException("invalid_formula");
         if (Objects.equals(f.getExtField(), 2)) {
-            CalcFieldValidator.bind(f.getOriginName(), ref -> {
+            CalcFieldValidator.bindAndCollectArguments(f.getOriginName(), ref -> {
                 if (!ownsParameter(id, ref)) dependencies(ref, path, expanded);
                 return ref;
-            });
+            }, dependencyArguments);
         }
         path.remove(id);
     }
 
     void bindCandidate(String expression, int deType, boolean preserveType) {
         var expanded = new int[]{0};
-        var binding = CalcFieldValidator.bind(expression, label -> {
+        var binding = CalcFieldValidator.bindAndCollectArguments(expression, label -> {
             var id = labels.get(label);
             if (id == null && choices.getOrDefault(label, List.of()).size() > 1) throw new Ambiguous(choices.get(label));
             if (id == null) throw new IllegalArgumentException("invalid_formula");
             if (!ownsParameter(target.getId().toString(), id)) dependencies(id, new HashSet<>(), expanded);
             return id;
-        });
+        }, candidateArguments);
         target.setOriginName(binding);
         if (!preserveType) {
             target.setDeType(deType);

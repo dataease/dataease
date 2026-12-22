@@ -54,7 +54,7 @@ public final class CalcFieldValidator {
     public static Set<String> validateAndCollectArguments(String expression, Set<String> fieldIds, Set<String> paramIds) {
         Set<String> names = new HashSet<>();
         try {
-            bind(expression, ref -> (fieldIds != null && fieldIds.contains(ref))
+            bindAndCollectArguments(expression, ref -> (fieldIds != null && fieldIds.contains(ref))
                     || (paramIds != null && paramIds.contains(ref)) ? ref : null, names);
         } catch (IllegalArgumentException e) {
             DEException.throwException(Translator.get("i18n_sql_invalid"));
@@ -64,10 +64,10 @@ public final class CalcFieldValidator {
 
     public static String bind(String source, Function<String, String> references) {
         // Drafts do not yet have a SQL projection. Recheck every formula when expanding it for a query.
-        return bind(source, references, new HashSet<>());
+        return bindAndCollectArguments(source, references, new HashSet<>());
     }
 
-    private static String bind(String source, Function<String, String> references, Set<String> names) {
+    public static String bindAndCollectArguments(String source, Function<String, String> references, Set<String> names) {
         if (source == null || source.isBlank() || source.length() > 2048) throw invalid();
         var bound = new StringBuilder(source.length());
         var shape = new StringBuilder(source.length());
