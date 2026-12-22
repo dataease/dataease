@@ -1811,7 +1811,7 @@ public class CalciteProvider extends Provider {
         }
     }
 
-    private JdbcSchema createSchema(DatasourceSchemaDTO ds, SchemaPlus rootSchema, RegisteredPool dataSource) throws Exception {
+    private JdbcSchema createSchema(DatasourceSchemaDTO ds, SchemaPlus rootSchema, BasicDataSource dataSource) throws Exception {
         dataSource.setMaxWaitMillis(5 * 1000);
         dataSource.setTestWhileIdle(true);
         dataSource.setTestOnBorrow(true);
@@ -2030,7 +2030,7 @@ public class CalciteProvider extends Provider {
                 dataSource.setUrl(configuration.getJdbc());
                 databaseSchema = configuration.getDataBase();
         }
-        dataSource.databaseSchema = databaseSchema;
+        if (dataSource instanceof RegisteredPool pool) pool.databaseSchema = databaseSchema;
         if (datasourceType == DatasourceConfiguration.DatasourceType.impala) {
             return createKnownDialectSchema(rootSchema, ds, dataSource, databaseSchema);
         }
