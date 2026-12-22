@@ -976,66 +976,68 @@ defineExpose({
         <div v-show="activeStep !== 0 && !editDs" class="ds-type-title">
           {{ typeTitle }}
         </div>
-        <div class="editor-content" :class="(activeStep === 0 || editDs) && 'type-title'">
-          <ds-type-list
-            v-show="activeStep === 0"
-            :filter-text="filterText.toLocaleLowerCase()"
-            @select-ds-type="selectDsType"
-            :current-type="currentType"
-            :latest-use-types="latestUseTypes"
-          ></ds-type-list>
-          <editor-detail
-            ref="detail"
-            :form="form"
-            :is-plugin="isPlugin"
-            :plugin-ds="pluginDs"
-            :plugin-index="pluginIndex"
-            :editDs="editDs"
-            :active-step="activeApiStep"
-            :is-supportSetKey="isSupportSetKey"
-            v-if="
-              activeStep !== 0 &&
-              currentDsType &&
-              !currentDsType.startsWith('Excel') &&
-              visible &&
-              (!isPlugin || currentDsType.startsWith('API'))
-            "
-          ></editor-detail>
-          <plugin-component
-            :jsname="getPluginStatic(currentDsType)"
-            ref="xpack"
-            :form="form"
-            :editDs="editDs"
-            :active-step="activeApiStep"
-            @submitForm="handleSubmit"
-            v-if="
-              activeStep !== 0 &&
-              currentDsType &&
-              currentDsType !== 'Excel' &&
-              visible &&
-              isPlugin &&
-              !currentDsType.startsWith('API')
-            "
-          >
-          </plugin-component>
-          <template v-if="activeStep !== 0 && currentDsType == 'Excel'">
-            <excel-detail
+        <el-scrollbar class="editor-content" :class="(activeStep === 0 || editDs) && 'type-title'">
+          <div class="editor-content__inner">
+            <ds-type-list
+              v-show="activeStep === 0"
+              :filter-text="filterText.toLocaleLowerCase()"
+              @select-ds-type="selectDsType"
+              :current-type="currentType"
+              :latest-use-types="latestUseTypes"
+            ></ds-type-list>
+            <editor-detail
+              ref="detail"
+              :form="form"
+              :is-plugin="isPlugin"
+              :plugin-ds="pluginDs"
+              :plugin-index="pluginIndex"
               :editDs="editDs"
-              :is-supportSetKey="isSupportSetKey"
-              ref="excel"
-              :param="form2"
-            ></excel-detail>
-          </template>
-          <template v-if="activeStep !== 0 && currentDsType == 'ExcelRemote'">
-            <excel-remote-detail
-              :editDs="editDs"
-              :is-supportSetKey="isSupportSetKey"
-              ref="excelRemote"
               :active-step="activeApiStep"
-              :form="form2"
-            ></excel-remote-detail>
-          </template>
-        </div>
+              :is-supportSetKey="isSupportSetKey"
+              v-if="
+                activeStep !== 0 &&
+                currentDsType &&
+                !currentDsType.startsWith('Excel') &&
+                visible &&
+                (!isPlugin || currentDsType.startsWith('API'))
+              "
+            ></editor-detail>
+            <plugin-component
+              :jsname="getPluginStatic(currentDsType)"
+              ref="xpack"
+              :form="form"
+              :editDs="editDs"
+              :active-step="activeApiStep"
+              @submitForm="handleSubmit"
+              v-if="
+                activeStep !== 0 &&
+                currentDsType &&
+                currentDsType !== 'Excel' &&
+                visible &&
+                isPlugin &&
+                !currentDsType.startsWith('API')
+              "
+            >
+            </plugin-component>
+            <template v-if="activeStep !== 0 && currentDsType == 'Excel'">
+              <excel-detail
+                :editDs="editDs"
+                :is-supportSetKey="isSupportSetKey"
+                ref="excel"
+                :param="form2"
+              ></excel-detail>
+            </template>
+            <template v-if="activeStep !== 0 && currentDsType == 'ExcelRemote'">
+              <excel-remote-detail
+                :editDs="editDs"
+                :is-supportSetKey="isSupportSetKey"
+                ref="excelRemote"
+                :active-step="activeApiStep"
+                :form="form2"
+              ></excel-remote-detail>
+            </template>
+          </div>
+        </el-scrollbar>
       </div>
       <div class="editor-footer">
         <span class="spacer" />
@@ -1213,9 +1215,13 @@ defineExpose({
       }
 
       .editor-content {
-        padding: 16px 24px;
         height: calc(100vh - 278px);
-        overflow-y: auto;
+
+        .editor-content__inner {
+          padding: 16px 24px;
+          min-height: 100%;
+          box-sizing: border-box;
+        }
 
         &.type-title {
           height: calc(100vh - 221px);

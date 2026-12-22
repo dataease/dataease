@@ -441,6 +441,17 @@ const appendReplaceExcel = response => {
 const status = ref(false)
 const initMultipleTable = ref(false)
 const currentMode = ref('preview')
+const infoTableHeight = computed(() => {
+  if (currentMode.value !== 'preview') return '200px'
+  const rowCount = sheetObj.jsonArray?.length || 0
+  if (!rowCount) return '360px'
+  return `${(Math.min(rowCount, 4) + 1) * 40}px`
+})
+const hasCompactPreview = computed(() => {
+  if (currentMode.value !== 'preview') return false
+  const rowCount = sheetObj.jsonArray?.length || 0
+  return rowCount >= 1 && rowCount <= 3
+})
 const refreshData = () => {
   currentMode.value = 'preview'
 }
@@ -560,7 +571,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="excel-detail">
+  <div class="excel-detail" :class="{ 'excel-detail--compact': hasCompactPreview }">
     <div class="detail-inner">
       <el-form
         @submit.prevent
@@ -708,6 +719,7 @@ defineExpose({
         <div
           class="info-table"
           :class="param.editType === 0 && 'info-table_height'"
+          :style="{ height: infoTableHeight }"
           v-if="isResize"
         >
           <el-auto-resizer v-if="currentMode === 'preview'">
@@ -717,6 +729,8 @@ defineExpose({
                 :data="sheetObj.jsonArray"
                 :width="width"
                 :height="height"
+                :header-height="40"
+                :row-height="40"
                 fixed
               />
             </template>
@@ -824,6 +838,7 @@ defineExpose({
 
 <style lang="less">
 .excel-detail {
+  --preview-table-max-height: max(40px, calc(100vh - 644px));
   display: flex;
   justify-content: center;
   width: calc(100% + 48px);
@@ -877,9 +892,7 @@ defineExpose({
   }
   .detail-inner {
     width: 800px;
-    padding-top: 16px;
-    height: calc(100vh - 280px);
-    min-height: 700px;
+    padding-top: 8px;
 
     .dropdown-icon {
       .down-outlined {
@@ -907,23 +920,34 @@ defineExpose({
     }
 
     .title-form_primary {
-      margin: 16px 0;
-      margin-top: 32px;
+      margin: 8px 0;
     }
 
     .info-table {
       width: 100%;
-      height: calc(100% - 200px);
+      max-height: var(--preview-table-max-height);
+      overflow: auto;
       .ed-select--light .ed-select__prefix:after {
         display: none;
       }
       &.info-table_height {
-        height: calc(100% - 379px);
         .ed-table-v2__header-row {
           border-top: 1px solid #e5e6eb;
         }
       }
     }
   }
+}
+
+.excel-detail.excel-detail--compact {
+  --preview-table-max-height: max(40px, calc(100vh - 628px));
+}
+
+.datasource-drawer-fullscreen
+  .datasource
+  .ds-editor
+  .editor-content
+  .editor-content__inner:has(.excel-detail.excel-detail--compact) {
+  padding-bottom: 0;
 }
 </style>
