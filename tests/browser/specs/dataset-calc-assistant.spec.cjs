@@ -198,7 +198,7 @@ test("an unverified plugin formula can be applied to the draft and manually vali
   const expression = "MONTH([orders_id])";
   const boundExpression = "MONTH([orders1])";
   const validation = "MANUAL_VALIDATION_REQUIRED";
-  const label = "公式尚未校验。应用到草稿后，请点击「校验」。";
+  const label = "助手未能自动预览此公式。";
   const state = await backend(page, {
     expression,
     boundExpression,
@@ -349,7 +349,7 @@ test("an unsaved SQL node supplies its output fields for a formula draft", async
     },
   });
   await expect(drawer.locator(".suggestion-heading")).toContainText(
-    "公式尚未校验。应用到草稿后，请点击「校验」。"
+    "助手未能自动预览此公式。"
   );
   await drawer.getByRole("button", { name: "应用到当前草稿" }).click();
   await expect(drawer.locator(".cm-content")).toHaveText(expression);
@@ -490,8 +490,8 @@ test("a failed draft recheck never directs the author to a missing suggestion", 
   await page.locator(".calc-field-drawer .cm-content").fill("[orders_id] +");
   await ask(panel, "复核当前公式");
   const failure = panel.getByRole("alert");
-  const action = "请核对建议及校验结果后重试。";
-  await expect(failure).toContainText("请检查字段引用、函数和公式语法。");
+  const action = "这条建议无法应用到草稿。";
+  await expect(failure).toContainText("公式或字段设置未通过校验。");
   await expect(failure).not.toContainText(action);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await failure.getByText("诊断详情", { exact: true }).click();
@@ -535,10 +535,10 @@ test("failed formulas support authorized copy and follow-up while manual validat
   await drawer.locator("textarea").fill("生成公式");
   await drawer.getByRole("button", { name: "发送", exact: true }).click();
   await expect(
-    drawer.getByText("请检查字段引用、函数和公式语法。")
+    drawer.getByText("公式或字段设置未通过校验。")
   ).toBeVisible();
   await expect(drawer.getByRole("alert")).toContainText(
-    "请核对建议及校验结果后重试。"
+    "这条建议无法应用到草稿。"
   );
   await expect(drawer.locator("blockquote")).toHaveText("请检查字段名称。");
   await expect(
@@ -822,7 +822,7 @@ for (const search of ["nonMysql", "cross=1&sqlNode"]) {
       const sql = search.includes("sqlNode");
       const message = sql
         ? "请重新取得自定义 SQL 节点的输出字段或先保存节点，再使用计算字段助手。"
-        : "当前执行方言暂不支持计算字段自动校验。请在计算字段编辑器中手动校验。";
+        : "当前执行方言暂不支持计算字段自动校验。";
       const state = await backend(page, {
         openError: {
           status: 400,

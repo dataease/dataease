@@ -61,6 +61,10 @@ final class DatasetSqlValidation {
             String status = scoped == null ? datasets.previewAssistantSql(request, deadline)
                     : datasets.previewAssistantSql(request, deadline, scoped);
             if (status == null || !OUTCOMES.contains(status)) throw AiErrors.error("tool_result_invalid");
+            // A provider can decline Calcite preview. Keep successful plugin previews and runtime parameters.
+            if (context.isCross() && "MANUAL_VALIDATION_REQUIRED".equals(status) && !missing)
+                return Map.of("status", "INVALID", "code", "preview_failed",
+                        "message", AiPromptResources.section("tools/dataset-sql.md", "cross.unavailable"));
             result.put("status", status);
         } catch (AiErrors.Failure failure) {
             throw failure;
@@ -89,6 +93,8 @@ final class DatasetSqlValidation {
                 result = new LinkedHashMap<>(DatasetSqlProposal.rejected(code));
                 if (diagnosis.databaseError() != null) result.put("databaseError", diagnosis.databaseError());
             }
+            if (context.isCross() && code != null && failure instanceof DatasetDataManage.PreviewQueryFailure)
+                result.put("message", result.get("message") + "\n" + AiPromptResources.section("tools/dataset-sql.md", "cross.execution"));
             if (invalidOrder) result.put("message", AiPromptResources.section("tools/dataset-sql.md", "propose_sql.sqlserver_order_by"));
             if (reason != AiPreviewFailure.READ_ONLY_SETUP) result.put("reason", reason.name());
         }

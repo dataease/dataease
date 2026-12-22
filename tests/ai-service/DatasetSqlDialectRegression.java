@@ -208,9 +208,10 @@ public final class DatasetSqlDialectRegression {
             String outcome = "PREVIEW_PASS";
             Exception failure;
             boolean revoke;
+            boolean cross;
             @Override public String previewAssistantSql(PreviewSqlDTO dto, long deadline) throws Exception {
                 calls++;
-                if (!variables.equals(dto.getSqlVariableDetails()) || dto.getDatasourceId() != 11L || dto.getIsCross()
+                if (!variables.equals(dto.getSqlVariableDetails()) || dto.getDatasourceId() != 11L || dto.getIsCross() != cross
                         || deadline != Long.MAX_VALUE || dto.getSql().isEmpty()) throw new AssertionError("Preview scope");
                 if (revoke) authorized.set(false);
                 if (failure != null) throw failure;
@@ -264,12 +265,21 @@ public final class DatasetSqlDialectRegression {
         var request = new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, false,
                 List.of(), null, null, null, null, null, variables);
         var server = scene.resolve(request);
-        var crossServer = scene.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, true));
+        var crossServer = scene.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, true,
+                List.of(), null, null, null, null, null, variables));
         String ordering = AiPromptResources.section("tools/dataset-sql.md", "sqlserver.ordering");
         if (!server.instruction().contains(ordering) || crossServer.instruction().contains(ordering)
                 || !ordering.contains("read_dialect_guide") || !ordering.contains("query") || !ordering.contains("pagination")
                 || !ordering.contains("propose_sql"))
             throw new AssertionError("SQL Server ordering guidance must follow the execution dialect");
+        preview.cross = true;
+        var cross = scene.beginTurn(crossServer, "Show orders by oid");
+        cross.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
+        preview.outcome = "MANUAL_VALIDATION_REQUIRED";
+        checkOutcome(cross, "SELECT oid FROM orders", "preview_failed");
+        preview.outcome = "PREVIEW_PASS";
+        checkOutcome(cross, "SELECT oid FROM orders", "PREVIEW_PASS");
+        preview.cross = false;
         var ordered = scene.beginTurn(server, "Show orders by oid");
         ordered.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
         var bare = Map.of("sql", "SELECT [oid] FROM [orders] ORDER BY [oid] ASC");

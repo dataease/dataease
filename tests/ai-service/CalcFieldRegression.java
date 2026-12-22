@@ -286,7 +286,7 @@ final class CalcFieldRegression {
                 if ("pg-state-nested".equals(previewMode))
                     throw new java.sql.SQLException("private-driver-value", "08001", new java.sql.SQLException("denied", "42501"));
                 if (previewMode.startsWith("pg-state-"))
-                    throw new java.sql.SQLException("private-driver-value", previewMode.substring("pg-state-".length()));
+                    throw new java.sql.SQLException("password=private-driver-value", previewMode.substring("pg-state-".length()));
                 if ("calc-pg".equals(previewMode)) {
                     if ("ABS([102])".equals(value)) throw new java.sql.SQLException("private-driver-value", "42883");
                     if ("1".equals(value)) return "DETAIL_PASS";
@@ -322,11 +322,11 @@ final class CalcFieldRegression {
                 if ("calc-comment".equals(previewMode)) throw new AssertionError("Comment reached preview");
                 if ("calc-sibling".equals(previewMode)
                         && draft.getAllFields().stream().anyMatch(f -> Objects.equals(f.getId(), 302L)))
-                    throw new java.sql.SQLException("private-driver-value", "22012");
+                    throw new java.sql.SQLException("Division by zero", "22012");
                 if ("calc-outage".equals(previewMode)) throw new java.sql.SQLException("private-driver-value", "08006");
                 if (previewMode.startsWith("calc-concat-")) {
                     if ("1".equals(value)) {
-                        if ("calc-concat-control".equals(previewMode)) throw new java.sql.SQLException("private-driver-value", "22012");
+                        if ("calc-concat-control".equals(previewMode)) throw new java.sql.SQLException("Division by zero", "22012");
                         return "DETAIL_PASS";
                     }
                     if (CONCAT_FORMULA.replace("[Price]", "[102]").equals(value))
@@ -1782,7 +1782,8 @@ final class CalcFieldRegression {
                     throw new AssertionError("Missing formula validation result for " + scenario);
                 var feedback = JSON.readTree(reply.path("content").asText());
                 if (controlFailed) {
-                    if (!"PREVIEW_FAILED".equals(feedback.path("status").asText()) || feedback.has("databaseError")
+                    if (!"PREVIEW_FAILED".equals(feedback.path("status").asText())
+                            || !"Division by zero".equals(feedback.path("databaseError").asText())
                             || !"dataset_preview_failed".equals(feedback.path("code").asText()) || !report.path("suggestions").isEmpty())
                         throw new AssertionError("A failed control cannot implicate the formula: " + feedback);
                     continue;

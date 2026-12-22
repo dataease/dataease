@@ -182,7 +182,8 @@ public class AiCalcFieldScene implements AiConversationScene {
                 var diagnosis = AiPreviewFailure.diagnose(failure, scope.dialect().adapter());
                 String reason = previewFailure(failure, diagnosis.reason(), false);
                 if (MANUAL_VALIDATION_REQUIRED.equals(reason)) return boundVerdict(reason, display, bound);
-                if (!"formula_execution_failed".equals(reason)) return verdict("PREVIEW_FAILED", reason, display);
+                if (!"formula_execution_failed".equals(reason))
+                    return verdict("PREVIEW_FAILED", reason, display, diagnosis.databaseError());
                 // Only attribute a Provider error to this candidate if the same authorized preview
                 // succeeds with a neutral expression and all joins and siblings still present.
                 var baseline = CalcFieldCanvas.copy(snapshot);
@@ -192,7 +193,10 @@ public class AiCalcFieldScene implements AiConversationScene {
                     control = preview.previewCalcField(baseline, scope.target(), deadline);
                 } catch (Exception other) {
                     guard.run();
-                    return verdict("PREVIEW_FAILED", previewFailure(other, AiPreviewFailure.classify(other, scope.dialect().adapter()), true), display);
+                    // A failed control diagnoses the dataset, not the proposed expression.
+                    var baselineFailure = AiPreviewFailure.diagnose(other, scope.dialect().adapter());
+                    return verdict("PREVIEW_FAILED", previewFailure(other, baselineFailure.reason(), true),
+                            display, baselineFailure.databaseError());
                 }
                 guard.run();
                 if (!"DETAIL_PASS".equals(control) && !"NO_PREVIEW_ROWS".equals(control))
@@ -200,6 +204,8 @@ public class AiCalcFieldScene implements AiConversationScene {
                 return verdict("INVALID", reason, display, diagnosis.databaseError());
             }
             guard.run();
+            if (context.isCross() && MANUAL_VALIDATION_REQUIRED.equals(validation))
+                return verdict("PREVIEW_FAILED", "preview_unavailable", display);
             return boundVerdict(validation, display, bound);
         };
     }
