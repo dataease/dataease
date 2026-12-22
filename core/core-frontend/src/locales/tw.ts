@@ -539,7 +539,7 @@ export default {
     failure_calc_field_type_mismatch:
       '欄位類型與資料集畫布不一致。請在資料集編輯器中核對原始欄位和計算欄位後重試。',
     failure_calc_fields_invalid: '資料集欄位清單缺失或無效。請在資料集編輯器中檢查所選欄位後重試。',
-    failure_calc_field_limit: '計算欄位助手最多支援 256 個欄位。請減少所選欄位，或手動驗證公式。',
+    failure_calc_field_limit: '計算欄位助手最多支援 256 個欄位。請減少所選欄位。',
     failure_calc_join_invalid: '助手無法核實資料表關聯。請檢查關聯方式與兩側的關聯欄位後重試。',
     failure_calc_date_format_invalid: '助手不支援目前欄位的日期格式，請檢查日期格式後重試。',
     failure_interactive_queue_full: '助手忙碌，本次請求未開始，請稍後重新提交。',
@@ -576,8 +576,7 @@ export default {
     failure_invalid: 'AI 配置參數不合法。',
     failure_table_outside_task:
       '助手在本輪查詢中還沒有找到或確認這一步要用的資料表。可以換個關鍵字，或說明想查哪類業務資料，例如訂單或客戶。',
-    failure_sql_validation_failed:
-      '助手產生的 SQL 未通過驗證。請明確指定要查詢的表格、欄位或篩選條件後再試一次。',
+    failure_sql_validation_failed: '助手產生的 SQL 未通過驗證。',
     failure_sql_read_query_required:
       '助手產生的 SQL 不符合單一唯讀查詢要求。請縮小查詢範圍，並讓助手只產生一條唯讀查詢。',
     failure_sql_references_unverified:

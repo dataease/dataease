@@ -583,6 +583,10 @@ public final class AssistantSqlQueryRegression {
             require(("'ABSS' is not a recognized built-in function name.\nIncorrect syntax near 'AS'.\n"
                             + "Invalid usage of NEXT in the FETCH statement.").equals(related.get("databaseError").getAsString()),
                     "preserve the first and related errors in driver order: " + related);
+            var alias = new SQLException("Invalid table\nObject 's_a_11' not found", "42S02");
+            require("Invalid table\nObject '<schema>' not found".equals(AiPreviewFailure.diagnose(alias, "plugin", true).databaseError())
+                            && alias.getMessage().equals(AiPreviewFailure.diagnose(alias, "plugin", false).databaseError()),
+                    "hide generated schema aliases only in cross-source diagnostics");
             var plain = new SQLException("Bad value", new NumberFormatException());
             plain.setNextException(new SQLException("Expected integer"));
             var wrapper = new SQLException("db-internal", new IllegalStateException(plain));
@@ -606,13 +610,15 @@ public final class AssistantSqlQueryRegression {
                     new DEException(40001, "SQL ERROR: 第1 行附近出现错误:\n无法解析的成员访问表达式[ABSS]"),
                     new SQLException("Unknown column 'OLD_ID' in 'where clause'", "42S22"),
                     new SQLException("无法将客户值 张三 转换为整数", "XX000"),
+                    new SQLDataException("Cannot convert 张三 to integer", "22018", new SQLException()),
                     new SQLException("Cannot convert Acme Holdings to integer", "HY000"))) {
                 plugin.failure = failure;
                 var feedback = JsonParser.parseString(propose(turn, args.get("sql"))).getAsJsonObject();
                 require(failure.getMessage().equals(feedback.get("databaseError").getAsString()), "lost engine diagnostic");
             }
             for (var unsafe : List.of("failed at SELECT ID FROM ORDERS", "password: private", "jdbc:postgresql://internal",
-                    "host=db-internal", "Driver options {UID=demo;PWD=fixture}", "at org.example.Driver.query(Driver.java:15)")) {
+                    "host=db-internal", "Driver options {UID=demo;PWD=fixture}", "at org.example.Driver.query(Driver.java:15)",
+                    "Stack trace:\n0. DB::Exception::Exception(...)")) {
                 require(AiPreviewFailure.diagnose(new SQLException(unsafe), "plugin").databaseError() == null, "unexpected driver detail");
                 var appended = new SQLException("Invalid expression\n" + unsafe + "\nprivate-driver-message");
                 require("Invalid expression".equals(AiPreviewFailure.diagnose(appended, "plugin").databaseError()),

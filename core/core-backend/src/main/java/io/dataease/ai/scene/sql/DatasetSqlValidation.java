@@ -71,7 +71,7 @@ final class DatasetSqlValidation {
         } catch (DatasetDataManage.UnsafePreviewQuery unsafe) {
             return DatasetSqlProposal.rejected("read_query");
         } catch (Exception failure) {
-            var diagnosis = AiPreviewFailure.diagnose(failure, engine);
+            var diagnosis = AiPreviewFailure.diagnose(failure, engine, context.isCross());
             var reason = diagnosis.reason();
             // A plugin can reuse SQL Server syntax without sharing its driver's error codes.
             String executionType = failure instanceof DatasetDataManage.PreviewQueryFailure preview && preview.executionType() != null

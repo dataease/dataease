@@ -81,7 +81,7 @@ public class DatasetSqlPreviewEvidence {
             facts.put("parameters", before.parameters());
             var outcome = failure == null ? PreviewOutcome.SUCCESS : PreviewOutcome.FAILED;
             if (failure instanceof PreviewQueryFailure) {
-                var diagnosis = AiPreviewFailure.diagnose(failure, before.executionType());
+                var diagnosis = AiPreviewFailure.diagnose(failure, before.executionType(), request.getIsCross());
                 outcome = switch (diagnosis.reason()) {
                     case UNKNOWN_TABLE, UNKNOWN_COLUMN, AMBIGUOUS_COLUMN, SYNTAX, TIMEOUT -> PreviewOutcome.valueOf(diagnosis.reason().name());
                     default -> PreviewOutcome.FAILED;

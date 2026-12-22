@@ -179,7 +179,7 @@ public class AiCalcFieldScene implements AiConversationScene {
                 validation = preview.previewCalcField(draft, scope.target(), deadline);
             } catch (Exception failure) {
                 guard.run();
-                var diagnosis = AiPreviewFailure.diagnose(failure, scope.dialect().adapter());
+                var diagnosis = AiPreviewFailure.diagnose(failure, scope.dialect().adapter(), context.isCross());
                 String reason = previewFailure(failure, diagnosis.reason(), false);
                 if (MANUAL_VALIDATION_REQUIRED.equals(reason)) return boundVerdict(reason, display, bound);
                 if (!"formula_execution_failed".equals(reason))
@@ -194,7 +194,7 @@ public class AiCalcFieldScene implements AiConversationScene {
                 } catch (Exception other) {
                     guard.run();
                     // A failed control diagnoses the dataset, not the proposed expression.
-                    var baselineFailure = AiPreviewFailure.diagnose(other, scope.dialect().adapter());
+                    var baselineFailure = AiPreviewFailure.diagnose(other, scope.dialect().adapter(), context.isCross());
                     return verdict("PREVIEW_FAILED", previewFailure(other, baselineFailure.reason(), true),
                             display, baselineFailure.databaseError());
                 }
