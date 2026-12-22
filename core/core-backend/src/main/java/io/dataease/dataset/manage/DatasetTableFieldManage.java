@@ -11,15 +11,13 @@ import io.dataease.dataset.utils.DatasetUtils;
 import io.dataease.dataset.utils.TableUtils;
 import io.dataease.engine.calc.CalcFieldValidator;
 import io.dataease.engine.constant.ExtFieldConstant;
-import io.dataease.engine.func.FunctionConstant;
+import io.dataease.engine.trans.Table2SQLObj;
 import io.dataease.engine.utils.Utils;
 import io.dataease.exception.DEException;
-import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.dto.CalParam;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
 import io.dataease.extensions.datasource.dto.FieldGroupDTO;
-import io.dataease.extensions.datasource.model.SQLObj;
 import io.dataease.extensions.view.dto.ColumnPermissionItem;
 import io.dataease.i18n.Translator;
 import io.dataease.permission.util.V3UserUtil;
@@ -30,7 +28,6 @@ import jakarta.annotation.Resource;
 import jakarta.persistence.criteria.Predicate;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -59,8 +56,6 @@ public class DatasetTableFieldManage {
     private DatasetSQLManage datasetSQLManage;
     @Resource
     private DatasetQueryManage datasetQueryManage;
-    @Autowired(required = false)
-    private PluginManageApi pluginManage;
 
     public void save(CoreDatasetTableField coreDatasetTableField) {
         checkNameLength(coreDatasetTableField.getName());
@@ -72,7 +67,7 @@ public class DatasetTableFieldManage {
         }
     }
 
-    public DatasetTableFieldDTO chartFieldSave(DatasetTableFieldDTO datasetTableFieldDTO) {
+    public DatasetTableFieldDTO chartFieldSave(DatasetTableFieldDTO datasetTableFieldDTO) throws Exception {
         checkNameLength(datasetTableFieldDTO.getName());
         CoreDatasetTableField coreDatasetTableField = coreDatasetTableFieldRepository.findById(datasetTableFieldDTO.getId()).orElse(null);
         Specification<CoreDatasetTableField> spec = (root, query, cb) -> {
@@ -95,7 +90,7 @@ public class DatasetTableFieldManage {
         return save(datasetTableFieldDTO);
     }
 
-    private void validateCalcField(DatasetTableFieldDTO dto) {
+    private void validateCalcField(DatasetTableFieldDTO dto) throws Exception {
         Set<String> fieldIds = new HashSet<>();
         if (dto.getDatasetGroupId() != null) {
             selectByDatasetGroupId(dto.getDatasetGroupId()).forEach(f -> fieldIds.add(String.valueOf(f.getId())));
@@ -106,7 +101,13 @@ public class DatasetTableFieldManage {
         Set<String> paramIds = CollectionUtils.isEmpty(dto.getParams()) ? Collections.emptySet()
                 : dto.getParams().stream().map(CalParam::getId).filter(StringUtils::isNotBlank).collect(Collectors.toSet());
         Utils.validateCalcParams(dto.getParams());
-        CalcFieldValidator.validate(dto.getOriginName(), fieldIds, paramIds);
+        Set<String> arguments = CalcFieldValidator.validateAndCollectArguments(dto.getOriginName(), fieldIds, paramIds);
+        // Chart fields can be saved directly, without going through dataset preview.
+        if (!arguments.isEmpty()) {
+            DatasetGroupInfoDTO dataset = dto.getDatasetGroupId() == null ? null
+                    : datasetQueryManage.getDatasetGroupInfoDTO(dto.getDatasetGroupId(), null);
+            Table2SQLObj.validateArguments(dataset == null ? null : datasetSQLManage.getUnionSQLForEdit(dataset, null), arguments);
+        }
     }
 
     /**
@@ -284,24 +285,10 @@ public class DatasetTableFieldManage {
         List<DatasetTableFieldDTO> fields = selectByDatasetGroupId(id);
         Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
         Long userId = V3UserUtil.getUid();
-        SQLObj tableObj = new SQLObj();
-        tableObj.setTableAlias("");
         List<DatasetTableFieldDTO> tmp = permissionManage
                 .filterColumnPermissions(fields, desensitizationList, id, userId)
                 .stream()
-                .filter(ele -> {
-                    boolean flag = true;
-                    if (Objects.equals(ele.getExtField(), ExtFieldConstant.EXT_CALC)) {
-                        String originField = Utils.calcFieldRegex(ele, tableObj, fields, true, null, Utils.mergeParam(Utils.getParams(fields), null), pluginManage);
-                        for (String func : FunctionConstant.AGG_FUNC) {
-                            if (Utils.matchFunction(func, originField)) {
-                                flag = false;
-                                break;
-                            }
-                        }
-                    }
-                    return flag;
-                })
+                .filter(ele -> !Utils.isAggregateCalcField(ele, fields))
                 .sorted(Comparator.comparing(DatasetTableFieldDTO::getGroupType))
                 .toList();
         tmp.forEach(ele -> ele.setDesensitized(desensitizationList.containsKey(ele.getDataeaseName())));

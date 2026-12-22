@@ -3,6 +3,8 @@ package io.dataease.engine.utils;
 import io.dataease.constant.SQLConstants;
 import io.dataease.engine.calc.CalcFieldValidator;
 import io.dataease.engine.constant.ExtFieldConstant;
+import io.dataease.engine.func.FunctionConstant;
+import io.dataease.engine.trans.Table2SQLObj;
 import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.constant.SqlPlaceholderConstants;
@@ -18,6 +20,7 @@ import org.springframework.util.CollectionUtils;
 
 import java.text.SimpleDateFormat;
 import java.util.*;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -91,7 +94,26 @@ public class Utils {
         return null;
     }
 
+    // Field lists only need an aggregate flag. Do not return executable SQL without a projection.
+    public static boolean isAggregateCalcField(DatasetTableFieldDTO field, List<DatasetTableFieldDTO> fields) {
+        if (!Objects.equals(field.getExtField(), ExtFieldConstant.EXT_CALC)) return false;
+        SQLObj table = SQLObj.builder().tableAlias("").build();
+        String expression = expandCalcField(field, table, fields, 0, true, null, mergeParam(getParams(fields), null),
+                true, field.getOriginName(), names -> {});
+        for (String function : FunctionConstant.AGG_FUNC) {
+            if (matchFunction(function, expression)) return true;
+        }
+        return false;
+    }
+
     public static String buildCalcField(DatasetTableFieldDTO chartField, SQLObj tableObj, List<DatasetTableFieldDTO> originFields, int i, boolean isCross, DsTypeDTO datasourceType, Map<String, String> paramMap, boolean isFirst, String fieldExpression) throws Exception {
+        return expandCalcField(chartField, tableObj, originFields, i, isCross, datasourceType, paramMap,
+                isFirst, fieldExpression, names -> Table2SQLObj.validateArguments(tableObj, names));
+    }
+
+    private static String expandCalcField(DatasetTableFieldDTO chartField, SQLObj tableObj, List<DatasetTableFieldDTO> originFields,
+                                          int i, boolean isCross, DsTypeDTO datasourceType, Map<String, String> paramMap,
+                                          boolean isFirst, String fieldExpression, Consumer<Set<String>> checkArguments) {
         try {
             i++;
             if (i > 100) {
@@ -99,7 +121,7 @@ public class Utils {
             }
             String originField = getCalcField(chartField, originFields, isFirst, fieldExpression);
             // Validate the actual stored formula, before substituting any SQL identifiers.
-            if (isFirst) validateCalcFieldExpression(chartField.getId(), originField, originFields, paramMap);
+            if (isFirst) validateCalcFieldExpression(chartField.getId(), originField, originFields, paramMap, checkArguments);
             // 正则提取[xxx]
             String regex = "\\[(.*?)]";
             Pattern pattern = Pattern.compile(regex);
@@ -136,9 +158,10 @@ public class Utils {
                             originField = originField.replace("[" + ele.getId() + "]", datasourceType.getPrefix() + tableObj.getTableAlias() + datasourceType.getSuffix() + "." + datasourceType.getPrefix() + ele.getDataeaseName() + datasourceType.getSuffix());
                         }
                     } else {
-                        validateCalcFieldExpression(ele.getId(), ele.getOriginName(), originFields, paramMap);
+                        validateCalcFieldExpression(ele.getId(), ele.getOriginName(), originFields, paramMap, checkArguments);
                         originField = originField.replace("[" + ele.getId() + "]", "(" + ele.getOriginName() + ")");
-                        originField = buildCalcField(chartField, tableObj, originFields, i, isCross, datasourceType, paramMap, false, originField);
+                        originField = expandCalcField(chartField, tableObj, originFields, i, isCross, datasourceType,
+                                paramMap, false, originField, checkArguments);
                     }
                 }
             }
@@ -568,7 +591,8 @@ public class Utils {
      * 构建期兜底校验：在公式展开进 SQL 前核对表达式边界、危险调用和引用范围，
      * 防止修复前已持久化的恶意 originName 继续被执行。
      */
-    private static void validateCalcFieldExpression(Long ownerId, String expression, List<DatasetTableFieldDTO> originFields, Map<String, String> paramMap) {
+    private static void validateCalcFieldExpression(Long ownerId, String expression, List<DatasetTableFieldDTO> originFields,
+                                                    Map<String, String> paramMap, Consumer<Set<String>> checkArguments) {
         if (StringUtils.isBlank(expression)) return;
         Set<String> fieldIds = new HashSet<>();
         Set<String> paramIds = new HashSet<>();
@@ -584,7 +608,7 @@ public class Utils {
         // 参数先于字段替换，碰到同名 ID 时不能把它当成可用的字段或参数。
         paramIds.removeAll(fieldIds);
         if (paramMap != null) fieldIds.removeAll(paramMap.keySet());
-        CalcFieldValidator.validate(expression, fieldIds, paramIds);
+        checkArguments.accept(CalcFieldValidator.validateAndCollectArguments(expression, fieldIds, paramIds));
     }
 
     private static DsTypeDTO getDs(PluginManageApi pluginManage, String type) {

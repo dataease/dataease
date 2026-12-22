@@ -1,9 +1,17 @@
 package io.dataease.engine.calc;
 
+import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
+import io.dataease.dao.auto.repo.CoreDatasetTableFieldRepository;
+import io.dataease.dataset.manage.DatasetQueryManage;
+import io.dataease.dataset.manage.DatasetSQLManage;
+import io.dataease.dataset.manage.DatasetTableFieldManage;
+import io.dataease.engine.trans.Table2SQLObj;
 import io.dataease.engine.utils.Utils;
 import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.dto.CalParam;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
+import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
+import io.dataease.extensions.datasource.model.SQLMeta;
 import io.dataease.extensions.datasource.model.SQLObj;
 import io.dataease.i18n.Translator;
 import org.junit.Before;
@@ -18,7 +26,12 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 /** 手写和助手公式都必须在展开前确认表达式边界、引用范围和危险调用。 */
 public class CalcFieldValidatorTest {
@@ -38,7 +51,7 @@ public class CalcFieldValidatorTest {
     }
 
     private void assertInvalid(String expression) {
-        assertThrows(DEException.class, () -> CalcFieldValidator.validate(expression, FIELD_IDS, PARAM_IDS));
+        assertThrows(expression, DEException.class, () -> CalcFieldValidator.validate(expression, FIELD_IDS, PARAM_IDS));
     }
 
     @Test
@@ -110,6 +123,51 @@ public class CalcFieldValidatorTest {
     }
 
     @Test
+    public void preservesNativeFunctionArgumentsForTheEngine() {
+        for (String formula : List.of(
+                "TIMESTAMPDIFF(HOUR, [1], [2])", "TIMESTAMPDIFF(MONTH, [1], [2])",
+                "TIMESTAMPDIFF(DAY, [1], [2])", "TIMESTAMPDIFF(SQL_TSI_DAY, [1], [2])",
+                "TIMESTAMPDIFF(MILLISECOND, [1], [2])",
+                "TIMESTAMPADD(DAY, 1, [1])", "TIMESTAMPADD(HOUR, 1, [1])",
+                "DATEDIFF(HOUR, [1], [2])", "DATEDIFF(DAY, [1], [2])",
+                "DATEADD(DAY, 1, [1])", "DATEADD(HOUR, 1, [1])", "DATEADD(DAY, 30, [1])",
+                "DATEPART(MONTH, [1])", "DATENAME(WEEKDAY, [1])", "DATEDIFF_BIG(SECOND, [1], [2])",
+                "DATETRUNC(MONTH, [1])", "DATE_BUCKET(MONTH, 1, [1])",
+                "DATE_PART(MINUTE, [1])", "DATE_TRUNC(MONTH, [1])", "TIMESTAMP_DIFF([2], [1], DAY)",
+                "CONVERT(INT, [1])", "CONVERT(DATE, [1])", "CONVERT([1], SIGNED)", "CONVERT([1], CHAR)",
+                "ISJSON([1], OBJECT)", "ISJSON([1], ARRAY)", "NORMALIZE([1], NFC)", "NORMALIZE([1], NFD)",
+                "vendor_fn([1], Custom_Mode, [params_1])")) {
+            assertEquals(formula, CalcFieldValidator.bind(formula, id -> id));
+            assertValid(formula);
+        }
+    }
+
+    @Test
+    public void bindsOnlyBracketedReferencesInsideNestedNativeFunctions() {
+        var ids = Map.of("开始", "1", "结束", "2", "间隔", "params_1");
+        String source = "SUM(CASE WHEN timestampdiff(hOuR, DATEADD(DAY, [间隔], [开始]), [结束]) > 0\n"
+                + "  THEN CONVERT([间隔], SIGNED) ELSE 0 END)";
+        String bound = CalcFieldValidator.bind(source, ids::get);
+        assertEquals("SUM(CASE WHEN timestampdiff(hOuR, DATEADD(DAY, [params_1], [1]), [2]) > 0\n"
+                + "  THEN CONVERT([params_1], SIGNED) ELSE 0 END)", bound);
+        assertValid(bound);
+        assertInvalid("TIMESTAMPDIFF(HOUR, [1], [999])");
+        assertInvalid("DATEADD(DAY, [params_unknown], [1])");
+    }
+
+    @Test
+    public void rejectsUnboundValuesAndInternalAliasesInNativeFunctions() {
+        for (String formula : List.of(
+                "HOUR + [1]", "SUM(raw_column)", "SUM(HOUR)", "COALESCE([1], SUM(HOUR))",
+                "vendor_fn(Unit_A, Unit_B)",
+                "DATEADD(HOUR + 1, 1, [1])", "COALESCE([1], raw_column * 2)",
+                "CASE WHEN [1] > 0 THEN HOUR ELSE 0 END",
+                "vendor_fn(f_abc123, [1])", "vendor_fn([1], T_A_0)", "vendor_fn([1], F_ax_0, [2])")) {
+            assertInvalid(formula);
+        }
+    }
+
+    @Test
     public void preservesTheFormulaWhenBindingVisibleFieldsAndParameters() {
         var ids = Map.of("支付状态", "1", "单价（文本，元）", "2", "折扣", "params_1");
         String source = "IF([支付状态] LIKE '%取消%', 0,\n  round(CAST([单价（文本，元）] AS DECIMAL(18,4)) * [折扣],2))";
@@ -132,6 +190,96 @@ public class CalcFieldValidatorTest {
             assertThrows(formula, IllegalArgumentException.class,
                     () -> CalcFieldValidator.bind(formula, id -> FIELD_IDS.contains(id) ? id : null));
         }
+    }
+
+    @Test
+    public void checksNestedArgumentsAgainstTheEntireProjectionBeforeExecuting() {
+        var input = new DatasetTableFieldDTO();
+        input.setId(1L);
+        input.setExtField(0);
+        input.setDataeaseName("f_input");
+        var hidden = new DatasetTableFieldDTO();
+        hidden.setDataeaseName("Secret");
+        var calculated = new DatasetTableFieldDTO();
+        calculated.setId(2L);
+        calculated.setExtField(2);
+        calculated.setOriginName("vendor_fn([1], Mode)");
+        var total = new DatasetTableFieldDTO();
+        total.setId(3L);
+        total.setExtField(2);
+        total.setOriginName("SUM([2])");
+        var visible = List.of(input, calculated, total);
+        var source = new DatasourceSchemaDTO();
+        source.setType("mysql");
+        var meta = new SQLMeta();
+        Table2SQLObj.datasetTable(meta, "SELECT 1 AS f_input, 2 AS Secret", true,
+                Map.of("field", List.of(input, hidden), "dsMap", Map.of(11L, source)));
+        assertTrue(Utils.isAggregateCalcField(total, visible));
+        assertFalse(Utils.isAggregateCalcField(calculated, visible));
+        assertEquals("SUM((vendor_fn(t_a_0.`f_input`, Mode)))",
+                Utils.calcFieldRegex(total, meta.getTable(), visible, true, null, null, null));
+        // A later change to a DTO or a permission filter must not hide an SQL output name.
+        hidden.setDataeaseName("renamed");
+        calculated.setOriginName("vendor_fn([1], sEcReT)");
+        assertThrows(DEException.class, () -> Utils.calcFieldRegex(total, meta.getTable(), visible, true, null, null, null));
+        calculated.setOriginName("vendor_fn([1], Mode) + Mode");
+        assertThrows(DEException.class, () -> Utils.calcFieldRegex(total, meta.getTable(), visible, true, null, null, null));
+    }
+
+    @Test
+    public void keepsStrictColumnChecksWhenTheProjectionIsUnknown() {
+        var field = new DatasetTableFieldDTO();
+        field.setId(1L);
+        field.setExtField(2);
+        field.setOriginName("vendor_fn(1, Mode)");
+        var source = new DatasourceSchemaDTO();
+        var meta = new SQLMeta();
+        var column = new DatasetTableFieldDTO();
+        column.setDataeaseName("f_a");
+        for (String type : List.of("es", "plugin", "mysql")) {
+            source.setType(type);
+            Table2SQLObj.datasetTable(meta, "SELECT 1 AS f_a", false, type.equals("mysql") ? Map.of()
+                    : Map.of("field", List.of(column), "dsMap", Map.of(11L, source)));
+            assertThrows(DEException.class, () ->
+                    Utils.calcFieldRegex(field, meta.getTable(), List.of(field), false, null, null, null));
+        }
+    }
+
+    @Test
+    public void checksTheProjectionWhenSavingAChartFieldWithoutPreview() throws Exception {
+        var manage = new DatasetTableFieldManage(null);
+        var query = mock(DatasetQueryManage.class);
+        var compiler = mock(DatasetSQLManage.class);
+        ReflectionTestUtils.setField(manage, "datasetQueryManage", query);
+        ReflectionTestUtils.setField(manage, "datasetSQLManage", compiler);
+        ReflectionTestUtils.setField(manage, "coreDatasetTableFieldRepository", mock(CoreDatasetTableFieldRepository.class));
+        var field = new DatasetTableFieldDTO();
+        field.setId(3L);
+        field.setName("duration");
+        field.setChartId(7L);
+        field.setDatasetGroupId(5L);
+        field.setExtField(2);
+        field.setOriginName("ABS(1)");
+        manage.chartFieldSave(field);
+        verifyNoInteractions(query, compiler);
+
+        var dataset = new DatasetGroupInfoDTO();
+        var source = new DatasourceSchemaDTO();
+        source.setType("h2");
+        var column = new DatasetTableFieldDTO();
+        column.setDataeaseName("Mode");
+        when(query.getDatasetGroupInfoDTO(5L, null)).thenReturn(dataset);
+        when(compiler.getUnionSQLForEdit(dataset, null)).thenReturn(
+                Map.of("field", List.of(column), "dsMap", Map.of(11L, source)));
+        field.setOriginName("vendor_fn(1, MODE)");
+        assertThrows(DEException.class, () -> manage.chartFieldSave(field));
+        field.setDatasetGroupId(5L);
+        assertThrows(DEException.class, () -> manage.chartFieldSave(field));
+        column.setDataeaseName("f_input");
+        source.setType("plugin");
+        assertThrows(DEException.class, () -> manage.chartFieldSave(field));
+        source.setType("h2");
+        assertEquals(field, manage.chartFieldSave(field));
     }
 
     @Test
