@@ -9,6 +9,8 @@ import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import org.apache.calcite.sql.parser.SqlParseException;
 import org.apache.calcite.sql.validate.SqlValidatorException;
 
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
 import java.sql.*;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -61,6 +63,10 @@ public enum AiPreviewFailure {
                 setup = true;
                 if (source.acquiringConnection() && transport != TIMEOUT) transport = CONNECTION;
             }
+            if (cause instanceof SocketTimeoutException) transport = TIMEOUT;
+            if (transport != TIMEOUT && (cause instanceof ConnectException || cause instanceof SQLTransientConnectionException
+                    || cause instanceof SQLNonTransientConnectionException || cause instanceof SQLRecoverableException))
+                transport = CONNECTION;
             if (cause instanceof SqlValidatorException || cause instanceof SqlParseException) {
                 query = SYNTAX;
                 message = cause.getMessage();
@@ -89,16 +95,20 @@ public enum AiPreviewFailure {
         if (transport != FAILED) return new Diagnosis(transport);
         if (failure instanceof PreviewQueryFailure wrapped && wrapped.templateFailure()) return new Diagnosis(FAILED);
         if (setup) return new Diagnosis(READ_ONLY_SETUP);
+        // A message-only denial cannot establish a platform permission or a defect in the SQL.
+        if (query == FAILED && message != null && DENIAL.matcher(message).find()) return new Diagnosis(FAILED);
         // The engine can reject a query with a vendor-specific code we have never seen.
         if (query == FAILED && queryFailure) query = VALIDATION;
-        return new Diagnosis(query, description(message, candidate));
+        // Conversion errors can contain the original value without any delimiters.
+        return new Diagnosis(query, query == DATA ? null : description(message, candidate));
     }
 
+    private static final Pattern DENIAL = Pattern.compile("(?i)permission denied|access denied|lacks privileges");
     private static final Pattern PRIVATE = Pattern.compile(
             "(?i)jdbc:|://|password|passwd|token\\s*[:=]|secret|authorization|bearer|credential|[{}@]|\\b(?:select|where)\\s+"
-                    + "|permission denied|access denied|lacks privileges");
+                    + "|\\b(?:input|value|argument)\\s*[:=]");
     private static final Pattern REFERENCE = Pattern.compile(
-            "['`\"\\[]([^'`\"\\]]+)['`\"\\]]"
+            "('[^']*'|\"[^\"]*\"|`[^`]*`|\\[[^\\]]*])"
                     + "|(?i:\\b(?:column|field|table|relation|identifier|(?:invalid|unknown|unresolved) function)\\s+)([\\p{L}_][\\p{L}\\d_.]*)");
 
     private static String description(String message, String candidate) {
@@ -106,11 +116,12 @@ public enum AiPreviewFailure {
         // Keep the primary diagnostic. Drivers often append the executed SQL, values or a stack trace.
         String line = message.lines().map(String::strip).filter(s -> !s.isEmpty() && !s.matches("Found \\d+ problems?"))
                 .findFirst().orElse("").split("(?i);\\s*SQL statement:|\\. VALUE:|, did you mean ", 2)[0].strip();
-        if (line.isBlank() || line.matches("[\\w.-]+") || PRIVATE.matcher(line).find()) return null;
+        if (line.isBlank() || line.matches("[\\w.-]+") || PRIVATE.matcher(line).find() || DENIAL.matcher(line).find()) return null;
         String draft = candidate.replaceAll("'[^']*'\\s*", "");
         // Mask values and unverified names without discarding the surrounding explanation.
         String safe = REFERENCE.matcher(line).replaceAll(match -> {
-            String name = match.group(1) == null ? match.group(2) : match.group(1);
+            String name = match.group(1) == null ? match.group(2) : match.group(1).substring(1, match.group(1).length() - 1);
+            if (name.length() == 1 && !Character.isLetterOrDigit(name.charAt(0))) return Matcher.quoteReplacement(match.group());
             boolean known = Pattern.compile("(?iU)(?<!\\w)" + Pattern.quote(name) + "(?!\\w)").matcher(draft).find();
             return known ? Matcher.quoteReplacement(match.group()) : "[…]";
         });

@@ -322,7 +322,7 @@ sequenceDiagram
 
 `PREVIEW_PASS` 表示本次预览取到一行，`NO_PREVIEW_ROWS` 表示执行成功但没有数据行。两者都只反映本次预览。[预览异常分类](../../core/core-backend/src/main/java/io/dataease/ai/support/AiPreviewFailure.java) 检查业务错误码、驱动异常类型、SQLState 和实际执行引擎的错误码，同时读取 JDBC 次级异常。认证或权限拒绝时停止交付。直连分页模板转换或只读事务初始化失败时，助手优先识别拒绝、超时和连接异常，不要求模型修改尚未执行的候选语句。
 
-引擎拒绝候选 SQL 时，工具返回 `INVALID`，并在本轮的 `databaseError` 中提供可披露的引擎报错。识别不了错误码时用 `VALIDATION` 表示查询失败，模型仍可分析、修正并重新预览。没有可披露的详情时只反馈失败事实和已知类别。JDBC、插件、跨源查询和 ES 的 SQL 错误共用这一处理。建议卡和历史工具摘要不保留具体报错。
+引擎拒绝候选 SQL 时，工具返回 `INVALID`，并在本轮的 `databaseError` 中提供可披露的引擎报错。识别不了错误码时用 `VALIDATION` 表示查询失败，模型仍可分析、修正并重新预览。数据转换等 `DATA` 异常可能直接包含业务值，只反馈类别。其他错误缺少安全可用的详情时也只反馈失败事实和已知类别。JDBC、插件、跨源查询和 ES 的 SQL 错误共用这一处理。建议卡和历史工具摘要不保留具体报错。
 
 表引用已核实后，若参数缺失、连接异常、超时或无法保证受控预览，草稿标为 `MANUAL_VALIDATION_REQUIRED`。已知的参数缺失、超时、连接失败等原因由 `sqlValidationReason` 传递，界面据此提示下一步，旧记录保留 `NOT_RUN`。
 
