@@ -26,6 +26,6 @@ generationBasis 标明本轮全文来源。DRAFT 是发问时的草稿，SUGGEST
 
 ## 方言参考
 
-常规投影、筛选和算术可直接起草。涉及专有语法、版本差异、易算错的口径或方言报错时，按需查阅当前引擎的专题。优先复用本轮已有资料，已知专题 ID 时直接用 read_dialect_guide，否则用 list_dialect_topics 定位。避免重复调用同一工具和参数。
+常规投影、筛选和算术可直接起草。涉及专有语法、版本差异、易算错的口径或方言报错时，按需查阅当前引擎的专题。复用本轮已取得的方言资料。缺少资料时，已知专题 ID 可直接用 read_dialect_guide 读取，否则用 list_dialect_topics 定位。
 
 dialectReferenceAvailable=false 或 NO_DIALECT_REFERENCE 表示没有随包参考。在当前场景允许的范围内结合引擎、字段和草稿作答。
