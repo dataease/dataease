@@ -3,7 +3,6 @@ package io.dataease.engine.calc;
 import io.dataease.engine.utils.SqlExpressionGuard;
 import io.dataease.exception.DEException;
 import io.dataease.i18n.Translator;
-import net.sf.jsqlparser.expression.IntervalExpression;
 import net.sf.jsqlparser.expression.Parenthesis;
 import net.sf.jsqlparser.expression.TimeKeyExpression;
 import net.sf.jsqlparser.expression.operators.conditional.AndExpression;
@@ -27,8 +26,8 @@ import java.util.regex.Pattern;
 public final class CalcFieldValidator {
     // WITH also occurs in type names. Nested queries are rejected by the expression tree check.
     private static final Set<String> QUERY_KEYWORDS = Set.of("SELECT", "VALUES", "TABLE");
-    private static final Set<String> TIMESTAMP_DIFF_UNITS = Set.of(
-            "MICROSECOND", "SECOND", "MINUTE", "HOUR", "DAY", "WEEK", "MONTH", "QUARTER", "YEAR");
+    private static final Pattern DORIS_TIME_UNIT = Pattern.compile(
+            "(?i)(\\s*\\(\\s*)('?)(YEAR|MONTH|WEEK|DAY|HOUR|MINUTE|SECOND)\\2(?=\\s*,)");
     private static final Pattern REFERENCE_ID = Pattern.compile("(?:params_)?-?[0-9]{1,20}");
     // Quoted text must remain opaque to the later DE field and placeholder expansion.
     private static final Pattern TOKEN = Pattern.compile(
@@ -40,28 +39,37 @@ public final class CalcFieldValidator {
     private CalcFieldValidator() {}
 
     public static void validate(String expression, String adapter, Set<String> fieldIds, Set<String> paramIds) {
-        validate(expression, fieldIds, paramIds);
+        prepare(expression, fieldIds, paramIds, "doris".equalsIgnoreCase(adapter));
     }
 
     public static void validate(String expression, Set<String> fieldIds, Set<String> paramIds) {
+        prepare(expression, fieldIds, paramIds, false);
+    }
+
+    public static String prepare(String expression, Set<String> fieldIds, Set<String> paramIds, boolean directDoris) {
         try {
-            bind(expression, ref -> (fieldIds != null && fieldIds.contains(ref))
-                    || (paramIds != null && paramIds.contains(ref)) ? ref : null);
+            return bind(expression, ref -> (fieldIds != null && fieldIds.contains(ref))
+                    || (paramIds != null && paramIds.contains(ref)) ? ref : null, directDoris);
         } catch (IllegalArgumentException e) {
-            DEException.throwException(Translator.get("i18n_ai_invalid_formula"));
+            throw DEException.getException(Translator.get(directDoris ? "i18n_ai_invalid_formula" : "i18n_sql_invalid"));
         }
     }
 
     public static String bind(String source, Function<String, String> references) {
+        return bind(source, references, false);
+    }
+
+    private static String bind(String source, Function<String, String> references, boolean directDoris) {
         if (source == null || source.isBlank() || source.length() > 2048) throw invalid();
         var bound = new StringBuilder(source.length());
         var shape = new StringBuilder(source.length());
         var matcher = TOKEN.matcher(source);
         int depth = 0;
         int tokens = 0;
-        for (int offset = 0; offset < source.length(); offset = matcher.end()) {
+        for (int offset = 0; offset < source.length();) {
             if (!matcher.region(offset, source.length()).lookingAt()) throw invalid();
             String token = matcher.group();
+            int end = matcher.end();
             if (matcher.group(1) != null) {
                 // A numbered JDBC placeholder would merge a reference with a following number.
                 if (matcher.end() < source.length() && Character.isDigit(source.charAt(matcher.end()))) throw invalid();
@@ -69,6 +77,16 @@ public final class CalcFieldValidator {
                 if (id == null || !REFERENCE_ID.matcher(id).matches()) throw invalid();
                 bound.append('[').append(id).append(']');
                 shape.append('?');
+            } else if (directDoris && ("TIMESTAMPDIFF".equalsIgnoreCase(token) || "TIMESTAMPDIFF_DORIS".equalsIgnoreCase(token))) {
+                // Consume only the fixed first argument at a function token, never quoted text or expanded SQL.
+                var unit = DORIS_TIME_UNIT.matcher(source).region(end, source.length());
+                if (!unit.lookingAt()) throw invalid();
+                bound.append(token, 0, "TIMESTAMPDIFF".length()).append(unit.group(1)).append(unit.group(3));
+                // The unit is a keyword, not a column. Keep the normal no-raw-column rule for the whole AST.
+                shape.append("TIMESTAMPDIFF(?");
+                end = unit.end();
+                if (++depth > 16) throw invalid();
+                tokens += 2;
             } else {
                 if (source.startsWith("--", offset) || source.startsWith("/*", offset)
                         || source.startsWith("//", offset) || source.startsWith("*/", offset)) throw invalid();
@@ -81,21 +99,22 @@ public final class CalcFieldValidator {
                 shape.append(token);
             }
             if (!token.isBlank() && ++tokens > 512) throw invalid();
+            offset = end;
         }
         if (depth != 0 || bound.length() > 2048) throw invalid();
-        checkStructure(shape.toString(), bound.indexOf("[") >= 0);
+        checkStructure(shape.toString(), bound.indexOf("[") >= 0, directDoris);
         return bound.toString();
     }
 
     // Parse a copy only. Re-serializing the AST can change vendor spelling, literal text and casts.
-    private static void checkStructure(String shape, boolean hasReference) {
+    private static void checkStructure(String shape, boolean hasReference, boolean directDoris) {
         if (TRAILING_COMMA.matcher(shape).find()) throw invalid();
         try {
             if (SqlExpressionGuard.hasDangerousCall(shape)) throw invalid();
             var parser = CCJSqlParserUtil.newParser(SqlExpressionGuard.forScopeParser(shape)).withAllowComplexParsing(true);
             var expression = parser.Expression();
             if (parser.getNextToken().kind != CCJSqlParserConstants.EOF) throw invalid();
-            boolean hasCall = checkNode((SimpleNode) parser.getASTRoot(), null);
+            boolean hasCall = checkNode((SimpleNode) parser.getASTRoot(), directDoris);
             while (expression instanceof Parenthesis group) expression = group.getExpression();
             // A runtime call such as RAND() can supply a value without a DE field reference.
             if (!hasReference && !hasCall && (expression instanceof AndExpression || expression instanceof OrExpression
@@ -105,33 +124,21 @@ public final class CalcFieldValidator {
         }
     }
 
-    private static Column timestampDiffUnit(net.sf.jsqlparser.expression.Function call) {
-        if (!"TIMESTAMPDIFF".equalsIgnoreCase(call.getName()) && !"TIMESTAMPDIFF_DORIS".equalsIgnoreCase(call.getName())) {
-            return null;
-        }
-        var args = call.getParameters();
-        if (args == null || args.size() != 3) return null;
-        // Complex parsing may represent ALL HOUR as an interval rather than an ALL modifier.
-        if (call.isDistinct() || call.isAllColumns() || call.isUnique() || call.getOrderByElements() != null
-                || args.get(0) instanceof IntervalExpression) throw invalid();
-        if (!(args.get(0) instanceof Column unit) || unit.getTable() != null) return null;
-        return TIMESTAMP_DIFF_UNITS.contains(unit.getColumnName().toUpperCase(Locale.ROOT)) ? unit : null;
-    }
-
-    private static boolean checkNode(SimpleNode node, Column timeUnit) {
+    private static boolean checkNode(SimpleNode node, boolean directDoris) {
         // Only bound references may read values. No raw column, nested query or other data source.
         Object value = node.jjtGetValue();
-        // JSqlParser represents HOUR as a Column. Only exempt the exact first argument, never a namesake.
-        if ((value instanceof Column && value != timeUnit) || value instanceof Table || value instanceof Select
+        if (value instanceof Column || value instanceof Table || value instanceof Select
                 || SqlExpressionGuard.unsafeNode(node)) throw invalid();
         boolean hasCall = value instanceof TimeKeyExpression;
         if (value instanceof net.sf.jsqlparser.expression.Function call) {
-            timeUnit = timestampDiffUnit(call);
+            if (directDoris && "TIMESTAMPDIFF".equalsIgnoreCase(call.getName())
+                    && (call.getParameters() == null || call.getParameters().size() != 3
+                    || call.getOrderByElements() != null)) throw invalid();
             hasCall = true;
         }
         for (int i = 0; i < node.jjtGetNumChildren(); i++) {
             // Visit every sibling even after finding a call.
-            hasCall |= checkNode((SimpleNode) node.jjtGetChild(i), timeUnit);
+            hasCall |= checkNode((SimpleNode) node.jjtGetChild(i), directDoris);
         }
         return hasCall;
     }

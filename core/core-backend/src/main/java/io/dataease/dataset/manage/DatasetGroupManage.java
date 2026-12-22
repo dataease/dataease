@@ -541,10 +541,12 @@ public class DatasetGroupManage {
                     DatasetTableDTO dto = new DatasetTableDTO();
                     BeanUtils.copyBean(dto, ds);
                     var fields = datasetTableFieldManage.listFieldsWithPermissions(ds.getId());
+                    var doris = datasetTableFieldManage.directDorisCalcSource(ds.getId(), fields);
                     var p_fields = fields.stream().filter(ele -> {
                         boolean flag = true;
                         if (Objects.equals(ele.getExtField(), ExtFieldConstant.EXT_CALC)) {
-                            String originField = Utils.calcFieldRegex(ele, tableObj, fields, true, null, Utils.mergeParam(Utils.getParams(fields), null), pluginManage);
+                            String originField = Utils.calcFieldRegex(ele, tableObj, fields, doris.isEmpty(), doris,
+                                    Utils.mergeParam(Utils.getParams(fields), null), pluginManage);
                             for (String func : FunctionConstant.AGG_FUNC) {
                                 if (Utils.matchFunction(func, originField)) {
                                     flag = false;

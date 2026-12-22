@@ -113,7 +113,6 @@ public class ChartDataManage {
         Set<String> paramIds = CollectionUtils.emptyIfNull(request.getParams()).stream()
                 .map(CalParam::getId).filter(StringUtils::isNotBlank).collect(Collectors.toSet());
         Utils.validateCalcParams(request.getParams());
-        validateCalcFieldExpression(request.getOriginName(), fieldIds, paramIds);
         ChartViewFieldDTO field = new ChartViewFieldDTO();
         field.setId(IDUtils.snowID());
         field.setOriginName(request.getOriginName());
@@ -128,6 +127,8 @@ public class ChartDataManage {
         Map<Long, DatasourceSchemaDTO> dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
         DatasourceUtils.checkDsStatus(dsMap);
         boolean crossDs = dataset.getIsCross();
+        String adapter = !crossDs && dsMap.size() == 1 ? dsMap.values().iterator().next().getType() : null;
+        CalcFieldValidator.validate(request.getOriginName(), adapter, fieldIds, paramIds);
         String sql = (String) sqlMap.get("sql");
         Provider provider;
         if (crossDs) {
@@ -159,14 +160,6 @@ public class ChartDataManage {
             datasourceRequest.setTableFieldWithValues(tableFieldWithValues.stream().map(TableFieldWithValue::copy).toList());
         }
         provider.fetchResultField(datasourceRequest);
-    }
-
-    private void validateCalcFieldExpression(String expression, Set<String> fieldIds, Set<String> paramIds) {
-        if (StringUtils.isBlank(expression)) {
-            return;
-        }
-        // 按可见字段和参数核对表达式边界与危险调用，函数和类型由后续查询验证。
-        CalcFieldValidator.validate(expression, fieldIds, paramIds);
     }
 
     public ChartViewDTO calcData(ChartViewDTO view) throws Exception {

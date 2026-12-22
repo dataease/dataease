@@ -5,7 +5,10 @@ import com.querydsl.jpa.impl.JPAQueryFactory;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.dao.auto.entity.CoreDatasetTableField;
 import io.dataease.dao.auto.entity.QCoreChartView;
+import io.dataease.dao.auto.entity.QCoreDatasetGroup;
+import io.dataease.dao.auto.entity.QCoreDatasetTable;
 import io.dataease.dao.auto.entity.QCoreDatasetTableField;
+import io.dataease.dao.auto.entity.QCoreDatasource;
 import io.dataease.dao.auto.repo.CoreDatasetTableFieldRepository;
 import io.dataease.dataset.utils.DatasetUtils;
 import io.dataease.dataset.utils.TableUtils;
@@ -35,6 +38,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.util.CollectionUtils;
 
 import java.util.*;
@@ -106,7 +110,33 @@ public class DatasetTableFieldManage {
         Set<String> paramIds = CollectionUtils.isEmpty(dto.getParams()) ? Collections.emptySet()
                 : dto.getParams().stream().map(CalParam::getId).filter(StringUtils::isNotBlank).collect(Collectors.toSet());
         Utils.validateCalcParams(dto.getParams());
-        CalcFieldValidator.validate(dto.getOriginName(), fieldIds, paramIds);
+        var doris = directDorisCalcSource(dto.getDatasetGroupId(), List.of(dto));
+        CalcFieldValidator.validate(dto.getOriginName(), doris.isEmpty() ? null : "doris", fieldIds, paramIds);
+    }
+
+    // 字段列表和图表字段保存没有执行期 dsMap。仅为相关公式查询一次，未确认直连 Doris 时沿用通用校验。
+    @Transactional(readOnly = true, propagation = Propagation.SUPPORTS)
+    public Map<Long, DatasourceSchemaDTO> directDorisCalcSource(Long datasetId, List<? extends DatasetTableFieldDTO> fields) {
+        if (datasetId == null || fields.stream().noneMatch(f -> Objects.equals(f.getExtField(), ExtFieldConstant.EXT_CALC)
+                && StringUtils.containsIgnoreCase(f.getOriginName(), "TIMESTAMPDIFF"))) {
+            return Map.of();
+        }
+        var group = QCoreDatasetGroup.coreDatasetGroup;
+        var table = QCoreDatasetTable.coreDatasetTable;
+        var source = QCoreDatasource.coreDatasource;
+        var sources = queryFactory.selectDistinct(table.datasourceId, source.type)
+                .from(group)
+                .innerJoin(table).on(table.datasetGroupId.eq(group.id))
+                .leftJoin(source).on(source.id.eq(table.datasourceId))
+                .where(group.id.eq(datasetId), group.isCross.isFalse())
+                .limit(2).fetch();
+        if (sources.size() != 1 || !"doris".equalsIgnoreCase(sources.getFirst().get(source.type))) {
+            return Map.of();
+        }
+        var ds = new DatasourceSchemaDTO();
+        ds.setId(sources.getFirst().get(table.datasourceId));
+        ds.setType("doris");
+        return Map.of(ds.getId(), ds);
     }
 
     /**
@@ -282,6 +312,7 @@ public class DatasetTableFieldManage {
 
     public List<DatasetTableFieldDTO> listFieldsWithPermissionsRemoveAgg(Long id) {
         List<DatasetTableFieldDTO> fields = selectByDatasetGroupId(id);
+        var doris = directDorisCalcSource(id, fields);
         Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
         Long userId = V3UserUtil.getUid();
         SQLObj tableObj = new SQLObj();
@@ -292,7 +323,8 @@ public class DatasetTableFieldManage {
                 .filter(ele -> {
                     boolean flag = true;
                     if (Objects.equals(ele.getExtField(), ExtFieldConstant.EXT_CALC)) {
-                        String originField = Utils.calcFieldRegex(ele, tableObj, fields, true, null, Utils.mergeParam(Utils.getParams(fields), null), pluginManage);
+                        String originField = Utils.calcFieldRegex(ele, tableObj, fields, doris.isEmpty(), doris,
+                                Utils.mergeParam(Utils.getParams(fields), null), pluginManage);
                         for (String func : FunctionConstant.AGG_FUNC) {
                             if (Utils.matchFunction(func, originField)) {
                                 flag = false;

@@ -9,6 +9,7 @@ import io.dataease.dao.auto.entity.CoreChartView;
 import io.dataease.dao.auto.entity.CoreDatasetTableField;
 import io.dataease.dao.auto.repo.CoreDatasetTableFieldRepository;
 import io.dataease.dataset.dao.auto.mapper.CoreDatasetGroupRepository;
+import io.dataease.dataset.manage.DatasetTableFieldManage;
 import io.dataease.dataset.manage.PermissionManage;
 import io.dataease.engine.constant.ExtFieldConstant;
 import io.dataease.engine.func.FunctionConstant;
@@ -63,6 +64,8 @@ public class ChartViewQueryManage {
     private CoreDatasetGroupRepository coreDatasetGroupRepository;
     @Resource
     private CoreDatasetTableFieldRepository coreDatasetTableFieldRepository;
+    @Resource
+    private DatasetTableFieldManage datasetTableFieldManage;
     @Resource
     private PermissionManage permissionManage;
     @Autowired(required = false)
@@ -164,6 +167,7 @@ public class ChartViewQueryManage {
         List<ChartViewFieldDTO> list = transFieldDTO(datasetTableFieldDTOS);
 
         // 获取list中的聚合函数，将字段的summary设置成空
+        var doris = datasetTableFieldManage.directDorisCalcSource(id, list);
         SQLObj tableObj = new SQLObj();
         tableObj.setTableAlias("");
 
@@ -174,7 +178,8 @@ public class ChartViewQueryManage {
                     BeanUtils.copyBean(dto, e);
                     return dto;
                 }).collect(Collectors.toList());
-                String originField = Utils.calcFieldRegex(ele, tableObj, f, true, null, Utils.mergeParam(Utils.getParams(f), null), pluginManage);
+                String originField = Utils.calcFieldRegex(ele, tableObj, f, doris.isEmpty(), doris,
+                        Utils.mergeParam(Utils.getParams(f), null), pluginManage);
                 for (String func : FunctionConstant.AGG_FUNC) {
                     if (Utils.matchFunction(func, originField)) {
                         ele.setSummary("");

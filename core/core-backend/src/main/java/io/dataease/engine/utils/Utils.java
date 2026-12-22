@@ -25,10 +25,6 @@ import java.util.stream.Collectors;
 public class Utils {
     private static final Pattern CALC_PARAM_VALUE = Pattern.compile(
             "^-?\\d+(\\.\\d+)?$|^\\d{4}-\\d{2}-\\d{2}([ T]\\d{2}:\\d{2}(:\\d{2})?)?$");
-    // Doris expects TIMESTAMPDIFF(HOUR, start, end), not a string literal or a suffixed function name.
-    private static final Pattern DORIS_TIMESTAMP_DIFF = Pattern.compile(
-            "(?i)\\b(TIMESTAMPDIFF)(?:_DORIS)?(\\s*\\(\\s*)('?)" +
-            "(YEAR|MONTH|WEEK|DAY|HOUR|MINUTE|SECOND)\\3(?=\\s*,)");
 
     public static final List<Pattern> SQL_INJECTION_PATTERNS = Arrays.asList(
         Pattern.compile("[\\'\";`]"),
@@ -69,7 +65,8 @@ public class Utils {
                 Map.Entry<Long, DatasourceSchemaDTO> next = dsMap.entrySet().iterator().next();
                 datasourceType = getDs(pluginManage, next.getValue().getType());
             }
-            return buildCalcField(chartField, tableObj, originFields, i, isCross, datasourceType, paramMap, true, chartField.getOriginName());
+            return expandCalcField(chartField, tableObj, originFields, i, isCross, datasourceType, paramMap, true,
+                    chartField.getOriginName(), isDirectDoris(isCross, dsMap, datasourceType));
         } catch (DEException e) {
             throw e;
         } catch (Exception e) {
@@ -86,7 +83,8 @@ public class Utils {
                 Map.Entry<Long, String> next = dsTypeMap.entrySet().iterator().next();
                 datasourceType = getDs(pluginManage, next.getValue());
             }
-            return buildCalcField(chartField, tableObj, originFields, i, isCross, datasourceType, null, true, chartField.getOriginName());
+            return expandCalcField(chartField, tableObj, originFields, i, isCross, datasourceType, null, true,
+                    chartField.getOriginName(), isDirectDoris(isCross, dsTypeMap, datasourceType));
         } catch (DEException e) {
             throw e;
         } catch (Exception e) {
@@ -95,7 +93,18 @@ public class Utils {
         return null;
     }
 
+    private static boolean isDirectDoris(boolean isCross, Map<Long, ?> sources, DsTypeDTO type) {
+        return !isCross && sources != null && sources.size() == 1 && type != null && "doris".equalsIgnoreCase(type.getType());
+    }
+
     public static String buildCalcField(DatasetTableFieldDTO chartField, SQLObj tableObj, List<DatasetTableFieldDTO> originFields, int i, boolean isCross, DsTypeDTO datasourceType, Map<String, String> paramMap, boolean isFirst, String fieldExpression) throws Exception {
+        return expandCalcField(chartField, tableObj, originFields, i, isCross, datasourceType, paramMap, isFirst,
+                fieldExpression, !isCross && datasourceType != null && "doris".equalsIgnoreCase(datasourceType.getType()));
+    }
+
+    private static String expandCalcField(DatasetTableFieldDTO chartField, SQLObj tableObj, List<DatasetTableFieldDTO> originFields,
+                                          int i, boolean isCross, DsTypeDTO datasourceType, Map<String, String> paramMap,
+                                          boolean isFirst, String fieldExpression, boolean directDoris) throws Exception {
         try {
             i++;
             if (i > 100) {
@@ -103,7 +112,6 @@ public class Utils {
             }
             String originField = getCalcField(chartField, originFields, isFirst, fieldExpression);
             // Validate the actual stored formula, before substituting any SQL identifiers.
-            boolean directDoris = !isCross && datasourceType != null && "doris".equalsIgnoreCase(datasourceType.getType());
             if (isFirst) {
                 originField = prepareCalcFieldExpression(chartField.getId(), originField, originFields, paramMap, directDoris);
             }
@@ -145,7 +153,8 @@ public class Utils {
                     } else {
                         String nested = prepareCalcFieldExpression(ele.getId(), ele.getOriginName(), originFields, paramMap, directDoris);
                         originField = originField.replace("[" + ele.getId() + "]", "(" + nested + ")");
-                        originField = buildCalcField(chartField, tableObj, originFields, i, isCross, datasourceType, paramMap, false, originField);
+                        originField = expandCalcField(chartField, tableObj, originFields, i, isCross, datasourceType,
+                                paramMap, false, originField, directDoris);
                     }
                 }
             }
@@ -592,9 +601,7 @@ public class Utils {
         // 参数先于字段替换，碰到同名 ID 时不能把它当成可用的字段或参数。
         paramIds.removeAll(fieldIds);
         if (paramMap != null) fieldIds.removeAll(paramMap.keySet());
-        CalcFieldValidator.validate(expression, fieldIds, paramIds);
-        // Only adapt the validated formula, before any table names, field names or parameter values are inserted.
-        return directDoris ? DORIS_TIMESTAMP_DIFF.matcher(expression).replaceAll("$1$2$4") : expression;
+        return CalcFieldValidator.prepare(expression, fieldIds, paramIds, directDoris);
     }
 
     private static DsTypeDTO getDs(PluginManageApi pluginManage, String type) {
