@@ -25,6 +25,10 @@ import java.util.stream.Collectors;
 public class Utils {
     private static final Pattern CALC_PARAM_VALUE = Pattern.compile(
             "^-?\\d+(\\.\\d+)?$|^\\d{4}-\\d{2}-\\d{2}([ T]\\d{2}:\\d{2}(:\\d{2})?)?$");
+    // Doris expects TIMESTAMPDIFF(HOUR, start, end), not a string literal or a suffixed function name.
+    private static final Pattern DORIS_TIMESTAMP_DIFF = Pattern.compile(
+            "(?i)\\b(TIMESTAMPDIFF)(?:_DORIS)?(\\s*\\(\\s*)('?)" +
+            "(YEAR|MONTH|WEEK|DAY|HOUR|MINUTE|SECOND)\\3(?=\\s*,)");
 
     public static final List<Pattern> SQL_INJECTION_PATTERNS = Arrays.asList(
         Pattern.compile("[\\'\";`]"),
@@ -99,7 +103,10 @@ public class Utils {
             }
             String originField = getCalcField(chartField, originFields, isFirst, fieldExpression);
             // Validate the actual stored formula, before substituting any SQL identifiers.
-            if (isFirst) validateCalcFieldExpression(chartField.getId(), originField, originFields, paramMap);
+            boolean directDoris = !isCross && datasourceType != null && "doris".equalsIgnoreCase(datasourceType.getType());
+            if (isFirst) {
+                originField = prepareCalcFieldExpression(chartField.getId(), originField, originFields, paramMap, directDoris);
+            }
             // 正则提取[xxx]
             String regex = "\\[(.*?)]";
             Pattern pattern = Pattern.compile(regex);
@@ -136,8 +143,8 @@ public class Utils {
                             originField = originField.replace("[" + ele.getId() + "]", datasourceType.getPrefix() + tableObj.getTableAlias() + datasourceType.getSuffix() + "." + datasourceType.getPrefix() + ele.getDataeaseName() + datasourceType.getSuffix());
                         }
                     } else {
-                        validateCalcFieldExpression(ele.getId(), ele.getOriginName(), originFields, paramMap);
-                        originField = originField.replace("[" + ele.getId() + "]", "(" + ele.getOriginName() + ")");
+                        String nested = prepareCalcFieldExpression(ele.getId(), ele.getOriginName(), originFields, paramMap, directDoris);
+                        originField = originField.replace("[" + ele.getId() + "]", "(" + nested + ")");
                         originField = buildCalcField(chartField, tableObj, originFields, i, isCross, datasourceType, paramMap, false, originField);
                     }
                 }
@@ -568,8 +575,9 @@ public class Utils {
      * 构建期兜底校验：在公式展开进 SQL 前核对表达式边界、危险调用和引用范围，
      * 防止修复前已持久化的恶意 originName 继续被执行。
      */
-    private static void validateCalcFieldExpression(Long ownerId, String expression, List<DatasetTableFieldDTO> originFields, Map<String, String> paramMap) {
-        if (StringUtils.isBlank(expression)) return;
+    private static String prepareCalcFieldExpression(Long ownerId, String expression, List<DatasetTableFieldDTO> originFields,
+                                                     Map<String, String> paramMap, boolean directDoris) {
+        if (StringUtils.isBlank(expression)) return expression;
         Set<String> fieldIds = new HashSet<>();
         Set<String> paramIds = new HashSet<>();
         // 参数值可由图表覆盖，但每层公式只能引用自己声明的参数。
@@ -585,6 +593,8 @@ public class Utils {
         paramIds.removeAll(fieldIds);
         if (paramMap != null) fieldIds.removeAll(paramMap.keySet());
         CalcFieldValidator.validate(expression, fieldIds, paramIds);
+        // Only adapt the validated formula, before any table names, field names or parameter values are inserted.
+        return directDoris ? DORIS_TIMESTAMP_DIFF.matcher(expression).replaceAll("$1$2$4") : expression;
     }
 
     private static DsTypeDTO getDs(PluginManageApi pluginManage, String type) {

@@ -3,6 +3,7 @@ package io.dataease.engine.calc;
 import io.dataease.engine.utils.SqlExpressionGuard;
 import io.dataease.exception.DEException;
 import io.dataease.i18n.Translator;
+import net.sf.jsqlparser.expression.IntervalExpression;
 import net.sf.jsqlparser.expression.Parenthesis;
 import net.sf.jsqlparser.expression.TimeKeyExpression;
 import net.sf.jsqlparser.expression.operators.conditional.AndExpression;
@@ -26,6 +27,8 @@ import java.util.regex.Pattern;
 public final class CalcFieldValidator {
     // WITH also occurs in type names. Nested queries are rejected by the expression tree check.
     private static final Set<String> QUERY_KEYWORDS = Set.of("SELECT", "VALUES", "TABLE");
+    private static final Set<String> TIMESTAMP_DIFF_UNITS = Set.of(
+            "MICROSECOND", "SECOND", "MINUTE", "HOUR", "DAY", "WEEK", "MONTH", "QUARTER", "YEAR");
     private static final Pattern REFERENCE_ID = Pattern.compile("(?:params_)?-?[0-9]{1,20}");
     // Quoted text must remain opaque to the later DE field and placeholder expansion.
     private static final Pattern TOKEN = Pattern.compile(
@@ -45,7 +48,7 @@ public final class CalcFieldValidator {
             bind(expression, ref -> (fieldIds != null && fieldIds.contains(ref))
                     || (paramIds != null && paramIds.contains(ref)) ? ref : null);
         } catch (IllegalArgumentException e) {
-            DEException.throwException(Translator.get("i18n_sql_invalid"));
+            DEException.throwException(Translator.get("i18n_ai_invalid_formula"));
         }
     }
 
@@ -92,7 +95,7 @@ public final class CalcFieldValidator {
             var parser = CCJSqlParserUtil.newParser(SqlExpressionGuard.forScopeParser(shape)).withAllowComplexParsing(true);
             var expression = parser.Expression();
             if (parser.getNextToken().kind != CCJSqlParserConstants.EOF) throw invalid();
-            boolean hasCall = checkNode((SimpleNode) parser.getASTRoot());
+            boolean hasCall = checkNode((SimpleNode) parser.getASTRoot(), null);
             while (expression instanceof Parenthesis group) expression = group.getExpression();
             // A runtime call such as RAND() can supply a value without a DE field reference.
             if (!hasReference && !hasCall && (expression instanceof AndExpression || expression instanceof OrExpression
@@ -102,15 +105,33 @@ public final class CalcFieldValidator {
         }
     }
 
-    private static boolean checkNode(SimpleNode node) {
+    private static Column timestampDiffUnit(net.sf.jsqlparser.expression.Function call) {
+        if (!"TIMESTAMPDIFF".equalsIgnoreCase(call.getName()) && !"TIMESTAMPDIFF_DORIS".equalsIgnoreCase(call.getName())) {
+            return null;
+        }
+        var args = call.getParameters();
+        if (args == null || args.size() != 3) return null;
+        // Complex parsing may represent ALL HOUR as an interval rather than an ALL modifier.
+        if (call.isDistinct() || call.isAllColumns() || call.isUnique() || call.getOrderByElements() != null
+                || args.get(0) instanceof IntervalExpression) throw invalid();
+        if (!(args.get(0) instanceof Column unit) || unit.getTable() != null) return null;
+        return TIMESTAMP_DIFF_UNITS.contains(unit.getColumnName().toUpperCase(Locale.ROOT)) ? unit : null;
+    }
+
+    private static boolean checkNode(SimpleNode node, Column timeUnit) {
         // Only bound references may read values. No raw column, nested query or other data source.
         Object value = node.jjtGetValue();
-        if (value instanceof Column || value instanceof Table || value instanceof Select
+        // JSqlParser represents HOUR as a Column. Only exempt the exact first argument, never a namesake.
+        if ((value instanceof Column && value != timeUnit) || value instanceof Table || value instanceof Select
                 || SqlExpressionGuard.unsafeNode(node)) throw invalid();
-        boolean hasCall = value instanceof net.sf.jsqlparser.expression.Function || value instanceof TimeKeyExpression;
+        boolean hasCall = value instanceof TimeKeyExpression;
+        if (value instanceof net.sf.jsqlparser.expression.Function call) {
+            timeUnit = timestampDiffUnit(call);
+            hasCall = true;
+        }
         for (int i = 0; i < node.jjtGetNumChildren(); i++) {
             // Visit every sibling even after finding a call.
-            hasCall |= checkNode((SimpleNode) node.jjtGetChild(i));
+            hasCall |= checkNode((SimpleNode) node.jjtGetChild(i), timeUnit);
         }
         return hasCall;
     }
