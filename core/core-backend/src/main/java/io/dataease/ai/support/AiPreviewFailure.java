@@ -31,6 +31,10 @@ public enum AiPreviewFailure {
     }
 
     public static Diagnosis diagnose(Throwable failure, String dialect) {
+        return diagnose(failure, dialect, "calcite".equalsIgnoreCase(dialect));
+    }
+
+    public static Diagnosis diagnose(Throwable failure, String dialect, boolean cross) {
         // Drivers can attach the actionable exception to either edge, including the cause of a next exception.
         var pending = new ArrayDeque<Throwable>();
         var seen = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>());
@@ -73,7 +77,7 @@ public enum AiPreviewFailure {
                 transport = CONNECTION;
             if (cause instanceof SqlValidatorException || cause instanceof SqlParseException) {
                 query = SYNTAX;
-                if (cause.getMessage() != null) messages.add(SCHEMA_ALIAS.matcher(cause.getMessage()).replaceAll("<schema>"));
+                messages.add(cause.getMessage());
             }
             if (!(cause instanceof SQLException jdbc)) continue;
             queryFailure = true;
@@ -101,7 +105,7 @@ public enum AiPreviewFailure {
         if (query == FAILED && messages.stream().anyMatch(DENIAL.asPredicate())) return new Diagnosis(FAILED);
         // The engine can reject a query with a vendor-specific code we have never seen.
         if (query == FAILED && queryFailure) query = VALIDATION;
-        return new Diagnosis(query, description(messages));
+        return new Diagnosis(query, description(messages, cross));
     }
 
     private static final Pattern SCHEMA_ALIAS = Pattern.compile("(?i)\\b" + SQLConstants.SCHEMA.formatted("\\d+") + "\\b");
@@ -110,19 +114,19 @@ public enum AiPreviewFailure {
             "(?i)jdbc:|://|password|passwd|secret|authorization|bearer|credential|private[ _-]?key"
                     + "|(?:token|api[ _-]?key|host|port|username|\\b(?:user|uid|pwd))[\"']?\\s*[:=]"
                     + "|\\bselect(?:\\s+|$)|\\b(?:sql|query)\\s*[:=]\\s*(?:with\\s+|$)|^SQL statement:"
-                    + "|\\bat\\s+[\\w.$/]+\\(|^(?:caused by|suppressed):");
+                    + "|\\bat\\s+[\\w.$/]+\\(|^(?:caused by|suppressed):|^stack\\s*trace\\b");
 
     // A JDBC wrapper can echo generated SQL. Its cause, unlike its next exception, supersedes that text.
     private static boolean wrapsDiagnostic(SQLException jdbc) {
         Throwable cause = jdbc.getCause();
         for (int depth = 0; cause != null && depth < 64; depth++, cause = cause.getCause()) {
-            if (cause instanceof SQLException || cause instanceof SqlValidatorException || cause instanceof SqlParseException)
-                return true;
+            if ((cause instanceof SQLException || cause instanceof SqlValidatorException || cause instanceof SqlParseException)
+                    && cause.getMessage() != null && !cause.getMessage().isBlank()) return true;
         }
         return false;
     }
 
-    private static String description(Set<String> messages) {
+    private static String description(Set<String> messages, boolean cross) {
         // Keep related diagnostics in driver order. Once driver context starts, discard the rest of that message.
         var result = new StringBuilder();
         for (String message : messages) {
@@ -132,7 +136,7 @@ public enum AiPreviewFailure {
                 if (line.isEmpty() || line.matches("Found \\d+ problems?")) continue;
                 if (INTERNAL.matcher(line).find() || DENIAL.matcher(line).find()) break;
                 if (!result.isEmpty()) result.append('\n');
-                result.append(line);
+                result.append(cross ? SCHEMA_ALIAS.matcher(line).replaceAll("<schema>") : line);
                 if (result.length() > 512) return result.substring(0, 512) + "…";
             }
         }

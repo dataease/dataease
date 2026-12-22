@@ -597,7 +597,7 @@ export default {
     failure_calc_fields_invalid:
       'The dataset field list is missing or invalid. Check the selected fields in the dataset editor and try again.',
     failure_calc_field_limit:
-      'The calculated-field assistant supports up to 256 fields. Reduce the number of selected fields or validate the formula manually.',
+      'The calculated-field assistant supports up to 256 fields. Reduce the number of selected fields.',
     failure_calc_join_invalid:
       'The assistant could not verify the join. Check the join type and the fields on both sides, then try again.',
     failure_calc_date_format_invalid:
@@ -654,8 +654,7 @@ export default {
     failure_invalid: 'Invalid AI configuration.',
     failure_table_outside_task:
       'The assistant has yet to find or confirm the table needed for this step. Try another search term or describe the records you want, such as orders or customers.',
-    failure_sql_validation_failed:
-      'The generated SQL did not pass validation. Specify the tables, columns, or filters you need and try again.',
+    failure_sql_validation_failed: 'The generated SQL did not pass validation.',
     failure_sql_read_query_required:
       'The generated SQL did not meet the requirements for a single read-only query. Narrow the scope and ask for one read-only query.',
     failure_sql_references_unverified:

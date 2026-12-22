@@ -537,7 +537,7 @@ export default {
     failure_calc_field_type_mismatch:
       '字段类型与数据集画布不一致。请在数据集编辑器中核对原始字段和计算字段后重试。',
     failure_calc_fields_invalid: '数据集字段列表缺失或无效。请在数据集编辑器中检查所选字段后重试。',
-    failure_calc_field_limit: '计算字段助手最多支持 256 个字段。请减少所选字段，或手动校验公式。',
+    failure_calc_field_limit: '计算字段助手最多支持 256 个字段。请减少所选字段。',
     failure_calc_join_invalid: '助手无法核实表关联。请检查关联方式和两侧的关联字段后重试。',
     failure_calc_date_format_invalid: '助手不支持当前字段的日期格式，请检查日期格式后重试。',
     failure_interactive_queue_full: '助手繁忙，本次请求未开始，请稍后重新提交。',
@@ -574,8 +574,7 @@ export default {
     failure_invalid: 'AI 配置参数不合法。',
     failure_table_outside_task:
       '助手在本轮查询中还没有找到或确认这一步要用的表。可以换个关键词，或说明想查哪类业务数据，例如订单或客户。',
-    failure_sql_validation_failed:
-      '助手生成的 SQL 未通过校验。请明确要查询的表、字段或筛选条件后重试。',
+    failure_sql_validation_failed: '助手生成的 SQL 未通过校验。',
     failure_sql_read_query_required:
       '助手生成的 SQL 不符合单条只读查询要求。请缩小查询范围，并让助手只生成一条只读查询。',
     failure_sql_references_unverified:
