@@ -36,7 +36,7 @@ final class DatasetSqlValidation {
     static String manualReason(JsonNode result) {
         if (!"MANUAL_VALIDATION_REQUIRED".equals(result.path("status").asText())) return null;
         return switch (result.path("reason").asText()) {
-            case "parameters_required", "TIMEOUT", "CONNECTION", "FAILED" -> result.path("reason").asText();
+            case "parameters_required", "TIMEOUT", "CONNECTION" -> result.path("reason").asText();
             default -> null;
         };
     }
@@ -82,7 +82,8 @@ final class DatasetSqlValidation {
                 case UNKNOWN_COLUMN -> "column_unchecked";
                 case AMBIGUOUS_COLUMN -> "ambiguous";
                 case SYNTAX, FUNCTION, TYPE, DATA, GROUPING, VALIDATION -> "native_syntax";
-                default -> null;
+                case FAILED -> "preview_failed";
+                case CONNECTION, TIMEOUT, READ_ONLY_SETUP -> null;
             };
             if (code != null) {
                 result = new LinkedHashMap<>(DatasetSqlProposal.rejected(code));

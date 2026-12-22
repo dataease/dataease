@@ -155,7 +155,7 @@ export default {
     sql_preview_timeout: '建議 SQL 預覽逾時。請套用至草稿，縮小查詢範圍後點選「運行」。',
     sql_preview_connection_failed:
       '預覽時無法連線至資料來源。連線恢復後，請將建議 SQL 套用至草稿並點選「運行」。',
-    sql_preview_failed: '建議 SQL 預覽失敗。請套用至草稿，檢查 SQL 後點選「運行」。',
+    sql_preview_failed: '建議 SQL 預覽失敗。',
     sql_manual_validation_required: '建議 SQL 需手動驗證。套用至草稿後，請點選「運行」。',
     unrun_sql: '建議 SQL（尚未執行）',
     mutex_accepted: '受控背景任務 {id} 已受理，請在背景任務清單查看結果。',

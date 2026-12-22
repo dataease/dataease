@@ -187,8 +187,7 @@ export default {
       'The SQL preview timed out. Apply the suggestion to the draft, narrow the query, then click Run.',
     sql_preview_connection_failed:
       'The preview could not connect to the data source. Once the connection is restored, apply the suggested SQL to the draft and click Run.',
-    sql_preview_failed:
-      'SQL preview failed. Apply the suggestion to the draft, check the SQL, then click Run.',
+    sql_preview_failed: 'SQL preview failed.',
     sql_manual_validation_required:
       'To verify the suggested SQL, apply it to the draft and click Run.',
     unrun_sql: 'Suggested SQL (not run)',

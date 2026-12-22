@@ -53,6 +53,7 @@ final class DatasetSqlPreviewRegression {
             @Override public String previewAssistantSql(PreviewSqlDTO request, long deadline) {
                 String sql = new String(Base64.getDecoder().decode(request.getSql()), StandardCharsets.UTF_8);
                 if (sql.contains("MISSING_COLUMN")) throw queryFailure("42S22", 1054);
+                if (sql.endsWith(" AS PREVIEW_ERROR")) throw new IllegalStateException(SECRET);
                 if (INVALID_FUNCTION.equals(sql)) throw queryFailure(new SQLException(FUNCTION_ERROR, "XX000"));
                 return "PREVIEW_PASS";
             }
