@@ -185,6 +185,7 @@ def main():
             'sdk/common/src/main/java/io/dataease/exception/GlobalExceptionHandler.java',
             'sdk/common/src/main/java/io/dataease/result/ResultMessage.java',
             'sdk/common/src/main/java/io/dataease/utils/ServletUtils.java',
+            'sdk/common/src/main/java/io/dataease/utils/HttpClientUtil.java',
             'sdk/common/src/main/java/io/dataease/constant/AuthResourceEnum.java',
             'sdk/common/src/main/java/io/dataease/result/ResultCode.java',
             'sdk/common/src/main/java/io/dataease/exception/DEException.java',

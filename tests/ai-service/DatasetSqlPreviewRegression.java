@@ -101,7 +101,7 @@ final class DatasetSqlPreviewRegression {
         try (var rows = new SimpleResultSet() {
             @Override public boolean next() throws SQLException {
                 var failure = new SQLException(SECRET);
-                failure.setNextException(new SQLException("private-column", "42000", 904));
+                failure.setNextException(new SQLException("invalid identifier \"OLD_ID\"", "42000", 904));
                 throw failure;
             }
         }) {
@@ -181,8 +181,8 @@ final class DatasetSqlPreviewRegression {
             run(previews, FIXED, 5, true);
             var cross = run(previews, CROSS_DRAFT, 6, false);
             var diagnostic = keys.verify(cross.get("evidence").toString(), "dataset-sql-preview");
-            if (!"UNKNOWN_COLUMN".equals(diagnostic.get("outcome")) || diagnostic.toString().contains("private-column"))
-                throw new AssertionError("The cross-source read must retain the physical driver's error category only");
+            if (!"UNKNOWN_COLUMN".equals(diagnostic.get("outcome")) || !"invalid identifier \"OLD_ID\"".equals(diagnostic.get("databaseError")))
+                throw new AssertionError("The cross-source read must retain the physical driver's diagnostic");
 
             calculated.connector = "pg";
             var postgres = run(previews, POSTGRES_DRAFT, 8, false);

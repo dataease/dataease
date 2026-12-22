@@ -277,7 +277,7 @@ final class CalcFieldRegression {
                     if (!"orders-plugin".equals(connector) || draft.getIsCross() || fieldId != 301L)
                         throw new AssertionError("Expected a bound preview for the registered legacy plugin");
                     if ("ABS([102])".equals(value))
-                        throw new java.sql.SQLException("private-driver-value", "42883");
+                        throw new java.sql.SQLException("jdbc:legacy://private-driver-value", "42883");
                     if ("1".equals(value) || "EXTRACT(MONTH FROM [102])".equals(value)) return "DETAIL_PASS";
                     throw new AssertionError("Unexpected legacy plugin preview: " + value);
                 }
@@ -335,7 +335,7 @@ final class CalcFieldRegression {
                     throw new AssertionError("Unexpected price label preview: " + value);
                 }
                 if ("calc-db-repair".equals(previewMode)) {
-                    if (value.equals("ABS([102], 2)")) throw new java.sql.SQLException("private-driver-value", "42000", 1582);
+                    if (value.equals("ABS([102], 2)")) throw new java.sql.SQLException("Invalid argument count for ABS: 2", "42000", 1582);
                     if (value.equals("1")) return "DETAIL_PASS";
                 }
                 if (draft.getId() != null || fieldId != 301 || deadline <= System.currentTimeMillis()
@@ -1019,7 +1019,8 @@ final class CalcFieldRegression {
                     throw new AssertionError("Expected the first formula validation before correction");
                 var feedback = JSON.readTree(reply.path("content").asText());
                 if (!"INVALID".equals(feedback.path("status").asText())
-                        || !"formula_execution_failed".equals(feedback.path("code").asText()) || feedback.has("databaseError"))
+                        || !"formula_execution_failed".equals(feedback.path("code").asText())
+                        || !"Invalid argument count for ABS: 2".equals(feedback.path("databaseError").asText()))
                     throw new AssertionError("The Provider must diagnose the incorrect argument count: " + feedback);
             }
             if (!"DETAIL_PASS".equals(expected)) {
