@@ -1,4 +1,5 @@
 import { Chart as G2Chart } from '@antv/g2'
+import type { LabelTransformComponent } from '@antv/g2/esm/runtime'
 import { cloneDeep, defaultsDeep, escape } from 'lodash-es'
 import { useI18n } from '@/hooks/web/useI18n'
 import { valueFormatter } from '@/views/chart/components/js/formatter'
@@ -28,7 +29,8 @@ import {
   DEFAULT_BASIC_STYLE,
   DEFAULT_LABEL,
   DEFAULT_TOOLTIP,
-  DEFAULT_YAXIS_STYLE
+  DEFAULT_YAXIS_STYLE,
+  initBoxPlotLabels
 } from '@/views/chart/components/editor/util/chart'
 
 const { t } = useI18n()
@@ -45,6 +47,44 @@ const BOX_TOOLTIP_HIT_MARK_KEY = '__boxPlotTooltipHitMark'
 const BOX_DIMENSION_HIT_MARK_KEY = '__boxPlotDimensionHitMark'
 const BOX_DIMENSION_HIT_FIELD = '__boxPlotDimensionHit'
 type BoxPlotSeriesColor = ChartBasicStyle['seriesColor'][number] & { boxPlotSeries?: true }
+
+/**
+ * 以数字中心定位，常用字体的数字高度约为字号的 72%，边缘再留 2px
+ */
+const boxLabelOffset = (fontSize: number, below: boolean) =>
+  (below ? 1 : -1) * (fontSize * 0.36 + 2)
+
+/**
+ * 中位数与均值分属两个标记，G2 的单标记避让无法处理两者之间的重叠
+ */
+const separateBoxLabels: LabelTransformComponent =
+  () =>
+  (labels, { layout }) => {
+    const medians = new Map<string, (typeof labels)[number]>()
+    // 箱体先于均值点绘制，按分类和系列配对，兼容部分箱体缺少均值
+    for (const item of labels) {
+      const datum = item.attr('datum')
+      if (!datum?.[BOX_CATEGORY_FIELD] || item.style.visibility === 'hidden') continue
+      const key = JSON.stringify([datum[BOX_CATEGORY_FIELD], datum[BOX_SERIES_FIELD]])
+      if (!datum[BOX_MEAN_FIELD]) {
+        medians.set(key, item)
+        continue
+      }
+      const median = medians.get(key)?.getBounds()
+      if (!median) continue
+      const { min, max } = item.getBounds()
+      if (min[1] < median.max[1] && max[1] > median.min[1]) {
+        const shiftUp = max[1] - median.min[1] + 3
+        const shiftDown = median.max[1] - min[1] + 3
+        const moveUp =
+          min[1] - shiftUp >= layout.y &&
+          (Number(datum.mean) >= Number(datum.median) ||
+            max[1] + shiftDown > layout.y + layout.height)
+        item.style.y += moveUp ? -shiftUp : shiftDown
+      }
+    }
+    return labels
+  }
 
 /**
  * 自动标签最多保留两位小数并去掉尾零，显式数值和百分比格式继续遵循公共规则
@@ -102,13 +142,20 @@ export const restoreBoxPlotSeriesColors = (
     return [{ id: value, name: String(value), color: item.color }]
   })
 
-const normalizeCustomAttr = (customAttr: CustomAttr): ChartAttr => {
+const normalizeCustomAttr = (
+  customAttr: CustomAttr,
+  customStyle: CustomStyle,
+  typeChange = false
+): ChartAttr => {
   const tooltip = cloneDeep(DEFAULT_TOOLTIP)
   tooltip.showBoxPlotDetails = true
-  return defaultsDeep(cloneDeep(parseJson(customAttr) ?? {}), {
+  const attr = defaultsDeep(cloneDeep(parseJson(customAttr) ?? {}), {
+    label: cloneDeep(DEFAULT_LABEL),
     basicStyle: cloneDeep(DEFAULT_BASIC_STYLE),
     tooltip
   }) as ChartAttr
+  initBoxPlotLabels(attr, parseJson(customStyle)?.yAxis, typeChange)
+  return attr
 }
 
 export class BoxPlot extends Bar {
@@ -132,6 +179,7 @@ export class BoxPlot extends Bar {
     'background-overall-component',
     'border-style',
     'basic-style-selector',
+    'label-selector',
     'tooltip-selector',
     'x-axis-selector',
     'y-axis-selector',
@@ -148,9 +196,6 @@ export class BoxPlot extends Bar {
       'colors',
       'alpha',
       'seriesColor',
-      'showMean',
-      'meanSymbol',
-      'showMeanLabel',
       'showOutliers',
       'outlierColorMode',
       'outlierColor',
@@ -164,7 +209,12 @@ export class BoxPlot extends Bar {
       'showBoxPlotDetails',
       'show'
     ],
-    'label-selector': BAR_EDITOR_PROPERTY_INNER['label-selector'],
+    'label-selector': [
+      ...BAR_EDITOR_PROPERTY_INNER['label-selector'],
+      'vPosition',
+      'isBolder',
+      'isItalic'
+    ],
     'x-axis-selector': [...BAR_EDITOR_PROPERTY_INNER['x-axis-selector'], 'showLengthLimit'],
     'y-axis-selector': [...BAR_EDITOR_PROPERTY_INNER['y-axis-selector'], 'axisLabelFormatter'],
     'legend-selector': BAR_EDITOR_PROPERTY_INNER['legend-selector']
@@ -201,7 +251,7 @@ export class BoxPlot extends Bar {
   async drawChart(drawOptions: G2DrawOptions<G2Chart>): Promise<G2Chart> {
     const { chart, container, action } = drawOptions
     // 历史图表或类型切换可能缺少样式配置，渲染前为箱线图补齐默认值
-    chart.customAttr = normalizeCustomAttr(chart.customAttr)
+    chart.customAttr = normalizeCustomAttr(chart.customAttr, chart.customStyle)
     chart.container = container
     if (!chart?.data?.data?.length) {
       return undefined as unknown as G2Chart
@@ -481,10 +531,9 @@ export class BoxPlot extends Bar {
   }
 
   protected configBasicStyle(chart: Chart, options: ViewSpec): ViewSpec {
-    const basicStyle = parseJson(chart.customAttr).basicStyle
+    const { basicStyle, label } = parseJson(chart.customAttr)
     const [boxMark, pointMark, meanMark, ...interactionMarks] = options.children
-    const strokeColor =
-      basicStyle.themeContrastColor ?? parseJson(chart.customAttr).label?.color ?? '#000000'
+    const strokeColor = basicStyle.themeContrastColor ?? label?.color ?? '#000000'
     const stroke = hexColorToRGBA(getColorFormAlphaColor(strokeColor), basicStyle.alpha)
     const configuredPointColor =
       basicStyle.outlierColorMode === 'custom' && basicStyle.outlierColor
@@ -501,8 +550,8 @@ export class BoxPlot extends Bar {
         ? { ...pointMark.style, fill: configuredPointColor, stroke: configuredPointColor }
         : pointMark.style
     }
-    const yAxis = parseJson(chart.customStyle)?.yAxis
-    const meanFormatter = yAxis?.axisLabelFormatter
+    const meanLabel = label.boxPlotMean
+    const meanBelow = meanLabel.position === 'bottom'
     const nextMeanMark = {
       ...meanMark,
       style: {
@@ -515,18 +564,19 @@ export class BoxPlot extends Bar {
         ? [
             {
               text: 'mean',
-              formatter: value => formatBoxPlotValue(Number(value), meanFormatter),
-              position: 'top',
-              dy: -5,
-              textBaseline: 'bottom',
-              fill:
-                basicStyle.themeContrastColor ??
-                yAxis?.axisLabel?.color ??
-                DEFAULT_YAXIS_STYLE.axisLabel.color,
+              formatter: value => formatBoxPlotValue(Number(value), meanLabel.labelFormatter),
+              position: meanBelow ? 'bottom' : 'top',
+              dy: boxLabelOffset(meanLabel.fontSize, meanBelow),
+              textBaseline: 'middle',
+              fill: meanLabel.color,
               fillOpacity: 1,
-              fontSize: DEFAULT_LABEL.fontSize,
+              fontSize: meanLabel.fontSize,
+              fontWeight: meanLabel.isBolder ? 'bold' : 'normal',
+              fontStyle: meanLabel.isItalic ? 'italic' : 'normal',
               pointerEvents: 'none',
-              transform: [{ type: 'exceedAdjust' }, { type: 'overlapHide' }]
+              transform: meanLabel.fullDisplay
+                ? [{ type: 'exceedAdjust' }]
+                : [{ type: 'exceedAdjust' }, { type: 'overlapHide' }]
             }
           ]
         : []
@@ -549,14 +599,50 @@ export class BoxPlot extends Bar {
         },
         // 隐藏异常点只改变展示，不改变后端计算得到的四分位数和真实异常值数量。
         ...(basicStyle.showOutliers === false ? [] : [nextPointMark]),
-        ...(basicStyle.showMean ? [nextMeanMark] : []),
+        ...(label.show && basicStyle.showMean ? [nextMeanMark] : []),
         ...interactionMarks
       ]
     }
   }
 
+  protected configLabel(chart: Chart, options: ViewSpec): ViewSpec {
+    const { label, basicStyle } = parseJson(chart.customAttr)
+    if (!label.show || !label.boxPlotShowMedian) {
+      return options
+    }
+    const medianBelow = label.position === 'bottom'
+    const medianLabel = {
+      text: 'median',
+      formatter: value => valueFormatter(value, label.labelFormatter),
+      position: 'top',
+      // G2 box 的第 0、8 号顶点分别位于上须和中位线，使用绘制后的坐标兼容手动轴范围
+      y: (_datum, _index, _data, { element }) => {
+        const { points } = element.__data__
+        return points[8][1] - points[0][1]
+      },
+      dy: boxLabelOffset(label.fontSize, medianBelow),
+      textBaseline: 'middle',
+      fill: label.color,
+      fillOpacity: 1,
+      fontSize: label.fontSize,
+      fontWeight: label.isBolder ? 'bold' : 'normal',
+      fontStyle: label.isItalic ? 'italic' : 'normal',
+      pointerEvents: 'none',
+      transform: label.fullDisplay
+        ? [{ type: 'exceedAdjust' }]
+        : [{ type: 'exceedAdjust' }, { type: 'overlapHide' }]
+    }
+    const [boxMark, ...otherMarks] = options.children
+    return {
+      ...options,
+      labelTransform:
+        basicStyle.showMean && basicStyle.showMeanLabel ? [{ type: separateBoxLabels }] : [],
+      children: [{ ...boxMark, labels: [medianLabel] }, ...otherMarks]
+    }
+  }
+
   protected configTooltip(chart: Chart, options: ViewSpec): ViewSpec {
-    const { tooltip: tooltipAttr, basicStyle } = parseJson(chart.customAttr)
+    const { tooltip: tooltipAttr, basicStyle, label } = parseJson(chart.customAttr)
     if (!tooltipAttr?.show) {
       return {
         ...options,
@@ -658,7 +744,12 @@ export class BoxPlot extends Bar {
                 }
               )
             }
-            if (basicStyle.showMean && sourceData.mean !== null && sourceData.mean !== undefined) {
+            if (
+              label.show &&
+              basicStyle.showMean &&
+              sourceData.mean !== null &&
+              sourceData.mean !== undefined
+            ) {
               rows.push({
                 label: t('chart.box_plot_mean'),
                 value: formatBoxPlotValue(Number(sourceData.mean), tooltipAttr.tooltipFormatter),
@@ -844,6 +935,7 @@ export class BoxPlot extends Bar {
       this.configTheme,
       this.configColor,
       this.configBasicStyle,
+      this.configLabel,
       this.configTooltip,
       this.configLegend,
       this.configXAxis,
@@ -890,8 +982,12 @@ export class BoxPlot extends Bar {
     }
   }
 
-  setupDefaultOptions(chart: ChartObj): ChartObj {
-    chart.customAttr = normalizeCustomAttr(chart.customAttr)
+  setupDefaultOptions(chart: ChartObj, operation?: 'create' | 'type-change'): ChartObj {
+    chart.customAttr = normalizeCustomAttr(
+      chart.customAttr,
+      chart.customStyle,
+      operation === 'type-change'
+    )
     return super.setupDefaultOptions(chart)
   }
 
