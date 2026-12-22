@@ -317,7 +317,7 @@ public class DatasetDataManage {
 
         // build query sql
         SQLMeta sqlMeta = new SQLMeta();
-        Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
+        Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
         Long target = fieldId == null ? datasetGroupInfoDTO.getPreviewFieldId() : fieldId;
         boolean aggregatePlaceholder = Field2SQLObj.field2sqlObj(sqlMeta, fields, fields, crossDs, dsMap,
                 Utils.getParams(fields), null, pluginManage, false, target);
@@ -429,7 +429,7 @@ public class DatasetDataManage {
 
             // build query sql
             SQLMeta sqlMeta = new SQLMeta();
-            Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
+            Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
             Field2SQLObj.field2sqlObj(sqlMeta, fields, fields, crossDs, dsMap, Utils.getParams(fields), null, pluginManage);
             WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, fields, crossDs, dsMap, Utils.getParams(fields), null, pluginManage);
             Order2SQLObj.getOrders(sqlMeta, datasetGroupInfoDTO.getSortFields(), fields, crossDs, dsMap, Utils.getParams(fields), null, pluginManage);
@@ -798,7 +798,7 @@ public class DatasetDataManage {
 
         // build query sql
         SQLMeta sqlMeta = new SQLMeta();
-        Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
+        Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
 
         // 获取allFields
         List<DatasetTableFieldDTO> fields = Collections.singletonList(field);
@@ -905,7 +905,7 @@ public class DatasetDataManage {
 
             // build query sql
             SQLMeta sqlMeta = new SQLMeta();
-            Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
+            Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
 
             // 获取allFields
             List<DatasetTableFieldDTO> fields = Collections.singletonList(field);
@@ -1072,7 +1072,7 @@ public class DatasetDataManage {
             }
 
             // build query sql
-            Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
+            Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
             fields.add(field);
         }
 
@@ -1305,7 +1305,7 @@ public class DatasetDataManage {
 
         // build query sql
         SQLMeta sqlMeta = new SQLMeta();
-        Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
+        Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
 
         for (Long id : ids) {
             DatasetTableFieldDTO f = datasetTableFieldManage.selectById(id);

@@ -243,6 +243,10 @@ npm --prefix tests/browser test -- --config=playwright.dataset-calc-assistant.co
 
 计算字段的定向后端入口为 `uv run python tests/ai-service/run.py --recovery-tools --ai-classpath /path/to/current-runtime-classpath.txt`。受控模型覆盖正文示例与建议卡、同名字段澄清和本轮纠正、参数归属、候选顺序校验、失败反馈、建议应用、方言及画布限制。实际模型能否按自然提问选择解释、生成或修正，需要在编辑器中另行核对。脚本随后运行 `CalcFieldPreviewRegression`，用合成数据在 H2 的 MySQL 兼容模式和 Calcite 上区分一行 SQL `NULL`、一行空文本、零行和执行错误，并核对文本公式的实际预览值。上面的 `playwright.dataset-calc-assistant.config.cjs` 覆盖入口可见性、手动校验、零行建议的应用以及三种界面语言的无样本提示。
 
+原生函数参数回归先手写 `TIMESTAMPDIFF(HOUR, [开始时间], [结束时间])`，再由另一个计算字段引用它并用 `/ 24.0` 换算为天。直连和跨源预览都要从 23:00 到次日 01:00 算出 2 小时，保存前校验通过后，助手预览应返回 `DETAIL_PASS`。这里用常量构造时间列，未覆盖 Calcite 将计算下推到物理表的行为。另用 [CalcFieldValidatorTest](../../core/core-backend/src/test/java/io/dataease/engine/calc/CalcFieldValidatorTest.java) 检查原文保留、嵌套引用、图表独立保存、隐藏列重名以及无法确认查询输出范围时的拒绝行为。
+
+用真实模型核对纠错时，在同一引擎上对比三组输入。先指定完整的正确公式，再要求把草稿中写错的 `HOURR` 修正为 `HOUR`，最后另开会话只要求检查草稿并计算两个时间相差的整小时数。分别记录原始提问、失败发生在本地校验还是数据库预览、下一次模型请求收到的脱敏错误、修正公式、样本值和建议应用结果。第三组允许模型自行选择函数。
+
 When reusing an older `CoreApplication.jar`, `--ai-classpath` may include current compiled SDK/dependency directories as well as jars. The runner prioritizes the compiled test/source overlay and those current directories before the packaged baseline. The installed license SDK must match the current parent version. No product Maven lifecycle or dependency download is performed by the runner.
 
 ## 独立后台任务回归

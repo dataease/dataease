@@ -299,6 +299,7 @@ public final class CalcFieldPreviewRegression {
             verifyPhoneMask(data, schema);
             verifyTextPreviews(data, schema);
             verifyTemporalFormatting(data, schema, mysql);
+            verifyNativeArguments(data, schema);
             System.out.println("PASS " + (mysql ? "MySQL" : "H2 MySQL mode") + " and Calcite return months 2 and 11");
             System.out.println("PASS manual and assistant previews convert Unix seconds and milliseconds on the single-source MySQL path");
             System.out.println("PASS " + (mysql ? "MySQL" : "H2 MySQL mode") + " and Calcite preview the expected masked phone");
@@ -340,6 +341,41 @@ public final class CalcFieldPreviewRegression {
             if (!values.equals(List.of("0", "0", "5", "111.07"))) throw new AssertionError("Preview amounts: " + values);
         }
         System.out.println("PASS JDBC and Calcite amount previews apply discounts, rounding, NULL handling and a zero floor");
+    }
+
+    private static void verifyNativeArguments(DatasetDataManage data, DatasourceSchemaDTO schema) throws Exception {
+        var start = field(101, 0, "started_at");
+        var end = field(102, 0, "ended_at");
+        for (var date : List.of(start, end)) {
+            date.setDataeaseName(date.getOriginName());
+            date.setDeType(1);
+            date.setDeExtractType(1);
+        }
+        ReflectionTestUtils.setField(data, "datasetSQLManage", new DatasetSQLManage() {
+            @Override public Map<String, Object> getUnionSQLForEdit(DatasetGroupInfoDTO dto, ChartExtRequest request) {
+                return Map.of("sql", "SELECT TIMESTAMP '2026-02-21 23:00:00' AS started_at, "
+                                + "TIMESTAMP '2026-02-22 01:00:00' AS ended_at",
+                        "field", List.of(start, end), "dsMap", Map.of(11L, schema), "isFullJoin", false);
+            }
+        });
+        var hours = field(201, 2, "TIMESTAMPDIFF(HOUR, [101], [102])");
+        var days = field(202, 2, "CASE WHEN [102] > [101] THEN [201] / 24.0 END");
+        days.setDeType(3);
+        var draft = new DatasetGroupInfoDTO();
+        draft.setAllFields(List.of(start, end, hours, days));
+        draft.setPreviewFieldId(days.getId());
+        for (boolean cross : List.of(false, true)) {
+            draft.setIsCross(cross);
+            // Exercise the hand-written formula and save check before any assistant call.
+            var page = (Map<?, ?>) data.previewDataWithLimit(draft, 0, 1, false, false).get("data");
+            var row = (Map<?, ?>) ((List<?>) page.get("data")).getFirst();
+            double duration = Double.parseDouble(row.get(days.getDataeaseName()).toString());
+            if (new java.math.BigDecimal(row.get(hours.getDataeaseName()).toString()).intValueExact() != 2
+                    || Math.abs(duration - 2.0 / 24) > 0.00001) throw new AssertionError("Incorrect overnight duration: " + duration);
+            ReflectionTestUtils.invokeMethod(data, "validateForSave", draft);
+            assertVerdict(data, draft, days.getId(), "DETAIL_PASS");
+        }
+        System.out.println("PASS JDBC and Calcite preserve native arguments in manual preview, save validation and assistant preview");
     }
 
     private static void verifyTemporalFormatting(DatasetDataManage data, DatasourceSchemaDTO schema, boolean mysql) throws Exception {

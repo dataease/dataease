@@ -157,6 +157,7 @@ def main():
             'core/core-backend/src/main/java/io/dataease/engine/utils/SqlExpressionGuard.java',
             'core/core-backend/src/main/java/io/dataease/engine/trans/EsNumericField.java',
             'core/core-backend/src/main/java/io/dataease/engine/trans/Field2SQLObj.java',
+            'core/core-backend/src/main/java/io/dataease/engine/trans/Table2SQLObj.java',
             'core/core-backend/src/main/java/io/dataease/engine/trans/Order2SQLObj.java',
             'core/core-backend/src/main/java/io/dataease/engine/trans/WhereTree2Str.java',
             'core/core-backend/src/main/java/io/dataease/engine/trans/CustomWhere2Str.java',

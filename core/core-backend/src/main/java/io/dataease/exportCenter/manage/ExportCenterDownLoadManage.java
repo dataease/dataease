@@ -602,7 +602,7 @@ public class ExportCenterDownLoadManage {
                     provider = ProviderFactory.getProvider(dsList.getFirst());
                 }
                 SQLMeta sqlMeta = new SQLMeta();
-                Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
+                Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
                 Field2SQLObj.field2sqlObj(sqlMeta, allFields, allFields, crossDs, dsMap, Utils.getParams(allFields), null, pluginManage);
                 WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, allFields, crossDs, dsMap, Utils.getParams(allFields), null, pluginManage);
                 List<DeSortField> sortFields = new ArrayList<>();
@@ -1109,7 +1109,7 @@ public class ExportCenterDownLoadManage {
                 provider = ProviderFactory.getProvider(dsList.getFirst());
             }
             SQLMeta sqlMeta = new SQLMeta();
-            Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
+            Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
             Field2SQLObj.field2sqlObj(sqlMeta, allFields, allFields, crossDs, dsMap, Utils.getParams(allFields), null, pluginManage);
             WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, allFields, crossDs, dsMap, Utils.getParams(allFields), null, pluginManage);
             Order2SQLObj.getOrders(sqlMeta, dto.getSortFields(), allFields, crossDs, dsMap, Utils.getParams(allFields), null, pluginManage);

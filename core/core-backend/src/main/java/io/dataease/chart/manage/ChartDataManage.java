@@ -138,7 +138,7 @@ public class ChartDataManage {
         }
 
         SQLMeta sqlMeta = new SQLMeta();
-        Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
+        Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
         // 行权限条件可能引用隐藏列，使用完整字段解析；公式仅能引用经过列权限过滤的字段。
         WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, allFields, crossDs, dsMap, Utils.getParams(allFields), request.getParams(), pluginManage);
         Quota2SQLObj.quota2sqlObj(sqlMeta, Collections.singletonList(field), fields, crossDs, dsMap, Utils.getParams(fields), request.getParams(), pluginManage);
@@ -540,7 +540,7 @@ public class ChartDataManage {
         var dsMap = source.dsMap();
         boolean crossDs = source.crossDs();
         SQLMeta sqlMeta = new SQLMeta();
-        Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + source.sql() + ")", crossDs);
+        Table2SQLObj.datasetTable(sqlMeta, source.sql(), crossDs, source.sqlMap());
         CustomWhere2Str.customWhere2sqlObj(sqlMeta, customFilter, fields, crossDs, dsMap, fieldParams, view.getCalParams(), pluginManage);
         ExtWhere2Str.extWhere2sqlOjb(sqlMeta, filters, fields, crossDs, dsMap, fieldParams, view.getCalParams(), pluginManage);
         WhereTree2Str.transFilterTrees(sqlMeta, dataset.rowPermissions(), fields, crossDs, dsMap, fieldParams, view.getCalParams(), pluginManage);
@@ -980,7 +980,7 @@ public class ChartDataManage {
         }
 
         SQLMeta sqlMeta = new SQLMeta();
-        Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
+        Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
         WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, transFields(allFields), crossDs, dsMap, Utils.getParams(transFields(allFields)), view.getCalParams(), pluginManage);
 
         if (StringUtils.equalsAnyIgnoreCase(view.getType(), "indicator", "gauge", "liquid")) {
