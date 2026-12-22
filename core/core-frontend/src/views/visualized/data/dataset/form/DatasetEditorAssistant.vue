@@ -156,7 +156,10 @@ const availabilityReason = ref<AiAvailabilityReason>()
 const expanded = ref(false)
 const input = ref('')
 const failure = ref('')
-const boundaryIssue = ref<AnswerFailure>()
+const boundaryIssue = ref<AnswerFailure & { messageKey?: string }>()
+const crossSourceNotice = computed(() =>
+  boundaryIssue.value?.messageKey === 'i18n_ai_cross_unsupported' ? boundaryIssue.value.reason : ''
+)
 // Only live turns participate in generation, references and attempt recovery.
 const turns = ref<Turn[]>([])
 // The server keeps the original acceptance time across receipt checks and reconnects.
@@ -506,6 +509,7 @@ const showRefusal = (error: unknown, receipt: { diagnosticId?: string }, retry =
   const reason = label ? tr(label) : publicFailureReason(error, tr('unknown_failure'))
   boundaryIssue.value = {
     step: retry ? 'retry_submission_step' : 'submission_step',
+    messageKey: key,
     reason: disabled ? unavailableNotice.value : reason,
     requestId: receipt.diagnosticId
   }
@@ -534,7 +538,7 @@ const fail = (error: unknown, turn?: Turn) => {
       turn.unsentInput = undefined
       turn.status = 'FAILED'
       turn.issue = issue
-    } else boundaryIssue.value = issue
+    } else boundaryIssue.value = { ...issue, messageKey }
   } else failure.value = reason
   void refresh()
 }
@@ -1659,6 +1663,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
       v-if="assistantVisible && expanded"
       ref="panel"
       class="dataset-sql-assistant"
+      :class="{ 'has-cross-source-notice': crossSourceNotice }"
       data-testid="dataset-sql-assistant-panel"
       input-test-id="dataset-sql-assistant-input"
       send-test-id="dataset-sql-assistant-send"
@@ -1913,8 +1918,11 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
         </footer>
       </template>
       <template #notice>
+        <p v-if="crossSourceNotice" class="cross-source-notice" role="status">
+          {{ crossSourceNotice }}
+        </p>
         <AssistantFailure
-          v-if="boundaryIssue"
+          v-else-if="boundaryIssue"
           :assistant="title()"
           :issue="boundaryIssue"
           :disabled="false"
@@ -2232,6 +2240,18 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
       content: attr(data-action);
     }
   }
+}
+.has-cross-source-notice :deep(.assistant-empty) {
+  display: none;
+}
+.cross-source-notice {
+  margin: 8px 0;
+  padding: 12px 16px;
+  border-radius: 6px;
+  background: var(--ed-color-primary-light-9);
+  color: var(--ed-text-color-primary);
+  line-height: 22px;
+  overflow-wrap: anywhere;
 }
 .answer-status {
   margin: 0;
