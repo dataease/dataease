@@ -26,7 +26,7 @@ export function normalizeChartConfig<T extends Partial<ChartObj>>(source: T): T 
     }
   }
   const chart = result as T
-  if (chart.type === 'box-plot' && chart.customAttr?.label) {
+  if (chart.type === 'box-plot' && isPlainObject(chart.customAttr)) {
     initBoxPlotLabels(chart.customAttr, chart.customStyle?.yAxis)
   }
   return chart

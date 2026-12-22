@@ -33,7 +33,11 @@ const changeMean = (form, prop) => emit('onBasicStyleChange', form, prop)
 
 <template>
   <el-tabs v-model="activeName" class="box-label-tabs" stretch>
-    <el-tab-pane :label="t('chart.box_plot_median')" name="median">
+    <el-tab-pane
+      :label="t('chart.box_plot_median')"
+      name="median"
+      :inert="!label.show || undefined"
+    >
       <el-checkbox
         :model-value="label.boxPlotShowMedian"
         :disabled="!label.show"
@@ -53,7 +57,7 @@ const changeMean = (form, prop) => emit('onBasicStyleChange', form, prop)
         @onLabelChange="changeMedianLabel"
       />
     </el-tab-pane>
-    <el-tab-pane :label="t('chart.box_plot_mean')" name="mean">
+    <el-tab-pane :label="t('chart.box_plot_mean')" name="mean" :inert="!label.show || undefined">
       <basic-style-selector
         :chart="chart"
         :themes="themes"
