@@ -379,8 +379,8 @@ public final class DatasetSqlDialectRegression {
 
     private static void checkMissingBinding(ToolExecution turn, String sql) throws Exception {
         var verdict = JSON.readTree(turn.execute("propose_sql", Map.of("sql", sql), () -> {}, Long.MAX_VALUE));
-        if (!"MANUAL_VALIDATION_REQUIRED".equals(verdict.path("status").asText())
-                || !"parameters_required".equals(verdict.path("reason").asText())) throw new AssertionError(verdict);
+        if (!"INVALID".equals(verdict.path("status").asText()) || !"parameters_required".equals(verdict.path("code").asText())
+                || verdict.has("referencesVerified") || verdict.toString().contains("private-value")) throw new AssertionError(verdict);
     }
 
     private static void checkNativeEditorTopics(AiDatasourceTools metadata, AiQueryDialect dialects,

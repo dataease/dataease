@@ -149,8 +149,7 @@ export default {
     suggested_sql: '建议 SQL',
     sql_preview_pass: '建议 SQL（1 行预览通过）',
     sql_preview_empty: '建议 SQL（预览成功，未返回数据行）',
-    sql_preview_parameters_required:
-      '建议 SQL 需要参数值。请应用到草稿，核对参数和系统变量后点击「运行」。',
+    sql_preview_parameters_required: '建议 SQL 需要运行时参数，本次未执行预览。',
     sql_preview_timeout: '建议 SQL 预览超时。请应用到草稿，缩小查询范围后点击「运行」。',
     sql_preview_connection_failed:
       '预览时无法连接数据源。连接恢复后，请将建议 SQL 应用到草稿并点击「运行」。',

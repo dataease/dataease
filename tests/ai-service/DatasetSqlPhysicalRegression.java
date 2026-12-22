@@ -233,7 +233,7 @@ public final class DatasetSqlPhysicalRegression {
                 + "SELECT x.\"Total\" AS sales FROM x ORDER BY sales", "PREVIEW_PASS");
         assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Sales\".\"Orders\" "
                 + "WHERE $DE_PARAM{\"NetAmount\" = $[amount]} AND \"NetAmount\" > ${minimum} "
-                + "AND \"NetAmount\" <> $f2cde[visible]", "MANUAL_VALIDATION_REQUIRED");
+                + "AND \"NetAmount\" <> $f2cde[visible]", "parameters_required");
 
         String draft = "SELECT \"NetAmount\" AS subtotal FROM \"Sales\".\"Orders\"";
         var editing = scene.resolve("11", draft);

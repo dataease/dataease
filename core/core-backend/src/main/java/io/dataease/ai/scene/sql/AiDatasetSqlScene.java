@@ -19,8 +19,10 @@ import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.time.ZonedDateTime;
 import java.util.Arrays;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -127,6 +129,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         var tools = beginTurn(context, scope);
         String basis = Objects.toString(context.sqlBasis(), "");
         var tables = new DatasetSqlTurnTables(metadata, scope, question, basis, previousReadTables);
+        var parameterReviews = new HashSet<String>();
         var proposal = new AiTool<AiDatasourceTools.Scope>(PROPOSE, (authorizedScope, arguments, active, deadline) -> {
             if (context.resourceId().isBlank()) throw AiErrors.error("tool_datasource_required");
             var source = metadata.authorize(authorizedScope);
@@ -145,6 +148,10 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             var verdict = DatasetSqlValidation.preview(datasets, context, sql, variables, engine, source.type(), candidate, deadline);
             active.run();
             authorize(context);
+            // Let the model fix an unnecessary placeholder before recording a card. A deliberate
+            // resubmission still goes through the same table, parameter and access checks.
+            if ("parameters_required".equals(verdict.get("reason")) && parameterReviews.add(sql.strip()))
+                return AiToolProtocol.result(DatasetSqlProposal.rejected("parameters_required"));
             return AiToolProtocol.result(verdict);
         });
         return (name, arguments, active, deadline) -> {
@@ -197,8 +204,10 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     }
 
     @Override public TurnFacts turnFacts(Context context) {
+        var now = ZonedDateTime.now();
+        var date = Map.<String, Object>of("serverDate", now.toLocalDate().toString(), "serverTimeZone", now.getZone().getId());
         var preview = preview(context);
-        if (preview == null) return TurnFacts.EMPTY;
+        if (preview == null) return new TurnFacts(date, Map.of());
         var outcome = preview.outcome();
         var summary = new LinkedHashMap<String, Object>();
         summary.put("outcome", Objects.toString(outcome, "UNVERIFIED"));
@@ -214,7 +223,10 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         var current = new LinkedHashMap<>(summary);
         if (outcome != null && preview.diagnosis().databaseError() != null)
             current.put("databaseError", preview.diagnosis().databaseError());
-        return new TurnFacts(Map.of("manualPreview", current),
+        var facts = new LinkedHashMap<String, Object>();
+        facts.put("manualPreview", current);
+        facts.putAll(date);
+        return new TurnFacts(facts,
                 Map.of("manualPreview", summary, "sqlBasis", EditorDialogue.excerpt(context.sqlBasis())));
     }
 
