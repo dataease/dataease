@@ -704,6 +704,9 @@ const sheetStatusText = (sheet: any) => {
   if (sheet.status === 'FAILED') {
     return sheet.errors?.[0]?.message || t('data_source.append_validation_failed')
   }
+  if (sheet.status === 'DUPLICATE') {
+    return t('data_source.append_status_duplicate')
+  }
   return t('data_source.append_check_pass')
 }
 

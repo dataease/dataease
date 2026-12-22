@@ -1379,7 +1379,7 @@ export default {
     append_result_error: '報錯',
     append_status_success: '成功',
     append_status_failed: '失敗',
-    append_status_duplicate: '重複跳過',
+    append_status_duplicate: '已追加過',
     append_status_empty: '無資料',
     append_duplicate_source: '同一來源欄位不可重複對應',
     append_unmatched_sheet: '「{sheet}」存在未對應欄位，請先處理差異',

@@ -1552,7 +1552,7 @@ export default {
     append_result_error: 'Error',
     append_status_success: 'Success',
     append_status_failed: 'Failed',
-    append_status_duplicate: 'Duplicate skipped',
+    append_status_duplicate: 'Already appended',
     append_status_empty: 'No data',
     append_duplicate_source: 'The same source column cannot be mapped repeatedly',
     append_unmatched_sheet: '「{sheet}」 has unmatched fields. Resolve differences first',

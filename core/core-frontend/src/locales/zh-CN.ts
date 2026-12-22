@@ -1376,7 +1376,7 @@ export default {
     append_result_error: '报错',
     append_status_success: '成功',
     append_status_failed: '失败',
-    append_status_duplicate: '重复跳过',
+    append_status_duplicate: '已追加过',
     append_status_empty: '无数据',
     append_duplicate_source: '同一来源字段不可重复映射',
     append_unmatched_sheet: '「{sheet}」存在未匹配字段，请先处理差异',
