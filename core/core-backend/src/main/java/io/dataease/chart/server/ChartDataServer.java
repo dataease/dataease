@@ -205,6 +205,9 @@ public class ChartDataServer implements ChartDataApi {
 
                     request.getViewInfo().getChartExtRequest().setPageSize(Long.valueOf(extractPageSize));
                     ChartViewDTO chartViewDTO = findExcelData(request);
+                    if (chartViewDTO != null && chartViewDTO.getTotalPage() == 0) {
+                        chartViewDTO.setTotalPage(1);
+                    }
                     for (long i = 1; i < chartViewDTO.getTotalPage() + 1; i++) {
                         request.getViewInfo().getChartExtRequest().setGoPage(i);
                         ChartViewDTO pageDto = findExcelData(request);
