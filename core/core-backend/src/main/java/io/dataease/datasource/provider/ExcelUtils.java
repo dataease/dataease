@@ -346,7 +346,7 @@ public class ExcelUtils {
             BufferedReader reader = csvReader(inputStream);
             String headerLine = readCsvRecord(reader);
             if (expectedColumns != null) {
-                validateCsvHeader(headerLine, expectedColumns);
+                validateCsvHeader(headerLine, expectedColumns, includeColumnIndexes);
             }
             consumeCsvBatches(reader, columnCount, batchSize, consumer);
         } else {
@@ -354,7 +354,7 @@ public class ExcelUtils {
         }
     }
 
-    private void validateCsvHeader(String headerLine, List<String> expectedColumns) throws IOException {
+    private void validateCsvHeader(String headerLine, List<String> expectedColumns, List<Integer> includeColumnIndexes) throws IOException {
         List<String> sourceColumns = parseCsvRecord(headerLine);
         if (!sourceColumns.isEmpty() && sourceColumns.get(0).startsWith(UFEFF)) {
             sourceColumns.set(0, sourceColumns.get(0).replace(UFEFF, ""));
@@ -366,17 +366,30 @@ public class ExcelUtils {
                 throw new IllegalArgumentException(Translator.get("i18n_excel_duplicate_source_column", normalized));
             }
         }
+        List<String> comparedColumns = sourceColumns;
+        if (includeColumnIndexes != null && !includeColumnIndexes.isEmpty()) {
+            comparedColumns = new ArrayList<>();
+            for (Integer originalIndex : includeColumnIndexes) {
+                if (originalIndex == null || originalIndex < 0 || originalIndex >= sourceColumns.size()) {
+                    comparedColumns.add("");
+                } else {
+                    comparedColumns.add(sourceColumns.get(originalIndex));
+                }
+            }
+        }
         for (int i = 0; i < expectedColumns.size(); i++) {
             String expected = normalizeHeaderValue(expectedColumns.get(i));
-            String actual = i < sourceColumns.size() ? normalizeHeaderValue(sourceColumns.get(i)) : "";
+            String actual = i < comparedColumns.size() ? normalizeHeaderValue(comparedColumns.get(i)) : "";
             if (!expected.equals(actual)) {
                 String missing = StringUtils.isNotBlank(expected) ? expected : actual;
                 throw new IllegalArgumentException(Translator.get("i18n_excel_source_column_not_found", missing));
             }
         }
-        for (int i = expectedColumns.size(); i < sourceColumns.size(); i++) {
-            if (StringUtils.isNotBlank(sourceColumns.get(i))) {
-                throw new IllegalArgumentException(Translator.get("i18n_excel_source_column_not_found", sourceColumns.get(i)));
+        if (includeColumnIndexes == null || includeColumnIndexes.isEmpty()) {
+            for (int i = expectedColumns.size(); i < sourceColumns.size(); i++) {
+                if (StringUtils.isNotBlank(sourceColumns.get(i))) {
+                    throw new IllegalArgumentException(Translator.get("i18n_excel_source_column_not_found", sourceColumns.get(i)));
+                }
             }
         }
     }
