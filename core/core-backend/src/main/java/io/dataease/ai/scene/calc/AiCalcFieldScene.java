@@ -179,7 +179,7 @@ public class AiCalcFieldScene implements AiConversationScene {
                 validation = preview.previewCalcField(draft, scope.target(), deadline);
             } catch (Exception failure) {
                 guard.run();
-                var diagnosis = AiPreviewFailure.diagnose(failure, scope.dialect().adapter(), display);
+                var diagnosis = AiPreviewFailure.diagnose(failure, scope.dialect().adapter());
                 String reason = previewFailure(failure, diagnosis.reason(), false);
                 if (MANUAL_VALIDATION_REQUIRED.equals(reason)) return boundVerdict(reason, display, bound);
                 if (!"formula_execution_failed".equals(reason)) return verdict("PREVIEW_FAILED", reason, display);

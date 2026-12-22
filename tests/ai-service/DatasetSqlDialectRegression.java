@@ -274,7 +274,7 @@ public final class DatasetSqlDialectRegression {
         ordered.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
         var bare = Map.of("sql", "SELECT [oid] FROM [orders] ORDER BY [oid] ASC");
         var orderFailure = new DatasetDataManage.PreviewQueryFailure(
-                new IllegalStateException(new java.sql.SQLException("private-value", "S0001", 1033)));
+                new IllegalStateException(new java.sql.SQLException("password=private-value", "S0001", 1033)));
         preview.failure = orderFailure;
         String invalid = ordered.execute("propose_sql", bare, () -> {}, Long.MAX_VALUE);
         var rejectedStep = new AiConversationDtos.Tool("p", "propose_sql", "SUCCEEDED", bare, invalid);
@@ -344,7 +344,7 @@ public final class DatasetSqlDialectRegression {
         if (preview.calls != before) throw new AssertionError("A rejected or unbound proposal reached the preview engine");
         for (var entry : Map.of("42883", "FUNCTION", "42803", "GROUPING", "42601", "SYNTAX", "42S22", "UNKNOWN_COLUMN", "08001", "CONNECTION", "HYT00", "TIMEOUT").entrySet()) {
             preview.failure = "HYT00".equals(entry.getKey()) ? new java.sql.SQLTimeoutException("private-value")
-                    : new java.sql.SQLException("private-value", entry.getKey());
+                    : new java.sql.SQLException("password=private-value", entry.getKey());
             var proposal = "42S22".equals(entry.getKey())
                     ? Map.of("sql", "SELECT TIMESTAMPDIFF(MONTH, created_at, not_preloaded) FROM orders") : PROPOSAL;
             String payload = turn.execute("propose_sql", proposal, () -> {}, Long.MAX_VALUE);

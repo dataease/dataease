@@ -1333,8 +1333,15 @@ public final class ToolConversationRegression {
                     .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "dataset-node",
                             "sql", "SELECT COUNT(*) AS row_count FROM AI_PROBE", "systemVariableNames", List.of("账号", "订单租户"),
                             "systemVariableValues", Map.of("订单租户", "private-fixture-value"))))).andReturn().getResponse().getContentAsString());
+            var dateBefore = java.time.LocalDate.now();
             var editorRun = start(mvc, editor, "Count the rows using my tenant and a dashboard filter");
             var proposed = terminal(mvc, editorRun);
+            var facts = JSON.readTree(sent.getFirst().at("/messages/0/content").asText().lines()
+                    .filter(line -> line.startsWith("{") && line.contains("\"serverDate\":")).findFirst().orElseThrow());
+            var serverDate = java.time.LocalDate.parse(facts.path("serverDate").asText());
+            if (serverDate.isBefore(dateBefore) || serverDate.isAfter(java.time.LocalDate.now())
+                    || !java.time.ZoneId.systemDefault().getId().equals(facts.path("serverTimeZone").asText()))
+                throw new AssertionError("Expected the server date and time zone for this SQL turn");
             String modelRequest = sent.getFirst().path("messages").toString();
             if (!modelRequest.contains("订单租户") || !modelRequest.contains("账号") || modelRequest.contains("private-fixture-value"))
                 throw new AssertionError("The formal model request needs editor-visible names only");
@@ -1344,7 +1351,7 @@ public final class ToolConversationRegression {
             var replacement = JSON.readTree(mvc.perform(application).andReturn().getResponse().getContentAsString());
             if (!"SQL_SUGGESTION".equals(proposed.path("result").path("type").asText()) || proposed.path("suggestions").size() != 1
                     || !"parameters_required".equals(proposed.at("/suggestions/0/sqlValidationReason").asText())
-                    || !modelRequest.contains("serverDate") || !modelRequest.contains("serverTimeZone") || sent.size() != 4
+                    || sent.size() != 4
                     || !proposed.toString().contains("Dashboard parameters are supplied at runtime")
                     || !editorProposal.get().equals(replacement.path("sql").asText()) || !reads.equals(List.of("tables", "fields")))
                 throw new AssertionError("editor must offer the complete unrun query without running a preview or a Demo validation: " + proposed);

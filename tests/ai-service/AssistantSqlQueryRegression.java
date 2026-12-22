@@ -67,7 +67,7 @@ public final class AssistantSqlQueryRegression {
 
     static class Pool extends BasicDataSource {
         int borrows, rollbacks, restored, failFromBorrow;
-        SQLException guardFailure;
+        SQLException guardFailure, timeoutSetupFailure;
         String guard, prepared;
         @Override public Connection getConnection() throws SQLException {
             borrows++;
@@ -75,6 +75,10 @@ public final class AssistantSqlQueryRegression {
                 boolean guarded;
                 @Override public Statement createStatement() throws SQLException {
                     return new DelegatingStatement(this, super.createStatement()) {
+                        @Override public void setQueryTimeout(int seconds) throws SQLException {
+                            if (guarded && timeoutSetupFailure != null) throw timeoutSetupFailure;
+                            super.setQueryTimeout(seconds);
+                        }
                         @Override public boolean execute(String sql) throws SQLException {
                             if (!guarded) {
                                 require(!getConnection().getAutoCommit() && getQueryTimeout() > 0 && getQueryTimeout() <= 7, "transaction setup");
@@ -124,11 +128,11 @@ public final class AssistantSqlQueryRegression {
         try (var context = new GenericApplicationContext(); var pool = new Pool(); var generic = new BasicDataSource() {
                  SQLException failure;
                  String sessionSchema = "PUBLIC";
-                 int borrows, hints, resets;
+                 int borrows, hints, resets, failFromBorrow;
                  boolean unsupported;
                  @Override public Connection getConnection() throws SQLException {
                      borrows++;
-                     if (failure != null) throw failure;
+                     if (failure != null && borrows >= failFromBorrow) throw failure;
                      var connection = super.getConnection();
                      connection.setSchema(sessionSchema);
                      return new DelegatingConnection<>(connection) {
@@ -219,6 +223,10 @@ public final class AssistantSqlQueryRegression {
             }
             var scene = scene(data, source, null);
             var turn = scene.beginTurn(scene.resolve("11", ""));
+            pool.timeoutSetupFailure = new SQLFeatureNotSupportedException("driver setup", "0A000");
+            String setup = propose(turn, "SELECT 1");
+            require(setup.contains("preview_failed") && !setup.contains("databaseError"), setup);
+            pool.timeoutSetupFailure = null;
             pool.guardFailure = new SQLFeatureNotSupportedException();
             require(propose(turn, "SELECT 1").contains(MANUAL), "read-only setup is not a SQL error");
             pool.guardFailure = new SQLSyntaxErrorException("private-access", "42501");
@@ -291,6 +299,20 @@ public final class AssistantSqlQueryRegression {
             } catch (DEException manualFailure) {
                 require(manualFailure.getMessage().contains("private-pool-error"),
                         "manual dialect error changed");
+            }
+            // Let dialect rendering borrow a connection, then fail when the editor runs its query.
+            generic.failure = new SQLException("Cannot connect to db-internal:5432");
+            generic.failFromBorrow = generic.borrows + 2;
+            var versioned = request(SQL, false);
+            versioned.setDraftRevision(1);
+            try {
+                data.previewSql(versioned);
+                throw new AssertionError("manual connection failure passed");
+            } catch (DatasetDataManage.PreviewQueryFailure failure) {
+                var diagnosis = AiPreviewFailure.diagnose(failure, "h2");
+                require(failure.getMessage().contains(generic.failure.getMessage())
+                        && diagnosis.reason() == AiPreviewFailure.CONNECTION && diagnosis.databaseError() == null,
+                        "keep the editor error without signing connection details");
             }
             var h2 = scene(data, source, null);
             var h2Turn = h2.beginTurn(h2.resolve("11", ""));
@@ -539,7 +561,7 @@ public final class AssistantSqlQueryRegression {
             plugin.failure = connection;
             requireDenied(turn, args.get("sql"));
             var error = new SQLException("private-driver-message");
-            error.setNextException(new SQLSyntaxErrorException("private-driver-message", "42601"));
+            error.setNextException(new SQLSyntaxErrorException("password=private-driver-message", "42601"));
             plugin.failure = error;
             String rejected = turn.execute("propose_sql", args, () -> {}, Long.MAX_VALUE);
             require(rejected.contains("INVALID") && rejected.contains("SYNTAX") && !rejected.contains("private-driver-message"),
@@ -562,22 +584,23 @@ public final class AssistantSqlQueryRegression {
             plugin.failure = new DEException(40001, syntax);
             var failureResult = propose(turn, args.get("sql"));
             require(failureResult.contains("INVALID") && failureResult.contains(syntax), "lost plugin diagnosis: " + failureResult);
-            for (var unsafe : List.of("invalid input 'private_data'", "invalid argument [unbound_value]",
-                    "Unknown column private_column", "Unknown column privateColumn", "unknown function [vendor]", "Invalid function private_name",
-                    "invalid input 张三", "invalid input: Acme42", "invalid integer: \"O'Reilly\"", "Invalid argument 48261 for function vendorDate",
-                    "failed at SELECT ID FROM ORDERS", "password: private", "jdbc:postgresql://internal")) {
-                var failure = new SQLSyntaxErrorException(unsafe, "42601");
-                var diagnostic = AiPreviewFailure.diagnose(failure, "plugin", args.get("sql")).databaseError();
-                require(diagnostic == null || !diagnostic.matches(".*(private|unbound_value|\\[vendor]|张三|Acme42|Reilly|48261|SELECT|jdbc).*"),
-                        "unexpected driver detail");
+            for (var failure : List.of(new SQLDataException("invalid input: \"O'Reilly\"", "22018"),
+                    new SQLException("无法将客户值 张三 转换为整数", "XX000"),
+                    new SQLException("Cannot convert Acme Holdings to integer", "HY000"))) {
+                plugin.failure = failure;
+                var feedback = JsonParser.parseString(propose(turn, args.get("sql"))).getAsJsonObject();
+                require(failure.getMessage().equals(feedback.get("databaseError").getAsString()), "lost engine diagnostic");
             }
+            for (var unsafe : List.of("failed at SELECT ID FROM ORDERS", "password: private", "jdbc:postgresql://internal",
+                    "host=db-internal", "at org.example.Driver.query(Driver.java:15)"))
+                require(AiPreviewFailure.diagnose(new SQLException(unsafe), "plugin").databaseError() == null, "unexpected driver detail");
             plugin.failure = new SQLTransientConnectionException("Cannot connect to db-internal:5432");
             String unavailable = propose(turn, args.get("sql"));
             require(unavailable.contains(MANUAL) && unavailable.contains("CONNECTION") && !unavailable.contains("db-internal"), unavailable);
             for (String state : List.of("42501", "28000", "08001", "HYT00")) {
                 var failure = new SQLSyntaxErrorException("Unknown function [vendorDate]", "42601");
                 failure.setNextException(new SQLException("private-driver-message", state));
-                require(AiPreviewFailure.diagnose(failure, "plugin", args.get("sql")).databaseError() == null,
+                require(AiPreviewFailure.diagnose(failure, "plugin").databaseError() == null,
                         "access and transport errors must take precedence");
             }
             plugin.failure = null;
@@ -629,12 +652,12 @@ public final class AssistantSqlQueryRegression {
             var invalid = new Reply(400, "{\"status\":400,\"error\":{\"type\":\"query_exception\",\"reason\":\"" + detail + "\"}}");
             reply.set(invalid);
             var error = failure(data, concat, Long.MAX_VALUE, SQLException.class);
-            require(detail.equals(AiPreviewFailure.diagnose(error, "es", concat).databaseError()), "ES CONCAT diagnostic");
+            require(detail.equals(AiPreviewFailure.diagnose(error, "es").databaseError()), "ES CONCAT diagnostic");
             reply.set(new Reply(400, "{\"error\":{\"type\":\"verification_exception\",\"reason\":\"Found 1 problem\\nline 1:8: Unknown function [UPPER], did you mean [USER]?\"}}"));
             String bad = "SELECT UPPER(ID) FROM ORDERS";
             var unknown = failure(data, bad, Long.MAX_VALUE, SQLSyntaxErrorException.class);
-            require("line 1:8: Unknown function [UPPER]".equals(AiPreviewFailure.diagnose(unknown, "es", bad).databaseError()),
-                    "keep the ES diagnostic without the unverified suggestion");
+            require("line 1:8: Unknown function [UPPER], did you mean [USER]?".equals(AiPreviewFailure.diagnose(unknown, "es").databaseError()),
+                    "keep the ES diagnostic and suggested function");
             var manual = request(concat, false);
             manual.setDraftRevision(1);
             reply.set(new Reply(invalid.status(), invalid.json(), true));
@@ -643,7 +666,7 @@ public final class AssistantSqlQueryRegression {
                 throw new AssertionError("invalid manual ES query passed");
             } catch (DatasetDataManage.PreviewQueryFailure rejected) {
                 require(rejected.getMessage().contains(detail)
-                        && detail.equals(AiPreviewFailure.diagnose(rejected, "es", concat).databaseError()),
+                        && detail.equals(AiPreviewFailure.diagnose(rejected, "es").databaseError()),
                         "manual ES error must retain its public message and query cause");
             }
             for (int status : List.of(401, 403)) {
@@ -662,6 +685,15 @@ public final class AssistantSqlQueryRegression {
             require(requests.get() == before, "unexpected ES requests");
         } finally {
             server.stop(0);
+        }
+        source.setConfiguration(source.getConfiguration().replace("_bulk", "_sql"));
+        try {
+            data.previewAssistantSql(request(SQL, false), System.currentTimeMillis() + 15_000);
+            throw new AssertionError("ES preview passed after the server stopped");
+        } catch (DatasetDataManage.PreviewQueryFailure failure) {
+            var diagnosis = AiPreviewFailure.diagnose(failure, "es");
+            require(diagnosis.reason() == AiPreviewFailure.CONNECTION && diagnosis.databaseError() == null,
+                    "ES refusal must not expose the endpoint or implicate the SQL");
         }
     }
 

@@ -2,6 +2,7 @@ package io.dataease.ai.support;
 
 import io.dataease.dataset.manage.DatasetDataManage.PreviewQueryFailure;
 import io.dataease.datasource.provider.CalciteProvider.ReadOnlySetupFailure;
+import io.dataease.datasource.provider.CalciteProvider.StatementSetupFailure;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
 import io.dataease.exception.ErrorResponses;
@@ -13,7 +14,6 @@ import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.sql.*;
 import java.util.*;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Classify the complete driver failure before either editor decides whether a draft can be offered. */
@@ -26,10 +26,10 @@ public enum AiPreviewFailure {
     }
 
     public static AiPreviewFailure classify(Throwable failure, String dialect) {
-        return diagnose(failure, dialect, null).reason();
+        return diagnose(failure, dialect).reason();
     }
 
-    public static Diagnosis diagnose(Throwable failure, String dialect, String candidate) {
+    public static Diagnosis diagnose(Throwable failure, String dialect) {
         // Drivers can attach the actionable exception to either edge, including the cause of a next exception.
         var pending = new ArrayDeque<Throwable>();
         var seen = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>());
@@ -38,7 +38,8 @@ public enum AiPreviewFailure {
         String message = null;
         boolean queryFailure = false;
         var transport = FAILED;
-        boolean setup = false;
+        boolean readOnlySetup = false;
+        boolean statementSetup = false;
         while (!pending.isEmpty()) {
             Throwable cause = pending.removeFirst();
             if (!seen.add(cause)) continue;
@@ -53,17 +54,19 @@ public enum AiPreviewFailure {
                 if (category == ErrorCategory.CONFLICT || category == ErrorCategory.NOT_FOUND) return new Diagnosis(SCOPE_CHANGED);
                 if (category == ErrorCategory.UPSTREAM_TIMEOUT) transport = TIMEOUT;
                 // A plugin may expose only the provider's message, without a JDBC cause or SQLState.
-                if (failure instanceof PreviewQueryFailure && de.getCause() == null && de.getMessageKey() == null) {
+                if (failure instanceof PreviewQueryFailure && de.getCause() == null
+                        && de.getCategory() == null && de.getMessageKey() == null) {
                     queryFailure = true;
                     message = de.getMessage();
                 }
             }
             if (cause instanceof ReadOnlySetupFailure source) {
                 dialect = source.executionType();
-                setup = true;
+                readOnlySetup = true;
                 if (source.acquiringConnection() && transport != TIMEOUT) transport = CONNECTION;
             }
-            if (cause instanceof SocketTimeoutException) transport = TIMEOUT;
+            if (cause instanceof StatementSetupFailure) statementSetup = true;
+            if (cause instanceof SocketTimeoutException || cause instanceof org.apache.http.conn.ConnectTimeoutException) transport = TIMEOUT;
             if (transport != TIMEOUT && (cause instanceof ConnectException || cause instanceof SQLTransientConnectionException
                     || cause instanceof SQLNonTransientConnectionException || cause instanceof SQLRecoverableException))
                 transport = CONNECTION;
@@ -93,39 +96,28 @@ public enum AiPreviewFailure {
             }
         }
         if (transport != FAILED) return new Diagnosis(transport);
-        if (failure instanceof PreviewQueryFailure wrapped && wrapped.templateFailure()) return new Diagnosis(FAILED);
-        if (setup) return new Diagnosis(READ_ONLY_SETUP);
+        if (statementSetup || failure instanceof PreviewQueryFailure wrapped && wrapped.templateFailure()) return new Diagnosis(FAILED);
+        if (readOnlySetup) return new Diagnosis(READ_ONLY_SETUP);
         // A message-only denial cannot establish a platform permission or a defect in the SQL.
         if (query == FAILED && message != null && DENIAL.matcher(message).find()) return new Diagnosis(FAILED);
         // The engine can reject a query with a vendor-specific code we have never seen.
         if (query == FAILED && queryFailure) query = VALIDATION;
-        // Conversion errors can contain the original value without any delimiters.
-        return new Diagnosis(query, query == DATA ? null : description(message, candidate));
+        return new Diagnosis(query, description(message));
     }
 
     private static final Pattern DENIAL = Pattern.compile("(?i)permission denied|access denied|lacks privileges");
-    private static final Pattern PRIVATE = Pattern.compile(
-            "(?i)jdbc:|://|password|passwd|token\\s*[:=]|secret|authorization|bearer|credential|[{}@]|\\b(?:select|where)\\s+"
-                    + "|\\b(?:input|value|argument)\\s*[:=]|\\binvalid\\s+(?:input|argument|value)\\s+");
-    private static final Pattern REFERENCE = Pattern.compile(
-            "('[^']*'|\"[^\"]*\"|`[^`]*`|\\[[^\\]]*])"
-                    + "|(?i:\\b(?:column|field|table|relation|identifier|(?:invalid|unknown|unresolved) function)\\s+)([\\p{L}_][\\p{L}\\d_.]*)");
+    private static final Pattern INTERNAL = Pattern.compile(
+            "(?i)jdbc:|://|password|passwd|secret|authorization|bearer|credential|private[ _-]?key"
+                    + "|(?:token|api[ _-]?key|host|port|username)[\"']?\\s*[:=]|\\b(?:select|where)\\s+"
+                    + "|\\bat\\s+[\\w.$]+\\(|^caused by:");
 
-    private static String description(String message, String candidate) {
-        if (message == null || candidate == null || candidate.isBlank()) return null;
-        // Keep the primary diagnostic. Drivers often append the executed SQL, values or a stack trace.
+    private static String description(String message) {
+        if (message == null) return null;
+        // Keep the engine's primary diagnostic, including values it reported. Drop appended SQL and driver context.
         String line = message.lines().map(String::strip).filter(s -> !s.isEmpty() && !s.matches("Found \\d+ problems?"))
-                .findFirst().orElse("").split("(?i);\\s*SQL statement:|\\. VALUE:|, did you mean ", 2)[0].strip();
-        if (line.isBlank() || line.matches("[\\w.-]+") || PRIVATE.matcher(line).find() || DENIAL.matcher(line).find()) return null;
-        String draft = candidate.replaceAll("'[^']*'\\s*", "");
-        // Mask values and unverified names without discarding the surrounding explanation.
-        String safe = REFERENCE.matcher(line).replaceAll(match -> {
-            String name = match.group(1) == null ? match.group(2) : match.group(1).substring(1, match.group(1).length() - 1);
-            if (name.length() == 1 && !Character.isLetterOrDigit(name.charAt(0))) return Matcher.quoteReplacement(match.group());
-            boolean known = Pattern.compile("(?iU)(?<!\\w)" + Pattern.quote(name) + "(?!\\w)").matcher(draft).find();
-            return known ? Matcher.quoteReplacement(match.group()) : "[…]";
-        });
-        return safe.length() > 512 ? safe.substring(0, 512) + "…" : safe;
+                .findFirst().orElse("").split("(?i);\\s*SQL statement:|\\. VALUE:", 2)[0].strip();
+        if (line.isBlank() || INTERNAL.matcher(line).find() || DENIAL.matcher(line).find()) return null;
+        return line.length() > 512 ? line.substring(0, 512) + "…" : line;
     }
 
     private static AiPreviewFailure queryError(SQLException jdbc, String state, String dialect, boolean mysql) {

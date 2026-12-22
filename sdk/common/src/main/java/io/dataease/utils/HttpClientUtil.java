@@ -10,6 +10,7 @@ import org.apache.http.HttpEntity;
 import org.apache.http.HttpResponse;
 import org.apache.http.HttpStatus;
 import org.apache.http.NameValuePair;
+import org.apache.http.client.HttpResponseException;
 import org.apache.http.client.ResponseHandler;
 import org.apache.http.client.config.RequestConfig;
 import org.apache.http.client.entity.EntityBuilder;
@@ -289,6 +290,7 @@ public class HttpClientUtil {
      */
     public static String post(String url, String json, HttpClientConfig config) {
         CloseableHttpClient httpClient = null;
+        HttpResponse response = null;
         try {
             httpClient = buildHttpClient(url);
             HttpPost httpPost = new HttpPost(url);
@@ -306,11 +308,10 @@ public class HttpClientUtil {
             HttpEntity requestEntity = entityBuilder.build();
             httpPost.setEntity(requestEntity);
 
-            HttpResponse response = executeBounded(httpClient, httpPost, config.getMaxResponseBytes(), config.getResponseTimeout());
+            response = executeBounded(httpClient, httpPost, config.getMaxResponseBytes(), config.getResponseTimeout());
             return getResponseStr(response, config);
         } catch (Exception e) {
-            logger.error("HttpClient查询失败", e);
-            throw new DEException(SYSTEM_INNER_ERROR.code(), "HttpClient查询失败: " + e.getMessage());
+            throw jsonPostFailure(e, response);
         } finally {
             try {
                 if (httpClient != null) {
@@ -344,8 +345,7 @@ public class HttpClientUtil {
             HttpResponse response = executeBounded(httpClient, httpPost, config.getMaxResponseBytes(), config.getResponseTimeout());
             return response;
         } catch (Exception e) {
-            logger.error("HttpClient查询失败", e);
-            throw new DEException(SYSTEM_INNER_ERROR.code(), "HttpClient查询失败: " + e.getMessage());
+            throw jsonPostFailure(e, null);
         } finally {
             try {
                 if (httpClient != null) {
@@ -355,6 +355,15 @@ public class HttpClientUtil {
                 logger.error("HttpClient关闭连接失败", e);
             }
         }
+    }
+
+    private static DEException jsonPostFailure(Exception e, HttpResponse response) {
+        logger.error("HttpClient查询失败", e);
+        var failure = new DEException(SYSTEM_INNER_ERROR.code(), "HttpClient查询失败: " + e.getMessage());
+        if (e instanceof IOException) return failure.causedBy(e);
+        if (response != null && response.getStatusLine().getStatusCode() >= 400)
+            return failure.causedBy(new HttpResponseException(response.getStatusLine().getStatusCode(), e.getMessage()));
+        return failure;
     }
 
     public static String put(String url, String json, HttpClientConfig config) {
