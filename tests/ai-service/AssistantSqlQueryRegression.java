@@ -256,6 +256,14 @@ public final class AssistantSqlQueryRegression {
             source.setType("mysql");
             pool.guardFailure = null;
             failure(data, "SELECT MISSING FROM ORDERS", Long.MAX_VALUE, SQLException.class);
+            try {
+                data.previewAssistantSql(request("SELECT MISSING FROM ORDERS WHERE ID = ${id}", false), Long.MAX_VALUE);
+                throw new AssertionError("invalid parameterized preview passed");
+            } catch (DatasetDataManage.PreviewQueryFailure failure) {
+                var diagnosis = AiPreviewFailure.diagnose(failure, "mysql");
+                require(diagnosis.reason() == AiPreviewFailure.UNKNOWN_COLUMN && diagnosis.databaseError().contains("MISSING"),
+                        "lost the column error during statement preparation");
+            }
             var joined = new DatasourceRequest();
             joined.setIsCross(true);
             joined.setExecutionDeadline(Long.MAX_VALUE);
