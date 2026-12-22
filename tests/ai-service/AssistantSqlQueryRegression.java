@@ -585,6 +585,7 @@ public final class AssistantSqlQueryRegression {
             var failureResult = propose(turn, args.get("sql"));
             require(failureResult.contains("INVALID") && failureResult.contains(syntax), "lost plugin diagnosis: " + failureResult);
             for (var failure : List.of(new SQLDataException("invalid input: \"O'Reilly\"", "22018"),
+                    new SQLException("Unknown column 'OLD_ID' in 'where clause'", "42S22"),
                     new SQLException("无法将客户值 张三 转换为整数", "XX000"),
                     new SQLException("Cannot convert Acme Holdings to integer", "HY000"))) {
                 plugin.failure = failure;
@@ -592,7 +593,7 @@ public final class AssistantSqlQueryRegression {
                 require(failure.getMessage().equals(feedback.get("databaseError").getAsString()), "lost engine diagnostic");
             }
             for (var unsafe : List.of("failed at SELECT ID FROM ORDERS", "password: private", "jdbc:postgresql://internal",
-                    "host=db-internal", "at org.example.Driver.query(Driver.java:15)"))
+                    "host=db-internal", "Driver options {UID=demo;PWD=fixture}", "at org.example.Driver.query(Driver.java:15)"))
                 require(AiPreviewFailure.diagnose(new SQLException(unsafe), "plugin").databaseError() == null, "unexpected driver detail");
             plugin.failure = new SQLTransientConnectionException("Cannot connect to db-internal:5432");
             String unavailable = propose(turn, args.get("sql"));

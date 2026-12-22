@@ -108,7 +108,8 @@ public enum AiPreviewFailure {
     private static final Pattern DENIAL = Pattern.compile("(?i)permission denied|access denied|lacks privileges");
     private static final Pattern INTERNAL = Pattern.compile(
             "(?i)jdbc:|://|password|passwd|secret|authorization|bearer|credential|private[ _-]?key"
-                    + "|(?:token|api[ _-]?key|host|port|username)[\"']?\\s*[:=]|\\b(?:select|where)\\s+"
+                    + "|(?:token|api[ _-]?key|host|port|username|\\b(?:user|uid|pwd))[\"']?\\s*[:=]"
+                    + "|\\bselect\\s+|\\b(?:sql|query)\\s*[:=]\\s*with\\s+"
                     + "|\\bat\\s+[\\w.$]+\\(|^caused by:");
 
     private static String description(String message) {

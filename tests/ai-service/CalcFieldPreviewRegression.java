@@ -1,5 +1,6 @@
 package io.dataease.ai;
 
+import io.dataease.ai.support.AiPreviewFailure;
 import io.dataease.api.chart.dto.DeSortField;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.api.permissions.dataset.dto.DataSetRowPermissionsTreeDTO;
@@ -122,7 +123,7 @@ public final class CalcFieldPreviewRegression {
              var protectedQueries = new AssistantSqlQueryRegression.Pool();
              var pool = new BasicDataSource() {
                  @Override public Connection getConnection() throws SQLException {
-                     if (failOnBorrow.get() > 0 && failOnBorrow.decrementAndGet() == 0) throw new SQLException("private-pool-error", "08001");
+                     if (failOnBorrow.get() > 0 && failOnBorrow.decrementAndGet() == 0) throw new SQLException("Cannot connect to db-internal:5432");
                      return super.getConnection();
                  }
              };
@@ -242,9 +243,10 @@ public final class CalcFieldPreviewRegression {
                     data.previewCalcField(draft, 201, System.currentTimeMillis() + 10000);
                     throw new AssertionError("Preview accepted an unavailable connection");
                 } catch (DatasetDataManage.PreviewQueryFailure expected) {
-                    if (!"08001".equals(driverCause(expected).getSQLState())
-                            || expected.getMessage().contains("private-pool-error"))
-                        throw new AssertionError("Borrow " + borrow + " must retain its SQLSTATE inside a safe preview error", expected);
+                    var diagnosis = AiPreviewFailure.diagnose(expected, schema.getType());
+                    if (diagnosis.reason() != AiPreviewFailure.CONNECTION || diagnosis.databaseError() != null
+                            || expected.getMessage().contains(driverCause(expected).getMessage()))
+                        throw new AssertionError("Borrow " + borrow + " must not implicate the formula or expose connection details", expected);
                 }
             }
             if (!mysql && (protectedQueries.guard == null || protectedQueries.rollbacks != protectedQueries.borrows))

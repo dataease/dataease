@@ -42,6 +42,7 @@ import org.apache.commons.dbcp2.DelegatingConnection;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.stereotype.Component;
 
@@ -80,6 +81,7 @@ public class CalciteProvider extends Provider {
     private static final class RegisteredPool extends BasicDataSource {
         private final String type;
         private final byte[] configDigest;
+        private String databaseSchema;
 
         RegisteredPool(DatasourceDTO source) {
             type = source.getType();
@@ -599,7 +601,7 @@ public class CalciteProvider extends Provider {
                     } catch (SQLException | RuntimeException failure) {
                         throw new StatementSetupFailure(failure);
                     }
-                    bindPreparedStatementValues(query, values, DatasourceConfiguration.DatasourceType.valueOf(source.getType()), null, null);
+                    bindPreparedStatementValues(query, request, DatasourceConfiguration.DatasourceType.valueOf(source.getType()), null, null);
                     previewTimeout(query, config.getQueryTimeout(), deadline);
                     try (ResultSet rows = executeQuery(query, sql)) {
                         return reader.read(rows);
@@ -644,7 +646,7 @@ public class CalciteProvider extends Provider {
         Long deadline = request.getExecutionDeadline();
         previewQueryTimeout(0, deadline);
         try (var statement = query.prepareStatement(request.getQuery())) {
-            bindPreparedStatementValues(statement, request.getTableFieldWithValues(), null, null, null);
+            bindPreparedStatementValues(statement, request, null, null, null);
             if (deadline != null) {
                 previewTimeout(statement, null, deadline);
             }
@@ -678,7 +680,25 @@ public class CalciteProvider extends Provider {
             access.acquire(sourceLock(alias).asReadLock());
             SchemaPlus source = registeredSchema(registry, alias);
             if (source != null) {
-                root.add(alias, CalciteSchema.from(source).schema.snapshot(version));
+                var schema = CalciteSchema.from(source).schema;
+                if (request.isRetainSqlFailureCause() && schema instanceof JdbcSchema jdbc
+                        && jdbc.getDataSource() instanceof RegisteredPool pool) {
+                    // Calcite borrows physical connections itself for metadata and pushdown.
+                    var preview = new DelegatingDataSource(pool) {
+                        @Override public Connection getConnection() throws SQLException {
+                            try {
+                                return super.getConnection();
+                            } catch (SQLException | RuntimeException failure) {
+                                throw new SQLTransientConnectionException(failure.getMessage(), failure);
+                            }
+                        }
+                    };
+                    var expression = Schemas.subSchemaExpression(root, alias, JdbcSchema.class);
+                    var convention = JdbcConvention.of(jdbc.dialect, expression, alias);
+                    root.add(alias, new JdbcSchema(preview, jdbc.dialect, convention, null, pool.databaseSchema));
+                } else {
+                    root.add(alias, schema.snapshot(version));
+                }
             }
         }
         return guarded.values();
@@ -825,7 +845,7 @@ public class CalciteProvider extends Provider {
             try (Connection con = queryConnection(datasourceRequest);
                  var readOnly = previewReadOnly(datasourceRequest, con)) {
                 Statement statement = getStatement(datasourceSchemaDTO, con, datasourceRequest, datasourceConfiguration, null);
-                bindPreparedStatementValues(statement, datasourceRequest.getTableFieldWithValues(), DatasourceConfiguration.DatasourceType.valueOf(datasourceSchemaDTO.getType()), oracleCharset, oracleTargetCharset);
+                bindPreparedStatementValues(statement, datasourceRequest, DatasourceConfiguration.DatasourceType.valueOf(datasourceSchemaDTO.getType()), oracleCharset, oracleTargetCharset);
                 resultSet = executeQuery(statement, datasourceRequest.getQuery());
                 datasetTableFields.addAll(getField(resultSet, datasourceRequest));
             } catch (Exception e) {
@@ -897,9 +917,10 @@ public class CalciteProvider extends Provider {
         return datasetTableFields;
     }
 
-    private void bindPreparedStatementValues(Statement statement, List<TableFieldWithValue> tableFieldWithValues,
+    private void bindPreparedStatementValues(Statement statement, DatasourceRequest request,
                                              DatasourceConfiguration.DatasourceType datasourceType,
                                              String oracleCharset, String oracleTargetCharset) throws SQLException {
+        var tableFieldWithValues = request.getTableFieldWithValues();
         if (!(statement instanceof PreparedStatement preparedStatement) || CollectionUtils.isEmpty(tableFieldWithValues)) {
             return;
         }
@@ -924,7 +945,9 @@ public class CalciteProvider extends Provider {
                     preparedStatement.setObject(i + 1, valueObject);
                 }
             } catch (SQLException | UnsupportedEncodingException e) {
-                throw new SQLException(e.getMessage() + ". VALUE: " + String.valueOf(tableFieldWithValue.getValue()) + " , TARGET TYPE: " + tableFieldWithValue.getColumnTypeName(), e);
+                if (request.getExecutionDeadline() != null) throw new StatementSetupFailure(e);
+                throw new SQLException(e.getMessage() + ". VALUE: " + String.valueOf(tableFieldWithValue.getValue()) + " , TARGET TYPE: " + tableFieldWithValue.getColumnTypeName(),
+                        request.isRetainSqlFailureCause() ? new StatementSetupFailure(e) : e);
             }
         }
     }
@@ -1141,8 +1164,11 @@ public class CalciteProvider extends Provider {
                         }
                         if (datasourceRequest.getExecutionDeadline() == null) LogUtil.info("execWithPreparedStatement param[" + (i + 1) + "](" + datasourceRequest.getTableFieldWithValues().get(i).getColumnTypeName() + "): " + datasourceRequest.getTableFieldWithValues().get(i).getValue());
                     } catch (SQLException e) {
-                        if (datasourceRequest.getExecutionDeadline() != null) throw e;
-                        throw new SQLException(e.getMessage() + ". VALUE: " + datasourceRequest.getTableFieldWithValues().get(i).getValue().toString() + " , TARGET TYPE: " + datasourceRequest.getTableFieldWithValues().get(i).getColumnTypeName());
+                        if (datasourceRequest.getExecutionDeadline() != null) throw new StatementSetupFailure(e);
+                        var parameter = datasourceRequest.getTableFieldWithValues().get(i);
+                        var failure = new SQLException(e.getMessage() + ". VALUE: " + parameter.getValue() + " , TARGET TYPE: " + parameter.getColumnTypeName());
+                        if (datasourceRequest.isRetainSqlFailureCause()) failure.initCause(new StatementSetupFailure(e));
+                        throw failure;
                     }
                 }
                 resultSet = ((PreparedStatement) statement).executeQuery();
@@ -1785,7 +1811,7 @@ public class CalciteProvider extends Provider {
         }
     }
 
-    private JdbcSchema createSchema(DatasourceSchemaDTO ds, SchemaPlus rootSchema, BasicDataSource dataSource) throws Exception {
+    private JdbcSchema createSchema(DatasourceSchemaDTO ds, SchemaPlus rootSchema, RegisteredPool dataSource) throws Exception {
         dataSource.setMaxWaitMillis(5 * 1000);
         dataSource.setTestWhileIdle(true);
         dataSource.setTestOnBorrow(true);
@@ -2004,6 +2030,7 @@ public class CalciteProvider extends Provider {
                 dataSource.setUrl(configuration.getJdbc());
                 databaseSchema = configuration.getDataBase();
         }
+        dataSource.databaseSchema = databaseSchema;
         if (datasourceType == DatasourceConfiguration.DatasourceType.impala) {
             return createKnownDialectSchema(rootSchema, ds, dataSource, databaseSchema);
         }
