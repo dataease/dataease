@@ -1469,10 +1469,16 @@ defineExpose({ open })
 
 .editor-preview {
   display: flex;
-  height: 360px;
+  height: auto;
+  max-height: 200px;
   border: 1px solid #dee0e3;
   border-radius: 4px;
   overflow: hidden;
+}
+
+.editor-preview.is-empty {
+  height: 360px;
+  max-height: none;
 }
 
 .preview-scroll {
