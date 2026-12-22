@@ -595,7 +595,7 @@ public class CalciteProvider extends Provider {
                     preview.verify(connection, source.getType(), previewQueryTimeout(config.getQueryTimeout(), deadline));
                 String sql = request.getQuery();
                 var values = request.getTableFieldWithValues();
-                try (Statement query = previewStatement(connection, sql, values)) {
+                try (Statement query = getPreparedStatement(connection, null, sql, values, null)) {
                     try {
                         query.setMaxRows(1);
                     } catch (SQLException | RuntimeException failure) {
@@ -1287,7 +1287,7 @@ public class CalciteProvider extends Provider {
         int timeout = previewQueryTimeout(datasourceConfiguration.getQueryTimeout(), datasourceRequest.getExecutionDeadline());
         if (datasourceRequest.isRetainSqlFailureCause()) {
             try {
-                statement = previewStatement(con, datasourceRequest.getQuery(), datasourceRequest.getTableFieldWithValues());
+                statement = getPreparedStatement(con, null, datasourceRequest.getQuery(), datasourceRequest.getTableFieldWithValues(), null);
             } catch (SQLException | RuntimeException failure) {
                 throw queryFailure(datasourceRequest, failure.getMessage(), failure);
             }
@@ -1296,16 +1296,6 @@ public class CalciteProvider extends Provider {
         }
         statement = getPreparedStatement(con, timeout, datasourceRequest.getQuery(), datasourceRequest.getTableFieldWithValues(), autoIncrementPkName, datasourceConfiguration);
         return statement;
-    }
-
-    private static Statement previewStatement(Connection connection, String sql, List<TableFieldWithValue> values) throws SQLException {
-        // Preparing parameterized SQL can itself return the engine's query diagnostic.
-        if (CollectionUtils.isNotEmpty(values)) return getPreparedStatement(connection, sql, null);
-        try {
-            return connection.createStatement();
-        } catch (SQLException | RuntimeException failure) {
-            throw new StatementSetupFailure(failure);
-        }
     }
 
     private static void previewTimeout(Statement statement, Integer configured, Long deadline) {
@@ -2633,22 +2623,34 @@ public class CalciteProvider extends Provider {
         if (connection == null) {
             throw new Exception("Failed to get connection!");
         }
-        if (CollectionUtils.isEmpty(values)) return getStatement(connection, queryTimeout);
-        PreparedStatement stat = null;
-        try {
-            stat = getPreparedStatement(connection, sql, autoIncrementPkName);
-            stat.setQueryTimeout(queryTimeout);
-        } catch (Exception e) {
-            DEException.throwException(e);
-        }
-        return stat;
+        return getPreparedStatement(connection, queryTimeout, sql, values, autoIncrementPkName);
     }
 
-    private static PreparedStatement getPreparedStatement(Connection connection, String sql, String autoIncrementPkName) throws SQLException {
-        if (StringUtils.isNotBlank(autoIncrementPkName)) {
-            return connection.prepareStatement(sql, new String[]{autoIncrementPkName});
+    // Previews defer the timeout to previewTimeout so a driver setup error stays distinct from a SQL error.
+    private Statement getPreparedStatement(Connection connection, Integer queryTimeout, String sql, List<TableFieldWithValue> values, String autoIncrementPkName) throws SQLException {
+        if (CollectionUtils.isNotEmpty(values)) {
+            PreparedStatement stat = null;
+            String pkName = autoIncrementPkName;
+            try {
+                if (StringUtils.isNotBlank(autoIncrementPkName)) {
+                    String[] generatedColumns = {pkName};
+                    stat = connection.prepareStatement(sql, generatedColumns);
+                } else {
+                    stat = connection.prepareStatement(sql);
+                }
+                if (queryTimeout != null) stat.setQueryTimeout(queryTimeout);
+            } catch (Exception e) {
+                if (queryTimeout == null) throw e;
+                DEException.throwException(e);
+            }
+            return stat;
         }
-        return connection.prepareStatement(sql);
+        if (queryTimeout != null) return getStatement(connection, queryTimeout);
+        try {
+            return connection.createStatement();
+        } catch (SQLException | RuntimeException failure) {
+            throw new StatementSetupFailure(failure);
+        }
     }
 
     private volatile Connection connection = null;
