@@ -915,12 +915,14 @@ const tagColor = computed(() => {
   return mixColor('ffffff', hexColor.substr(1), 20)
 })
 
+const getTagContainerWidth = () => (props.isConfig ? 415 : getCustomWidth())
+
 const tagWidth = computed(() => {
-  return (getCustomWidth() - 65) / 2 + 'px'
+  return (getTagContainerWidth() - 65) / 2 + 'px'
 })
 
 const tagTextWidth = computed(() => {
-  return (getCustomWidth() - 65) / 2 - 20 + 'px'
+  return (getTagContainerWidth() - 65) / 2 - 20 + 'px'
 })
 
 const activeItems = computed(() => {
