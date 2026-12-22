@@ -551,20 +551,27 @@ public final class AssistantSqlQueryRegression {
             String compiler = "SQL ERROR: Error while compiling statement: FAILED: SemanticException [Error 10011]: ";
             plugin.failure = new DEException(40001, compiler + "Invalid function vendorDate");
             require(propose(turn, args.get("sql")).contains("Invalid function vendorDate"), "missing plugin compiler error");
+            for (var denial : List.of("Permission denied", "User lacks privileges on table ORDERS")) {
+                plugin.failure = new DEException(40001, compiler + denial);
+                String fallback = propose(turn, args.get("sql"));
+                require(fallback.contains(MANUAL) && !fallback.contains("databaseError"), "unexpected plugin correction: " + fallback);
+            }
             String syntax = "SQL ERROR: line 1, column 22, nearby [`] has error: Syntax error";
             plugin.failure = new DEException(40001, syntax);
             var failureResult = propose(turn, args.get("sql"));
             require(failureResult.contains("INVALID") && failureResult.contains(syntax), "lost plugin diagnosis: " + failureResult);
             for (var unsafe : List.of("invalid input 'private_data'", "invalid argument [unbound_value]",
                     "Unknown column private_column", "Unknown column privateColumn", "unknown function [vendor]", "Invalid function private_name",
-                    "Permission denied", "User lacks privileges on table ORDERS",
-                    "invalid input Acme42", "Invalid argument 48261 for function vendorDate",
+                    "invalid input Acme42", "invalid input: Acme42", "invalid integer: \"O'Reilly\"", "Invalid argument 48261 for function vendorDate",
                     "failed at SELECT ID FROM ORDERS", "password: private", "jdbc:postgresql://internal")) {
                 var failure = new SQLSyntaxErrorException(unsafe, "42601");
                 var diagnostic = AiPreviewFailure.diagnose(failure, "plugin", args.get("sql")).databaseError();
-                require(diagnostic == null || !diagnostic.matches(".*(private|privileges|denied|unbound_value|\\[vendor]|Acme42|48261|SELECT|jdbc).*"),
+                require(diagnostic == null || !diagnostic.matches(".*(private|unbound_value|\\[vendor]|Acme42|Reilly|48261|SELECT|jdbc).*"),
                         "unexpected driver detail");
             }
+            plugin.failure = new SQLTransientConnectionException("Cannot connect to db-internal:5432");
+            String unavailable = propose(turn, args.get("sql"));
+            require(unavailable.contains(MANUAL) && unavailable.contains("CONNECTION") && !unavailable.contains("db-internal"), unavailable);
             for (String state : List.of("42501", "28000", "08001", "HYT00")) {
                 var failure = new SQLSyntaxErrorException("Unknown function [vendorDate]", "42601");
                 failure.setNextException(new SQLException("private-driver-message", state));

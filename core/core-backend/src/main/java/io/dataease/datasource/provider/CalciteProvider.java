@@ -1075,8 +1075,13 @@ public class CalciteProvider extends Provider {
     }
 
     private Connection queryConnection(DatasourceRequest request) throws SQLException {
-        return request instanceof SqlPreviewRequest ? captureEngineDataSource(request.getDatasource()).getConnection()
-                : getConnectionFromPool(request.getDatasource().getId());
+        try {
+            return request instanceof SqlPreviewRequest ? captureEngineDataSource(request.getDatasource()).getConnection()
+                    : getConnectionFromPool(request.getDatasource().getId());
+        } catch (SQLException | RuntimeException failure) {
+            if (request.getExecutionDeadline() == null) throw failure;
+            throw new ReadOnlySetupFailure(request.getDatasource(), true, failure);
+        }
     }
 
     public Map<String, Object> jdbcFetchResultField(DatasourceRequest datasourceRequest) throws DEException {
