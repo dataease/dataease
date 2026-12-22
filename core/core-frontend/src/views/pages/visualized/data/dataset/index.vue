@@ -1291,7 +1291,10 @@ const proxyAllowDrop = throttle((arg1, arg2) => {
         </div>
       </template>
       <template v-else-if="mounted">
-        <empty-background :description="t('deDataset.on_the_left')" img-type="select" />
+        <empty-background
+          :description="t('deDataset.on_the_left')"
+          img-type="select-left-resource"
+        />
       </template>
     </div>
     <relationChart ref="relationChartRef"></relationChart>

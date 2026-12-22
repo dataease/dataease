@@ -7,7 +7,7 @@ import { useCache } from '@/hooks/web/useCache'
 import { ElMessage } from 'element-plus-secondary'
 import { cloneDeep } from 'lodash-es'
 import { useI18n } from '@/hooks/web/useI18n'
-import nothingTree from '@/assets/img/nothing-tree.png'
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { BusiTreeRequest } from '@/models/tree/TreeNode'
 import { filterFreeFolder, getHighlightSegments } from '@/utils/utils'
 import { createFolder, listDataFillingForms, move, reName, save } from '../data-filling'
@@ -382,7 +382,7 @@ const emits = defineEmits(['finish', 'onDfSave'])
             </template>
           </el-tree>
           <div v-if="searchEmpty" class="empty-search">
-            <img :src="nothingTree" />
+            <img :src="emptyStateIcons['no-results']" />
             <span>{{ t('data_set.relevant_content_found') }}</span>
           </div>
         </div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { uuid } from 'vue-uuid'
 import useClipboard from 'vue-clipboard3'
@@ -395,6 +396,7 @@ const submit = async () => {
         </div>
         <el-empty
           v-else
+          :image="emptyStateIcons[options.length ? 'no-results' : 'no-data']"
           :description="tr(options.length ? 'noMatchingPhysicalTables' : 'aiNoTables')"
         />
       </section>

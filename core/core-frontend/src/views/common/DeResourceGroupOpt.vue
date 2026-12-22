@@ -4,7 +4,7 @@ import icon_searchOutline_outlined from '@/assets/svg/icon_search-outline_outlin
 import { ref, reactive, computed, watch, toRefs, nextTick } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useCache } from '@/hooks/web/useCache'
-import nothingTree from '@/assets/img/nothing-tree.png'
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { BusiTreeNode } from '@/models/tree/TreeNode'
 import {
   copyResource,
@@ -455,7 +455,7 @@ const emits = defineEmits(['finish'])
             </template>
           </el-tree>
           <div v-if="searchEmpty" class="empty-search">
-            <img :src="nothingTree" />
+            <img :src="emptyStateIcons['no-results']" />
             <span>{{ t('visualization.no_content') }}</span>
           </div>
         </div>

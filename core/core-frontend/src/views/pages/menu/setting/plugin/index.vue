@@ -48,13 +48,13 @@
         <el-empty
           v-if="state.originData?.length"
           class="plugin-empty"
-          :image="nothingSearch"
+          :image="emptyStateIcons['no-results']"
           :description="t('system.relevant_content_found')"
         />
         <el-empty
           v-else
           class="plugin-empty"
-          :image="nothingNone"
+          :image="emptyStateIcons['no-data']"
           :description="t('system.no_plugins_yet')"
         >
           <PluginUpload @on-success="installSuccess">
@@ -135,8 +135,7 @@ import icon_upload_outlined from '@/assets/svg/icon_upload_outlined.svg'
 import { ref, reactive, onMounted } from 'vue'
 import { loadPluginApi, PluginItem, unInstallApi } from '@/views/menu/setting/plugin/data'
 import { useI18n } from '@/hooks/web/useI18n'
-import nothingNone from '@/assets/img/nothing-none-gray.png'
-import nothingSearch from '@/assets/img/nothing-tree.png'
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { confirmPluginOperation } from '@/views/menu/setting/plugin/operationConfirmation'
 import PluginUpload from '@/views/menu/setting/plugin/PluginUpload.vue'
 import SettingPageHeader from '@/views/system/common/SettingPageHeader.vue'

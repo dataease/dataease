@@ -68,9 +68,12 @@
                 v-if="!state.currentTemplateShowList.length && !state.templateFilterText"
                 class="custom-position"
               >
-                <Icon name="dv-empty">
-                  <dvEmpty style="width: 125px; height: 125px" class="svg-icon" />
-                </Icon>
+                <img
+                  :src="emptyStateIcons['no-data']"
+                  style="width: 125px; height: 125px"
+                  class="svg-icon"
+                  alt=""
+                />
                 <span style="margin-top: 8px; font-size: 14px">
                   {{ t('template_manage.no_template') }}
                 </span>
@@ -81,9 +84,12 @@
                 v-if="!currentTemplateShowListComputed.length && state.templateFilterText"
                 class="custom-position"
               >
-                <Icon name="dv-nothing">
-                  <dvNothing style="width: 125px; height: 125px" class="svg-icon" />
-                </Icon>
+                <img
+                  :src="emptyStateIcons['no-results']"
+                  style="width: 125px; height: 125px"
+                  class="svg-icon"
+                  alt=""
+                />
                 <span style="margin-top: 8px; font-size: 14px">
                   {{ t('template_manage.not_found') }}
                 </span>
@@ -127,9 +133,12 @@
     </div>
     <div class="container-sys-param" v-show="!state.templateCategories.length">
       <el-row style="height: 100%" class="custom-position">
-        <Icon name="dv-empty">
-          <dvEmpty style="width: 125px; height: 125px" class="svg-icon" />
-        </Icon>
+        <img
+          :src="emptyStateIcons['no-data']"
+          style="width: 125px; height: 125px"
+          class="svg-icon"
+          alt=""
+        />
         <span style="margin-top: 8px; font-size: 14px">
           <el-button
             style="float: right"
@@ -221,8 +230,7 @@
 
 <script lang="ts" setup>
 import deSearch from '@/assets/svg/de-search.svg'
-import dvEmpty from '@/assets/svg/dv-empty.svg'
-import dvNothing from '@/assets/svg/dv-nothing.svg'
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import {
   save,
   templateDelete,

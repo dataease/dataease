@@ -172,9 +172,11 @@
               style="height: 100%"
               class="custom-position"
             >
-              <Icon name="dv-empty"
-                ><dvEmpty style="width: 125px; height: 125px" class="svg-icon"
-              /></Icon>
+              <img
+                :src="emptyStateIcons['select-left-resource']"
+                style="width: 125px; height: 125px"
+                alt=""
+              />
               <span style="margin-top: 8px; font-size: 14px">
                 {{ t('visualization.indicator_linkage') }}</span
               >
@@ -279,9 +281,11 @@
               </el-row>
             </el-row>
             <el-row v-else style="height: 100%" class="custom-position">
-              <Icon name="dv-empty"
-                ><dvEmpty style="width: 125px; height: 125px" class="svg-icon"
-              /></Icon>
+              <img
+                :src="emptyStateIcons['select-left-resource']"
+                style="width: 125px; height: 125px"
+                alt=""
+              />
               <span style="margin-top: 8px; font-size: 14px">
                 {{ t('visualization.select_linkage_tips') }}</span
               >
@@ -306,7 +310,7 @@ import { iconChartMap } from '@/components/icon-group/chart-list'
 import datasetOutline from '@/assets/svg/dataset-outline.svg'
 import dvLinkTarget from '@/assets/svg/dv-link-target.svg'
 import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
-import dvEmpty from '@/assets/svg/dv-empty.svg'
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { queryVisualizationJumpInfo } from '@/api/visualization/linkJump'
 import { reactive, ref, nextTick, watch, computed } from 'vue'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
