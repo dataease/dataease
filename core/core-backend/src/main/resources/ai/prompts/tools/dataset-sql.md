@@ -81,6 +81,10 @@
 
 本次查询执行失败。结合 databaseError、当前方言和已核对的字段分析原因，有依据时修正并重新提交。VALIDATION 只表示查询失败，缺少详情时不要猜测具体原因。
 
+## propose_sql.preview_failed
+
+本次预览失败，原因尚未确认。向作者说明已知情况，有独立依据时再修正并重新提交。不要让作者应用这条失败的建议后自行运行。
+
 ## sqlserver.ordering
 
 作者要求排序、取前 N 行或分页时，同时交付 SQL 建议和排序范围说明。DataEase 将查询作为派生表执行，SQL Server 会拒绝其中单独的 ORDER BY。

@@ -60,7 +60,7 @@ final class DatasetSqlDeliveryRegression {
                     ? call("provider_call_id", "propose_sql", JSON.writeValueAsString(Map.of("sql", DENIED_SQL)))
                     : chunks();
             case "sql-delivery-terminal-read", "sql-delivery-terminal-references", "sql-delivery-terminal-shape",
-                 "sql-delivery-terminal-generic", "sql-delivery-terminal-table-scope" -> {
+                 "sql-delivery-terminal-generic", "sql-delivery-terminal-preview", "sql-delivery-terminal-table-scope" -> {
                 long corrections = messages.findValuesAsText("role").stream().filter("tool"::equals).count();
                 String callId = "provider_call_id" + corrections;
                 if (mode.equals("sql-delivery-terminal-table-scope")) {
@@ -74,6 +74,7 @@ final class DatasetSqlDeliveryRegression {
                 String sql = switch (mode) {
                     case "sql-delivery-terminal-read" -> DENIED_SQL;
                     case "sql-delivery-terminal-references" -> FREE_SQL + corrections;
+                    case "sql-delivery-terminal-preview" -> "SELECT " + corrections + " AS PREVIEW_ERROR";
                     case "sql-delivery-terminal-shape" -> "SELECT " + "(".repeat(161) + corrections + ")".repeat(161);
                     default -> "SELECT " + corrections + " FROM WHERE";
                 };
@@ -828,6 +829,7 @@ final class DatasetSqlDeliveryRegression {
                 new Rejection("references", "table_unchecked", "sql_references_unverified"),
                 new Rejection("shape", "unsupported_shape", "sql_unsupported_shape"),
                 new Rejection("generic", "parse", "sql_validation_failed"),
+                new Rejection("preview", "preview_failed", "tool_execution_failed"),
                 new Rejection("table-scope", "table_outside_task", "table_outside_task"))) {
             var session = openForAudit(mvc, "proposal-" + expected.scenario());
             int before = requests.size();

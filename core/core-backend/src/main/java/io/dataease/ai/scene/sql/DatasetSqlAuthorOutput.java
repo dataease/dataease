@@ -32,7 +32,7 @@ final class DatasetSqlAuthorOutput {
     private static final Set<String> TABLE_TOOLS = Set.of("search_physical_tables", "get_table_fields", "get_named_table_fields", "read_relations");
     private static final String TABLE_OUTSIDE_TASK = "table_outside_task";
     private static final Set<String> REJECTION_REASONS = Set.of(
-            "read_query", "parse", "native_syntax", "unsupported_shape", "identifier", "namespace", "table_unchecked", "column_unchecked",
+            "read_query", "parse", "native_syntax", "preview_failed", "unsupported_shape", "identifier", "namespace", "table_unchecked", "column_unchecked",
             "ambiguous", "wildcard_scope");
 
     private DatasetSqlAuthorOutput() { }
@@ -82,6 +82,7 @@ final class DatasetSqlAuthorOutput {
         if (namespaceCheckFailed(data)) return "tool_execution_failed";
         return switch (data.path("code").asText()) {
             case "read_query" -> "sql_read_query_required";
+            case "preview_failed" -> "tool_execution_failed";
             case "table_unchecked", "column_unchecked", "ambiguous" -> "sql_references_unverified";
             case "unsupported_shape" -> "sql_unsupported_shape";
             default -> "sql_validation_failed";
@@ -109,7 +110,9 @@ final class DatasetSqlAuthorOutput {
                 String code = data.path("code").asText();
                 boolean known = REJECTION_REASONS.contains(code);
                 if (known) visible.put("code", code);
-                if (namespaceCheckFailed(data)) {
+                if ("preview_failed".equals(code)) {
+                    visible.put("message", text(locale, "tool_execution_failed"));
+                } else if (namespaceCheckFailed(data)) {
                     String reason = data.path("reason").asText();
                     visible.put("reason", reason);
                     visible.put("message", text(locale, "sql_author_namespace_" + reason.toLowerCase(Locale.ROOT)));

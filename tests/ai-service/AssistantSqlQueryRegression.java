@@ -527,7 +527,8 @@ public final class AssistantSqlQueryRegression {
             var args = Map.of("sql", "SELECT vendorDate(`ID`) FROM `ORDERS`");
             plugin.templateFailure = new SQLSyntaxErrorException("Unknown function [vendorDate]", "42601");
             String template = propose(turn, args.get("sql"));
-            require(template.contains(MANUAL) && !template.contains("databaseError"), "blamed candidate for host SQL: " + template);
+            require(template.contains("INVALID") && template.contains("preview_failed") && !template.contains("databaseError"),
+                    "host preview failure must not produce a draft or blame the SQL: " + template);
             plugin.templateFailure = new SQLException("private-access", "42501");
             requireDenied(turn, args.get("sql"));
             plugin.templateFailure = null;
@@ -554,7 +555,8 @@ public final class AssistantSqlQueryRegression {
             for (var denial : List.of("Permission denied", "User lacks privileges on table ORDERS")) {
                 plugin.failure = new DEException(40001, compiler + denial);
                 String fallback = propose(turn, args.get("sql"));
-                require(fallback.contains(MANUAL) && !fallback.contains("databaseError"), "unexpected plugin correction: " + fallback);
+                require(fallback.contains("INVALID") && fallback.contains("preview_failed") && !fallback.contains("databaseError"),
+                        "unverified plugin denial must not produce a draft or blame the SQL: " + fallback);
             }
             String syntax = "SQL ERROR: line 1, column 22, nearby [`] has error: Syntax error";
             plugin.failure = new DEException(40001, syntax);

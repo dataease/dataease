@@ -324,6 +324,8 @@ sequenceDiagram
 
 引擎拒绝候选 SQL 时，工具返回 `INVALID`，并在本轮的 `databaseError` 中提供可披露的引擎报错。识别不了错误码时用 `VALIDATION` 表示查询失败，模型仍可分析、修正并重新预览。数据转换等 `DATA` 异常可能直接包含业务值，只反馈类别。其他错误缺少安全可用的详情时也只反馈失败事实和已知类别。JDBC、插件、跨源查询和 ES 的 SQL 错误共用这一处理。建议卡和历史工具摘要不保留具体报错。
 
+预览失败但无法确认原因时，工具向模型返回 `INVALID / preview_failed`。模型可以解释失败或依据其他证据修正，纠错机会耗尽也不会把失败的候选交付为建议卡。旧记录中的 `MANUAL_VALIDATION_REQUIRED / FAILED` 只显示预览失败。
+
 表引用已核实后，若参数缺失、连接异常、超时或无法保证受控预览，草稿标为 `MANUAL_VALIDATION_REQUIRED`。已知的参数缺失、超时、连接失败等原因由 `sqlValidationReason` 传递，界面据此提示下一步，旧记录保留 `NOT_RUN`。
 
 若单源 SQL 省略了已配置的限定名，且在确认目标表之前发生数据源连接失败或超时，工具返回 `INVALID / namespace` 和 `expectedTableReference`，并在 `reason` 中保留 `CONNECTION` 或 `TIMEOUT`。这表示核对未完成，不能据此判定表名错误或越权。该建议不可应用。[预览与错误分类](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlValidation.java)
