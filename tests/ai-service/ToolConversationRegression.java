@@ -930,6 +930,11 @@ public final class ToolConversationRegression {
                             var field = new TableField(); field.setOriginName(name); field.setType("ID".equals(name) ? "BIGINT" : "VARCHAR"); return field;
                         }).toList();
                     }
+                    if (mode.get().startsWith("formula-batch-projection-acl")) {
+                        yield List.of("ID", "HOUR", "PRIVATE_CODE").stream().map(name -> {
+                            var field = new TableField(); field.setOriginName(name); field.setType("BIGINT"); return field;
+                        }).toList();
+                    }
                     var field = new TableField(); field.setOriginName("ID"); field.setName("Identifier"); field.setType("BIGINT"); field.setValue(List.of("sample-secret")); yield List.of(field);
                 }
                 default -> throw new AssertionError("unexpected datasource operation " + method.getName());

@@ -275,6 +275,21 @@ public class DatasetDataManage {
             DEException.throwException(Translator.get("i18n_no_fields"));
         }
 
+        // The assistant already restored aliases from its grant. Manual drafts may omit them.
+        // Compile the inner projection with the same names that the outer formulas will use.
+        Map<Long, DatasetTableFieldDTO> savedFields = new HashMap<>();
+        if (fieldId == null && !checkPermission && fields.stream().anyMatch(f -> Objects.equals(f.getExtField(), ExtFieldConstant.EXT_CALC))) {
+            for (var field : fields) {
+                if (!Objects.equals(field.getExtField(), ExtFieldConstant.EXT_NORMAL)) continue;
+                var saved = datasetTableFieldManage.selectById(field.getId());
+                savedFields.put(field.getId(), saved);
+                if (saved != null && StringUtils.isNotBlank(saved.getDataeaseName())
+                        && Objects.equals(saved.getDatasetTableId(), field.getDatasetTableId())
+                        && Objects.equals(saved.getOriginName(), field.getOriginName())) {
+                    field.setDataeaseName(saved.getDataeaseName());
+                }
+            }
+        }
         Map<String, Object> sqlMap = saving ? datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, null)
                 : datasetSQLManage.getUnionSQLForPreview(datasetGroupInfoDTO);
         String sql = (String) sqlMap.get("sql");
@@ -290,7 +305,7 @@ public class DatasetDataManage {
                 || fields.stream().noneMatch(f -> fieldId.equals(f.getId()) && Objects.equals(f.getExtField(), 2)))) {
             throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
         }
-        buildFieldName(sqlMap, fields);
+        buildFieldName(sqlMap, fields, savedFields);
         Map<Long, DatasourceSchemaDTO> dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
         DatasourceUtils.checkDsStatus(dsMap);
         List<String> dsList = new ArrayList<>();
@@ -745,10 +760,15 @@ public class DatasetDataManage {
     }
 
     public void buildFieldName(Map<String, Object> sqlMap, List<DatasetTableFieldDTO> fields) {
+        buildFieldName(sqlMap, fields, Collections.emptyMap());
+    }
+
+    private void buildFieldName(Map<String, Object> sqlMap, List<DatasetTableFieldDTO> fields, Map<Long, DatasetTableFieldDTO> savedFields) {
         // 获取内层union sql和字段
         List<DatasetTableFieldDTO> unionFields = (List<DatasetTableFieldDTO>) sqlMap.get("field");
         for (DatasetTableFieldDTO datasetTableFieldDTO : fields) {
-            DatasetTableFieldDTO dto = datasetTableFieldManage.selectById(datasetTableFieldDTO.getId());
+            Long id = datasetTableFieldDTO.getId();
+            DatasetTableFieldDTO dto = savedFields.containsKey(id) ? savedFields.get(id) : datasetTableFieldManage.selectById(id);
             if (ObjectUtils.isEmpty(dto)) {
                 if (Objects.equals(datasetTableFieldDTO.getExtField(), ExtFieldConstant.EXT_NORMAL)) {
                     for (DatasetTableFieldDTO fieldDTO : unionFields) {

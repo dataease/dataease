@@ -36,9 +36,9 @@ public final class CalcFieldValidator {
             + "|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?"
             + "|\\s+|::|[(),+*/%<>=!|&^~-]");
     private static final Pattern TRAILING_COMMA = Pattern.compile(",\\s*\\)");
-    // Reserved table, projection, group and sort aliases from SQLConstants and TableUtils.
+    // Reserved schema, table, projection, group and sort aliases from SQLConstants and TableUtils.
     private static final Pattern ARGUMENT = Pattern.compile(
-            "(?!(?:F_|T_A_|G_A_|O_AX_|O_AY_|W_A_|DE_CALC_FIELD_PLACEHOLDER_))[A-Z_][A-Z_0-9]*");
+            "(?!(?:S_A_[0-9]+$|F_|T_A_|G_A_|O_AX_|O_AY_|W_A_|DE_CALC_FIELD_PLACEHOLDER_))[A-Z_][A-Z_0-9]*");
 
     private CalcFieldValidator() {}
 

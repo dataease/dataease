@@ -153,6 +153,22 @@ public class DatasetSqlCompiler {
         }
     }
 
+    private static String fieldAlias(DatasetTableFieldDTO field) {
+        return StringUtils.isEmpty(field.getDataeaseName())
+                ? TableUtils.fieldNameShort(field.getDatasetTableId() + "_" + field.getOriginName())
+                : field.getDataeaseName();
+    }
+
+    // A root SELECT may expose the physical name directly. Joined children always emit AS.
+    private static boolean usesPhysicalName(String sourceType, boolean root) {
+        return root && StringUtils.equalsIgnoreCase(sourceType, "es");
+    }
+
+    /** Use the compiler's naming rules before a restricted column is removed from a preview. */
+    public static String projectedName(DatasetTableFieldDTO field, String sourceType, boolean root) {
+        return usesPhysicalName(sourceType, root) ? field.getOriginName() : fieldAlias(field);
+    }
+
     private Map<String, Object> compile(DatasetGroupInfoDTO dataTableInfoDTO, ChartExtRequest chartExtRequest, CoreDatasource coreDatasource,
                                         boolean isFromDataSet, Map<Long, DatasourceSchemaDTO> dsMap) throws Exception {
         // 获取所有字段，将dataeaseName赋值给currentField中的dataeaseName
@@ -211,12 +227,7 @@ public class DatasetSqlCompiler {
                             Utils.validateSqlInjectionRisk(f.getDateFormat());
                         }
 
-                        String alias;
-                        if (StringUtils.isEmpty(f.getDataeaseName())) {
-                            alias = TableUtils.fieldNameShort(f.getDatasetTableId() + "_" + f.getOriginName());
-                        } else {
-                            alias = f.getDataeaseName();
-                        }
+                        String alias = fieldAlias(f);
                         f.setFieldShortName(alias);
                         f.setDataeaseName(f.getFieldShortName());
                         f.setDatasetTableId(datasetTable.getId());
@@ -233,11 +244,10 @@ public class DatasetSqlCompiler {
                                 suffix = datasourceType.getSuffix();
                             }
                         }
-                        if (StringUtils.equalsIgnoreCase(datasourceType.getType(), "es")) {
-                            projectedColumns.add(f.getOriginName());
+                        projectedColumns.add(projectedName(f, datasourceType.getType(), true));
+                        if (usesPhysicalName(datasourceType.getType(), true)) {
                             return table.getTableAlias() + "." + prefix + f.getOriginName() + suffix;
                         } else {
-                            projectedColumns.add(alias);
                             return table.getTableAlias() + "." + prefix + f.getOriginName() + suffix + " AS " + prefix + alias + suffix;
                         }
                     })
@@ -405,12 +415,7 @@ public class DatasetSqlCompiler {
                             }
                         }
 
-                        String alias;
-                        if (StringUtils.isEmpty(f.getDataeaseName())) {
-                            alias = TableUtils.fieldNameShort(f.getDatasetTableId() + "_" + f.getOriginName());
-                        } else {
-                            alias = f.getDataeaseName();
-                        }
+                        String alias = fieldAlias(f);
 
                         f.setFieldShortName(alias);
                         f.setDataeaseName(f.getFieldShortName());

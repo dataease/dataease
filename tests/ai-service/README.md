@@ -245,11 +245,15 @@ npm --prefix tests/browser test -- --config=playwright.dataset-calc-assistant.co
 
 原生函数参数回归先手写 `TIMESTAMPDIFF(HOUR, [开始时间], [结束时间])`，再由另一个计算字段引用它并用 `/ 24.0` 换算为天。直连和跨源预览都要从 23:00 到次日 01:00 算出 2 小时，保存前校验通过后，助手预览应返回 `DETAIL_PASS`。这里用常量构造时间列，未覆盖 Calcite 将计算下推到物理表的行为。另用 [CalcFieldValidatorTest](../../core/core-backend/src/test/java/io/dataease/engine/calc/CalcFieldValidatorTest.java) 检查原文保留、嵌套引用、图表独立保存、隐藏列重名以及无法确认查询输出范围时的拒绝行为。
 
-输出列名回归应同时覆盖直接输出物理列和使用别名的查询。用 ES 验证 `CONVERT([金额], INTEGER)`，用插件比较自动别名和保留的同名别名。将同名列分别设为未选、内层已输出、仅在外层隐藏。后两种情况即使引用字段列表里没有这列，也必须在查询前拒绝。关闭 AI 后手写、保存并重读可用公式，核对结果和原有字段。
+输出列名回归应同时覆盖直接输出物理列和使用别名的查询。用 ES 验证 `CONVERT([金额], INTEGER)`，用插件比较自动别名和保留的同名别名。将同名列分别设为未选、内层已输出、仅在外层隐藏。后两种情况即使引用字段列表里没有这列，也必须在查询前拒绝。
+
+关闭 AI 后，在图表中新建计算字段 A，再用 B 引用 A，C 引用 B。保存、清空持久化会话后重读并实际取数。修改 A 的时间单位，核对 B、C 的结果、参数覆盖和无关存量公式。再让内层输出列与单位重名，分别验证直接保存、引用保存、编辑及引用数据集计算字段均被拒绝，重读确认未写入。检查重复引用只编译一次，无独立参数时不编译。表目录查询应在写事务外，写入失败后应能回滚。
 
 用[受控会话](CalcFieldCorrectionBatchRegression.java)一次提交两个候选。首条自身与输出列重名时应返回 `INVALID / invalid_formula`，同批第二条通过后仅有一条建议。将同样的冲突放到其他字段或引用链中，预期首条 `PREVIEW_FAILED / dataset_preview_failed`、第二条 `DEFERRED`，没有可应用建议。在[仅支持手动校验的 SQL 草稿](CalcFieldRegression.java)中分别测试目标和其他字段含有未核实的独立参数，检查失败候选不能应用，取列和预览次数不增加。
 
-用真实模型核对纠错时，分别验证正确公式、错误单位 `HOURR`、自主选择函数和目标参数与输出列重名。可在 H2 上把起始时间列输出为 `hour`，要求助手先复核 `TIMESTAMPDIFF(HOUR, [开始时间], [结束时间])`，失败后换用带引号的单位。核对下一次模型请求：重名应收到 `invalid_formula`，拼写错误应收到数据库诊断。分别记录输入、修正公式、样本值和应用检查结果。
+在[列权限回归](CalcFieldRegression.java)中同时隐藏同名列和包含冲突参数的存量计算字段。候选即使只引用可见列，也应返回 `dataset_preview_failed`，不执行查询、不给出建议。另用[实际编译器](CalcFieldPreviewRegression.java)验证草稿省略已保存的别名时，手动预览与保存校验都在查询前拒绝重名参数，每次只读取一次对应字段。
+
+用真实模型核对纠错时，分别验证正确公式、错误单位 `HOURR`、自主选择函数和目标参数与输出列重名。在 H2 上保留两个可见时间字段，让第三列以 `hour` 输出并保持勾选，分别设置禁用和脱敏。草稿中省略第三列的别名。要求助手先复核 `TIMESTAMPDIFF(HOUR, [开始时间], [结束时间])`，失败后换用带引号的单位。检查下一次模型请求，重名应收到 `invalid_formula`，拼写错误应收到数据库诊断。核对受限字段没有进入模型上下文或助手预览 SQL。记录修正公式、预览值和应用结果，再将建议回填到原画布，分别验证手动预览和保存。用未勾选列和已更名的输出列作为对照。
 
 When reusing an older `CoreApplication.jar`, `--ai-classpath` may include current compiled SDK/dependency directories as well as jars. The runner prioritizes the compiled test/source overlay and those current directories before the packaged baseline. The installed license SDK must match the current parent version. No product Maven lifecycle or dependency download is performed by the runner.
 

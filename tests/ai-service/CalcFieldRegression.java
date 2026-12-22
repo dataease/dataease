@@ -2,6 +2,7 @@ package io.dataease.ai;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.dataease.ai.CalcFieldCorrectionBatchRegression.ProjectionResult;
 import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.scene.calc.AiCalcFieldScene;
 import io.dataease.ai.engine.conversation.AiConversationManage;
@@ -174,8 +175,10 @@ final class CalcFieldRegression {
             @Override public List<DatasetTableFieldDTO> filterColumnPermissions(List<DatasetTableFieldDTO> fields,
                     Map<String, ColumnPermissionItem> masked, Long dataset, Long actor) {
                 if ("columns-unavailable".equals(columnPolicy)) throw new IllegalStateException("private-columns");
+                if ("hidden-both".equals(columnPolicy)) return fields.stream().filter(f -> !Set.of(102L, 302L).contains(f.getId())).toList();
                 if ("hidden".equals(columnPolicy)) return fields.stream().filter(f -> !Objects.equals(f.getId(), 102L)).toList();
-                if ("masked".equals(columnPolicy)) masked.put("saved_price", new ColumnPermissionItem());
+                if ("masked".equals(columnPolicy) && fields.stream().anyMatch(f -> "saved_price".equals(f.getDataeaseName())))
+                    masked.put("saved_price", new ColumnPermissionItem());
                 return fields;
             }
         };
@@ -184,7 +187,7 @@ final class CalcFieldRegression {
                 permissions, destinations, groups, fields, policies);
         var preview = new DatasetDataManage() {
             @Override public String previewCalcField(DatasetGroupInfoDTO draft, long fieldId, long deadline) throws Exception {
-                if ("calc-projection".equals(previewMode)) return previewProjection(draft, fieldId, deadline);
+                if ("calc-projection".equals(previewMode)) return previewProjection(draft, fieldId, deadline, policies);
                 if ("calc-unsafe-sibling".equals(previewMode)) throw new AssertionError("Unsafe sibling reached preview");
                 String value = draft.getAllFields().stream().filter(f -> f.getId() == fieldId).findFirst().orElseThrow().getOriginName();
                 if ("missing-verdict".equals(previewMode)) return null;
@@ -381,8 +384,9 @@ final class CalcFieldRegression {
     }
 
     // Exercise the actual projection check between the compiled inner query and the provider.
-    private String previewProjection(DatasetGroupInfoDTO draft, long fieldId, long deadline) throws Exception {
+    private String previewProjection(DatasetGroupInfoDTO draft, long fieldId, long deadline, PermissionManage policies) throws Exception {
         var data = new DatasetDataManage();
+        ReflectionTestUtils.setField(data, "permissionManage", policies);
         ReflectionTestUtils.setField(data, "datasetTableFieldManage", new DatasetTableFieldManage(null) {
             @Override public DatasetTableFieldDTO selectById(Long id) { return null; }
         });
@@ -390,21 +394,27 @@ final class CalcFieldRegression {
             @Override public Map<String, Object> getUnionSQLForPreview(DatasetGroupInfoDTO dataset) {
                 var source = new DatasourceSchemaDTO();
                 source.setId(11L);
-                source.setType("mysql");
+                source.setType(connector);
                 source.setConfiguration("{}");
+                if (dataset.getId() != null && (dataset.getAllFields().stream().anyMatch(f -> f.getId() == 102L)
+                        || dataset.getUnion().getFirst().getCurrentDsFields().stream().anyMatch(f -> f.getId() == 102L && f.getChecked())))
+                    throw new AssertionError("Restricted column reached preview compilation");
                 var price = dataset.getAllFields().getFirst();
-                price.setDataeaseName("hour");
-                return Map.of("sql", "SELECT 23 AS `hour`", "field", List.of(price), "projectedColumns", List.of("hour"),
+                String output = dataset.getId() == null ? "hour" : "ID";
+                price.setDataeaseName(output);
+                return Map.of("sql", "SELECT 23 AS `" + output + "`", "field", List.of(price), "projectedColumns", List.of(output),
                         "dsMap", Map.of(11L, source), "isFullJoin", false);
             }
         });
         var previous = SpringContextUtil.getApplicationContext();
         try (var context = new GenericApplicationContext()) {
-            context.getBeanFactory().registerSingleton("calciteProvider", new CalciteProvider() {
+            context.getBeanFactory().registerSingleton("es".equals(connector) ? "esProvider" : "calciteProvider", new CalciteProvider() {
                 @Override public String transSqlDialect(String sql, Map<Long, DatasourceSchemaDTO> sources, boolean forSqlbot) {
                     return sql;
                 }
                 @Override public Optional<Boolean> previewSingleRow(DatasourceRequest request) {
+                    if (!Objects.equals(request.getExpectedPreviewColumns(), 2))
+                        throw new AssertionError("Only the price and candidate should reach the provider");
                     previews.incrementAndGet();
                     return Optional.of(true);
                 }
@@ -1539,9 +1549,59 @@ final class CalcFieldRegression {
                 mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
                 columnPolicy = "";
             }
+            verifyRestrictedProjection(mvc, mode, requests, tree);
         } finally {
-            licensed = false; licensedBeans.clear(); savedDataset = null; columnPolicy = ""; previewMode = "";
+            licensed = false; licensedBeans.clear(); savedDataset = null; columnPolicy = ""; previewMode = ""; connector = "mysql";
         }
+    }
+
+    private void verifyRestrictedProjection(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, ObjectNode opening) throws Exception {
+        record Projection(String source, String policy, String column, String alias, boolean selected, ProjectionResult result) {}
+        previewMode = "calc-projection";
+        for (var test : List.of(
+                new Projection("es", "masked", "HOUR", "saved_price", true, ProjectionResult.CORRECTED),
+                new Projection("mysql", "hidden", "PRIVATE_CODE", "hour", true, ProjectionResult.CORRECTED),
+                new Projection("es", "masked", "HOUR", "saved_price", false, ProjectionResult.ORIGINAL),
+                new Projection("mysql", "masked", "HOUR", "saved_price", true, ProjectionResult.ORIGINAL),
+                new Projection("mysql", "hidden-both", "PRIVATE_CODE", "hour", true, ProjectionResult.DATASET_FAILED),
+                new Projection("mysql", "hidden", "PRIVATE_CODE", "hour", true, ProjectionResult.DATASET_FAILED))) {
+            boolean dependency = test.result() == ProjectionResult.DATASET_FAILED;
+            boolean hiddenSibling = "hidden-both".equals(test.policy());
+            mode.set(hiddenSibling ? "formula-batch-projection-acl-sibling"
+                    : dependency ? "formula-batch-projection-acl-dependency" : "formula-batch-projection-acl");
+            connector = test.source();
+            columnPolicy = test.policy();
+            var editor = opening.deepCopy();
+            var dataset = editor.withObject("/calcField/dataset");
+            var root = dataset.withObject("/union/0");
+            root.withObject("/currentDs").put("type", "es".equals(connector) ? "es" : "db");
+            var price = dataset.withObject("/allFields/0").put("id", "103");
+            var restricted = root.withObject("/currentDsFields/0").put("name", "Private amount")
+                    .put("originName", test.column()).put("dataeaseName", test.alias()).put("checked", test.selected());
+            root.withArray("currentDsFields").add(price);
+            if (test.selected()) dataset.withArray("allFields").add(restricted);
+            if (dependency) dataset.withArray("allFields").addObject().put("id", "302").put("name", hiddenSibling ? "Private calculation" : "Hours")
+                    .put("extField", 2).put("deType", 2).put("checked", true).put("originName", CalcFieldCorrectionBatchRegression.HOURS);
+            savedDataset = JSON.treeToValue(dataset, DatasetGroupInfoDTO.class);
+            savedDataset.setNodeType("dataset");
+            restricted.remove("dataeaseName"); // Only the saved dataset supplies the trusted output alias.
+            requests.clear();
+            int before = previews.get();
+            var session = openCanvas(mvc, editor);
+            try {
+                var page = terminal(mvc, start(mvc, session, "Double the price"));
+                CalcFieldCorrectionBatchRegression.verifyProjection(page, requests, test.result());
+                String transcript = requests.toString();
+                if (transcript.contains("Private amount") || transcript.contains("saved_price") || transcript.contains("PRIVATE_CODE")
+                        || hiddenSibling && (transcript.contains("Private calculation") || transcript.contains(CalcFieldCorrectionBatchRegression.HOURS))
+                        || requests.getFirst().at("/messages/0/content").asText().contains("\"column\":\"HOUR\"")
+                        || previews.get() != before + (dependency ? 0 : 1))
+                    throw new AssertionError("Unexpected preview count or disclosure of a restricted column: " + test);
+            } finally {
+                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            }
+        }
+        System.out.println("PASS restricted ES columns and saved aliases protect native arguments without exposing hidden or masked fields");
     }
 
     private void verifyIndependentOpen(MockMvc mvc, AtomicReference<String> mode, String opening) throws Exception {

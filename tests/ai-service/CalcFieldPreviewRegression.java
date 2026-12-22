@@ -203,6 +203,7 @@ public final class CalcFieldPreviewRegression {
             });
             context.refresh();
             new SpringContextUtil().setApplicationContext(context);
+            verifySavedAlias(compiler, rootNode);
             var expired = new DatasourceRequest();
             expired.setIsCross(true);
             expired.setQuery("VALUES (1)");
@@ -379,6 +380,40 @@ public final class CalcFieldPreviewRegression {
                 if (node != index) throw conflict;
             }
         }
+    }
+
+    private static void verifySavedAlias(DatasetSqlCompiler compiler, UnionDTO table) throws Exception {
+        var data = new DatasetDataManage();
+        var sql = new DatasetSQLManage();
+        ReflectionTestUtils.setField(sql, "datasetSqlCompiler", compiler);
+        ReflectionTestUtils.setField(data, "datasetSQLManage", sql);
+        var saved = field(102, 0, "private_code");
+        saved.setDataeaseName("hour");
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        ReflectionTestUtils.setField(data, "datasetTableFieldManage", new DatasetTableFieldManage(null) {
+            @Override public DatasetTableFieldDTO selectById(Long id) {
+                if (id != 102L) return null;
+                reads.incrementAndGet();
+                return saved;
+            }
+        });
+        for (boolean save : List.of(false, true)) {
+            reads.set(0);
+            var draft = new DatasetGroupInfoDTO();
+            draft.setIsCross(false);
+            table.setCurrentDsFields(List.of(field(102, 0, "private_code")));
+            draft.setUnion(List.of(table));
+            draft.setAllFields(List.of(field(102, 0, "private_code"), field(202, 2, CalcFieldCorrectionBatchRegression.HOURS)));
+            draft.setPreviewFieldId(202L);
+            try {
+                if (save) ReflectionTestUtils.invokeMethod(data, "validateForSave", draft);
+                else data.previewDataWithLimit(draft, 0, 1, false, false);
+                throw new AssertionError("Missing alias bypassed the saved output name");
+            } catch (Table2SQLObj.ArgumentConflict conflict) {
+                if (!conflict.belongsTo(202L) || reads.get() != 1) throw new AssertionError("Wrong owner or redundant read", conflict);
+            }
+        }
+        System.out.println("PASS manual preview and save compile with the saved alias even when the draft omits it");
     }
 
     private static void verifyNativeArguments(DatasetDataManage data, DatasourceSchemaDTO schema) throws Exception {
