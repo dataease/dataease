@@ -138,12 +138,13 @@ public class EsProvider extends Provider {
         }
     }
 
-    private static SQLSyntaxErrorException queryError(JsonObject error) {
+    private static SQLException queryError(JsonObject error) {
         String reason = error.has("reason") && error.get("reason").isJsonPrimitive() ? error.get("reason").getAsString() : null;
         return switch (error.get("type").getAsString()) {
             case "parsing_exception" -> new SQLSyntaxErrorException(reason, "42601");
             case "verification_exception" -> new SQLSyntaxErrorException(reason, "42000");
-            default -> null;
+            case "timeout_exception" -> new SQLTimeoutException();
+            default -> new SQLException(reason);
         };
     }
 

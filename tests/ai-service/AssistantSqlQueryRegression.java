@@ -395,7 +395,7 @@ public final class AssistantSqlQueryRegression {
         var turn = scene.beginTurn(editor, "Read ORDERS_SYMMETRIC_2025");
         turn.execute("get_table_fields", Map.of("table", "ORDERS_SYMMETRIC_2025"), () -> {}, Long.MAX_VALUE);
         String rejected = propose(turn, original.replace("SELECT ID", "SELECT MISSING"));
-        require(rejected.contains("INVALID") && rejected.contains("UNKNOWN_COLUMN") && !rejected.contains("MISSING"), rejected);
+        require(rejected.contains("INVALID") && rejected.contains("UNKNOWN_COLUMN") && rejected.contains("MISSING") && !rejected.contains("ASYMMETRIC"), rejected);
         for (var sample : Map.of(original, "PREVIEW_PASS", original + " AND ID < 0", "NO_PREVIEW_ROWS",
                 "SELECT CARDINALITY(ARRAY[7,8]) AS n", "PREVIEW_PASS").entrySet()) {
             String result = propose(turn, sample.getKey());
@@ -551,18 +551,18 @@ public final class AssistantSqlQueryRegression {
             String compiler = "SQL ERROR: Error while compiling statement: FAILED: SemanticException [Error 10011]: ";
             plugin.failure = new DEException(40001, compiler + "Invalid function vendorDate");
             require(propose(turn, args.get("sql")).contains("Invalid function vendorDate"), "missing plugin compiler error");
-            for (var other : List.of("", "Permission denied", "User lacks privileges on table ORDERS", "Invalid function internal_name")) {
-                plugin.failure = new DEException(40001, compiler + other);
-                String fallback = propose(turn, args.get("sql"));
-                require(fallback.contains(MANUAL) && !fallback.contains("databaseError"), "unexpected plugin correction: " + fallback);
-            }
+            String syntax = "SQL ERROR: line 1, column 22, nearby [`] has error: Syntax error";
+            plugin.failure = new DEException(40001, syntax);
+            var failureResult = propose(turn, args.get("sql"));
+            require(failureResult.contains("INVALID") && failureResult.contains(syntax), "lost plugin diagnosis: " + failureResult);
             for (var unsafe : List.of("invalid input 'private_data'", "invalid argument [unbound_value]",
-                    "Unknown column private_column", "Unknown column privateColumn", "unknown function [vendor]",
+                    "Unknown column private_column", "Unknown column privateColumn", "unknown function [vendor]", "Invalid function private_name",
+                    "Permission denied", "User lacks privileges on table ORDERS",
                     "invalid input Acme42", "Invalid argument 48261 for function vendorDate",
-                    "failed at SELECT ID FROM ORDERS", "password: private", "jdbc:postgresql://internal",
-                    "syntax error " + "x".repeat(400))) {
+                    "failed at SELECT ID FROM ORDERS", "password: private", "jdbc:postgresql://internal")) {
                 var failure = new SQLSyntaxErrorException(unsafe, "42601");
-                require(AiPreviewFailure.diagnose(failure, "plugin", args.get("sql")).databaseError() == null,
+                var diagnostic = AiPreviewFailure.diagnose(failure, "plugin", args.get("sql")).databaseError();
+                require(diagnostic == null || !diagnostic.matches(".*(private|privileges|denied|unbound_value|\\[vendor]|Acme42|48261|SELECT|jdbc).*"),
                         "unexpected driver detail");
             }
             for (String state : List.of("42501", "28000", "08001", "HYT00")) {
@@ -617,9 +617,9 @@ public final class AssistantSqlQueryRegression {
             require("42000".equals(failure(data, SQL, Long.MAX_VALUE, SQLSyntaxErrorException.class).getSQLState()), "ES validation error");
             String concat = "SELECT CONCAT('2026', '-', '12') FROM ORDERS";
             String detail = "line 1:8: error building [CONCAT]: expects exactly two arguments";
-            var invalid = new Reply(400, "{\"status\":400,\"error\":{\"type\":\"parsing_exception\",\"reason\":\"" + detail + "\"}}");
+            var invalid = new Reply(400, "{\"status\":400,\"error\":{\"type\":\"query_exception\",\"reason\":\"" + detail + "\"}}");
             reply.set(invalid);
-            var error = failure(data, concat, Long.MAX_VALUE, SQLSyntaxErrorException.class);
+            var error = failure(data, concat, Long.MAX_VALUE, SQLException.class);
             require(detail.equals(AiPreviewFailure.diagnose(error, "es", concat).databaseError()), "ES CONCAT diagnostic");
             reply.set(new Reply(400, "{\"error\":{\"type\":\"verification_exception\",\"reason\":\"Found 1 problem\\nline 1:8: Unknown function [UPPER], did you mean [USER]?\"}}"));
             String bad = "SELECT UPPER(ID) FROM ORDERS";

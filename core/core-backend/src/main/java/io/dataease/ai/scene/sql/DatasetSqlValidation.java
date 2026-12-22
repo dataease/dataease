@@ -72,7 +72,7 @@ final class DatasetSqlValidation {
             // A plugin can reuse SQL Server syntax without sharing its driver's error codes.
             String executionType = failure instanceof DatasetDataManage.PreviewQueryFailure preview && preview.executionType() != null
                     ? preview.executionType() : sourceType;
-            boolean invalidOrder = reason == AiPreviewFailure.FAILED && !context.isCross()
+            boolean invalidOrder = reason == AiPreviewFailure.VALIDATION && !context.isCross()
                     && "sqlServer".equals(executionType) && sqlServerOrderError(failure, new HashSet<>());
             if (invalidOrder) reason = AiPreviewFailure.SYNTAX;
             String code = switch (reason) {
