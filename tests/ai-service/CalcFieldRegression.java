@@ -238,6 +238,22 @@ final class CalcFieldRegression {
                         throw new AssertionError("Expected a bound PostgreSQL date and time preview: " + value);
                     return "DETAIL_PASS";
                 }
+                if ("calc-draft-output".equals(previewMode)) {
+                    var node = draft.getUnion().getFirst();
+                    var table = node.getCurrentDs();
+                    var info = JSON.readTree(table.getInfo());
+                    String query = new String(Base64.getDecoder().decode(info.get("sql").asText()), java.nio.charset.StandardCharsets.UTF_8);
+                    if (!draftSql().equals(query) || !draftVariables().equals(table.getSqlVariableDetails())
+                            || fieldId != 301L || deadline <= System.currentTimeMillis())
+                        throw new AssertionError("Preview must retain the signed SQL and its parameters");
+                    if (draft.getId() != null && !"join_code".equals(node.getChildrenDs().getFirst().getUnionToParent()
+                            .getUnionFields().getFirst().getParentField().getOriginName()))
+                        throw new AssertionError("Preview lost the signed join key");
+                    if ("COALESCE(raw_price, 0)".equals(value)) return "INVALID";
+                    if (!"[102] * 2".equals(value)) throw new AssertionError("Wrong bound price: " + value);
+                    previews.incrementAndGet();
+                    return draft.getAllFields().stream().anyMatch(f -> f.getId() == 302L) ? "DATASET_PREVIEW_FAILED" : "DETAIL_PASS";
+                }
                 if ("calc-saved-sql".equals(previewMode)) {
                     if ("pg".equals(connector)) {
                         var info = JSON.readTree(draft.getUnion().getFirst().getCurrentDs().getInfo());
@@ -493,7 +509,7 @@ final class CalcFieldRegression {
             case "calc-unit-literal" -> "The separately named input is in yuan.";
             case "calc-unit-converted" -> "The calculated input is already in yuan; keep the same unit.";
             case "calc-unit-like" -> "Apply the rate only to yuan amounts starting with 1.";
-            case "calc-draft-output" -> "The SQL node could not be previewed, so the formula is unverified.";
+            case "calc-draft-output" -> "Check the dataset preview.";
             default -> "Confirmed detail projection";
         };
         String candidate = switch (mode) {
@@ -806,10 +822,10 @@ final class CalcFieldRegression {
             requests.clear();
             var session = openCanvas(mvc, editor);
             var candidate = terminal(mvc, start(mvc, session, "Double the unit price")).at("/result/calcField");
-            if (!"PREVIEW_FAILED".equals(candidate.path("validation").asText())
-                    || !"dataset_preview_failed".equals(candidate.path("reason").asText()) || candidate.hasNonNull("boundExpression")
+            if (!"DETAIL_PASS".equals(candidate.path("validation").asText())
+                    || !"[102] * 2".equals(candidate.path("boundExpression").asText())
                     || requests.isEmpty() || requests.toString().contains("join_code"))
-                throw new AssertionError("Signed ON-only keys must stay private and cannot authorize a suggestion: " + candidate);
+                throw new AssertionError("Signed ON-only keys must stay private during preview: " + candidate);
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             editor.withObject("/calcField/sqlOutputEvidence/1/columns/1").put("type", "VARCHAR");
             expectManualValidation(mvc, editor.toString(), "calc_sql_manual");
@@ -820,10 +836,20 @@ final class CalcFieldRegression {
         }
     }
 
+    private String draftSql() {
+        return "SELECT ROUND(\"单价(元)\", 2) AS \"单价(元)\", join_code FROM orders"
+                + ("oracle".equals(connector) ? " WHERE region = '${region}'" : "");
+    }
+
+    private String draftVariables() {
+        return "oracle".equals(connector) ? "[{\"variableName\":\"region\",\"defaultValue\":\"private-region\",\"defaultValueScope\":\"ALLSCOPE\"}]" : "[]";
+    }
+
     void verifyDraftOutput(MockMvc mvc, MockMvc fieldsMvc, AtomicReference<String> mode, List<JsonNode> requests,
                            AtomicInteger fieldLookups, AtomicLong sourceRevision, AtomicBoolean allowedSource,
                            AtomicReference<Long> workspace) throws Exception {
         mode.set("calc-draft-output");
+        previewMode = mode.get();
         String originalDialect = ordersPlugin.getAiSqlBaseDialect();
         ordersPlugin.setAiSqlBaseDialect(null);
         try {
@@ -834,9 +860,8 @@ final class CalcFieldRegression {
                 var dataset = editor.withObject("/calcField/dataset");
                 var node = dataset.withObject("/union/0");
                 var table = node.withObject("/currentDs");
-                String encoded = Base64.getEncoder().encodeToString("SELECT ROUND(\"单价(元)\", 2) AS \"单价(元)\", join_code FROM orders"
-                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                table.put("type", "sql").put("tableName", "Draft orders").put("sqlVariableDetails", "[]")
+                String encoded = Base64.getEncoder().encodeToString(draftSql().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                table.put("type", "sql").put("tableName", "Draft orders").put("sqlVariableDetails", draftVariables())
                         .put("info", JSON.writeValueAsString(Map.of("sql", encoded, "table", "Draft orders")));
                 node.withObject("/currentDsFields/0").put("originName", "单价(元)").put("name", "单价(元)");
                 dataset.withObject("/allFields/0").put("originName", "单价(元)").put("name", "单价(元)");
@@ -871,26 +896,21 @@ final class CalcFieldRegression {
                     feedback.set(result.path("code").asText(), result);
                 }
                 var argumentHint = io.dataease.ai.support.AiPromptResources.section("tools/editor.md", "calc_argument_invalid");
-                if (!"PREVIEW_FAILED".equals(candidate.path("validation").asText())
-                        || !"dataset_preview_failed".equals(candidate.path("reason").asText())
+                if (!"DETAIL_PASS".equals(candidate.path("validation").asText())
                         || !"[单价(元)] * 2".equals(candidate.path("expression").asText())
-                        || candidate.hasNonNull("boundExpression") || !report.path("suggestions").isEmpty()
+                        || !"[102] * 2".equals(candidate.path("boundExpression").asText()) || report.path("suggestions").size() != 1
                         || !argumentHint.equals(feedback.at("/invalid_formula/message").asText())
-                        || !"SQL_NODE_PREVIEW_UNAVAILABLE".equals(feedback.at("/dataset_preview_failed/reason").asText())
                         || !requests.getFirst().toString().contains("Draft orders")
-                        || requests.getFirst().toString().contains(response.at("/evidence/token").asText()))
-                    throw new AssertionError("The model must receive the SQL preview limitation without an applicable draft: " + candidate);
+                        || requests.toString().contains("private-region") || requests.toString().contains("join_code")
+                        || requests.toString().contains(response.at("/evidence/token").asText()))
+                    throw new AssertionError("Expected a corrected formula validated against the signed SQL draft: " + candidate);
                 assertPrivateBindingAbsent(requests);
                 var check = JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
                         "draftVersion", session.path("draftVersion").asText()));
-                try {
-                    mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON).content(check));
-                    throw new AssertionError("Unverified formula was applicable");
-                } catch (jakarta.servlet.ServletException rejected) {
-                    if (!(rejected.getCause() instanceof AiErrors.Failure failure) || !"invalid".equals(failure.safeCode())) throw rejected;
-                }
-                if (fieldLookups.get() != beforeLookup + 1 || previews.get() != beforePreview)
-                    throw new AssertionError("Opening, generation and application must not execute custom SQL or preview the formula");
+                var applied = JSON.readTree(mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON)
+                        .content(check)).andReturn().getResponse().getContentAsByteArray());
+                if (!candidate.equals(applied.path("calcField")) || fieldLookups.get() != beforeLookup + 1 || previews.get() != beforePreview + 2)
+                    throw new AssertionError("Each corrected formula must preview once and apply without another query");
                 allowedSource.set(false);
                 expectDenied(mvc, editor.toString());
                 try {
@@ -903,18 +923,29 @@ final class CalcFieldRegression {
                 }
                 mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
 
-                // Signed outputs authorize binding, but cannot prove which names an uncompiled query exposes.
+                // A signed output cannot make a failed dataset preview applicable.
                 var withSibling = editor.deepCopy();
                 withSibling.withArray("/calcField/dataset/allFields").addObject()
                         .put("id", "302").put("extField", 2).put("deType", 2).put("checked", true)
                         .put("name", "Other").put("originName", "COALESCE(raw_price, 0)");
                 requests.clear();
                 var other = openCanvas(mvc, withSibling);
-                var blocked = terminal(mvc, start(mvc, other, "Double the unit price"));
-                if (!"dataset_preview_failed".equals(blocked.at("/result/calcField/reason").asText())
-                        || !blocked.path("suggestions").isEmpty() || previews.get() != beforePreview
+                var failedRun = start(mvc, other, "Double the unit price");
+                var blocked = terminal(mvc, failedRun);
+                if (!"PREVIEW_FAILED".equals(blocked.at("/result/calcField/validation").asText())
+                        || !"dataset_preview_failed".equals(blocked.at("/result/calcField/reason").asText())
+                        || blocked.at("/result/calcField").hasNonNull("boundExpression")
+                        || !blocked.path("suggestions").isEmpty() || previews.get() != beforePreview + 3
                         || fieldLookups.get() != beforeLookup + 1)
-                    throw new AssertionError("Unverified sibling must block the suggestion without executing the SQL");
+                    throw new AssertionError("A failing sibling must block the suggestion");
+                try {
+                    mvc.perform(post(failedRun + "/check-application").contentType(MediaType.APPLICATION_JSON).content(
+                            JSON.writeValueAsBytes(Map.of("contextVersion", other.path("contextVersion").asText(),
+                                    "draftVersion", other.path("draftVersion").asText()))));
+                    throw new AssertionError("Unverified formula was applicable");
+                } catch (jakarta.servlet.ServletException rejected) {
+                    if (!(rejected.getCause() instanceof AiErrors.Failure failure) || !"invalid".equals(failure.safeCode())) throw rejected;
+                }
                 mvc.perform(delete("/ai/conversations/" + other.path("sessionId").asText()));
 
                 int modelCalls = requests.size();
@@ -936,7 +967,7 @@ final class CalcFieldRegression {
 
                 table.put("sqlVariableDetails", "[{}]");
                 expectDenied(mvc, editor.toString());
-                table.put("sqlVariableDetails", "[]");
+                table.put("sqlVariableDetails", draftVariables());
                 String originalInfo = table.path("info").asText();
                 String modifiedSql = Base64.getEncoder().encodeToString("SELECT id FROM orders WHERE id > 0"
                         .getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -961,12 +992,23 @@ final class CalcFieldRegression {
                 } finally {
                     workspace.set(null);
                 }
-                if (requests.size() != modelCalls || fieldLookups.get() != beforeLookup + 1 || previews.get() != beforePreview)
+                if (requests.size() != modelCalls || fieldLookups.get() != beforeLookup + 1 || previews.get() != beforePreview + 3)
                     throw new AssertionError("Stale, tampered and revoked outputs must not enter the model or query the provider");
+
+                // The fixture signs the columns without executing SQL. Even valid evidence must not authorize an unsafe call.
+                String unsafe = Base64.getEncoder().encodeToString(draftSql().replace("ROUND", "ABORT_SESSION")
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                table.put("info", JSON.writeValueAsString(Map.of("sql", unsafe, "table", "Draft orders")));
+                var signed = JSON.readTree(fieldsMvc.perform(post("/datasetData/sqlOutputFields").contentType(MediaType.APPLICATION_JSON)
+                        .content(table.deepCopy().put("isCross", false).toString())).andReturn().getResponse().getContentAsByteArray());
+                if (signed.at("/evidence/token").asText().isBlank()) throw new AssertionError("Missing signed output for the call check");
+                evidence.set("1", signed.path("evidence"));
+                expectManualValidation(mvc, editor.toString(), "calc_sql_manual");
             }
-            System.out.println("PASS unsaved SQL output binds references but cannot authorize an unverified formula");
+            System.out.println("PASS signed SQL drafts and ON-only keys support preview and only validated formulas can be applied");
             System.out.println("PASS unsaved SQL output rejects missing proof, tampering, changes to node, SQL, parameters, source, revision and workspace, and revoked source access");
         } finally {
+            previewMode = "";
             connector = "mysql";
             ordersPlugin.setAiSqlBaseDialect(originalDialect);
             mode.set("general");
