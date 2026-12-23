@@ -191,19 +191,14 @@ public class FileUtils {
     }
 
     public static String readJson(File file) {
-        String str = null;
-        try {
-            FileReader fileReader = new FileReader(file);
-            Reader reader = new InputStreamReader(new FileInputStream(file), "utf-8");
+        try (FileReader fileReader = new FileReader(file);
+                Reader reader = new InputStreamReader(new FileInputStream(file), "utf-8")) {
             int ch = 0;
             StringBuffer sb = new StringBuffer();
             while ((ch = reader.read()) != -1) {
                 sb.append((char) ch);
             }
-            fileReader.close();
-            reader.close();
-            str = sb.toString();
-            return str;
+            return sb.toString();
         } catch (Exception e) {
             LogUtil.error(e);
             return null;
