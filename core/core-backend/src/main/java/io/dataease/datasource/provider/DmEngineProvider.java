@@ -118,8 +118,7 @@ public class DmEngineProvider extends EngineProvider {
                 new TableSwitchStep("ALTER TABLE " + tmpTable + " RENAME TO " + table,
                         "ALTER TABLE " + table + " RENAME TO " + tmpTable),
                 new TableSwitchStep("ALTER TABLE " + oldTable + " RENAME TO " + tmpTable,
-                        "ALTER TABLE " + tmpTable + " RENAME TO " + oldTable),
-                new TableSwitchStep("DROP TABLE " + tmpTable, null));
+                        "ALTER TABLE " + tmpTable + " RENAME TO " + oldTable));
     }
 
     @Override

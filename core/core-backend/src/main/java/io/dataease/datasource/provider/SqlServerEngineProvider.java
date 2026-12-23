@@ -135,8 +135,12 @@ public class SqlServerEngineProvider extends EngineProvider {
                 new TableSwitchStep("EXEC sp_rename " + tmpTable + ", " + table + ", 'OBJECT'",
                         "EXEC sp_rename " + table + ", " + tmpTable + ", 'OBJECT'"),
                 new TableSwitchStep("EXEC sp_rename " + oldTable + ", " + tmpTable + ", 'OBJECT'",
-                        "EXEC sp_rename " + tmpTable + ", " + oldTable + ", 'OBJECT'"),
-                new TableSwitchStep("DROP TABLE " + tmpTable, null));
+                        "EXEC sp_rename " + tmpTable + ", " + oldTable + ", 'OBJECT'"));
+    }
+
+    @Override
+    public boolean transactionalDdl() {
+        return true;
     }
 
     @Override

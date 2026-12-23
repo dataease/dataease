@@ -97,8 +97,7 @@ public class H2EngineProvider extends EngineProvider {
                 new TableSwitchStep("ALTER TABLE " + tmpTable + " RENAME TO " + table,
                         "ALTER TABLE IF EXISTS " + table + " RENAME TO " + tmpTable),
                 new TableSwitchStep("ALTER TABLE " + oldTable + " RENAME TO " + tmpTable,
-                        "ALTER TABLE IF EXISTS " + tmpTable + " RENAME TO " + oldTable),
-                new TableSwitchStep("DROP TABLE IF EXISTS " + tmpTable, null));
+                        "ALTER TABLE IF EXISTS " + tmpTable + " RENAME TO " + oldTable));
     }
 
 

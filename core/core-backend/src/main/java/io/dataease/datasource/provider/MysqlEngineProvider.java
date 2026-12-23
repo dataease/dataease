@@ -120,8 +120,7 @@ public class MysqlEngineProvider extends EngineProvider {
         String inverse = "RENAME TABLE " + tmpTable + " TO " + oldTable + ", " + table
                 + " TO " + tmpTable + ", " + oldTable + " TO " + table;
         return List.of(
-                new TableSwitchStep(forward, inverse),
-                new TableSwitchStep("DROP TABLE IF EXISTS " + tmpTable, null));
+                new TableSwitchStep(forward, inverse));
     }
 
     @Override

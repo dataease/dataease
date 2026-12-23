@@ -105,7 +105,6 @@ public class StarRocksEngineProvider extends MysqlEngineProvider {
                 new TableSwitchStep("ALTER TABLE " + tmpTable + " RENAME " + table,
                         "ALTER TABLE " + table + " RENAME " + tmpTable),
                 new TableSwitchStep("ALTER TABLE " + oldTable + " RENAME " + tmpTable,
-                        "ALTER TABLE " + tmpTable + " RENAME " + oldTable),
-                new TableSwitchStep("DROP TABLE IF EXISTS " + tmpTable, null));
+                        "ALTER TABLE " + tmpTable + " RENAME " + oldTable));
     }
 }

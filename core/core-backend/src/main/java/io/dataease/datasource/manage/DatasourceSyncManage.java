@@ -1271,46 +1271,85 @@ public class DatasourceSyncManage {
         EngineProvider engineProvider = ProviderUtil.getEngineProvider(engine.getType());
         DatasourceDTO coreDatasource = new DatasourceDTO();
         BeanUtils.copyBean(coreDatasource, engine);
-        Deque<EngineProvider.TableSwitchStep> executed = new ArrayDeque<>();
         try (Connection connection = engineConnection(provider, coreDatasource)) {
-            boolean autoCommit = connection.getAutoCommit();
+            switchTablesInTransaction(connection, engineProvider, replaces, drops, engine);
+        }
+    }
+
+    /**
+     * 在同一连接内批量换表。任一步失败时：
+     * <ul>
+     *     <li>先执行 JDBC rollback；</li>
+     *     <li>若方言的 DDL 支持事务回滚，则回滚成功后不再重复补偿；</li>
+     *     <li>否则按逆序执行已记录步骤的 inverse，且补偿失败立即停止，避免盲目改名。</li>
+     * </ul>
+     * 旧表数据在全部切换提交前只暂存在 tmp_ 表中，提交成功后才延迟清理。
+     */
+    static void switchTablesInTransaction(Connection connection, EngineProvider engineProvider,
+                                          List<String> replacedTables, List<String> dropTables,
+                                          CoreDeEngine engine) throws Exception {
+        List<String> replaces = replacedTables == null ? Collections.emptyList() : replacedTables;
+        List<String> drops = dropTables == null ? Collections.emptyList() : dropTables;
+        if (replaces.isEmpty() && drops.isEmpty()) {
+            return;
+        }
+        Deque<EngineProvider.TableSwitchStep> executed = new ArrayDeque<>();
+        List<String> switched = new ArrayList<>();
+        boolean autoCommit = connection.getAutoCommit();
+        try {
+            connection.setAutoCommit(false);
+            for (String tableName : replaces) {
+                List<EngineProvider.TableSwitchStep> steps = engineProvider.switchSteps(tableName, engine);
+                if (steps.isEmpty()) {
+                    executeSwitchScript(connection, engineProvider.replaceTable(tableName, engine));
+                    continue;
+                }
+                switched.add(tableName);
+                for (EngineProvider.TableSwitchStep step : steps) {
+                    executeSwitchScript(connection, step.forward());
+                    if (StringUtils.isNotEmpty(step.inverse())) {
+                        executed.push(step);
+                    }
+                }
+            }
+            for (String tableName : drops) {
+                executeSwitchScript(connection, engineProvider.dropTable(tableName, engine));
+            }
+            connection.commit();
+        } catch (Exception failure) {
+            boolean rolledBack = false;
             try {
-                connection.setAutoCommit(false);
-                for (String tableName : replaces) {
-                    List<EngineProvider.TableSwitchStep> steps = engineProvider.switchSteps(tableName, engine);
-                    if (steps.isEmpty()) {
-                        executeSwitchScript(connection, engineProvider.replaceTable(tableName, engine));
-                        continue;
-                    }
-                    for (EngineProvider.TableSwitchStep step : steps) {
-                        executeSwitchScript(connection, step.forward());
-                        if (StringUtils.isNotEmpty(step.inverse())) {
-                            executed.push(step);
-                        }
-                    }
-                }
-                for (String tableName : drops) {
-                    executeSwitchScript(connection, engineProvider.dropTable(tableName, engine));
-                }
-                connection.commit();
-            } catch (Exception e) {
+                connection.rollback();
+                rolledBack = true;
+            } catch (Exception rollbackFailure) {
+                failure.addSuppressed(rollbackFailure);
+            }
+            if (!rolledBack || !engineProvider.transactionalDdl()) {
                 try {
-                    connection.rollback();
-                } catch (Exception rollbackFailure) {
-                    e.addSuppressed(rollbackFailure);
+                    compensateSwitchSteps(connection, executed);
+                } catch (Exception compensationFailure) {
+                    failure.addSuppressed(compensationFailure);
+                    LogUtil.error("Failed to compensate table switch steps", compensationFailure);
                 }
-                compensateSwitchSteps(provider, coreDatasource, executed);
-                throw e;
-            } finally {
-                try {
-                    connection.setAutoCommit(autoCommit);
-                } catch (Exception ignore) {
-                }
+            }
+            throw failure;
+        } finally {
+            try {
+                connection.setAutoCommit(autoCommit);
+            } catch (Exception ignore) {
+            }
+        }
+        // 切换已提交，暂存在 tmp_ 中的旧表数据不再需要；清理失败不影响已提交的切换结果。
+        for (String tableName : switched) {
+            try {
+                executeSwitchScript(connection, engineProvider.dropTable(TableUtils.tmpName(tableName), engine));
+            } catch (Exception cleanupFailure) {
+                LogUtil.warn("Failed to clean up switched table backup " + TableUtils.tmpName(tableName), cleanupFailure);
             }
         }
     }
 
-    private void executeSwitchScript(Connection connection, String script) throws Exception {
+    private static void executeSwitchScript(Connection connection, String script) throws Exception {
         if (StringUtils.isBlank(script)) {
             return;
         }
@@ -1325,18 +1364,14 @@ public class DatasourceSyncManage {
         }
     }
 
-    private void compensateSwitchSteps(Provider provider, DatasourceDTO coreDatasource,
-                                       Deque<EngineProvider.TableSwitchStep> executed) {
+    private static void compensateSwitchSteps(Connection connection,
+                                              Deque<EngineProvider.TableSwitchStep> executed) throws Exception {
         while (!executed.isEmpty()) {
             EngineProvider.TableSwitchStep step = executed.pop();
             if (StringUtils.isBlank(step.inverse())) {
                 continue;
             }
-            try (Connection connection = engineConnection(provider, coreDatasource)) {
-                executeSwitchScript(connection, step.inverse());
-            } catch (Exception e) {
-                LogUtil.warn("Failed to compensate table switch step: " + step.inverse(), e);
-            }
+            executeSwitchScript(connection, step.inverse());
         }
     }
 
