@@ -3471,7 +3471,7 @@ export default {
     symbolic_range: '區間',
     symbolic_error_icon: '請選擇正確的圖標文件!',
     symbolic_error_size: '文件大小不能超過 1MB!',
-    symbolic_error_range: '第二個區間值必須大于第一個區間值',
+    symbolic_error_range: '第二個區間值必須大於第一個區間值',
     chart_stock_line: 'K 線圖',
     liquid_condition_style_tips: `條件樣式設定，決定水波圖區間顏色，為空則不啟用閾值，範圍(0-100)，逐級遞增<br/>例如：輸入 30,70；表示：分為3段，分別為[0,30],[30,70],[70,100]`,
     conversion_rate: '轉換率',
