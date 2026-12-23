@@ -1,14 +1,17 @@
 package io.dataease.chart.manage;
 
 import io.dataease.api.chart.request.ThresholdCheckRequest;
+import io.dataease.api.chart.vo.ThresholdCheckVO;
 import io.dataease.constant.DeTypeConstants;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.view.dto.ChartViewDTO;
 import io.dataease.extensions.view.dto.ChartViewFieldDTO;
 import io.dataease.i18n.Translator;
+import io.dataease.utils.JsonUtil;
 import org.springframework.context.support.StaticMessageSource;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -65,7 +68,95 @@ public class ThresholdTemplateRegression {
             check(manage, "<b>普通文字" + "长内容".repeat(500) + "</b>[检测时间][触发告警]" + DATA,
                     5, showValue, 12);
         }
+        checkLiteralReplacements();
         System.out.println("PASS: " + cases + " actual checkThreshold message generation cases");
+    }
+
+    private static void checkLiteralReplacements() throws Exception {
+        String fieldTag = "<span id=\"changeText-100\">[field]</span>";
+        String plainText = "<p>custom $ $1 ${literal} C:\\Finance \\$1</p>";
+        String baselineTable = render(textChart("plain_name", "plain_value"), DATA,
+                textRules("plain_value"), false).getContent();
+        List<String> failures = new ArrayList<>();
+        for (String literal : new String[]{"ordinary text", "$", "US$ 25", "$1", "${name}",
+                "C:\\Finance", "trailing\\", "\\$1", "US$ 25 / $1 / ${name} / C:\\Finance"}) {
+            for (int path = 0; path < 4; path++) {
+                String name = path == 1 ? "plain_name" : literal;
+                String value = path == 0 ? "plain_value" : literal;
+                boolean showValue = path != 0;
+                boolean withField = path != 2;
+                boolean withTable = path >= 2;
+                String template = plainText + (withField ? fieldTag + "|" + fieldTag : "")
+                        + (withTable ? DATA + DATA : "");
+                String fieldText = name + (showValue
+                        ? ": " + JsonUtil.toJSONString(Collections.singletonList(value)) : "");
+                String table = baselineTable.replace("plain_name", name).replace("plain_value", value);
+                String expected = plainText + (withField ? fieldText + "|" + fieldText : "")
+                        + (withTable ? table + table : "");
+                ThresholdCheckVO result = render(textChart(name, value), template, textRules(value), showValue);
+                if (!result.isValid() || !expected.equals(result.getContent())) {
+                    failures.add("path=" + path + ", literal=" + literal + ", error=" + result.getMsg());
+                }
+                cases++;
+            }
+        }
+        ThresholdCheckVO noMatch = render(textChart("plain_name", "plain_value"), fieldTag + DATA,
+                textRules("not matched"), true);
+        if (noMatch.isValid() || noMatch.getContent() != null || noMatch.getMsg() != null) {
+            throw new AssertionError("Non-matching data must remain invalid without an error or body");
+        }
+        cases++;
+        ThresholdCheckVO nullValue = render(textChart("plain_name", null), fieldTag,
+                "{\"logic\":\"and\",\"items\":[{\"type\":\"item\",\"fieldId\":100,"
+                        + "\"filterType\":\"logic\",\"term\":\"null\"}]}", true);
+        if (!nullValue.isValid() || !"plain_name: [null]".equals(nullValue.getContent())) {
+            throw new AssertionError("Null field serialization changed");
+        }
+        cases++;
+        if (!failures.isEmpty()) throw new AssertionError(String.join("\n", failures));
+    }
+
+    private static String textRules(String value) {
+        Map<String, Object> rules = Map.of("logic", "and", "items", List.of(Map.of(
+                "type", "item", "fieldId", 100, "filterType", "enum", "enumValue", List.of(value))));
+        return JsonUtil.toJSONString(rules).toString();
+    }
+
+    private static ChartViewThresholdManage textChart(String name, String value) throws Exception {
+        var manage = new ChartViewThresholdManage();
+        var boundary = ChartViewThresholdManage.class.getDeclaredField("chartViewManege");
+        boundary.setAccessible(true);
+        boundary.set(manage, new ChartViewManege() {
+            @Override
+            public ChartViewDTO getChart(Long id, String resourceTable, boolean forThreshold) {
+                var field = new DatasetTableFieldDTO();
+                field.setId(100L);
+                field.setName(name);
+                field.setDataeaseName("note");
+                field.setDeType(DeTypeConstants.DE_STRING);
+                var axis = new ChartViewFieldDTO();
+                axis.setId(100L);
+                axis.setName(name);
+                axis.setDeType(DeTypeConstants.DE_STRING);
+                var row = new HashMap<String, Object>();
+                row.put("note", value);
+                var chart = new ChartViewDTO();
+                chart.setXAxis(List.of(axis));
+                chart.setData(new HashMap<>(Map.of("fields", List.of(field), "tableRow", List.of(row))));
+                return chart;
+            }
+        });
+        return manage;
+    }
+
+    private static ThresholdCheckVO render(ChartViewThresholdManage manage, String template, String rules,
+                                           boolean showValue) throws Exception {
+        var request = new ThresholdCheckRequest();
+        request.setChartId(1L);
+        request.setThresholdRules(rules);
+        request.setThresholdTemplate(template);
+        request.setShowFieldValue(showValue);
+        return manage.checkThreshold(request);
     }
 
     private static void check(ChartViewThresholdManage manage, String template, Integer limit,

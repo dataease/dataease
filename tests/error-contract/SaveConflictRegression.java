@@ -34,6 +34,15 @@ public class SaveConflictRegression {
             });
             var server = new DataVisualizationServer();
             ReflectionTestUtils.setField(server, "dataVisualizationInfoRepository", repo);
+            var drafts = new io.dataease.visualization.manage.VisualizationDraftManage();
+            ReflectionTestUtils.setField(drafts, "dataVisualizationInfoRepository", repo);
+            ReflectionTestUtils.setField(server, "visualizationDraftManage", drafts);
+            // This test isolates the real resource row lock; structure locking has separate regressions.
+            ReflectionTestUtils.setField(server, "resourceMoveGuard", new io.dataease.resource.move.ResourceMoveGuard() {
+                public void lock() { }
+                public void markChanged() { }
+                public long version() { return 0L; }
+            });
             var held = new CountDownLatch(1);
             var release = new CountDownLatch(1);
             try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -57,7 +66,12 @@ public class SaveConflictRegression {
                 });
                 attempted.await(5, TimeUnit.SECONDS);
                 Thread.sleep(100);
-                if (reader.isDone()) throw new AssertionError("save bypassed row lock");
+                if (reader.isDone()) {
+                    release.countDown();
+                    // Surface the actual asynchronous exception instead of misreporting every early failure as a lock bypass.
+                    reader.get(5, TimeUnit.SECONDS);
+                    throw new AssertionError("save bypassed row lock");
+                }
                 release.countDown();
                 writer.get(5, TimeUnit.SECONDS);
                 var failure = reader.get(5, TimeUnit.SECONDS);

@@ -45,6 +45,8 @@ export class HeatMap extends L7ChartView<Scene, L7Config> {
   axis: AxisType[] = ['xAxis', 'yAxis', 'filter']
   axisConfig: AxisConfig = {
     xAxis: {
+      // 地理位置轴仅接收坐标类型维度，普通文本维度不能作为经纬度
+      fieldFilter: { deTypes: [5], errorMessage: 'chart.error_d_not_coordinates' },
       name: `${t('chart.longitude_and_latitude')} / ${t('chart.dimension')}`,
       type: 'd',
       limit: 2

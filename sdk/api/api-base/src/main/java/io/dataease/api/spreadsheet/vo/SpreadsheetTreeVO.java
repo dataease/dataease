@@ -24,6 +24,7 @@ public class SpreadsheetTreeVO implements Serializable, TreeResultModel<Spreadsh
     @Schema(description = "名称")
     private String name;
 
+    @JsonSerialize(using = ToStringSerializer.class)
     @Schema(description = "父目录ID")
     private Long pid;
 

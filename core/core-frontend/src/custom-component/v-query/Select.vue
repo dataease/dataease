@@ -902,6 +902,7 @@ onMounted(() => {
 const tagColor = computed(() => {
   if (
     !customStyle ||
+    !customStyle.background ||
     ['#FFFFFF', 'rgba(255, 255, 255, 1)', 'rgb(255, 255, 255)'].includes(customStyle.background)
   )
     return ''
@@ -909,16 +910,34 @@ const tagColor = computed(() => {
   const hexColor = customStyle.background.startsWith('#')
     ? customStyle.background
     : colorStringToHex(customStyle.background)
+  if (!hexColor) return ''
 
   return mixColor('ffffff', hexColor.substr(1), 20)
 })
 
+const singleRadioTextColor = computed(() => {
+  if (customStyle?.text) return customStyle.text
+  const background = customStyle?.background
+  if (!background) return ''
+  const hexColor = background.startsWith('#') ? background : colorStringToHex(background)
+  if (!hexColor) return ''
+  const raw = hexColor.slice(1)
+  const hex = raw.length === 3 ? [...raw].map(char => char + char).join('') : raw.slice(0, 6)
+  const r = parseInt(hex.slice(0, 2), 16)
+  const g = parseInt(hex.slice(2, 4), 16)
+  const b = parseInt(hex.slice(4, 6), 16)
+  if ([r, g, b].some(Number.isNaN)) return ''
+  return (r * 299 + g * 587 + b * 114) / 1000 < 140 ? '#ffffff' : ''
+})
+
+const getTagContainerWidth = () => (props.isConfig ? 415 : getCustomWidth())
+
 const tagWidth = computed(() => {
-  return (getCustomWidth() - 65) / 2 + 'px'
+  return (getTagContainerWidth() - 65) / 2 + 'px'
 })
 
 const tagTextWidth = computed(() => {
-  return (getCustomWidth() - 65) / 2 - 20 + 'px'
+  return (getTagContainerWidth() - 65) / 2 - 20 + 'px'
 })
 
 const activeItems = computed(() => {
@@ -939,9 +958,10 @@ const handleItemClick = (item: any) => {
   handleValueChange()
 }
 
-const componentClick = () => {
-  mult.value?.blur()
-  single.value?.blur()
+const componentClick = (target?: Element | null) => {
+  const select = single.value || mult.value
+  if (target && select?.$el?.contains(target)) return
+  select?.blur()
 }
 
 onMounted(() => {
@@ -1026,7 +1046,12 @@ defineExpose({
   >
     <template #default="{ item }">
       <el-radio-group v-model="selectValue">
-        <el-radio :title="item.label" :label="item.value">{{ item.label }}</el-radio>
+        <el-radio
+          :title="item.label"
+          :label="item.value"
+          :style="singleRadioTextColor ? { color: singleRadioTextColor } : undefined"
+          >{{ item.label }}</el-radio
+        >
       </el-radio-group>
     </template>
   </el-select-v2>

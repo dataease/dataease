@@ -1,5 +1,6 @@
 package io.dataease.chart.charts.impl.bar;
 
+import jakarta.annotation.PostConstruct;
 import io.dataease.chart.utils.ChartDataBuild;
 import io.dataease.extensions.view.dto.*;
 import lombok.Getter;

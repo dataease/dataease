@@ -48,6 +48,9 @@ import FieldMore from '@/views/visualized/data/dataset/form/FieldMore.vue'
 import EmptyBackground from '@/components/empty-background/src/EmptyBackground.vue'
 import { Icon } from '@/components/icon-custom'
 import { useWindowSize } from '@vueuse/core'
+import DatasetEditorAssistant from '@/views/visualized/data/dataset/form/DatasetEditorAssistant.vue'
+import { provideAssistantDataset } from '@/views/visualized/data/dataset/form/assistantDataset'
+import type { AiCalcFieldDraft } from '@/api/aiConversation'
 import CalcFieldEdit from '@/views/visualized/data/dataset/form/CalcFieldEdit.vue'
 import { useRoute, useRouter } from 'vue-router_2'
 import UnionEdit from '@/views/visualized/data/dataset/form/UnionEdit.vue'
@@ -64,6 +67,7 @@ import {
   type Field as DatasetField
 } from '@/views/visualized/data/dataset/form/util'
 import { fieldType } from '@/utils/attr'
+import { isErrorToastRecentlyShown, markErrorToastShown } from '@/utils/errorToastDedupe'
 import { provideQueryScope, useLatestQuery } from '@/hooks/web/useQueryScope'
 
 provideQueryScope()
@@ -78,7 +82,8 @@ import {
   saveDatasetTree,
   barInfoApi
 } from '@/api/dataset'
-import type { Table } from '@/api/dataset'
+import type { SqlOutputEvidence, Table } from '@/api/dataset'
+import DatasetSemanticEditor from '@/views/visualized/data/dataset/form/DatasetSemanticEditor.vue'
 import DatasetUnion from '@/views/visualized/data/dataset/form/DatasetUnion.vue'
 import DatasetTableDetails from '@/views/visualized/data/dataset/form/DatasetTableDetails.vue'
 import DatasetNodeDetails from '@/views/visualized/data/dataset/form/DatasetNodeDetails.vue'
@@ -109,6 +114,11 @@ const { wsCache } = useCache()
 const appStore = useAppStoreWithOut()
 const embeddedStore = useEmbedded()
 const { t } = useI18n()
+const fieldSemanticLabel = (field: {
+  semanticBusinessName?: string
+  semanticDescription?: string
+}) => field.semanticBusinessName || field.semanticDescription
+
 const route = useRoute()
 const { push } = useRouter() || {
   push: val => {
@@ -120,6 +130,29 @@ const quotaTableHeight = ref(238)
 const creatDsFolder = ref()
 const editCalcField = ref(false)
 const calcEdit = ref()
+const calcAssistantHost = ref<HTMLElement>()
+// The formula editor sits beside two 214px reference lists, each with a 12px gutter.
+const calcEditorMinimum = 300 + 2 * (214 + 12)
+const readCalcDraft = (): AiCalcFieldDraft => {
+  const field = calcEdit.value!.draftField()
+  const union = []
+  const sqlOutputEvidence: Record<string, SqlOutputEvidence> = {}
+  dfsNodeList(union, canvasNodes.value, sqlOutputEvidence)
+  const fields = allfields.value.filter(item => item.id !== field.id)
+  const pid = appStore.getIsDataEaseBi ? embeddedStore.datasetPid : route.query.pid || nodeInfo.pid
+  return cloneDeep({
+    fieldId: String(field.id),
+    preserveType: calcEdit.value.preserveType,
+    sqlOutputEvidence: Object.keys(sqlOutputEvidence).length ? sqlOutputEvidence : undefined,
+    dataset: {
+      id: nodeInfo.id || null,
+      pid: String(pid ?? ''),
+      isCross: isCross.value,
+      union,
+      allFields: [...fields, field]
+    }
+  })
+}
 const editUnion = ref(false)
 const datasetDrag = ref()
 const datasetName = ref(t('data_set.unnamed_dataset'))
@@ -134,6 +167,8 @@ const nodeDetails = ref<InstanceType<typeof DatasetNodeDetails>>()
 const canvasNodes = computed<DatasetNode[]>(() => datasetDrag.value?.getNodeList() || [])
 const applyNodeFields = (node: DatasetNode, fields: DatasetField[]) =>
   datasetDrag.value.applyNodeFields(node, fields)
+const rememberSqlOutputFields = (nodeId: string, evidence?: SqlOutputEvidence | null) =>
+  datasetDrag.value.rememberSqlOutputFields(nodeId, evidence)
 const selectCanvasNode = (id: string) => nodeDetails.value?.selectNode(id)
 const activateCanvasNode = (id: string) => datasetDrag.value?.setActiveNode(id)
 const handleNodeCommand = (node: DatasetNode, command: string) =>
@@ -281,10 +316,7 @@ const currentField = ref({
 const isCross = ref(false)
 let isUpdate = false
 const singleValData = ref(false)
-const currentDsId = computed(() => {
-  const [first] = datasetDrag.value.getNodeList()
-  return first?.datasourceId
-})
+const currentDsId = computed(() => canvasNodes.value[0]?.datasourceId)
 provide('singleVal', singleValData)
 provide('currentDsId', currentDsId)
 const fieldTypes = index => {
@@ -377,6 +409,7 @@ let nodeInfo = {
   pid: '',
   name: ''
 }
+provideAssistantDataset(() => nodeInfo.id)
 
 const defaultProps = {
   children: 'children',
@@ -386,21 +419,12 @@ const dragHeight = ref(260)
 
 let tableList = []
 
-const dfsName = (arr, id) => {
-  let name = ''
-  arr.some(ele => {
-    if (ele.id === id) {
-      name = ele.name
-      return true
-    }
-
-    if (!!ele.children?.length) {
-      name = dfsName(ele.children, id) || name
-    }
-    return false
-  })
-
-  return name
+const findSource = (nodes: DataSource[], id: string): DataSource | undefined => {
+  for (const node of nodes) {
+    if (node.id === id) return node
+    const child = node.children && findSource(node.children, id)
+    if (child) return child
+  }
 }
 
 const { height } = useWindowSize()
@@ -429,7 +453,7 @@ const dfsChild = arr => {
 }
 
 const getDsName = (id: string) => {
-  return dfsName(state.dataSourceList, id)
+  return findSource(state.dataSourceList, id)?.name || ''
 }
 
 const pushDataset = () => {
@@ -830,7 +854,7 @@ const closeEditCalc = () => {
 const confirmEditCalc = () => {
   calcEdit.value.formField.validate(val => {
     if (val) {
-      calcEdit.value.setFieldForm()
+      if (!calcEdit.value.setFieldForm()) return
       if (!calcEdit.value.fieldForm.originName.trim()) {
         ElMessage.error(t('data_set.cannot_be_empty_de_'))
         return
@@ -852,13 +876,17 @@ const confirmEditCalc = () => {
   })
 }
 
+const PREVIEW_DEFAULT_COLUMN_WIDTH = 132
+const PREVIEW_TEXT_COLUMN_WIDTH = 160
+const PREVIEW_FIXED_COLUMN_WIDTH = 150
+
 const generateColumns = (arr: Field[]) =>
   arr.map(ele => ({
     key: ele.dataeaseName,
     deType: ele.deType,
     dataKey: ele.dataeaseName,
     title: ele.name,
-    width: 150,
+    width: ele.deType === 0 ? PREVIEW_TEXT_COLUMN_WIDTH : PREVIEW_DEFAULT_COLUMN_WIDTH,
     headerCellRenderer: ({ column }) => (
       <div class="flex-align-center">
         <ElIcon>
@@ -908,7 +936,17 @@ const initEdite = async () => {
   isEdit.value = false
   try {
     if (copyId || id) {
-      const barRes = await barInfoApi(copyId || id)
+      let barRes
+      try {
+        barRes = await barInfoApi(copyId || id, undefined, true)
+      } catch (error) {
+        const message = error?.message
+        if (message && !isErrorToastRecentlyShown(message)) {
+          ElMessage({ type: 'error', message, showClose: true, grouping: true })
+          markErrorToastShown(message)
+        }
+        return
+      }
       if (!barRes || !barRes['id']) {
         return
       }
@@ -938,12 +976,18 @@ const initEdite = async () => {
     dfsUnion(arr, res.union || [])
     const [fir] = res.union as { currentDs: { datasourceId: string } }[]
     dataSource.value = fir?.currentDs?.datasourceId
-    dsChange(dataSource.value)
+    const tablesRequest = dsChange(dataSource.value).then(
+      () => true,
+      () => false
+    )
     datasetDrag.value.initState(arr)
     if (id && !copyId) {
       editorStep.value = 'process'
       await nextTick()
-      if (allfields.value.length) datasetPreview()
+      if (allfields.value.length) {
+        const datasourceReady = isCross.value ? true : await tablesRequest
+        if (datasourceReady) datasetPreview()
+      }
     }
   } catch (error) {
     console.error(error)
@@ -1099,7 +1143,19 @@ const diffArr = (newArr, oldArr) => {
   const oldFields = new Map(oldArr.map(ele => [ele.id, ele]))
   return cloneDeep([
     ...oldArr.filter(ele => [2, 3].includes(ele.extField)),
-    ...newArr.map(ele => oldFields.get(ele.id) || ele)
+    ...newArr.map(ele => {
+      const old = oldFields.get(ele.id)
+      return old
+        ? {
+            ...old,
+            semanticBusinessName: ele.semanticBusinessName,
+            semanticDescription: ele.semanticDescription,
+            semanticAliases: ele.semanticAliases,
+            semanticValueReferences: ele.semanticValueReferences,
+            semanticConfirmed: ele.semanticConfirmed
+          }
+        : ele
+    })
   ])
 }
 
@@ -1109,6 +1165,16 @@ const closeEditUnion = () => {
   editUnion.value = false
 }
 const fieldUnion = ref()
+
+const updateNodeSemantic = (nodeId, value, fieldId?) => {
+  datasetDrag.value.updateSemantic(nodeId, value, fieldId)
+  changeUpdate()
+}
+const updateFieldSemantic = (row, value) => {
+  Object.assign(row, value)
+  if (row.datasetTableId) updateNodeSemantic(row.datasetTableId, value, row.id)
+  changeUpdate()
+}
 
 const setFieldAll = () => {
   const arr = []
@@ -1197,10 +1263,10 @@ const confirmEditUnion = () => {
       confirmButtonText: t('dataset.confirm'),
       cancelButtonText: t('common.cancel'),
       showCancelButton: true,
-      tip: `${t('data_set.field')}: ${allfields.value
+      tip: `${t('data_set.field')} ${allfields.value
         .filter(ele => [...new Set(idArr)].includes(ele.id) && ![2, 3].includes(ele.extField))
         .map(ele => ele.name)
-        .join(',')}, ${t('data_set.confirm_the_deletion')}`,
+        .join('、')} ${t('data_set.confirm_the_deletion')}`,
       confirmButtonType: 'danger',
       type: 'warning',
       autofocus: false,
@@ -1451,7 +1517,7 @@ const verify = () => {
   if (datasetPreviewLoading.value) return
   calcEdit.value.formField.validate(val => {
     if (val) {
-      calcEdit.value.setFieldForm()
+      if (!calcEdit.value.setFieldForm()) return
       if (!calcEdit.value.fieldForm.originName.trim()) {
         ElMessage.error(t('data_set.cannot_be_empty_de_'))
         return
@@ -1472,9 +1538,17 @@ const verify = () => {
       dfsNodeList(arr, datasetDrag.value.getNodeList())
       datasetPreviewLoading.value = true
       const query = previewQuery.start()
-      getPreviewData({ union: arr, allFields: allfieldsCopy, isCross: isCross.value }, query)
-        .then(() => {
-          if (query.isCurrent()) ElMessage.success(t('data_set.validation_succeeded'))
+      getPreviewData(
+        { union: arr, allFields: allfieldsCopy, isCross: isCross.value, previewFieldId: obj.id },
+        query
+      )
+        .then(result => {
+          if (!query.isCurrent()) return
+          if (result.validation === 'NO_PREVIEW_ROWS')
+            ElMessage.info(t('ai_conversation.empty_preview'))
+          else if (result.validation === 'AGGREGATE_PLACEHOLDER')
+            ElMessage.info(t('ai_conversation.aggregate_placeholder'))
+          else ElMessage.success(t('data_set.validation_succeeded'))
         })
         .catch(() => undefined)
         .finally(() => {
@@ -1488,23 +1562,61 @@ const verify = () => {
 
 const isDragging = ref(false)
 
-const mousedownDrag = () => {
-  isDragging.value = true
-  document.querySelector('body').style.userSelect = 'none'
-  document.querySelector('.dataset-db').addEventListener('mousemove', calculateWidth)
-}
-const mouseupDrag = () => {
+let dragContainer: Element | null = null
+let dragBodyStyle: { cursor: string; userSelect: string } | null = null
+
+const stopDrag = () => {
   isDragging.value = false
-  document.querySelector('body').style.userSelect = 'auto'
-  const dom = document.querySelector('.dataset-db')
-  dom.removeEventListener('mousemove', calculateWidth)
-  dom.removeEventListener('mousemove', calculateHeight)
+  if (dragBodyStyle) {
+    document.body.style.cursor = dragBodyStyle.cursor
+    document.body.style.userSelect = dragBodyStyle.userSelect
+  }
+  document.body.classList.remove('de-dataset-resizing')
+  document.body.style.removeProperty('--de-dataset-resize-cursor')
+  dragContainer?.removeEventListener('mousemove', calculateWidth)
+  dragContainer?.removeEventListener('mousemove', calculateHeight)
+  dragContainer = null
+  dragBodyStyle = null
+  window.removeEventListener('mouseup', stopDrag)
+  window.removeEventListener('blur', stopDrag)
+  window.removeEventListener('mousemove', handleDragMoveGuard)
+}
+
+const handleDragMoveGuard = (e: MouseEvent) => {
+  if (e.buttons === 0) stopDrag()
+}
+
+const startDrag = (cursor: string, moveHandler: (e: MouseEvent) => void) => {
+  stopDrag()
+  dragContainer = document.querySelector('.dataset-db')
+  dragBodyStyle = {
+    cursor: document.body.style.cursor,
+    userSelect: document.body.style.userSelect
+  }
+  document.body.style.userSelect = 'none'
+  document.body.style.cursor = cursor
+  document.body.classList.add('de-dataset-resizing')
+  document.body.style.setProperty('--de-dataset-resize-cursor', cursor)
+  dragContainer?.addEventListener('mousemove', moveHandler)
+  window.addEventListener('mouseup', stopDrag)
+  window.addEventListener('blur', stopDrag)
+  window.addEventListener('mousemove', handleDragMoveGuard)
+}
+
+const mousedownDrag = (e: MouseEvent) => {
+  if (e.button !== 0 || e.ctrlKey) return
+  startDrag('col-resize', calculateWidth)
+  isDragging.value = true
 }
 
 const crossDatasources = computed(() => {
   return datasetDrag.value?.crossDatasources
 })
 const calculateWidth = (e: MouseEvent) => {
+  if (e.buttons === 0) {
+    stopDrag()
+    return
+  }
   if (e.pageX < 240) {
     LeftWidth.value = 240
     return
@@ -1516,10 +1628,15 @@ const calculateWidth = (e: MouseEvent) => {
   LeftWidth.value = e.pageX
 }
 
-const mousedownDragH = () => {
-  document.querySelector('.dataset-db').addEventListener('mousemove', calculateHeight)
+const mousedownDragH = (e: MouseEvent) => {
+  if (e.button !== 0 || e.ctrlKey) return
+  startDrag('row-resize', calculateHeight)
 }
 const calculateHeight = (e: MouseEvent) => {
+  if (e.buttons === 0) {
+    stopDrag()
+    return
+  }
   const clientHeight = document.documentElement.clientHeight
   if (e.pageY - 56 < 64) {
     dragHeight.value = 64
@@ -1577,6 +1694,7 @@ const getSingleVal = () => {
 }
 
 onBeforeUnmount(() => {
+  stopDrag()
   window.removeEventListener('resize', handleResize)
 })
 const getSqlResultHeight = () => {
@@ -1682,11 +1800,11 @@ const datasetPreview = () => {
     })
 }
 
-const dfsNodeList = (arr, list) => {
+const dfsNodeList = (arr, list, sqlOutputEvidence?: Record<string, SqlOutputEvidence>) => {
   list.forEach(ele => {
     const childrenDs = []
     if (ele.children?.length) {
-      dfsNodeList(childrenDs, ele.children)
+      dfsNodeList(childrenDs, ele.children, sqlOutputEvidence)
     }
     const {
       tableName,
@@ -1699,8 +1817,15 @@ const dfsNodeList = (arr, list) => {
       currentDsFields,
       sqlVariableDetails
     } = ele
+    if (sqlOutputEvidence && type === 'sql') {
+      const evidence = datasetDrag.value.getSqlOutputEvidence(id)
+      if (evidence) sqlOutputEvidence[id] = evidence
+    }
     arr.push({
       currentDs: {
+        semanticDescription: ele.semanticDescription,
+        semanticGrain: ele.semanticGrain,
+        semanticConfirmed: ele.semanticConfirmed,
         sqlVariableDetails,
         tableName,
         type,
@@ -1852,6 +1977,9 @@ const dfsUnion = (arr, list) => {
     const { tableName, type, datasourceId, id, info, sqlVariableDetails } = currentDs || {}
     const { unionType, unionFields } = unionToParent || {}
     arr.push({
+      semanticDescription: currentDs?.semanticDescription,
+      semanticGrain: currentDs?.semanticGrain,
+      semanticConfirmed: currentDs?.semanticConfirmed,
       sqlVariableDetails,
       tableName,
       type,
@@ -1873,22 +2001,20 @@ const handleClick = () => {
   })
 }
 
-const sourceChange = val => {
-  if (val) return
-  if (crossDatasources.value) {
-    isCross.value = !val
-    ElMessageBox.confirm(t('common.source_tips'), {
-      confirmButtonText: t('dataset.confirm'),
-      cancelButtonText: t('common.cancel'),
-      showCancelButton: true,
-      confirmButtonType: 'primary',
-      type: 'warning',
-      autofocus: false,
-      showClose: false
-    }).then(() => {
-      isCross.value = val
-    })
-  }
+const confirmExecutionMode = (isCrossMode: boolean) => {
+  if (isCrossMode || !crossDatasources.value) return true
+  return ElMessageBox.confirm(t('common.source_tips'), {
+    confirmButtonText: t('dataset.confirm'),
+    cancelButtonText: t('common.cancel'),
+    showCancelButton: true,
+    confirmButtonType: 'primary',
+    type: 'warning',
+    autofocus: false,
+    showClose: false
+  }).then(
+    () => true,
+    () => false
+  )
 }
 
 const finish = res => {
@@ -2028,7 +2154,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
       </span>
     </div>
     <dataset-table-details ref="tableDetails" />
-    <div class="container dataset-db" @mouseup="mouseupDrag">
+    <div class="container dataset-db">
       <p
         v-show="editorStep === 'relation' && !showLeft"
         class="arrow-right"
@@ -2056,7 +2182,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
             style="margin-bottom: 16px"
             v-model="isCross"
             v-if="!singleValData"
-            @change="sourceChange"
+            :before-change="() => confirmExecutionMode(!isCross)"
             :active-text="$t('common.cross_source')"
             :inactive-text="$t('common.single_source')"
           />
@@ -2129,7 +2255,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
         <div v-if="!datasourceTableData.length && searchTable !== ''" class="el-empty">
           <div
             class="el-empty__description"
-            style="margin-top: 80px; color: #5e6d82; text-align: center"
+            style="margin-top: 80px; font-size: 14px; color: #5e6d82; text-align: center"
           >
             {{ t('data_set.relevant_content_found') }}
           </div>
@@ -2227,6 +2353,8 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
         >
           <span v-show="!expandedPanel" class="drag" @mousedown="mousedownDragH" />
           <dataset-node-details
+            @semantic-change="updateNodeSemantic"
+            @sql-output-fields="rememberSqlOutputFields"
             ref="nodeDetails"
             :nodes="canvasNodes"
             :is-cross="isCross"
@@ -2245,9 +2373,33 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
             @command="handleNodeCommand"
           />
         </div>
-        <div v-show="editorStep === 'process'" class="sql-result" style="height: 100%">
-          <div class="sql-title">
+        <div
+          v-show="editorStep === 'process'"
+          class="sql-result"
+          :class="{ 'has-drift-bar': pendingTypeDriftCount }"
+          style="height: 100%"
+        >
+          <div class="preview-header">
+            <el-tabs class="padding-24" v-model="tabActive" @tab-change="tabChange">
+              <el-tab-pane :label="t('chart.data_preview')" name="preview" />
+              <el-tab-pane name="manage">
+                <template #label>
+                  <span class="batch-manage-tab">
+                    {{ t('dataset.batch_manage') }}
+                    <span v-if="pendingTypeDriftCount" class="batch-manage-count">{{
+                      pendingTypeDriftCount
+                    }}</span>
+                  </span>
+                </template>
+              </el-tab-pane>
+            </el-tabs>
             <div class="field-data">
+              <el-checkbox
+                v-if="tabActive === 'manage' && pendingTypeDriftCount"
+                v-model="onlyPendingDrift"
+              >
+                {{ t('dataset.only_type_change_pending') }}
+              </el-checkbox>
               <el-button
                 style="min-width: 70px"
                 :disabled="!allfields.length"
@@ -2266,25 +2418,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
               </el-button>
             </div>
           </div>
-          <el-tabs class="padding-24" v-model="tabActive" @tab-change="tabChange">
-            <el-tab-pane :label="t('chart.data_preview')" name="preview" />
-            <el-tab-pane name="manage">
-              <template #label>
-                <span class="batch-manage-tab">
-                  {{ t('dataset.batch_manage') }}
-                  <span v-if="pendingTypeDriftCount" class="batch-manage-count">{{
-                    pendingTypeDriftCount
-                  }}</span>
-                </span>
-              </template>
-            </el-tab-pane>
-          </el-tabs>
-          <div
-            v-if="pendingTypeDriftCount"
-            class="field-type-drift-bar"
-            :class="{ 'is-full-width': tabActive === 'preview' }"
-            role="status"
-          >
+          <div v-if="pendingTypeDriftCount" class="field-type-drift-bar" role="status">
             <span class="field-type-drift-bar-text">
               <el-icon
                 ><Icon><icon_warning_colorful class="svg-icon" /></Icon
@@ -2324,6 +2458,12 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                         ></Icon>
                       </el-icon>
                       <span :title="data.name" class="label-tooltip">{{ data.name }}</span>
+                      <field-type-drift-tip
+                        v-if="getFieldTypeDrift(data) !== null"
+                        :current-type="getFieldTypeDriftBaseline(data)"
+                        :detected-type="getFieldTypeDrift(data)"
+                        @keep="confirmFieldTypeDrift(data)"
+                      />
                       <div class="operate child">
                         <field-more
                           :extField="data.extField"
@@ -2358,6 +2498,12 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                         ></Icon>
                       </el-icon>
                       <span :title="data.name" class="label-tooltip">{{ data.name }}</span>
+                      <field-type-drift-tip
+                        v-if="getFieldTypeDrift(data) !== null"
+                        :current-type="getFieldTypeDriftBaseline(data)"
+                        :detected-type="getFieldTypeDrift(data)"
+                        @keep="confirmFieldTypeDrift(data)"
+                      />
                       <div class="operate child">
                         <field-more
                           :trans-type="t('data_set.convert_to_dimension')"
@@ -2387,7 +2533,12 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                   v-for="(column, index) in columns"
                   :prop="column.dataKey"
                   :label="column.title"
-                  :width="columns.length - 1 === index ? 150 : 'auto'"
+                  :width="
+                    columns.length - 1 === index
+                      ? Math.max(PREVIEW_FIXED_COLUMN_WIDTH, column.width)
+                      : undefined
+                  "
+                  :min-width="columns.length - 1 === index ? undefined : column.width"
                   :fixed="columns.length - 1 === index ? 'right' : false"
                 >
                   <template #header>
@@ -2417,11 +2568,6 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
           </div>
           <div v-show="tabActive !== 'preview' && !!allfields.length" class="batch-area">
             <div class="manage-container">
-              <div v-if="pendingTypeDriftCount" class="field-type-drift-filter">
-                <el-checkbox v-model="onlyPendingDrift">{{
-                  t('dataset.only_type_change_pending')
-                }}</el-checkbox>
-              </div>
               <el-collapse v-model="state.fieldCollapse" class="style-collapse">
                 <el-collapse-item
                   v-if="!onlyPendingDrift || batchDimensions.length"
@@ -2438,7 +2584,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                     @selection-change="setDeTypeSelection"
                     ref="dimensionsTable"
                     :data="batchDimensions"
-                    :height="quotaTableHeight"
+                    :max-height="quotaTableHeight"
                     style="width: 100%"
                   >
                     <el-table-column :selectable="selectable" type="selection" width="40" />
@@ -2591,16 +2737,13 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                     <el-table-column fixed="right" :label="t('chart.dimension')">
                       <template #default="scope">
                         <el-tooltip
+                          v-if="![3].includes(scope.row.extField)"
                           effect="dark"
                           :content="t('data_set.convert_to_indicator')"
                           placement="top"
                         >
                           <template #default>
-                            <el-button
-                              v-if="![3].includes(scope.row.extField)"
-                              text
-                              @click="handleFieldMore(scope.row, 'translate')"
-                            >
+                            <el-button text @click="handleFieldMore(scope.row, 'translate')">
                               <template #icon>
                                 <Icon name="icon_switch_outlined"
                                   ><icon_switch_outlined class="svg-icon"
@@ -2612,6 +2755,23 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                       </template>
                     </el-table-column>
 
+                    <el-table-column
+                      v-if="false"
+                      class-name="dataset-semantic-cell"
+                      :label="t('datasourceMetadata.fieldSemantics')"
+                      width="240px"
+                    >
+                      <template #default="{ row }">
+                        <span v-if="row.semanticBusinessName || row.semanticDescription">{{
+                          fieldSemanticLabel(row)
+                        }}</span>
+                        <span v-else class="semantic-empty">-</span>
+                        <dataset-semantic-editor
+                          :target="row"
+                          @change="value => updateFieldSemantic(row, value)"
+                        />
+                      </template>
+                    </el-table-column>
                     <el-table-column fixed="right" width="168" :label="t('dataset.operator')">
                       <template #default="scope">
                         <el-tooltip effect="dark" :content="t('dataset.copy')" placement="top">
@@ -2638,13 +2798,14 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                           </template>
                         </el-tooltip>
 
-                        <el-tooltip effect="dark" :content="t('dataset.edit')" placement="top">
+                        <el-tooltip
+                          v-if="[2, 3].includes(scope.row.extField)"
+                          effect="dark"
+                          :content="t('dataset.edit')"
+                          placement="top"
+                        >
                           <template #default>
-                            <el-button
-                              v-if="[2, 3].includes(scope.row.extField)"
-                              text
-                              @click="handleFieldMore(scope.row, 'editor')"
-                            >
+                            <el-button text @click="handleFieldMore(scope.row, 'editor')">
                               <template #icon>
                                 <Icon name="icon_edit_outlined"
                                   ><icon_edit_outlined class="svg-icon"
@@ -2671,7 +2832,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                   <el-table
                     @selection-change="setDeTypeSelection"
                     ref="quotaTable"
-                    :height="quotaTableHeight"
+                    :max-height="quotaTableHeight"
                     :data="batchQuota"
                     style="width: 100%"
                   >
@@ -2836,6 +2997,23 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                       </template>
                     </el-table-column>
 
+                    <el-table-column
+                      v-if="false"
+                      class-name="dataset-semantic-cell"
+                      :label="t('datasourceMetadata.fieldSemantics')"
+                      width="240px"
+                    >
+                      <template #default="{ row }">
+                        <span v-if="row.semanticBusinessName || row.semanticDescription">{{
+                          fieldSemanticLabel(row)
+                        }}</span>
+                        <span v-else class="semantic-empty">-</span>
+                        <dataset-semantic-editor
+                          :target="row"
+                          @change="value => updateFieldSemantic(row, value)"
+                        />
+                      </template>
+                    </el-table-column>
                     <el-table-column fixed="right" width="168" :label="t('dataset.operator')">
                       <template #default="scope">
                         <el-tooltip effect="dark" :content="t('dataset.copy')" placement="top">
@@ -2862,13 +3040,14 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                           </template>
                         </el-tooltip>
 
-                        <el-tooltip effect="dark" :content="t('dataset.edit')" placement="top">
+                        <el-tooltip
+                          v-if="scope.row.extField === 2"
+                          effect="dark"
+                          :content="t('dataset.edit')"
+                          placement="top"
+                        >
                           <template #default>
-                            <el-button
-                              v-if="scope.row.extField === 2"
-                              text
-                              @click="handleFieldMore(scope.row, 'editor')"
-                            >
+                            <el-button text @click="handleFieldMore(scope.row, 'editor')">
                               <template #icon>
                                 <Icon name="icon_edit_outlined"
                                   ><icon_edit_outlined class="svg-icon"
@@ -2939,18 +3118,18 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
                 </el-tooltip>
               </div>
               <el-button
+                class="batch-convert-button"
                 @click="dqTransArr('q')"
                 v-if="fieldSelection.every(ele => ele.groupType === 'd')"
                 plain
-                style="margin-left: 200px"
               >
                 {{ t('data_set.convert_to_indicator') }}
               </el-button>
               <el-button
+                class="batch-convert-button"
                 @click="dqTransArr('d')"
                 v-else-if="fieldSelection.every(ele => ele.groupType === 'q')"
                 plain
-                style="margin-left: 200px"
               >
                 {{ t('data_set.convert_to_dimension') }}
               </el-button>
@@ -2975,19 +3154,45 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
     </el-drawer>
   </div>
   <creat-ds-group @finish="finish" ref="creatDsFolder"></creat-ds-group>
-  <el-dialog
-    modal-class="calc-field-edit-dialog"
+  <el-drawer
     v-model="editCalcField"
-    width="1000px"
-    :title="calcTitle"
+    class="calc-field-drawer"
+    direction="btt"
+    size="calc(100% - 60px)"
+    append-to-body
+    :close-on-click-modal="false"
   >
-    <calc-field-edit ref="calcEdit" :crossDs="crossDatasources" />
-    <template #footer>
+    <template #header="{ titleId, titleClass }">
+      <h2 :id="titleId" :class="titleClass">{{ calcTitle }}</h2>
+      <DatasetEditorAssistant
+        v-if="editCalcField && calcAssistantHost && calcEdit"
+        :host="calcAssistantHost"
+        :editor-host="calcEdit.editorHost"
+        :editor-reserve="calcEditorMinimum + 12"
+        :is-cross="isCross"
+        :system-variable-names="[]"
+        :resource-id="String(currentDsId ?? '')"
+        :resource-label="currentDsId ? getDsName(currentDsId) : ''"
+        :draft-revision="calcEdit.formulaRevision"
+        :read-draft="calcEdit.readFormula"
+        :calc-field-draft="readCalcDraft"
+        @apply-formula="calcEdit.applyFormula"
+      />
       <el-button secondary @click="closeEditCalc()">{{ t('dataset.cancel') }} </el-button>
-      <el-button secondary @click="verify">{{ t('datasource.validate') }} </el-button>
+      <el-button secondary :disabled="datasetPreviewLoading" @click="verify"
+        >{{ t('datasource.validate') }}
+      </el-button>
       <el-button type="primary" @click="confirmEditCalc()">{{ t('dataset.confirm') }} </el-button>
     </template>
-  </el-dialog>
+    <div
+      v-if="editCalcField"
+      class="calc-field-workspace"
+      ref="calcAssistantHost"
+      :style="{ '--calc-editor-minimum': calcEditorMinimum + 'px' }"
+    >
+      <calc-field-edit ref="calcEdit" dataset-references :crossDs="crossDatasources" />
+    </div>
+  </el-drawer>
   <el-dialog
     class="create-dialog"
     :title="t('data_set.format_edit')"
@@ -3250,6 +3455,10 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
 </template>
 
 <style lang="less" scoped>
+:deep(.dataset-semantic-cell) .semantic-empty {
+  color: var(--ed-text-color-secondary);
+}
+
 @import '@/style/mixin.less';
 
 :deep(.dataset-preview_table) {
@@ -3264,6 +3473,11 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
 
 .ed-table {
   --ed-table-header-bg-color: #f5f6f7;
+}
+
+:global(body.de-dataset-resizing),
+:global(body.de-dataset-resizing *) {
+  cursor: var(--de-dataset-resize-cursor) !important;
 }
 
 .de-dataset-form {
@@ -3372,7 +3586,8 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
     .drag-left {
       position: absolute;
       height: calc(100vh - 56px);
-      width: 4px;
+      width: 8px;
+      margin-left: -4px;
       top: 0;
       z-index: 2;
       cursor: col-resize;
@@ -3383,7 +3598,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
         height: 100%;
         content: '';
         position: absolute;
-        left: -1px;
+        left: 3px;
         top: 0;
         background: var(--ed-color-primary);
       }
@@ -3550,10 +3765,10 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
         min-height: 0;
         > .drag {
           position: absolute;
-          top: -3px;
+          top: -5px;
           left: 0;
           width: 100%;
-          height: 6px;
+          height: 10px;
           cursor: row-resize;
           z-index: 5;
         }
@@ -3568,47 +3783,58 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
           z-index: 4;
         }
 
-        .sql-title {
+        .preview-header {
+          display: flex;
+          align-items: center;
+          height: 56px;
+          box-sizing: border-box;
+          padding-right: 24px;
+          border-bottom: 1px solid rgba(31, 35, 41, 0.15);
           user-select: none;
-          height: 10px;
-          position: relative;
-          z-index: 5;
           color: var(--deTextPrimary, #1f2329);
 
           .field-data {
-            position: absolute;
-            right: 24px;
-            top: 13px;
-            width: 50%;
-            z-index: 2;
-            text-align: right;
-          }
-
-          .drag {
-            position: absolute;
-            top: 4px;
-            left: 0;
-            height: 7px;
-            width: 100%;
-            cursor: row-resize;
-            &::after {
-              content: '';
-              height: 7px;
-              width: 100px;
-              border-radius: 3.5px;
-              position: absolute;
-              left: 50%;
-              top: 0;
-              transform: translateX(-50%);
-              background: rgba(31, 35, 41, 0.1);
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            :deep(.ed-checkbox) {
+              margin-right: 0;
+            }
+            :deep(.ed-checkbox__label) {
+              font-weight: 400;
             }
           }
         }
 
         .padding-24 {
-          .border-bottom-tab(24px);
-          :deep(.ed-tabs__header::after) {
+          flex: 1;
+          min-width: 0;
+          margin-left: 24px;
+          align-self: stretch;
+          :deep(.ed-tabs__header),
+          :deep(.ed-tabs__nav-wrap),
+          :deep(.ed-tabs__nav-scroll),
+          :deep(.ed-tabs__nav),
+          :deep(.ed-tabs__item) {
+            height: 100%;
+          }
+          :deep(.ed-tabs__header) {
+            align-items: stretch;
+          }
+          :deep(.ed-tabs__nav-wrap::after) {
             display: none;
+          }
+        }
+
+        &.has-drift-bar {
+          .table-preview {
+            height: calc(100% - 142px);
+          }
+          .batch-area {
+            height: calc(100% - 141px);
+          }
+          .manage-container {
+            padding-top: 0;
           }
         }
 
@@ -3620,10 +3846,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
             float: right;
             height: 100%;
             width: calc(100% - 260px);
-
-            :deep(.ed-table--fit) {
-              margin-top: 1px;
-            }
+            padding-top: 1px;
 
             :deep(.ed-table__header-wrapper) {
               border-top: none;
@@ -3655,6 +3878,12 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
               display: none;
             }
 
+            :deep(.ed-tree-node__expand-icon.is-leaf) {
+              box-sizing: border-box;
+              width: 15px;
+              padding: 6px 0;
+            }
+
             .custom-tree-node {
               width: calc(100% - 32px);
               display: flex;
@@ -3662,9 +3891,14 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
               padding-right: 8px;
               box-sizing: content-box;
 
+              :deep(.field-type-drift-tip) {
+                flex-shrink: 0;
+                margin-left: 8px;
+              }
+
               .label-tooltip {
                 margin-left: 5.33px;
-                width: 70%;
+                max-width: 70%;
                 overflow: hidden;
                 white-space: nowrap;
                 text-overflow: ellipsis;
@@ -3807,29 +4041,20 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin: 0 24px;
-  padding: 7px 10px;
-  border: 1px solid #ebc383;
-  border-radius: 4px;
-  background: #fff7e9;
-  color: #8c5108;
-  font-size: 13px;
-  &.is-full-width {
-    margin-inline: 0;
-  }
+  height: 54px;
+  box-sizing: border-box;
+  margin: 16px 24px;
+  padding: 0 16px;
+  border-radius: 8px;
+  background: #fff5e6;
+  color: #1f2329;
+  font-size: 14px;
   .field-type-drift-bar-text {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     min-width: 0;
   }
-}
-
-.field-type-drift-filter {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  min-height: 34px;
 }
 
 .batch-manage-tab {
@@ -3878,7 +4103,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
   }
   :deep(.field-type-drift-tip) {
     position: absolute;
-    right: 26px;
+    right: 38px;
     top: 50%;
     transform: translateY(-50%);
   }
@@ -3901,6 +4126,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
 }
 
 .batch-operate {
+  position: relative;
   width: 100%;
   height: 64px;
   padding: 0 24px;
@@ -3922,11 +4148,44 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
   }
 
   .cascader-batch {
-    position: relative;
-    margin-left: 30%;
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    // 24px 容器内边距 + 前置列宽合计 1024px + 单元格 12px 内边距
+    left: 1060px;
     width: 176px;
     display: flex;
     align-items: center;
+  }
+
+  .batch-convert-button {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    // 对齐「维度/指标」列左边界：24px 容器内边距 + 前置列宽合计 1482px
+    left: 1506px;
+  }
+
+  @media (max-width: 1777px) {
+    // 窄屏表格横向滚动时不再跟随列位置，控件整体停靠右侧，空间不足时换行
+    flex-wrap: wrap;
+    row-gap: 8px;
+    column-gap: 12px;
+    height: auto;
+    min-height: 64px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+
+    .cascader-batch {
+      position: static;
+      transform: none;
+      margin-left: auto;
+    }
+
+    .batch-convert-button {
+      position: static;
+      transform: none;
+    }
   }
 
   .tip-icon {
@@ -3937,7 +4196,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
 .batch-area {
   display: flex;
   flex-direction: column;
-  height: calc(100% - 55px);
+  height: calc(100% - 56px);
 }
 
 .dimension-manage-header {
@@ -3998,9 +4257,99 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
     padding-right: 15px;
   }
 }
-.calc-field-edit-dialog {
-  .ed-dialog__footer {
-    padding-top: 24px;
+.calc-field-drawer {
+  --calc-form-width: 100%;
+
+  > .ed-drawer__header {
+    flex: none;
+    flex-wrap: wrap;
+    gap: 8px;
+    height: auto;
+    min-height: 57px;
+    padding-block: 12px;
+
+    .ed-button + .ed-button {
+      margin-left: 0;
+    }
+
+    .ed-drawer__close-btn {
+      position: static;
+    }
+  }
+
+  > .ed-drawer__body {
+    display: flex;
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .calc-field-workspace {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+
+    &:has(> aside) .calcu-cont {
+      min-width: var(--calc-editor-minimum);
+    }
+
+    > .calcu-field {
+      flex: 1;
+      min-width: 0;
+      padding: 16px 24px;
+      overflow: auto;
+      box-sizing: border-box;
+    }
+
+    > aside {
+      flex-shrink: 0;
+      height: auto;
+      margin-left: 12px;
+
+      .conversation {
+        overscroll-behavior: contain;
+      }
+    }
+  }
+
+  .calcu-field {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .calcu-cont {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .calcu-cont > div:first-child {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .formula-editor {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .formula-editor .editor-placeholder {
+    flex: 1;
+    min-height: 160px;
+  }
+
+  .padding-lr {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .padding-lr .padding-lr-content {
+    flex: 1;
+    height: auto;
+    min-height: 0;
   }
 }
 .group-fields_dialog {

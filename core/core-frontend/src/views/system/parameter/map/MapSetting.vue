@@ -1,30 +1,33 @@
 <template>
-  <el-container class="map-setting-container">
-    <el-aside class="map-setting-left">
-      <div class="left-container">
-        <div
-          v-for="(item, index) in leftOptions"
-          :key="item.id"
-          class="left-menu-item"
-          :class="{ active: activeIndex === item.id }"
-          @click="selectHandler(index)"
-        >
-          <span :title="t(item.name)">{{ t(item.name) }}</span>
+  <SettingSplitLayout class="map-setting-container" sidebar-width="200px">
+    <template #sidebar>
+      <el-aside class="map-setting-left setting-split-sidebar">
+        <div class="left-container">
+          <div
+            v-for="(item, index) in leftOptions"
+            :key="item.id"
+            class="left-menu-item"
+            :class="{ active: activeIndex === item.id }"
+            @click="selectHandler(index)"
+          >
+            <span :title="t(item.name)">{{ t(item.name) }}</span>
+          </div>
         </div>
-      </div>
-    </el-aside>
+      </el-aside>
+    </template>
     <el-main class="map-setting-right">
       <div class="right-container">
         <OnlineMap v-if="activeIndex" />
         <geometry v-else />
       </div>
     </el-main>
-  </el-container>
+  </SettingSplitLayout>
 </template>
 
 <script lang="ts" setup>
 import { ref } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
+import SettingSplitLayout from '@/views/system/common/SettingSplitLayout.vue'
 import Geometry from './Geometry.vue'
 import OnlineMap from './OnlineMap.vue'
 
@@ -46,7 +49,6 @@ const selectHandler = (index: number) => {
   width: 100%;
   height: 100%;
   .map-setting-left {
-    width: 200px !important;
     height: 100%;
     border-right: 1px solid #1f232926;
     .left-container {

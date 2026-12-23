@@ -29,6 +29,11 @@ public interface DatasetDataApi {
     @PostMapping("tableField")
     List<DatasetTableFieldDTO> tableField(@RequestBody DatasetTableDTO datasetTableDTO) throws Exception;
 
+    @Operation(summary = "获取自定义 SQL 节点输出字段")
+    @DePermit({"#p0.datasourceId+':read'"})
+    @PostMapping("sqlOutputFields")
+    SqlOutputFields sqlOutputFields(@RequestBody DatasetTableDTO datasetTableDTO) throws Exception;
+
     @Operation(summary = "SQL预览")
     @DePermit({"#p0.datasourceId+':read'"})
     @PostMapping("previewSql")
@@ -45,10 +50,6 @@ public interface DatasetDataApi {
     @Operation(summary = "获取字段枚举值(多字段)")
     @PostMapping("enumValueObj")
     List<Map<String, Object>> getFieldEnumObj(@RequestBody EnumValueRequest request) throws Exception;
-
-    @Operation(summary = "获取数据集总数据量", hidden = true)
-    @PostMapping("getDatasetCount")
-    Long getDatasetCount(@RequestBody DatasetGroupInfoDTO datasetGroupInfoDTO) throws Exception;
 
     @Operation(summary = "获取数据集数据量", hidden = true)
     @PostMapping("getDatasetTotal")

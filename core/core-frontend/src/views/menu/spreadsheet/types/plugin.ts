@@ -189,6 +189,7 @@ export interface SpreadsheetFilterCondition {
   manualOptions: Array<string | number>
   // 外部参数仅在预览实例中限制候选项，不写回工作簿配置。
   optionFilter?: string[]
+  optionFilterKeys?: string[]
   displayForm: 'dropdown' | 'tile'
   optionCountMode: 'default' | 'all'
   queryMode: 'click' | 'auto'

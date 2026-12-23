@@ -152,7 +152,7 @@ export class DetailTableDatasetReplacementAdapter implements DatasetReplacementA
     const targetDataset = getTargetDataset(mappings, sourceDatasetId)
     if (!targetDataset) return next
 
-    const copiedFields = await replaceCopiedFields(config, mappings)
+    const copiedFields = await replaceCopiedFields(this._univerApi, config, mappings)
     next.fieldOwnerId = copiedFields.fieldOwnerId
     const resolveField = (fieldId: string | number) =>
       copiedFields.fields.get(String(fieldId)) || getTargetField(mappings, sourceDatasetId, fieldId)

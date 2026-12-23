@@ -8,7 +8,7 @@ import { ElMessage, ElMessageBox, ElMessageBoxOptions } from 'element-plus-secon
 import treeSort from '@/utils/treeSortUtils'
 import type { DatasetOrFolder } from '@/api/dataset'
 import { cloneDeep } from 'lodash-es'
-import nothingTree from '@/assets/img/nothing-tree.png'
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { useCache } from '@/hooks/web/useCache'
 import { filterFreeFolder, getHighlightSegments } from '@/utils/utils'
 export interface Tree {
@@ -362,6 +362,7 @@ const saveDataset = () => {
         })
         return
       }
+      loading.value = true
       emits('finish', params, successCb, finallyCb, cmd.value, dsType)
     }
   })
@@ -455,7 +456,7 @@ const emits = defineEmits(['finish', 'handleShowFinishPage'])
             </template>
           </el-tree>
           <div v-if="searchEmpty" class="empty-search">
-            <img :src="nothingTree" />
+            <img :src="emptyStateIcons['no-results']" />
             <span>{{ t('data_source.relevant_content_found') }}</span>
           </div>
         </div>
@@ -463,7 +464,9 @@ const emits = defineEmits(['finish', 'handleShowFinishPage'])
     </el-form>
     <template #footer>
       <el-button secondary @click="resetForm">{{ t('dataset.cancel') }} </el-button>
-      <el-button type="primary" @click="saveDataset">{{ t('dataset.confirm') }} </el-button>
+      <el-button type="primary" :loading="loading" @click="saveDataset">
+        {{ t('dataset.confirm') }}
+      </el-button>
     </template>
   </el-dialog>
 </template>

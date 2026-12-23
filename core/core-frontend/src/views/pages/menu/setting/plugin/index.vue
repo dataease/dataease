@@ -1,30 +1,36 @@
 <template>
-  <p class="router-title">{{ t('system.plugin_management') }}</p>
-  <div class="plugin-top-area">
-    <div class="plugin-top-search">
-      <el-input
-        v-model="keyword"
-        clearable
-        :placeholder="t('system.search_plugin_name')"
-        style="width: 240px"
-        @change="search"
-      >
-        <template #prefix>
-          <el-icon>
-            <Icon name="icon_search-outline_outlined"><icon_searchOutline_outlined /></Icon>
-          </el-icon>
-        </template>
-      </el-input>
-    </div>
-    <PluginUpload @on-success="installSuccess">
-      <el-button type="primary">
-        <template #icon>
-          <Icon name="icon_upload_outlined"><icon_upload_outlined class="svg-icon" /></Icon>
-        </template>
-        {{ t('system.local_installation') }}
-      </el-button>
-    </PluginUpload>
-  </div>
+  <SettingPageHeader>
+    <template #title>
+      <p class="router-title">{{ t('system.plugin_management') }}</p>
+    </template>
+    <template #actions>
+      <div class="plugin-top-area">
+        <div class="plugin-top-search">
+          <el-input
+            v-model="keyword"
+            clearable
+            :placeholder="t('system.search_plugin_name')"
+            style="width: 240px"
+            @change="search"
+          >
+            <template #prefix>
+              <el-icon>
+                <Icon name="icon_search-outline_outlined"><icon_searchOutline_outlined /></Icon>
+              </el-icon>
+            </template>
+          </el-input>
+        </div>
+        <PluginUpload @on-success="installSuccess">
+          <el-button type="primary">
+            <template #icon>
+              <Icon name="icon_upload_outlined"><icon_upload_outlined class="svg-icon" /></Icon>
+            </template>
+            {{ t('system.local_installation') }}
+          </el-button>
+        </PluginUpload>
+      </div>
+    </template>
+  </SettingPageHeader>
   <div class="plugin-container">
     <el-scrollbar>
       <div class="plugin-flag">
@@ -42,13 +48,13 @@
         <el-empty
           v-if="state.originData?.length"
           class="plugin-empty"
-          :image="nothingSearch"
+          :image="emptyStateIcons['no-results']"
           :description="t('system.relevant_content_found')"
         />
         <el-empty
           v-else
           class="plugin-empty"
-          :image="nothingNone"
+          :image="emptyStateIcons['no-data']"
           :description="t('system.no_plugins_yet')"
         >
           <PluginUpload @on-success="installSuccess">
@@ -129,9 +135,10 @@ import icon_upload_outlined from '@/assets/svg/icon_upload_outlined.svg'
 import { ref, reactive, onMounted } from 'vue'
 import { loadPluginApi, PluginItem, unInstallApi } from '@/views/menu/setting/plugin/data'
 import { useI18n } from '@/hooks/web/useI18n'
-import nothingNone from '@/assets/img/nothing-none-gray.png'
-import nothingSearch from '@/assets/img/nothing-tree.png'
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
+import { confirmPluginOperation } from '@/views/menu/setting/plugin/operationConfirmation'
 import PluginUpload from '@/views/menu/setting/plugin/PluginUpload.vue'
+import SettingPageHeader from '@/views/system/common/SettingPageHeader.vue'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { formatDate } from '@/utils/DateUtil'
 const { t } = useI18n()
@@ -218,10 +225,12 @@ const uninstall = item => {
       )}</span>`,
     showClose: false
   }).then(() => {
-    unInstallApi(item['id']).then(() => {
-      loadPlugin()
-      ElMessage.success(t('system.uninstall_successful'))
-    })
+    confirmPluginOperation('uninstall', item['id'], t)
+      .then(authorization => unInstallApi(item['id'], authorization))
+      .then(() => {
+        loadPlugin()
+        ElMessage.success(t('system.uninstall_successful'))
+      })
   })
 }
 
@@ -241,21 +250,17 @@ onMounted(() => {
 </script>
 
 <style lang="less" scoped>
+@import '@/views/system/common/setting-layout.less';
+
 .router-title {
-  color: #1f2329;
+  .setting-page-title();
   font-feature-settings: 'clig' off, 'liga' off;
   font-family: var(--de-custom_font, 'PingFang');
-  font-size: 20px;
   font-style: normal;
-  font-weight: 500;
-  line-height: 28px;
 }
 .plugin-top-area {
-  position: absolute;
   display: flex;
-  top: 70px;
-  right: 24px;
-  // width: 354px;
+  align-items: center;
   height: 32px;
   .plugin-top-search {
     width: 240px;
@@ -266,7 +271,7 @@ onMounted(() => {
 .plugin-container {
   padding-top: 16px;
   width: 100%;
-  height: calc(100% - 45px);
+  height: calc(100% - 49px);
   position: relative;
   overflow: hidden;
   border-radius: 12px;
@@ -319,14 +324,11 @@ onMounted(() => {
       border-left: 2px solid var(--ed-color-primary, #3370ff);
     }
     .flag-title-right {
+      .setting-section-title();
       margin-left: 8px;
       height: 24px;
       font-family: var(--de-custom_font, 'PingFang');
-      font-size: 16px;
-      font-weight: 500;
-      line-height: 24px;
       text-align: left;
-      color: #1f2329;
     }
   }
   .flag-item-container {
@@ -335,12 +337,10 @@ onMounted(() => {
     grid-column-gap: 16px;
     grid-row-gap: 16px;
     .plugin-card {
+      .setting-card();
       min-width: 370px;
       width: calc(50% - 8px);
       height: 136px;
-      padding: 24px;
-      background: #fff;
-      border-radius: 12px;
       cursor: pointer;
       .content {
         height: 44px;

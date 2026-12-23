@@ -1,3 +1,5 @@
+import type { S2Options } from '@antv/s2'
+
 export const TABLE_EDITOR_PROPERTY: EditorProperty[] = [
   'background-overall-component',
   'border-style',
@@ -56,6 +58,18 @@ export const TABLE_EDITOR_PROPERTY_INNER: EditorPropertyInner = {
   'tooltip-selector': ['fontSize', 'color', 'backgroundColor', 'show'],
   'function-cfg': ['emptyDataStrategy'],
   threshold: ['tableThreshold']
+}
+
+export function limitTableFrozenRows(
+  frozen: NonNullable<S2Options['frozen']>,
+  dataRowCount: number,
+  hasSummaryRow: boolean
+) {
+  // S2 排序按原始冻结数量切分数据，需先去除首尾重叠，再给总计行留一个位置。
+  frozen.rowCount = Math.min(frozen.rowCount ?? 0, dataRowCount)
+  const remainingRows = dataRowCount - frozen.rowCount
+  const trailingDataRows = Math.min(frozen.trailingRowCount ?? 0, remainingRows)
+  frozen.trailingRowCount = trailingDataRows + Number(hasSummaryRow)
 }
 
 export function getTableTooltipFields(type: string, xAxis: Axis[] = [], yAxis: Axis[] = []) {

@@ -4,6 +4,7 @@ import deDelete from '@/assets/svg/de-delete.svg'
 import icon_fileExcel_colorful from '@/assets/svg/icon_file-excel_colorful.svg'
 import icon_refresh_outlined from '@/assets/svg/icon_refresh_outlined.svg'
 import { ref, onMounted, onUnmounted, computed, reactive } from 'vue'
+import { debounce } from 'lodash-es'
 import { EmptyBackground } from '@/components/empty-background'
 import { ElMessage, ElMessageBox, ElTabPane, ElTabs } from 'element-plus-secondary'
 import {
@@ -16,6 +17,7 @@ import {
   generateDownloadUri
 } from '@/api/dataset'
 import { useI18n } from '@/hooks/web/useI18n'
+import { useEmitt } from '@/hooks/web/useEmitt'
 import Icon from '@/components/icon-custom/src/Icon.vue'
 import { useCache } from '@/hooks/web/useCache'
 import { useAppStoreWithOut } from '@/store/modules/app'
@@ -64,11 +66,17 @@ const handleClose = () => {
   clearInterval(timer)
 }
 const { wsCache } = useCache()
-const openType = wsCache.get('open-backend') === '1' ? '_self' : '_blank'
 const desktop = wsCache.get('app.desktop')
+
+const refreshOnExportFinished = debounce(() => {
+  if (drawer.value) {
+    getExportTasks()
+  }
+}, 300)
 
 onUnmounted(() => {
   clearInterval(timer)
+  refreshOnExportFinished.cancel()
 })
 const handleClick = tab => {
   if (tab) {
@@ -147,6 +155,11 @@ const getExportTasks = () => {
   })
 }
 
+useEmitt({
+  name: 'task-export-topic-call',
+  callback: refreshOnExportFinished
+})
+
 const init = params => {
   drawer.value = true
   if (params && params.activeName !== undefined) {
@@ -163,20 +176,27 @@ onMounted(() => {
   }
 })
 
-const downLoadAll = () => {
-  if (multipleSelection.value.length === 0) {
-    tableData.value.forEach(item => {
-      generateDownloadUri(item.id).then(uri => {
-        window.open(PATH_URL + uri)
-      })
-    })
-    return
+const triggerDownload = uri => {
+  const link = document.createElement('a')
+  link.style.display = 'none'
+  link.href = PATH_URL + uri
+  link.download = ''
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+}
+
+const downLoadAll = async () => {
+  const tasks = multipleSelection.value.length === 0 ? tableData.value : multipleSelection.value
+  for (const item of tasks) {
+    try {
+      const uri = await generateDownloadUri(item.id)
+      triggerDownload(uri)
+    } catch (error) {
+      console.error(error)
+    }
+    await new Promise(resolve => setTimeout(resolve, 300))
   }
-  multipleSelection.value.map(ele => {
-    generateDownloadUri(ele.id).then(uri => {
-      window.open(PATH_URL + uri)
-    })
-  })
 }
 const showMsg = item => {
   msg.value = ''
@@ -193,7 +213,7 @@ import { PATH_URL } from '@/config/axios/service'
 import GridTable from '../../../../components/grid-table/src/GridTable.vue'
 const downloadClick = item => {
   generateDownloadUri(item.id).then(uri => {
-    window.open(PATH_URL + uri, openType)
+    triggerDownload(uri)
   })
 }
 
@@ -380,6 +400,9 @@ defineExpose({
         <el-table-column prop="exportFromType" width="120" :label="$t('data_export.export_from')">
           <template #default="scope">
             <span v-if="scope.row.exportFromType === 'dataset'">{{ t('data_set.data_set') }}</span>
+            <span v-if="scope.row.exportFromType === 'spreadsheet'">{{
+              t('spreadsheet.title')
+            }}</span>
             <span v-if="scope.row.exportFromType === 'chart'">{{ t('data_set.view') }}</span>
             <span v-if="scope.row.exportFromType === 'data_filling'">{{
               t('data_fill.data_fill')
@@ -395,12 +418,13 @@ defineExpose({
         />
         <el-table-column fixed="right" prop="operate" width="90" :label="$t('commons.operating')">
           <template #default="scope">
-            <el-tooltip effect="dark" :content="t('data_set.download')" placement="top">
-              <el-button
-                v-if="scope.row.exportStatus === 'SUCCESS'"
-                text
-                @click="downloadClick(scope.row)"
-              >
+            <el-tooltip
+              v-if="scope.row.exportStatus === 'SUCCESS'"
+              effect="dark"
+              :content="t('data_set.download')"
+              placement="top"
+            >
+              <el-button text @click="downloadClick(scope.row)">
                 <template #icon>
                   <el-icon>
                     <Icon name="dv-preview-download"><dvPreviewDownload class="svg-icon" /></Icon>
@@ -409,8 +433,13 @@ defineExpose({
               </el-button>
             </el-tooltip>
 
-            <el-tooltip effect="dark" :content="t('data_set.re_export')" placement="top">
-              <el-button v-if="scope.row.exportStatus === 'FAILED'" text @click="retry(scope.row)">
+            <el-tooltip
+              v-if="scope.row.exportStatus === 'FAILED'"
+              effect="dark"
+              :content="t('data_set.re_export')"
+              placement="top"
+            >
+              <el-button text @click="retry(scope.row)">
                 <template #icon>
                   <Icon name="icon_refresh_outlined"
                     ><icon_refresh_outlined class="svg-icon"

@@ -1,0 +1,26 @@
+# 集合、子查询与递归 CTE
+
+> 做 UNION / INTERSECT / EXCEPT 集合运算、用 EXISTS 筛选或用 WITH RECURSIVE、SEARCH、CYCLE 遍历时读。
+
+{{shared:pg/sets}}
+
+ALL 保留相应的重复次数。INTERSECT 优先于 UNION 与 EXCEPT。括号指定集合分支自己的 ORDER BY / LIMIT。全局排序使用集合输出列名或位置。
+
+{{shared:pg/subqueries}}
+
+IN / ANY / SOME、ALL 与比较运算符结合可检查子查询一列或同宽行值。空集合上 ANY 为 false、ALL 为 true。
+
+{{shared:pg/recursive}}
+
+```sql
+WITH RECURSIVE week(n) AS (
+  VALUES (1)
+  UNION ALL
+  SELECT n + 1 FROM week WHERE n < 3
+)
+SELECT array_agg(n ORDER BY n) FROM week
+```
+
+结果为 `{1,2,3}`。锚点与递归项之间用 UNION [ALL]。PostgreSQL 14 起，遍历树时可用 `SEARCH BREADTH FIRST BY id SET ord` 或 `SEARCH DEPTH FIRST BY id SET ord` 生成排序列，最后 ORDER BY ord。`CYCLE id SET cyclic USING path` 追踪同一路径访问过的键并停止循环分支。版本未知时使用有明确终止条件的普通递归 CTE。
+
+WITH name(cols) AS (...) 把只读中间结果命名。PostgreSQL 12 起，对无副作用的非递归 CTE，MATERIALIZED 强制单独求值，NOT MATERIALIZED 允许与外层合并，重复引用时可能重复计算。数据集只用只读 CTE。WITH 内的写操作、SELECT INTO 与 FOR UPDATE / SHARE 系列会写入或锁定资源。

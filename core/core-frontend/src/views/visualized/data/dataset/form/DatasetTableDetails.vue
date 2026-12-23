@@ -7,6 +7,7 @@ const previewQuery = useLatestQuery('table-preview')
 import { useI18n } from '@/hooks/web/useI18n'
 import { guid, type Field } from './util'
 import { iconFieldMap } from '@/components/icon-group/field-list'
+import { Icon } from '@/components/icon-custom'
 import { fieldType } from '@/utils/attr'
 import iconSearch from '@/assets/svg/icon_search-outline_outlined.svg'
 import iconRefresh from '@/assets/svg/icon_refresh_outlined.svg'
@@ -134,8 +135,13 @@ defineExpose({ open })
           ><el-icon><iconSearch /></el-icon
         ></template>
       </el-input>
-      <el-button text :aria-label="t('data_set.refresh_data')" @click="load">
-        <el-icon><iconRefresh /></el-icon>
+      <el-button :loading="loading" secondary @click="load">
+        <template #icon>
+          <el-icon size="16">
+            <Icon name="icon_refresh_outlined"><iconRefresh class="svg-icon" /></Icon>
+          </el-icon>
+        </template>
+        {{ t('common.refresh') }}
       </el-button>
     </div>
     <div v-loading="loading" class="table-details-content">
@@ -196,10 +202,37 @@ defineExpose({ open })
   display: flex;
   align-items: center;
   gap: 12px;
+  height: 56px;
+  /* 抵消表头增高的 10px，保持分割线相对位置不变。 */
+  margin-top: -10px;
+  box-sizing: border-box;
+  border-bottom: 1px solid rgba(31, 35, 41, 0.15);
 
   .ed-tabs {
     flex: 1;
     min-width: 0;
+    align-self: stretch;
+
+    :deep(.ed-tabs__header),
+    :deep(.ed-tabs__nav-wrap),
+    :deep(.ed-tabs__nav-scroll),
+    :deep(.ed-tabs__nav),
+    :deep(.ed-tabs__item) {
+      height: 100%;
+    }
+
+    :deep(.ed-tabs__header) {
+      margin-bottom: 0;
+      align-items: stretch;
+    }
+
+    :deep(.ed-tabs__item) {
+      font-size: 14px;
+    }
+
+    :deep(.ed-tabs__nav-wrap::after) {
+      content: none;
+    }
   }
 
   .ed-input {
@@ -209,6 +242,11 @@ defineExpose({ open })
 
 .table-details-content {
   min-height: 400px;
+  margin-top: 16px;
+
+  :deep(.ed-table__header-wrapper) {
+    border-top: none;
+  }
 
   :deep(.ed-table .cell) {
     font-size: 14px;

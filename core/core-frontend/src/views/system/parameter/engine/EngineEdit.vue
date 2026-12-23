@@ -8,7 +8,7 @@ import { useI18n } from '@/hooks/web/useI18n'
 import request from '@/config/axios'
 import { Node } from '@/views/visualized/data/datasource/form/option'
 import { cloneDeep } from 'lodash-es'
-import { getDeEngine, getSchema } from '@/api/datasource'
+import { getDeEngine, getEngineSchema } from '@/api/datasource'
 import { CustomPassword } from '@/components/custom-password'
 import { Base64 } from 'js-base64'
 import { parseConfigurationJson } from '@/utils/encryption'
@@ -31,6 +31,7 @@ const engineTypes = computed(() => {
     { type: 'StarRocks', name: 'StarRocks' },
     { type: 'sqlServer', name: 'SQL Server' },
     { type: 'kingbase', name: 'Kingbase' },
+    { type: 'gaussdb', name: 'GaussDB' },
     { type: 'h2', name: 'H2' }
   ]
   const dmPlugin = pluginDs.value.find(item => item.type === 'dm')
@@ -289,7 +290,7 @@ const getDsSchema = () => {
     showSchema.value = false
     if (val) {
       data.configuration = Base64.encode(JSON.stringify(data.configuration))
-      getSchema(data).then(res => {
+      getEngineSchema(data).then(res => {
         schemas.value = (res.data || []).map(ele => ({
           value: ele,
           label: ele
@@ -509,7 +510,9 @@ defineExpose({
       </el-form-item>
       <el-form-item
         v-if="
-          ['oracle', 'sqlServer', 'pg', 'kingbase', 'redshift', 'db2', 'dm'].includes(nodeInfo.type)
+          ['oracle', 'sqlServer', 'pg', 'kingbase', 'gaussdb', 'redshift', 'db2', 'dm'].includes(
+            nodeInfo.type
+          )
         "
         class="schema-label"
         :prop="showSchema ? '' : 'configuration.schema'"

@@ -1,4 +1,6 @@
 package io.dataease.extensions.sync.utils;
+
+import java.util.Locale;
 import io.dataease.license.utils.LogUtil;
 
 import io.dataease.exception.DEException;
@@ -189,7 +191,7 @@ public class ProviderUtil {
             }
         }
         if (dateTime == null) throw new IllegalArgumentException("Date format not supported:" + dateStr);
-        int unitPrecision = switch (unit.toLowerCase()) {
+        int unitPrecision = switch (unit.toLowerCase(Locale.ROOT)) {
             case "year" -> 0;
             case "month" -> 1;
             case "day" -> 2;
@@ -200,7 +202,7 @@ public class ProviderUtil {
         };
         if (matchedPrecision < unitPrecision)
             throw new IllegalArgumentException("[" + dateStr + "] does not support the precision of unit [" + unit + "], date format [" + matchedFormatter + "]");
-        dateTime = switch (unit.toLowerCase()) {
+        dateTime = switch (unit.toLowerCase(Locale.ROOT)) {
             case "year" -> dateTime.plusYears(offset);
             case "month" -> dateTime.plusMonths(offset);
             case "day" -> dateTime.plusDays(offset);

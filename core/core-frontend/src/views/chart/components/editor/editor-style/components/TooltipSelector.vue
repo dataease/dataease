@@ -127,6 +127,9 @@ const changeDataset = () => {
 
 const AXIS_PROP: AxisType[] = ['yAxis', 'yAxisExt', 'extBubble']
 const tooltipAxisProp = computed<AxisType[]>(() => {
+  if (props.chart.type === 'quadrant') {
+    return [...AXIS_PROP, 'extColor']
+  }
   return props.chart.type === 'multi-scatter' ? ['xAxis', ...AXIS_PROP] : AXIS_PROP
 })
 const quotaAxis = computed(() => {

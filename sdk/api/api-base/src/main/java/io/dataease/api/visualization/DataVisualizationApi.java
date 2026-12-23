@@ -107,7 +107,7 @@ public interface DataVisualizationApi {
     Map<String, List<BusiNodeVO>> interactiveTree(@RequestBody Map<String, BusiNodeRequest> requestMap);
 
     @PostMapping("/move")
-    @DePermit(value = {"#p0.id+':manage'", "#p0.pid+':manage'"}, busiFlag = "#p0.type")
+    @DePermit(value = {"#p0.id+':auth'", "#p0.pid+':manage'"}, busiFlag = "#p0.type")
     @Operation(summary = "移动可视化资源")
     void move(@RequestBody DataVisualizationBaseRequest request);
 

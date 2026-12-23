@@ -67,19 +67,19 @@ public class MysqlEngineProvider extends EngineProvider {
                     .append("'),");
         }
         String insetSql = (insertSql + values.substring(0, values.length() - 1)).replaceAll("'null'", "null");
-        if (dsType.contains(DatasourceConfiguration.DatasourceType.API.name())) {
+        if (dsType.contains(DatasourceConfiguration.DatasourceType.API.name())
+                || dsType.contains(DatasourceConfiguration.DatasourceType.Excel.name())) {
             List<TableField> keys = tableFields.stream().filter(tableField -> tableField.isPrimaryKey() && tableField.isChecked()).toList();
             List<TableField> notKeys = tableFields.stream().filter(tableField -> tableField.isChecked() && !tableField.isPrimaryKey()).toList();
             if (CollectionUtils.isNotEmpty(keys) && extractType.equals(DatasourceServer.UpdateType.add_scope)) {
                 insetSql = insetSql + " ON DUPLICATE KEY UPDATE ";
-                List<String> updateColumes = new ArrayList<>();
+                List<String> updateColumns = new ArrayList<>();
                 for (TableField notKey : notKeys) {
-                    updateColumes.add(quoteIdentifier(notKey.getName(), '`') + " = VALUES(" + quoteIdentifier(notKey.getName(), '`') + ")");
+                    updateColumns.add(quoteIdentifier(notKey.getName(), '`') + " = VALUES(" + quoteIdentifier(notKey.getName(), '`') + ")");
                 }
-                insetSql = insetSql + updateColumes.stream().collect(Collectors.joining(","));
+                insetSql = insetSql + updateColumns.stream().collect(Collectors.joining(","));
             }
         }
-
         return insetSql;
     }
 
@@ -108,6 +108,19 @@ public class MysqlEngineProvider extends EngineProvider {
                 + " TO " + table + ", " + oldTable + " TO " + tmpTable;
         String dropTableSql = "DROP TABLE IF EXISTS " + tmpTable;
         return replaceTableSql + ";" + dropTableSql;
+    }
+
+    @Override
+    public List<TableSwitchStep> switchSteps(String name, CoreDeEngine engine) {
+        String table = quoteIdentifier(name, '`');
+        String tmpTable = quoteIdentifier(TableUtils.tmpName(name), '`');
+        String oldTable = quoteIdentifier(name + "_tmp", '`');
+        String forward = "RENAME TABLE " + table + " TO " + oldTable + ", " + tmpTable
+                + " TO " + table + ", " + oldTable + " TO " + tmpTable;
+        String inverse = "RENAME TABLE " + tmpTable + " TO " + oldTable + ", " + table
+                + " TO " + tmpTable + ", " + oldTable + " TO " + table;
+        return List.of(
+                new TableSwitchStep(forward, inverse));
     }
 
     @Override

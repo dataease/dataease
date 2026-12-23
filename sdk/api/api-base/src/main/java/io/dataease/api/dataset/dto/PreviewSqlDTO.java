@@ -12,4 +12,7 @@ public class PreviewSqlDTO {
     private Long datasourceId;
     private String sqlVariableDetails;
     private Boolean isCross;
+    /** Optional editor revision for a verifiable manual preview. */
+    private Integer draftRevision;
+    private String previewRunId;
 }

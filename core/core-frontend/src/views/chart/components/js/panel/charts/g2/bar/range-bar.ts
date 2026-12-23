@@ -83,25 +83,79 @@ const getRangeValues = (data: any) =>
   Array.isArray(data?.values) ? data.values : [data?.startValue, data?.endValue]
 
 /**
- * 堆叠条形图
+ * 区间条形图
  */
 export class RangeBar extends HorizontalBar {
-  axisConfig = {
+  // 日期起止值允许显示原“聚合时间”开关，是否显示仍由编辑器检查当前字段
+  supportsDateAggregate = true
+
+  /**
+   * 日期起止值使用同一显示格式，保留编辑器原有双向联动
+   */
+  onFieldChange(chart: ChartObj, field: AxisFieldChange) {
+    const target =
+      field.axisType === 'quota' ? 'yAxisExt' : field.axisType === 'quotaExt' ? 'yAxis' : undefined
+    if (target)
+      chart[target]?.forEach(item => {
+        item.dateStyle = field.dateStyle
+        item.datePattern = field.datePattern
+      })
+  }
+
+  axisConfig: AxisConfig = {
     xAxis: {
       name: `${t('chart.drag_block_type_axis')} / ${t('chart.dimension')}`,
       type: 'd'
     },
     yAxis: {
+      // 起点可以是指标或日期维度，不能仅凭 type: 'q' 拒绝日期
+      fieldFilter: {
+        alternatives: [{ type: 'q' }, { type: 'd', deTypes: [1] }],
+        errorMessage: 'chart.error_d_not_time_2_q'
+      },
+      // 另一端已有字段时，两端须同为指标或同为日期维度
+      sameTypeAs: 'yAxisExt',
       name: `${t('chart.drag_block_value_start')} / ${t('chart.time_dimension_or_quota')}`,
       limit: 1,
       type: 'q'
     },
     yAxisExt: {
+      // 终点与起点采用相同的候选角色及双向一致性检查
+      fieldFilter: {
+        alternatives: [{ type: 'q' }, { type: 'd', deTypes: [1] }],
+        errorMessage: 'chart.error_d_not_time_2_q'
+      },
+      sameTypeAs: 'yAxis',
       name: `${t('chart.drag_block_value_end')} / ${t('chart.time_dimension_or_quota')}`,
       limit: 1,
       type: 'q'
     }
   }
+  /**
+   * 日期起止值保持升序，只有添加字段时应用，不改写历史配置
+   */
+  onAxisChange(chart: ChartObj, axis: AxisType) {
+    if (axis === 'yAxis' || axis === 'yAxisExt') {
+      chart[axis]?.forEach(field => {
+        if (field.groupType === 'd') field.sort = 'asc'
+      })
+    }
+  }
+
+  /**
+   * 仅新建时设置区间条形图的轴线默认值，切换和历史回读不覆盖用户样式
+   */
+  setupDefaultOptions(chart: ChartObj, operation?: 'create' | 'type-change'): ChartObj {
+    const result = super.setupDefaultOptions(chart)
+    if (operation === 'create') {
+      result.customStyle.xAxis.axisLine.show = false
+      result.customStyle.xAxis.splitLine.show = true
+      result.customStyle.yAxis.axisLine.show = true
+      result.customStyle.yAxis.splitLine.show = false
+    }
+    return result
+  }
+
   properties = BAR_RANGE_EDITOR_PROPERTY.filter(p => p !== 'threshold')
   // 显式声明为父类同型，避免 TS 将 spread 结果推断成可选字段集合。
   propertyInner: HorizontalBar['propertyInner'] = {

@@ -1,0 +1,31 @@
+.setting-page-title() {
+  color: var(--TextPrimary, #1f2329);
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 28px;
+}
+
+.setting-section-title() {
+  color: var(--TextPrimary, #1f2329);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+}
+
+.setting-card() {
+  padding: 24px;
+  border-radius: 12px;
+  background: var(--ContentBG, #ffffff);
+}
+
+.setting-card-stack() {
+  width: 100%;
+  height: calc(100vh - 108px);
+  box-sizing: border-box;
+  margin-top: 8px;
+  overflow-y: auto;
+
+  > .setting-stack-item + .setting-stack-item {
+    margin-top: 16px;
+  }
+}

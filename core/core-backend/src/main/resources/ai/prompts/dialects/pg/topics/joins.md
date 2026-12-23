@@ -1,0 +1,18 @@
+# 连接、行来源与抽样
+
+> 组合多表、联表保留缺失行，或使用 LATERAL、ROWS FROM、WITH ORDINALITY、TABLESAMPLE 时读。
+
+FROM 可读取表、视图、只读 CTE、子查询、VALUES 和返回集合的函数。关系别名隐藏原表名。给派生列命名以便引用。普通表含继承子表，`ONLY parent` 限制为父表。TABLE name 是读取所有列的简写。
+
+{{shared:pg/joins}}
+
+`a [INNER] JOIN b ON predicate` 按条件连接。USING (key) 合并同名键。PostgreSQL 14 起可以用 `USING (key) AS k` 限定合并列，如 `k.key`。版本未知时写普通 USING。NATURAL 使用两边所有同名列。显式键能避免新增同名字段改变业务含义。
+
+```sql
+SELECT o.id, d.code, d.pos
+FROM (VALUES (31, ARRAY['A','B']), (32, ARRAY[]::text[])) AS o(id, codes)
+LEFT JOIN LATERAL unnest(o.codes) WITH ORDINALITY AS d(code,pos) ON true
+ORDER BY o.id, d.pos
+```
+
+三行依次为 (31,A,1)、(31,B,2)、(32,NULL,NULL)。LATERAL 子查询可读取左侧当前行。FROM 中函数参数可以直接引用左表。ROWS FROM(f(),g()) 并列对齐各集合，较短集合用空值补齐。WITH ORDINALITY 加从 1 开始的 bigint 序号。`SELECT * FROM orders TABLESAMPLE BERNOULLI(2) REPEATABLE(42)` 逐行抽约 2%。SYSTEM 按块抽样，行分布不均时结果可能偏斜。重复种子用于同一数据状态的比较。

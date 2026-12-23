@@ -6,6 +6,7 @@ import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapsho
 import Icon from '../../components/icon-custom/src/Icon.vue'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { useI18n } from '@/hooks/web/useI18n'
+import { parseHttpUrl } from '@/utils/httpUrl'
 const dvMainStore = dvMainStoreWithOut()
 const { t } = useI18n()
 
@@ -22,6 +23,9 @@ const props = withDefaults(
 )
 const { themes, eventsInfo } = toRefs(props)
 const isDashboard = dvMainStore.dvInfo.type === 'dashboard'
+const invalidJumpUrl = computed(
+  () => eventsInfo.value.checked && !parseHttpUrl(eventsInfo.value.jump?.value)
+)
 
 const curSupportEvents = computed(() => {
   if (isDashboard) {
@@ -94,7 +98,8 @@ const typeMap = {
 
       <el-form-item
         v-if="eventsInfo.type === 'jump'"
-        class="form-item"
+        class="form-item jump-url"
+        :error="invalidJumpUrl ? t('visualization.invalid_jump_url') : ''"
         :class="'form-item-' + themes"
         style="margin-bottom: 8px"
       >
@@ -130,6 +135,11 @@ const typeMap = {
 </template>
 
 <style scoped lang="less">
+.jump-url :deep(.ed-form-item__error) {
+  position: static;
+  line-height: 1.4;
+}
+
 .form-item-light {
   .ed-radio {
     margin-right: 3px !important;

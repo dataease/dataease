@@ -56,9 +56,6 @@ const menus = ref(
       if (props.node.orgRoot && copy.command === 'move') {
         copy.hidden = true
       }
-      if (props.disabledMove && copy.command === 'move') {
-        copy.hidden = true
-      }
       return copy
     })
     .filter(item => !item.hidden)
@@ -80,6 +77,10 @@ const callBack = param => {
 }
 const emit = defineEmits(['handleCommand'])
 
+const visibleMenus = computed(() =>
+  menus.value.filter(item => item.command !== 'move' || !props.disabledMove)
+)
+
 const menuDisabledCheck = ele => {
   return ele.disabled || (props.node.extraFlag1 === 0 && ['share', 'copy'].includes(ele.command))
 }
@@ -100,7 +101,7 @@ const menuDisabledCheck = ele => {
         <el-dropdown-item
           :divided="ele.divided"
           :command="ele.command"
-          v-for="ele in menus"
+          v-for="ele in visibleMenus"
           :key="ele.label"
           :disabled="menuDisabledCheck(ele)"
           :class="{

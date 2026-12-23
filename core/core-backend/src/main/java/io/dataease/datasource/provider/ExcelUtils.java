@@ -26,8 +26,26 @@ import io.dataease.api.ds.vo.ExcelConfiguration;
 import io.dataease.i18n.Translator;
 import io.dataease.utils.*;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.poi.hssf.eventusermodel.HSSFEventFactory;
+import org.apache.poi.hssf.eventusermodel.HSSFListener;
+import org.apache.poi.hssf.eventusermodel.HSSFRequest;
+import org.apache.poi.hssf.record.*;
+import org.apache.poi.openxml4j.opc.OPCPackage;
+import org.apache.poi.openxml4j.opc.PackageAccess;
+import org.apache.poi.poifs.filesystem.POIFSFileSystem;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.apache.poi.ss.util.AreaReference;
+import org.apache.poi.ss.util.CellRangeAddress;
+import org.apache.poi.xssf.eventusermodel.XSSFReader;
 import org.springframework.util.CollectionUtils;
 import org.springframework.web.multipart.MultipartFile;
+
+import javax.xml.stream.XMLInputFactory;
+import javax.xml.stream.XMLStreamReader;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import java.io.*;
 import java.net.URL;
@@ -274,6 +292,13 @@ public class ExcelUtils {
      * 按批读取目标 Sheet/CSV，不累计完整 Sheet 数据。
      * includeColumnIndexes 为需要读取的原始列索引（0 基，按全量字段顺序）；null/空表示读取全部列。
      */
+    private InputStream prepareExcelStream(Path file, String suffix) throws IOException {
+        if (StringUtils.equalsIgnoreCase(suffix, "xlsx") || StringUtils.equalsIgnoreCase(suffix, "xls")) {
+            validateFirstRowMergedCells(file, suffix);
+        }
+        return Files.newInputStream(file);
+    }
+
     public void consumeDataByBatch(DatasourceRequest datasourceRequest, int columnCount, int batchSize, List<Integer> includeColumnIndexes, ExcelBatchConsumer consumer) throws Exception {
         if (batchSize <= 0) {
             throw new IllegalArgumentException("batchSize must be positive");
@@ -285,8 +310,10 @@ public class ExcelUtils {
                 for (ExcelSheetData sheet : excelConfiguration.getSheets()) {
                     if (sheet.getDeTableName().equalsIgnoreCase(datasourceRequest.getTable())) {
                         String suffix = fileNames.get("fileName").substring(fileNames.get("fileName").lastIndexOf(".") + 1);
-                        try (InputStream inputStream = new FileInputStream(path + fileNames.get("tranName"))) {
-                            consumeSheetBatches(sheet.getTableName(), suffix, inputStream, columnCount, batchSize, includeColumnIndexes, consumer);
+                        List<String> expectedColumns = checkedFieldNames(sheet.getFields());
+                        Path localFile = Path.of(path + fileNames.get("tranName"));
+                        try (InputStream inputStream = prepareExcelStream(localFile, suffix)) {
+                            consumeSheetBatches(sheet.getTableName(), suffix, inputStream, columnCount, batchSize, includeColumnIndexes, expectedColumns, consumer);
                         }
                     }
                 }
@@ -300,39 +327,108 @@ public class ExcelUtils {
             for (int i = 0; i < rootNode.size(); i++) {
                 if (rootNode.get(i).get("deTableName").asText().equalsIgnoreCase(datasourceRequest.getTable())) {
                     String suffix = rootNode.get(i).get("path").asText().substring(rootNode.get(i).get("path").asText().lastIndexOf(".") + 1);
-                    try (InputStream inputStream = ExcelFileGuard.open(java.nio.file.Path.of(path), rootNode.get(i).get("path").asText())) {
-                        consumeSheetBatches(rootNode.get(i).get("tableName").asText(), suffix, inputStream, columnCount, batchSize, includeColumnIndexes, consumer);
+                    List<TableField> tableFields = JsonUtil.parseList(rootNode.get(i).get("fields").toString(), TableFieldListTypeReference);
+                    List<String> expectedColumns = checkedFieldNames(tableFields);
+                    Path localFile = ExcelFileGuard.resolve(Path.of(path), rootNode.get(i).get("path").asText());
+                    try (InputStream inputStream = prepareExcelStream(localFile, suffix)) {
+                        consumeSheetBatches(rootNode.get(i).get("tableName").asText(), suffix, inputStream, columnCount, batchSize, includeColumnIndexes, expectedColumns, consumer);
                     }
                 }
             }
         }
     }
 
-    private void consumeSheetBatches(String sheetName, String suffix, InputStream inputStream, int columnCount, int batchSize, List<Integer> includeColumnIndexes, ExcelBatchConsumer consumer) throws Exception {
+    private List<String> checkedFieldNames(List<TableField> tableFields) {
+        if (tableFields == null || tableFields.isEmpty()) {
+            return null;
+        }
+        List<String> names = tableFields.stream()
+                .filter(TableField::isChecked)
+                .map(TableField::getName)
+                .collect(Collectors.toList());
+        return names.isEmpty() ? null : names;
+    }
+
+    private static String normalizeHeaderValue(String value) {
+        return StringUtils.defaultString(value).replace(UFEFF, "");
+    }
+
+    private void consumeSheetBatches(String sheetName, String suffix, InputStream inputStream, int columnCount, int batchSize, List<Integer> includeColumnIndexes, List<String> expectedColumns, ExcelBatchConsumer consumer) throws Exception {
         if (StringUtils.equalsIgnoreCase(suffix, "csv")) {
             BufferedReader reader = csvReader(inputStream);
-            readCsvRecord(reader);//去掉表头
+            String headerLine = readCsvRecord(reader);
+            if (expectedColumns != null) {
+                validateCsvHeader(headerLine, expectedColumns, includeColumnIndexes);
+            }
             consumeCsvBatches(reader, columnCount, batchSize, consumer);
         } else {
-            consumeExcelBatches(sheetName, inputStream, columnCount, batchSize, includeColumnIndexes, consumer);
+            consumeExcelBatches(sheetName, inputStream, columnCount, batchSize, includeColumnIndexes, expectedColumns, consumer);
         }
     }
 
-    private void consumeExcelBatches(String sheetName, InputStream inputStream, int columnCount, int batchSize, List<Integer> includeColumnIndexes, ExcelBatchConsumer consumer) throws Exception {
-        BatchSheetHandler handler = new BatchSheetHandler(batchSize, columnCount, includeColumnIndexes, consumer);
+    private void validateCsvHeader(String headerLine, List<String> expectedColumns, List<Integer> includeColumnIndexes) throws IOException {
+        List<String> sourceColumns = parseCsvRecord(headerLine);
+        if (!sourceColumns.isEmpty() && sourceColumns.get(0).startsWith(UFEFF)) {
+            sourceColumns.set(0, sourceColumns.get(0).replace(UFEFF, ""));
+        }
+        Set<String> seenColumns = new HashSet<>();
+        for (String sourceColumn : sourceColumns) {
+            String normalized = normalizeHeaderValue(sourceColumn);
+            if (StringUtils.isNotBlank(normalized) && !seenColumns.add(normalized)) {
+                throw new IllegalArgumentException(Translator.get("i18n_excel_duplicate_source_column", normalized));
+            }
+        }
+        List<String> comparedColumns = sourceColumns;
+        if (includeColumnIndexes != null && !includeColumnIndexes.isEmpty()) {
+            comparedColumns = new ArrayList<>();
+            for (Integer originalIndex : includeColumnIndexes) {
+                if (originalIndex == null || originalIndex < 0 || originalIndex >= sourceColumns.size()) {
+                    comparedColumns.add("");
+                } else {
+                    comparedColumns.add(sourceColumns.get(originalIndex));
+                }
+            }
+        }
+        for (int i = 0; i < expectedColumns.size(); i++) {
+            String expected = normalizeHeaderValue(expectedColumns.get(i));
+            String actual = i < comparedColumns.size() ? normalizeHeaderValue(comparedColumns.get(i)) : "";
+            if (!expected.equals(actual)) {
+                String missing = StringUtils.isNotBlank(expected) ? expected : actual;
+                throw new IllegalArgumentException(Translator.get("i18n_excel_source_column_not_found", missing));
+            }
+        }
+        if (includeColumnIndexes == null || includeColumnIndexes.isEmpty()) {
+            for (int i = expectedColumns.size(); i < sourceColumns.size(); i++) {
+                if (StringUtils.isNotBlank(sourceColumns.get(i))) {
+                    throw new IllegalArgumentException(Translator.get("i18n_excel_source_column_not_found", sourceColumns.get(i)));
+                }
+            }
+        }
+    }
+
+    private void consumeExcelBatches(String sheetName, InputStream inputStream, int columnCount, int batchSize, List<Integer> includeColumnIndexes, List<String> expectedColumns, ExcelBatchConsumer consumer) throws Exception {
+        BatchSheetHandler handler = new BatchSheetHandler(batchSize, columnCount, includeColumnIndexes, expectedColumns, consumer);
         ExcelReadOptions readOptions = new ExcelReadOptions();
         if (includeColumnIndexes != null && !includeColumnIndexes.isEmpty()) {
             readOptions.setIncludeColumnIndexes(includeColumnIndexes);
         }
+        boolean matched = false;
         try (ExcelReadSession session = ExcelIO.openRead(inputStream, readOptions)) {
             for (ExcelSheetInfo sheet : session.getSheets()) {
                 if (!sheetName.equalsIgnoreCase(sheet.getSheetName())) {
                     continue;
                 }
+                matched = true;
                 session.read(sheet, handler);
                 handler.throwIfEmptyHeaderHasData(sheet.getSheetName());
                 break;
             }
+        }
+        if (!matched) {
+            throw new IllegalArgumentException(Translator.get("i18n_excel_sheet_match_failed", sheetName));
+        }
+        if (expectedColumns != null && !handler.headerSeen()) {
+            throw new IllegalArgumentException(Translator.get("i18n_excel_first_row_empty"));
         }
         handler.flush();
     }
@@ -364,40 +460,99 @@ public class ExcelUtils {
         private final int batchSize;
         private final int columnCount;
         private final List<Integer> includeColumnIndexes;
+        private final List<String> expectedColumns;
         private final ExcelBatchConsumer consumer;
         private final List<String> header = new ArrayList<>();
         private final List<Integer> headerKey = new ArrayList<>();
         private final List<Integer> emptyHeaderKeys = new ArrayList<>();
         private final Set<Integer> emptyHeaderColumnsWithData = new LinkedHashSet<>();
         private final List<String[]> batch = new ArrayList<>();
+        private boolean headerSeen = false;
 
-        BatchSheetHandler(int batchSize, int columnCount, List<Integer> includeColumnIndexes, ExcelBatchConsumer consumer) {
+        BatchSheetHandler(int batchSize, int columnCount, List<Integer> includeColumnIndexes,
+                          List<String> expectedColumns, ExcelBatchConsumer consumer) {
             this.batchSize = batchSize;
             this.columnCount = columnCount;
             this.includeColumnIndexes = includeColumnIndexes == null || includeColumnIndexes.isEmpty() ? null : includeColumnIndexes;
+            this.expectedColumns = expectedColumns == null || expectedColumns.isEmpty() ? null : expectedColumns;
             this.consumer = consumer;
         }
 
         @Override
         public void onHeader(Map<Integer, ExcelCell> headMap) {
+            headerSeen = true;
+            List<Integer> keys = new ArrayList<>(headMap.keySet());
+            Collections.sort(keys);
+            List<String> sourceHeader = new ArrayList<>();
+            for (Integer key : keys) {
+                ExcelCell cellData = headMap.get(key);
+                String value = cellValue(cellData);
+                if (StringUtils.isEmpty(value)) {
+                    if (includeColumnIndexes == null) {
+                        emptyHeaderKeys.add(key);
+                    }
+                    continue;
+                }
+                sourceHeader.add(value);
+                if (includeColumnIndexes == null) {
+                    headerKey.add(key);
+                    header.add(value);
+                }
+            }
+            validateSourceHeader(sourceHeader);
             if (includeColumnIndexes != null) {
                 return;
             }
-            for (Integer key : headMap.keySet()) {
-                ExcelCell cellData = headMap.get(key);
-                String value = null;
-                if (cellData.getType() == ExcelCellType.STRING) {
-                    value = cellData.getStringValue();
+        }
+
+        private String cellValue(ExcelCell cellData) {
+            if (cellData == null) {
+                return null;
+            }
+            if (cellData.getType() == ExcelCellType.STRING) {
+                return cellData.getStringValue();
+            }
+            if (cellData.getType() == ExcelCellType.NUMBER) {
+                return cellData.getNumberValue() == null ? null : cellData.getNumberValue().toString();
+            }
+            return cellData.getStringValue();
+        }
+
+        private String normalizeHeader(String value) {
+            return StringUtils.defaultString(value).replace(UFEFF, "");
+        }
+
+        private boolean headerSeen() {
+            return headerSeen;
+        }
+
+        private void validateSourceHeader(List<String> sourceHeader) {
+            if (expectedColumns == null) {
+                return;
+            }
+            Set<String> seenColumns = new HashSet<>();
+            for (String sourceColumn : sourceHeader) {
+                String normalized = normalizeHeaderValue(sourceColumn);
+                if (StringUtils.isNotBlank(normalized) && !seenColumns.add(normalized)) {
+                    throw new IllegalArgumentException(Translator.get("i18n_excel_duplicate_source_column", normalized));
                 }
-                if (cellData.getType() == ExcelCellType.NUMBER) {
-                    value = cellData.getNumberValue() == null ? null : cellData.getNumberValue().toString();
+            }
+            if (sourceHeader.size() != expectedColumns.size()) {
+                String missing;
+                if (sourceHeader.size() < expectedColumns.size()) {
+                    missing = expectedColumns.get(sourceHeader.size());
+                } else {
+                    missing = sourceHeader.get(expectedColumns.size());
                 }
-                if (StringUtils.isEmpty(value)) {
-                    emptyHeaderKeys.add(key);
-                    continue;
+                throw new IllegalArgumentException(Translator.get("i18n_excel_source_column_not_found", missing));
+            }
+            for (int i = 0; i < expectedColumns.size(); i++) {
+                String expected = normalizeHeaderValue(expectedColumns.get(i));
+                String actual = normalizeHeaderValue(sourceHeader.get(i));
+                if (!expected.equals(actual)) {
+                    String missing = StringUtils.isNotBlank(expected) ? expected : actual;
+                    throw new IllegalArgumentException(Translator.get("i18n_excel_source_column_not_found", missing));
                 }
-                headerKey.add(key);
-                header.add(value);
             }
         }
 
@@ -499,6 +654,68 @@ public class ExcelUtils {
         return tableFields;
     }
 
+    public ExcelFileData parseSavedExcel(String filePath, String fileName) throws DEException {
+        return parseSavedExcel(filePath, fileName, fileName);
+    }
+
+    public ExcelFileData parseSavedExcel(String filePath, String fileName, String originalFileName) throws DEException {
+        try {
+            ExcelFileGuard.resolve(java.nio.file.Path.of(path), filePath);
+        } catch (IOException e) {
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        File file = new File(filePath);
+        if (!file.exists() || !file.isFile()) {
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        String parseFileName = StringUtils.isNotBlank(originalFileName) ? originalFileName : fileName;
+        if (StringUtils.isNotBlank(parseFileName) && parseFileName.lastIndexOf('.') < 0
+                && StringUtils.isNotBlank(fileName) && fileName.lastIndexOf('.') >= 0) {
+            parseFileName = parseFileName + fileName.substring(fileName.lastIndexOf('.'));
+        }
+        List<ExcelSheetData> parsed;
+        try (InputStream inputStream = new FileInputStream(file)) {
+            parsed = parseExcel(parseFileName, inputStream, false, parseFileName);
+        } catch (DEException e) {
+            throw e;
+        } catch (Exception e) {
+            throw io.dataease.exception.RemoteFileErrors.parse(e);
+        }
+        List<ExcelSheetData> sheets = parsed.stream()
+                .filter(excelSheetData -> !CollectionUtils.isEmpty(excelSheetData.getFields()))
+                .collect(Collectors.toList());
+        for (ExcelSheetData sheet : sheets) {
+            sheet.setFileName(parseFileName);
+            sheet.setPath(filePath);
+            sheet.setTableName(sheet.getExcelLabel());
+            sheet.setDeTableName("excel_" + sheet.getExcelLabel() + "_"
+                    + UUID.randomUUID().toString().replace("-", "").substring(0, 10));
+            for (TableField field : sheet.getFields()) {
+                if (field.getFieldType().equalsIgnoreCase("TEXT")) {
+                    field.setDeType(0);
+                    field.setDeExtractType(0);
+                }
+                if (field.getFieldType().equalsIgnoreCase("DATETIME")) {
+                    field.setDeType(1);
+                    field.setDeExtractType(1);
+                }
+                if (field.getFieldType().equalsIgnoreCase("LONG")) {
+                    field.setDeType(2);
+                    field.setDeExtractType(2);
+                }
+                if (field.getFieldType().equalsIgnoreCase("DOUBLE")) {
+                    field.setDeType(3);
+                    field.setDeExtractType(3);
+                }
+            }
+        }
+        ExcelFileData excelFileData = new ExcelFileData();
+        excelFileData.setExcelLabel(StringUtils.substringBeforeLast(fileName, "."));
+        excelFileData.setPath(filePath);
+        excelFileData.setSheets(sheets);
+        return excelFileData;
+    }
+
     public ExcelFileData excelSaveAndParse(MultipartFile file, String createBy) throws DEException {
         String filename = file.getOriginalFilename();
         FileUtils.validateUploadFilename(filename);
@@ -588,6 +805,15 @@ public class ExcelUtils {
     }
 
     public ExcelFileData parseRemoteExcel(RemoteExcelRequest remoteExcelRequest) throws DEException, FileNotFoundException {
+        return parseRemoteExcel(remoteExcelRequest, true);
+    }
+
+    /**
+     * 解析远程 Excel/CSV。
+     *
+     * @param isPreview true 时仅读取前 100 行用于界面预览；正式追加/导入等写入场景必须传 false 读取全量数据。
+     */
+    public ExcelFileData parseRemoteExcel(RemoteExcelRequest remoteExcelRequest, boolean isPreview) throws DEException, FileNotFoundException {
         Map<String, String> fileNames;
         try {
             fileNames = downLoadRemoteExcel(remoteExcelRequest);
@@ -604,7 +830,7 @@ public class ExcelUtils {
             }
             List<ExcelSheetData> returnSheetDataList = new ArrayList<>();
             try {
-                returnSheetDataList = parseExcel(fileNames.get("tranName"), fileInputStream, true, fileNames.get("fileName")).stream().filter(excelSheetData -> !CollectionUtils.isEmpty(excelSheetData.getFields())).collect(Collectors.toList());
+                returnSheetDataList = parseExcel(fileNames.get("tranName"), fileInputStream, isPreview, fileNames.get("fileName")).stream().filter(excelSheetData -> !CollectionUtils.isEmpty(excelSheetData.getFields())).collect(Collectors.toList());
             } catch (Exception e) {
                 throw io.dataease.exception.RemoteFileErrors.parse(e);
             }
@@ -665,11 +891,33 @@ public class ExcelUtils {
             DEException.throwException(e);
             return null;
         } finally {
-            FileUtils.deleteFile(path + fileNames.get("tranName"));
+            if (!Boolean.TRUE.equals(remoteExcelRequest.getPersist())) {
+                FileUtils.deleteFile(path + fileNames.get("tranName"));
+            }
         }
     }
 
     private static Map<String, String> downLoadRemoteExcel(ExcelConfiguration remoteExcelRequest) throws DEException, FileNotFoundException {
+        long[] retryDelays = {30_000L, 120_000L};
+        for (int attempt = 0; attempt <= retryDelays.length; attempt++) {
+            try {
+                return downloadRemoteExcelOnce(remoteExcelRequest);
+            } catch (Exception e) {
+                if (attempt == retryDelays.length || !isTransientDownloadFailure(e)) {
+                    throw asDownloadException(e);
+                }
+                try {
+                    Thread.sleep(retryDelays[attempt]);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw asDownloadException(e);
+                }
+            }
+        }
+        throw new IllegalStateException("unreachable");
+    }
+
+    private static Map<String, String> downloadRemoteExcelOnce(ExcelConfiguration remoteExcelRequest) throws Exception {
         RemoteTransfer.sizeBytes(remoteExcelRequest.getMaxFileSizeMb(), 100, 1024);
         RemoteTransfer.timeoutMillis(remoteExcelRequest.getTransferTimeoutSeconds());
         Map<String, String> fileNames = new HashMap<>();
@@ -700,6 +948,19 @@ public class ExcelUtils {
             throw io.dataease.exception.RemoteFileErrors.parse(e);
         }
         return fileNames;
+    }
+
+    private static boolean isTransientDownloadFailure(Exception e) {
+        String msg = StringUtils.defaultString(e.getMessage()).toLowerCase();
+        return msg.contains("timeout") || msg.contains("timed out") || msg.contains("429")
+                || msg.contains("500") || msg.contains("502") || msg.contains("503") || msg.contains("504")
+                || msg.contains("connection reset") || msg.contains("broken pipe");
+    }
+
+    private static DEException asDownloadException(Exception e) {
+        if (e instanceof DEException de) return de;
+        if (e instanceof FileNotFoundException fnf) return DEException.of(io.dataease.exception.ErrorCategory.NOT_FOUND, fnf.getMessage());
+        return DEException.of(io.dataease.exception.ErrorCategory.INTERNAL, e.getMessage());
     }
 
     private static void validateRemoteWorkbook(java.nio.file.Path file) throws IOException {
@@ -1007,7 +1268,10 @@ public class ExcelUtils {
             for (Integer key : headerKey) {
                 ExcelCell cellData = dataMap.get(key);
                 String value = cellData == null ? null : cellData.getStringValue();
-                if (preview && cellData != null && cellData.isFormula()
+                if (cellData != null && cellData.getType() == ExcelCellType.ERROR) {
+                    DEException.throwException(Translator.get("i18n_excel_error_cell_value"));
+                }
+                if (cellData != null && cellData.isFormula()
                         && (StringUtils.isEmpty(value) || "null".equals(value) || value.startsWith("#"))) {
                     DEException.throwException(Translator.get("i18n_excel_formula_cache_missing"));
                 }
@@ -1047,13 +1311,123 @@ public class ExcelUtils {
     }
 
 
+    private void validateFirstRowMergedCells(byte[] content, String suffix) throws IOException {
+        try (Workbook workbook = WorkbookFactory.create(new ByteArrayInputStream(content))) {
+            for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
+                Sheet sheet = workbook.getSheetAt(i);
+                int mergedRegions = sheet.getNumMergedRegions();
+                for (int j = 0; j < mergedRegions; j++) {
+                    CellRangeAddress range = sheet.getMergedRegion(j);
+                    if (range.getFirstRow() == 0) {
+                        throw DEException.of(ErrorCategory.VALIDATION,
+                                "i18n_excel_first_row_merged", sheet.getSheetName());
+                    }
+                }
+            }
+        }
+    }
+
+    private void validateFirstRowMergedCells(Path file, String suffix) throws IOException {
+        try {
+            if (StringUtils.equalsIgnoreCase(suffix, "xlsx")) {
+                validateXlsxFirstRowMergedCells(file);
+                return;
+            }
+            if (StringUtils.equalsIgnoreCase(suffix, "xls")) {
+                validateXlsFirstRowMergedCells(file);
+            }
+        } catch (DEException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IOException(e);
+        }
+    }
+
+    private void validateXlsxFirstRowMergedCells(Path file) throws Exception {
+        try (OPCPackage pkg = OPCPackage.open(file.toFile(), PackageAccess.READ)) {
+            XSSFReader reader = new XSSFReader(pkg);
+            XSSFReader.SheetIterator sheets = reader.getSheetIterator();
+            while (sheets.hasNext()) {
+                try (InputStream sheetStream = sheets.next()) {
+                    String sheetName = sheets.getSheetName();
+                    if (hasFirstRowMergeCell(sheetStream)) {
+                        throw DEException.of(ErrorCategory.VALIDATION, "i18n_excel_first_row_merged", sheetName);
+                    }
+                }
+            }
+        }
+    }
+
+    private boolean hasFirstRowMergeCell(InputStream sheetStream) throws Exception {
+        XMLInputFactory factory = XMLInputFactory.newFactory();
+        factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+        factory.setProperty("javax.xml.stream.isSupportingExternalEntities", false);
+        XMLStreamReader reader = factory.createXMLStreamReader(sheetStream);
+        try {
+            while (reader.hasNext()) {
+                if (reader.isStartElement() && "mergeCell".equals(reader.getLocalName())) {
+                    String ref = reader.getAttributeValue(null, "ref");
+                    if (StringUtils.isNotBlank(ref)) {
+                        CellRangeAddress range = CellRangeAddress.valueOf(ref);
+                        if (range.getFirstRow() == 0) {
+                            return true;
+                        }
+                    }
+                }
+                reader.next();
+            }
+        } finally {
+            reader.close();
+        }
+        return false;
+    }
+
+    private void validateXlsFirstRowMergedCells(Path file) throws Exception {
+        try (POIFSFileSystem fs = new POIFSFileSystem(file.toFile())) {
+            HSSFRequest request = new HSSFRequest();
+            java.util.List<String> sheetNames = new java.util.ArrayList<>();
+            int[] currentSheet = {-1};
+            String[] mergedSheet = {null};
+            request.addListenerForAllRecords(new HSSFListener() {
+                @Override
+                public void processRecord(org.apache.poi.hssf.record.Record record) {
+                    if (record instanceof BoundSheetRecord bound) {
+                        sheetNames.add(bound.getSheetname());
+                    } else if (record instanceof BOFRecord bof && bof.getType() == BOFRecord.TYPE_WORKSHEET) {
+                        currentSheet[0]++;
+                    } else if (record instanceof MergeCellsRecord merge) {
+                        if (currentSheet[0] < 0 || currentSheet[0] >= sheetNames.size()) {
+                            return;
+                        }
+                        for (int i = 0; i < merge.getNumAreas(); i++) {
+                            CellRangeAddress area = merge.getAreaAt(i);
+                            if (area.getFirstRow() == 0) {
+                                mergedSheet[0] = sheetNames.get(currentSheet[0]);
+                                return;
+                            }
+                        }
+                    }
+                }
+            });
+            new HSSFEventFactory().processWorkbookEvents(request, fs);
+            if (mergedSheet[0] != null) {
+                throw DEException.of(ErrorCategory.VALIDATION, "i18n_excel_first_row_merged", mergedSheet[0]);
+            }
+        }
+    }
+
     private List<ExcelSheetData> parseExcel(String filename, InputStream inputStream, boolean isPreview, String originFilename) throws IOException {
-        try (inputStream) {
+        String suffix = filename.substring(filename.lastIndexOf(".") + 1);
+        boolean csv = StringUtils.equalsIgnoreCase(suffix, "csv");
+        byte[] content = csv ? null : inputStream.readAllBytes();
+        if (!csv && (StringUtils.equalsIgnoreCase(suffix, "xlsx") || StringUtils.equalsIgnoreCase(suffix, "xls"))) {
+            validateFirstRowMergedCells(content, suffix);
+        }
+        try (InputStream excelStream = csv ? inputStream : new ByteArrayInputStream(content)) {
             List<ExcelSheetData> excelSheetDataList = new ArrayList<>();
-            String suffix = filename.substring(filename.lastIndexOf(".") + 1);
             if (StringUtils.equalsIgnoreCase(suffix, "xlsx") || StringUtils.equalsIgnoreCase(suffix, "xls")) {
                 SheetDataCollector collector = new SheetDataCollector(isPreview);
-                try (ExcelReadSession session = ExcelIO.openRead(inputStream, new ExcelReadOptions())) {
+                try (ExcelReadSession session = ExcelIO.openRead(excelStream, new ExcelReadOptions())) {
                     List<ExcelSheetInfo> sheets = session.getSheets();
                     if (sheets.size() > 100) throw DEException.of(ErrorCategory.VALIDATION, "i18n_excel_sheet_limit");
                     for (ExcelSheetInfo sheet : sheets) {
@@ -1068,7 +1442,10 @@ public class ExcelUtils {
                             DEException.throwException(Translator.get("i18n_excel_empty_header_with_data", sheet.getSheetName(), emptyHeaderColumn + 1));
                         }
                         for (String s : collector.getHeader()) {
-                            EngineProvider.validateIdentifier(s);
+                            if (!EngineProvider.isValidIdentifier(s)) {
+                                throw DEException.of(ErrorCategory.VALIDATION,
+                                        "i18n_excel_illegal_identifier", sheet.getSheetName(), s);
+                            }
                             TableField tableFiled = new TableField();
                             tableFiled.setFieldType(null);
                             tableFiled.setName(s);
@@ -1108,7 +1485,7 @@ public class ExcelUtils {
 
             if (StringUtils.equalsIgnoreCase(suffix, "csv")) {
                 List<TableField> fields = new ArrayList<>();
-                BufferedReader reader = csvReader(inputStream);
+                BufferedReader reader = csvReader(excelStream);
                 String s = readCsvRecord(reader);// first logical record
                 if (StringUtils.isEmpty(s)) {
                     DEException.throwException(Translator.get("i18n_excel_first_row_empty"));
@@ -1122,7 +1499,13 @@ public class ExcelUtils {
                     if (filedName.startsWith(UFEFF)) {
                         filedName = filedName.replace(UFEFF, "");
                     }
-                    EngineProvider.validateIdentifier(filedName);
+                    if (!EngineProvider.isValidIdentifier(filedName)) {
+                        String excelLabel = originFilename.lastIndexOf('.') > 0
+                                ? originFilename.substring(0, originFilename.lastIndexOf('.'))
+                                : originFilename;
+                        throw DEException.of(ErrorCategory.VALIDATION,
+                                "i18n_excel_illegal_identifier", excelLabel, filedName);
+                    }
                     TableField tableFiled = new TableField();
                     tableFiled.setName(filedName);
                     tableFiled.setOriginName(filedName);
@@ -1157,7 +1540,6 @@ public class ExcelUtils {
                 excelSheetData.setExcelLabel(originFilename.substring(0, originFilename.lastIndexOf('.')));
                 excelSheetDataList.add(excelSheetData);
             }
-            inputStream.close();
 
             for (ExcelSheetData excelSheetData : excelSheetDataList) {
                 List<String[]> data = excelSheetData.getData();

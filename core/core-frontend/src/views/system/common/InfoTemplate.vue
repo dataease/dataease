@@ -217,6 +217,8 @@ formatLabel()
 </script>
 
 <style lang="less" scope>
+@import '@/views/system/common/setting-layout.less';
+
 .setting-tip-btn {
   height: 24px !important;
   width: 24px !important;
@@ -226,20 +228,16 @@ formatLabel()
   }
 }
 .info-template-container {
+  .setting-card();
   padding: 24px 24px 8px 24px;
-  background: var(--ContentBG, #ffffff);
-  border-radius: 12px;
   .info-template-header {
     display: flex;
     margin-top: -4px;
     align-items: center;
     justify-content: space-between;
     .info-template-title {
+      .setting-section-title();
       height: 24px;
-      line-height: 23px;
-      font-size: 16px;
-      font-weight: 500;
-      color: #1f2329;
     }
   }
   .info-template-content {

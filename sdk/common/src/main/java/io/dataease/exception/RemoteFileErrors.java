@@ -34,7 +34,18 @@ public final class RemoteFileErrors {
 
     public static DEException parse(Throwable failure) {
         for (Throwable cause : causes(failure)) {
-            if (cause instanceof DEException de && de.getCategory() != null) return de;
+            if (cause instanceof DEException de) {
+                if (de.getCategory() != null) return de;
+                // parseExcel 使用 DEException.throwException(message) 抛出的业务校验错误
+                // category 为空，但 msg 是可直接展示的解析失败原因，需透传而不是包装成内部错误。
+                DEException exception = new DEException(de.getCode(), de.getMsg());
+                exception.setCategory(ErrorCategory.VALIDATION);
+                return exception.causedBy(failure);
+            }
+            // 加密工作簿是明确的用户文件问题，透传为可读的校验错误。
+            if ("org.apache.poi.EncryptedDocumentException".equals(cause.getClass().getName())) {
+                return DEException.of(ErrorCategory.VALIDATION, "i18n_excel_file_encrypted").causedBy(failure);
+            }
             // Excel 解析器对无有效工作表的文件抛出 IllegalStateException，归为文件格式错误并保留原始信息。
             if (cause instanceof IllegalStateException && cause.getMessage() != null
                     && cause.getMessage().contains("invalid workbook or no sheet found")) {
@@ -56,6 +67,12 @@ public final class RemoteFileErrors {
                     || cause instanceof io.dataease.utils.RemoteTransfer.LimitExceededException) {
                 return DEException.of(ErrorCategory.VALIDATION, "i18n_error_file_invalid").causedBy(failure);
             }
+        }
+        String message = failure.getMessage();
+        if (message != null && !message.isBlank()) {
+            DEException exception = new DEException(ErrorCategory.VALIDATION.code(), message);
+            exception.setCategory(ErrorCategory.VALIDATION);
+            return exception.causedBy(failure);
         }
         return DEException.of(ErrorCategory.INTERNAL, "i18n_error_internal").causedBy(failure);
     }

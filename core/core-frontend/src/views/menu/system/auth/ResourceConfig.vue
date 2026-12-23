@@ -23,6 +23,7 @@ import dvFolder from '@/assets/svg/dv-folder.svg'
 import dvDashboardSpine from '@/assets/svg/dv-dashboard-spine.svg'
 import dvScreenSpine from '@/assets/svg/dv-screen-spine.svg'
 import icon_dataset from '@/assets/svg/icon_dataset.svg'
+import icon_spreadsheet from '@/assets/svg/icon_spreadsheet.svg'
 import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import request from '@/config/axios'
 import { Icon } from '@/components/icon-custom'
@@ -163,7 +164,7 @@ state.globalColumn = [
       { type: 'panel, screen', label: t('chart.details'), weightLevel: 6 }
     ]
   },
-  { type: 'dataset', label: t('auth.export'), weightLevel: 4 },
+  { type: 'dataset, spreadsheet', label: t('auth.export'), weightLevel: 4 },
   {
     type: 'datasource, dataset, panel, screen, data_filling, spreadsheet',
     label: t('auth.manage'),
@@ -505,7 +506,7 @@ const groupPermission = vo => {
       originLevelobj['ext'] = item['ext']
       // weight=9 时 ext 应补全为该资源类型的完整导出权限
       if (item['weight'] === 9 && !item['ext']) {
-        const extMap = { panel: 111, screen: 111, dataset: 1 }
+        const extMap = { panel: 111, screen: 111, dataset: 1, spreadsheet: 1 }
         originLevelobj['ext'] = extMap[selectedResourceType.value] || 0
       }
       return originLevelobj
@@ -1178,6 +1179,9 @@ defineExpose({
             <el-icon v-else-if="selectedResourceType === 'dataset'">
               <Icon name="icon_dataset"><icon_dataset class="svg-icon" /></Icon>
             </el-icon>
+            <el-icon v-else-if="selectedResourceType === 'spreadsheet'">
+              <Icon name="icon_spreadsheet"><icon_spreadsheet class="svg-icon" /></Icon>
+            </el-icon>
             <el-icon v-else-if="selectedResourceType === 'datasource'">
               <Icon
                 :static-content="
@@ -1278,7 +1282,7 @@ defineExpose({
             header-cell-class-name="header-cell"
           >
             <template #empty>
-              <empty-background :description="t('data_set.no_data')" img-type="tree" />
+              <empty-background :description="t('data_set.no_data')" img-type="none" />
             </template>
             <vxe-column
               field="name"

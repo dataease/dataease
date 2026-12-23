@@ -1,0 +1,396 @@
+类别	条目	专题或边界	官方依据
+Aggregate	ANY_VALUE	ref-aggregate	https://docs.aws.amazon.com/redshift/latest/dg/r_ANY_VALUE.html
+Aggregate	APPROXIMATE PERCENTILE_DISC	ref-aggregate	https://docs.aws.amazon.com/redshift/latest/dg/r_APPROXIMATE_PERCENTILE_DISC.html
+Aggregate	AVG	ref-aggregate	https://docs.aws.amazon.com/redshift/latest/dg/r_AVG.html
+Aggregate	COUNT	ref-aggregate	https://docs.aws.amazon.com/redshift/latest/dg/r_COUNT.html
+Aggregate	LISTAGG	ref-aggregate	https://docs.aws.amazon.com/redshift/latest/dg/r_LISTAGG.html
+Aggregate	MAX	ref-aggregate	https://docs.aws.amazon.com/redshift/latest/dg/r_MAX.html
+Aggregate	MEDIAN	ref-aggregate	https://docs.aws.amazon.com/redshift/latest/dg/r_MEDIAN.html
+Aggregate	MIN	ref-aggregate	https://docs.aws.amazon.com/redshift/latest/dg/r_MIN.html
+Aggregate	PERCENTILE_CONT	ref-aggregate	https://docs.aws.amazon.com/redshift/latest/dg/r_PERCENTILE_CONT.html
+Aggregate	STDDEV_SAMP and STDDEV_POP functions	ref-aggregate	https://docs.aws.amazon.com/redshift/latest/dg/r_STDDEV_functions.html
+Aggregate	SUM	ref-aggregate	https://docs.aws.amazon.com/redshift/latest/dg/r_SUM.html
+Aggregate	VAR_SAMP and VAR_POP functions	ref-aggregate	https://docs.aws.amazon.com/redshift/latest/dg/r_VARIANCE_functions.html
+Array	ARRAY	ref-array	https://docs.aws.amazon.com/redshift/latest/dg/r_array.html
+Array	ARRAYS_OVERLAP	ref-array	https://docs.aws.amazon.com/redshift/latest/dg/arrays_overlap.html
+Array	ARRAY_CONCAT	ref-array	https://docs.aws.amazon.com/redshift/latest/dg/r_array_concat.html
+Array	ARRAY_CONTAINS	ref-array	https://docs.aws.amazon.com/redshift/latest/dg/array_contains.html
+Array	ARRAY_DISTINCT	ref-array	https://docs.aws.amazon.com/redshift/latest/dg/array_distinct.html
+Array	ARRAY_EXCEPT	ref-array	https://docs.aws.amazon.com/redshift/latest/dg/array_except.html
+Array	ARRAY_FLATTEN	ref-array	https://docs.aws.amazon.com/redshift/latest/dg/array_flatten.html
+Array	ARRAY_INTERSECTION	ref-array	https://docs.aws.amazon.com/redshift/latest/dg/array_intersection.html
+Array	ARRAY_POSITION	ref-array	https://docs.aws.amazon.com/redshift/latest/dg/array_position.html
+Array	ARRAY_POSITIONS	ref-array	https://docs.aws.amazon.com/redshift/latest/dg/array_positions.html
+Array	ARRAY_SORT	ref-array	https://docs.aws.amazon.com/redshift/latest/dg/array_sort.html
+Array	ARRAY_UNION	ref-array	https://docs.aws.amazon.com/redshift/latest/dg/array_union.html
+Array	GET_ARRAY_LENGTH	ref-array	https://docs.aws.amazon.com/redshift/latest/dg/get_array_length.html
+Array	SPLIT_TO_ARRAY	ref-array	https://docs.aws.amazon.com/redshift/latest/dg/split_to_array.html
+Array	SUBARRAY	ref-array	https://docs.aws.amazon.com/redshift/latest/dg/r_subarray.html
+Bit-wise aggregate	BIT_AND	ref-bit-wise-aggregate	https://docs.aws.amazon.com/redshift/latest/dg/r_BIT_AND.html
+Bit-wise aggregate	BIT_OR	ref-bit-wise-aggregate	https://docs.aws.amazon.com/redshift/latest/dg/r_BIT_OR.html
+Bit-wise aggregate	BOOL_AND	ref-bit-wise-aggregate	https://docs.aws.amazon.com/redshift/latest/dg/r_BOOL_AND.html
+Bit-wise aggregate	BOOL_OR	ref-bit-wise-aggregate	https://docs.aws.amazon.com/redshift/latest/dg/r_BOOL_OR.html
+Conditional expressions	CASE conditional expression	ref-conditional-expressions	https://docs.aws.amazon.com/redshift/latest/dg/r_CASE_function.html
+Conditional expressions	DECODE	ref-conditional-expressions	https://docs.aws.amazon.com/redshift/latest/dg/r_DECODE_expression.html
+Conditional expressions	GREATEST and LEAST functions	ref-conditional-expressions	https://docs.aws.amazon.com/redshift/latest/dg/r_GREATEST_LEAST.html
+Conditional expressions	NULLIF	ref-conditional-expressions	https://docs.aws.amazon.com/redshift/latest/dg/r_NULLIF_function.html
+Conditional expressions	NVL and COALESCE functions	ref-conditional-expressions	https://docs.aws.amazon.com/redshift/latest/dg/r_NVL_function.html
+Conditional expressions	NVL2	ref-conditional-expressions	https://docs.aws.amazon.com/redshift/latest/dg/r_NVL2.html
+Data type formatting	CAST	ref-data-type-formatting	https://docs.aws.amazon.com/redshift/latest/dg/r_CAST_function.html
+Data type formatting	CONVERT	ref-data-type-formatting	https://docs.aws.amazon.com/redshift/latest/dg/r_CONVERT_function.html
+Data type formatting	TEXT_TO_INT_ALT	ref-data-type-formatting	https://docs.aws.amazon.com/redshift/latest/dg/r_TEXT_TO_INT_ALT.html
+Data type formatting	TEXT_TO_NUMERIC_ALT	ref-data-type-formatting	https://docs.aws.amazon.com/redshift/latest/dg/r_TEXT_TO_NUMERIC_ALT.html
+Data type formatting	TO_CHAR	ref-data-type-formatting	https://docs.aws.amazon.com/redshift/latest/dg/r_TO_CHAR.html
+Data type formatting	TO_DATE	ref-data-type-formatting	https://docs.aws.amazon.com/redshift/latest/dg/r_TO_DATE_function.html
+Data type formatting	TO_NUMBER	ref-data-type-formatting	https://docs.aws.amazon.com/redshift/latest/dg/r_TO_NUMBER.html
+Data type formatting	TRY_CAST	ref-data-type-formatting	https://docs.aws.amazon.com/redshift/latest/dg/r_TRY_CAST.html
+Date and time	+ (Concatenation) operator	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_DATE-CONCATENATE_function.html
+Date and time	ADD_MONTHS	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_ADD_MONTHS.html
+Date and time	AT TIME ZONE	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_AT_TIME_ZONE.html
+Date and time	CONVERT_TIMEZONE	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/CONVERT_TIMEZONE.html
+Date and time	CURRENT_DATE	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_CURRENT_DATE_function.html
+Date and time	DATEADD	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_DATEADD_function.html
+Date and time	DATEDIFF	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_DATEDIFF_function.html
+Date and time	DATE_CMP	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_DATE_CMP.html
+Date and time	DATE_CMP_TIMESTAMP	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_DATE_CMP_TIMESTAMP.html
+Date and time	DATE_CMP_TIMESTAMPTZ	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_DATE_CMP_TIMESTAMPTZ.html
+Date and time	DATE_PART	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_DATE_PART_function.html
+Date and time	DATE_PART_YEAR	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_DATE_PART_YEAR.html
+Date and time	DATE_TRUNC	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_DATE_TRUNC.html
+Date and time	EXTRACT	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_EXTRACT_function.html
+Date and time	GETDATE	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_GETDATE.html
+Date and time	INTERVAL_CMP	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_INTERVAL_CMP.html
+Date and time	LAST_DAY	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_LAST_DAY.html
+Date and time	MONTHS_BETWEEN	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_MONTHS_BETWEEN_function.html
+Date and time	NEXT_DAY	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_NEXT_DAY.html
+Date and time	SYSDATE	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_SYSDATE.html
+Date and time	TIMEOFDAY	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_TIMEOFDAY_function.html
+Date and time	TIMESTAMPTZ_CMP	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_TIMESTAMPTZ_CMP.html
+Date and time	TIMESTAMPTZ_CMP_DATE	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_TIMESTAMPTZ_CMP_DATE.html
+Date and time	TIMESTAMPTZ_CMP_TIMESTAMP	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_TIMESTAMPTZ_CMP_TIMESTAMP.html
+Date and time	TIMESTAMP_CMP	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_TIMESTAMP_CMP.html
+Date and time	TIMESTAMP_CMP_DATE	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_TIMESTAMP_CMP_DATE.html
+Date and time	TIMESTAMP_CMP_TIMESTAMPTZ	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_TIMESTAMP_CMP_TIMESTAMPTZ.html
+Date and time	TIMEZONE	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_TIMEZONE.html
+Date and time	TO_TIMESTAMP	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_TO_TIMESTAMP.html
+Date and time	TRUNC	ref-date-and-time	https://docs.aws.amazon.com/redshift/latest/dg/r_TRUNC_date.html
+Hash	CHECKSUM	ref-hash	https://docs.aws.amazon.com/redshift/latest/dg/r_CHECKSUM.html
+Hash	FNV_HASH	ref-hash	https://docs.aws.amazon.com/redshift/latest/dg/r_FNV_HASH.html
+Hash	MD5	ref-hash	https://docs.aws.amazon.com/redshift/latest/dg/r_MD5.html
+Hash	MURMUR3_32_HASH	ref-hash	https://docs.aws.amazon.com/redshift/latest/dg/MURMUR3_32_HASH.html
+Hash	SHA1	ref-hash	https://docs.aws.amazon.com/redshift/latest/dg/SHA1.html
+Hash	SHA2	ref-hash	https://docs.aws.amazon.com/redshift/latest/dg/SHA2.html
+Hash	farmFingerprint64	ref-hash	https://docs.aws.amazon.com/redshift/latest/dg/r_FARMFINGERPRINT64.html
+HyperLogLog	HLL	ref-hyperloglog	https://docs.aws.amazon.com/redshift/latest/dg/r_HLL_function.html
+HyperLogLog	HLL_CARDINALITY	ref-hyperloglog	https://docs.aws.amazon.com/redshift/latest/dg/r_HLL_CARDINALITY.html
+HyperLogLog	HLL_COMBINE	ref-hyperloglog	https://docs.aws.amazon.com/redshift/latest/dg/r_HLL_COMBINE.html
+HyperLogLog	HLL_COMBINE_SKETCHES	ref-hyperloglog	https://docs.aws.amazon.com/redshift/latest/dg/r_HLL_COMBINE_SKETCHES.html
+HyperLogLog	HLL_CREATE_SKETCH	ref-hyperloglog	https://docs.aws.amazon.com/redshift/latest/dg/r_HLL_CREATE_SKETCH.html
+JSON	CAN_JSON_PARSE	ref-json	https://docs.aws.amazon.com/redshift/latest/dg/CAN_JSON_PARSE.html
+JSON	IS_VALID_JSON	ref-json	https://docs.aws.amazon.com/redshift/latest/dg/IS_VALID_JSON.html
+JSON	IS_VALID_JSON_ARRAY	ref-json	https://docs.aws.amazon.com/redshift/latest/dg/IS_VALID_JSON_ARRAY.html
+JSON	JSON_ARRAY_LENGTH	ref-json	https://docs.aws.amazon.com/redshift/latest/dg/JSON_ARRAY_LENGTH.html
+JSON	JSON_EXTRACT_ARRAY_ELEMENT_TEXT	ref-json	https://docs.aws.amazon.com/redshift/latest/dg/JSON_EXTRACT_ARRAY_ELEMENT_TEXT.html
+JSON	JSON_EXTRACT_PATH_TEXT	ref-json	https://docs.aws.amazon.com/redshift/latest/dg/JSON_EXTRACT_PATH_TEXT.html
+JSON	JSON_PARSE	ref-json	https://docs.aws.amazon.com/redshift/latest/dg/JSON_PARSE.html
+JSON	JSON_SERIALIZE	ref-json	https://docs.aws.amazon.com/redshift/latest/dg/JSON_SERIALIZE.html
+JSON	JSON_SERIALIZE_TO_VARBYTE	ref-json	https://docs.aws.amazon.com/redshift/latest/dg/JSON_SERIALIZE_TO_VARBYTE.html
+Machine learning	EXPLAIN_MODEL	ref-machine-learning	https://docs.aws.amazon.com/redshift/latest/dg/r_explain_model_function.html
+Math	ABS	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_ABS.html
+Math	ACOS	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_ACOS.html
+Math	ASIN	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_ASIN.html
+Math	ATAN	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_ATAN.html
+Math	ATAN2	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_ATAN2.html
+Math	CBRT	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_CBRT.html
+Math	CEILING (or CEIL)	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_CEILING_FLOOR.html
+Math	COS	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_COS.html
+Math	COT	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_COT.html
+Math	DEGREES	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_DEGREES.html
+Math	DEXP	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_DEXP.html
+Math	DLOG10	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_DLOG10.html
+Math	EXP	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_EXP.html
+Math	FLOOR	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_FLOOR.html
+Math	LN	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_LN.html
+Math	LOG	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_LOG.html
+Math	MOD	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_MOD.html
+Math	PI	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_PI.html
+Math	POWER	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_POWER.html
+Math	RADIANS	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_RADIANS.html
+Math	RANDOM	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_RANDOM.html
+Math	ROUND	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_ROUND.html
+Math	SIGN	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_SIGN.html
+Math	SIN	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_SIN.html
+Math	SQRT	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_SQRT.html
+Math	TAN	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_TAN.html
+Math	TRUNC	ref-math	https://docs.aws.amazon.com/redshift/latest/dg/r_TRUNC.html
+Object	GET_NUMBER_ATTRIBUTES	ref-object	https://docs.aws.amazon.com/redshift/latest/dg/get_number_attributes.html
+Object	LOWER_ATTRIBUTE_NAMES	ref-object	https://docs.aws.amazon.com/redshift/latest/dg/r_lower_attribute_names.html
+Object	OBJECT	ref-object	https://docs.aws.amazon.com/redshift/latest/dg/r_object_function.html
+Object	OBJECT_TRANSFORM	ref-object	https://docs.aws.amazon.com/redshift/latest/dg/r_object_transform_function.html
+Object	UPPER_ATTRIBUTE_NAMES	ref-object	https://docs.aws.amazon.com/redshift/latest/dg/r_upper_attribute_names.html
+SUPER type information	DECIMAL_PRECISION	ref-super-type-information	https://docs.aws.amazon.com/redshift/latest/dg/r_decimal_precision.html
+SUPER type information	DECIMAL_SCALE	ref-super-type-information	https://docs.aws.amazon.com/redshift/latest/dg/r_decimal_scale.html
+SUPER type information	IS_ARRAY	ref-super-type-information	https://docs.aws.amazon.com/redshift/latest/dg/r_is_array.html
+SUPER type information	IS_BIGINT	ref-super-type-information	https://docs.aws.amazon.com/redshift/latest/dg/r_is_bigint.html
+SUPER type information	IS_BOOLEAN	ref-super-type-information	https://docs.aws.amazon.com/redshift/latest/dg/r_is_boolean.html
+SUPER type information	IS_CHAR	ref-super-type-information	https://docs.aws.amazon.com/redshift/latest/dg/r_is_char.html
+SUPER type information	IS_DECIMAL	ref-super-type-information	https://docs.aws.amazon.com/redshift/latest/dg/r_is_decimal.html
+SUPER type information	IS_FLOAT	ref-super-type-information	https://docs.aws.amazon.com/redshift/latest/dg/r_is_float.html
+SUPER type information	IS_INTEGER	ref-super-type-information	https://docs.aws.amazon.com/redshift/latest/dg/r_is_integer.html
+SUPER type information	IS_OBJECT	ref-super-type-information	https://docs.aws.amazon.com/redshift/latest/dg/r_is_object.html
+SUPER type information	IS_SCALAR	ref-super-type-information	https://docs.aws.amazon.com/redshift/latest/dg/r_is_scalar.html
+SUPER type information	IS_SMALLINT	ref-super-type-information	https://docs.aws.amazon.com/redshift/latest/dg/r_is_smallint.html
+SUPER type information	IS_VARCHAR	ref-super-type-information	https://docs.aws.amazon.com/redshift/latest/dg/r_is_varchar.html
+SUPER type information	JSON_SIZE	ref-super-type-information	https://docs.aws.amazon.com/redshift/latest/dg/r_json_size.html
+SUPER type information	JSON_TYPEOF	ref-super-type-information	https://docs.aws.amazon.com/redshift/latest/dg/r_json_typeof.html
+SUPER type information	SIZE	ref-super-type-information	https://docs.aws.amazon.com/redshift/latest/dg/r_SIZE.html
+Spatial	AddBBox	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/AddBBox-function.html
+Spatial	DropBBox	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/DropBBox-function.html
+Spatial	GeometryType	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/GeometryType-function.html
+Spatial	H3_Boundary	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/H3_Boundary-function.html
+Spatial	H3_Center	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/H3_Center-function.html
+Spatial	H3_FromLongLat	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/H3_FromLongLat-function.html
+Spatial	H3_FromPoint	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/H3_FromPoint-function.html
+Spatial	H3_IsValid	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/H3_IsValid-function.html
+Spatial	H3_Polyfill	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/H3_Polyfill-function.html
+Spatial	H3_Resolution	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/H3_Resolution-function.html
+Spatial	H3_ToChildren	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/H3_ToChildren-function.html
+Spatial	H3_ToParent	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/H3_ToParent-function.html
+Spatial	ST_AddPoint	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_AddPoint-function.html
+Spatial	ST_Angle	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_Angle-function.html
+Spatial	ST_Area	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_Area-function.html
+Spatial	ST_AsBinary	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_AsBinary-function.html
+Spatial	ST_AsEWKB	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_AsEWKB-function.html
+Spatial	ST_AsEWKT	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_AsEWKT-function.html
+Spatial	ST_AsGeoJSON	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_AsGeoJSON-function.html
+Spatial	ST_AsHexEWKB	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_AsHexEWKB-function.html
+Spatial	ST_AsHexWKB	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_AsHexWKB-function.html
+Spatial	ST_AsText	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_AsText-function.html
+Spatial	ST_Azimuth	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_Azimuth-function.html
+Spatial	ST_Boundary	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_Boundary-function.html
+Spatial	ST_Buffer	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_Buffer-function.html
+Spatial	ST_Centroid	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_Centroid-function.html
+Spatial	ST_Collect	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_Collect-function.html
+Spatial	ST_Contains	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_Contains-function.html
+Spatial	ST_ContainsProperly	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_ContainsProperly-function.html
+Spatial	ST_ConvexHull	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_ConvexHull-function.html
+Spatial	ST_CoveredBy	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_CoveredBy-function.html
+Spatial	ST_Covers	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_Covers-function.html
+Spatial	ST_Crosses	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_Crosses-function.html
+Spatial	ST_DWithin	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_DWithin-function.html
+Spatial	ST_Dimension	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_Dimension-function.html
+Spatial	ST_Disjoint	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_Disjoint-function.html
+Spatial	ST_Distance	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_Distance-function.html
+Spatial	ST_DistanceSphere	ref-spatial-1	https://docs.aws.amazon.com/redshift/latest/dg/ST_DistanceSphere-function.html
+Spatial	ST_EndPoint	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_EndPoint-function.html
+Spatial	ST_Envelope	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_Envelope-function.html
+Spatial	ST_Equals	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_Equals-function.html
+Spatial	ST_ExteriorRing	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_ExteriorRing-function.html
+Spatial	ST_Force2D	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_Force2D-function.html
+Spatial	ST_Force3DM	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_Force3DM-function.html
+Spatial	ST_Force3DZ	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_Force3DZ-function.html
+Spatial	ST_Force4D	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_Force4D-function.html
+Spatial	ST_GeoHash	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_GeoHash-function.html
+Spatial	ST_GeoSquare	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_GeoSquare-function.html
+Spatial	ST_GeogFromText	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_GeogFromText-function.html
+Spatial	ST_GeogFromWKB	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_GeogFromWKB-function.html
+Spatial	ST_GeomFromEWKB	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_GeomFromEWKB-function.html
+Spatial	ST_GeomFromEWKT	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_GeomFromEWKT-function.html
+Spatial	ST_GeomFromGeoHash	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_GeomFromGeoHash-function.html
+Spatial	ST_GeomFromGeoJSON	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_GeomFromGeoJSON-function.html
+Spatial	ST_GeomFromGeoSquare	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_GeomFromGeoSquare-function.html
+Spatial	ST_GeomFromText	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_GeomFromText-function.html
+Spatial	ST_GeomFromWKB	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_GeomFromWKB-function.html
+Spatial	ST_GeometryN	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_GeometryN-function.html
+Spatial	ST_GeometryType	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_GeometryType-function.html
+Spatial	ST_InteriorRingN	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_InteriorRingN-function.html
+Spatial	ST_Intersection	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_Intersection-function.html
+Spatial	ST_Intersects	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_Intersects-function.html
+Spatial	ST_IsClosed	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_IsClosed-function.html
+Spatial	ST_IsCollection	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_IsCollection-function.html
+Spatial	ST_IsEmpty	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_IsEmpty-function.html
+Spatial	ST_IsPolygonCCW	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_IsPolygonCCW-function.html
+Spatial	ST_IsPolygonCW	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_IsPolygonCW-function.html
+Spatial	ST_IsRing	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_IsRing-function.html
+Spatial	ST_IsSimple	ref-spatial-2	https://docs.aws.amazon.com/redshift/latest/dg/ST_IsSimple-function.html
+Spatial	ST_IsValid	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_IsValid-function.html
+Spatial	ST_Length	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_Length-function.html
+Spatial	ST_LengthSphere	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_LengthSphere-function.html
+Spatial	ST_LineFromMultiPoint	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_LineFromMultiPoint-function.html
+Spatial	ST_LineInterpolatePoint	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_LineInterpolatePoint-function.html
+Spatial	ST_M	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_M-function.html
+Spatial	ST_MMax	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_MMax-function.html
+Spatial	ST_MMin	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_MMin-function.html
+Spatial	ST_MakeEnvelope	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_MakeEnvelope-function.html
+Spatial	ST_MakeLine	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_MakeLine-function.html
+Spatial	ST_MakePoint	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_MakePoint-function.html
+Spatial	ST_MakePolygon	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_MakePolygon-function.html
+Spatial	ST_MemSize	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_MemSize-function.html
+Spatial	ST_Multi	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_Multi-function.html
+Spatial	ST_NDims	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_NDims-function.html
+Spatial	ST_NPoints	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_NPoints-function.html
+Spatial	ST_NRings	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_NRings-function.html
+Spatial	ST_NumGeometries	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_NumGeometries-function.html
+Spatial	ST_NumInteriorRings	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_NumInteriorRings-function.html
+Spatial	ST_NumPoints	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_NumPoints-function.html
+Spatial	ST_Perimeter	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_Perimeter-function.html
+Spatial	ST_Point	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_Point-function.html
+Spatial	ST_PointN	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_PointN-function.html
+Spatial	ST_Points	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_Points-function.html
+Spatial	ST_Polygon	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_Polygon-function.html
+Spatial	ST_RemovePoint	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_RemovePoint-function.html
+Spatial	ST_Reverse	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_Reverse-function.html
+Spatial	ST_SRID	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_SRID-function.html
+Spatial	ST_SetPoint	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_SetPoint-function.html
+Spatial	ST_SetSRID	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_SetSRID-function.html
+Spatial	ST_Simplify	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_Simplify-function.html
+Spatial	ST_StartPoint	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_StartPoint-function.html
+Spatial	ST_Touches	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_Touches-function.html
+Spatial	ST_Transform	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_Transform-function.html
+Spatial	ST_Union	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_Union-function.html
+Spatial	ST_Within	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_Within-function.html
+Spatial	ST_X	ref-spatial-3	https://docs.aws.amazon.com/redshift/latest/dg/ST_X-function.html
+Spatial	ST_XMax	ref-spatial-4	https://docs.aws.amazon.com/redshift/latest/dg/ST_XMax-function.html
+Spatial	ST_XMin	ref-spatial-4	https://docs.aws.amazon.com/redshift/latest/dg/ST_XMin-function.html
+Spatial	ST_Y	ref-spatial-4	https://docs.aws.amazon.com/redshift/latest/dg/ST_Y-function.html
+Spatial	ST_YMax	ref-spatial-4	https://docs.aws.amazon.com/redshift/latest/dg/ST_YMax-function.html
+Spatial	ST_YMin	ref-spatial-4	https://docs.aws.amazon.com/redshift/latest/dg/ST_YMin-function.html
+Spatial	ST_Z	ref-spatial-4	https://docs.aws.amazon.com/redshift/latest/dg/ST_Z-function.html
+Spatial	ST_ZMax	ref-spatial-4	https://docs.aws.amazon.com/redshift/latest/dg/ST_ZMax-function.html
+Spatial	ST_ZMin	ref-spatial-4	https://docs.aws.amazon.com/redshift/latest/dg/ST_ZMin-function.html
+Spatial	SupportsBBox	ref-spatial-4	https://docs.aws.amazon.com/redshift/latest/dg/SupportsBBox-function.html
+String	ASCII	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_ASCII.html
+String	BPCHARCMP	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_BPCHARCMP.html
+String	BTRIM	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_BTRIM.html
+String	CHARINDEX	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_CHARINDEX.html
+String	CHR	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_CHR.html
+String	COLLATE	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_COLLATE.html
+String	CONCAT	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_CONCAT.html
+String	CRC32	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/crc32-function.html
+String	DIFFERENCE	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/DIFFERENCE.html
+String	INITCAP	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_INITCAP.html
+String	LEFT and RIGHT functions	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_LEFT.html
+String	LEN	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_LEN.html
+String	LOWER	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_LOWER.html
+String	LPAD and RPAD functions	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_LPAD.html
+String	LTRIM	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_LTRIM.html
+String	OCTETINDEX	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/OCTETINDEX.html
+String	OCTET_LENGTH	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_OCTET_LENGTH.html
+String	POSITION	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_POSITION.html
+String	QUOTE_IDENT	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_QUOTE_IDENT.html
+String	QUOTE_LITERAL	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_QUOTE_LITERAL.html
+String	REGEXP_COUNT	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/REGEXP_COUNT.html
+String	REGEXP_INSTR	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/REGEXP_INSTR.html
+String	REGEXP_REPLACE	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/REGEXP_REPLACE.html
+String	REGEXP_SUBSTR	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/REGEXP_SUBSTR.html
+String	REPEAT	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_REPEAT.html
+String	REPLACE	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_REPLACE.html
+String	REVERSE	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_REVERSE.html
+String	RTRIM	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_RTRIM.html
+String	SOUNDEX	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/SOUNDEX.html
+String	SPLIT_PART	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/SPLIT_PART.html
+String	STRPOS	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_STRPOS.html
+String	STRTOL	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_STRTOL.html
+String	SUBSTRING	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_SUBSTRING.html
+String	TRANSLATE	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_TRANSLATE.html
+String	TRIM	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_TRIM.html
+String	UPPER	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_UPPER.html
+String	|| (Concatenation) operator	ref-string	https://docs.aws.amazon.com/redshift/latest/dg/r_concat_op.html
+System information	CURRENT_AWS_ACCOUNT	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/r_CURRENT_AWS_ACCOUNT.html
+System information	CURRENT_DATABASE	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/r_CURRENT_DATABASE.html
+System information	CURRENT_NAMESPACE	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/r_CURRENT_NAMESPACE.html
+System information	CURRENT_SCHEMA	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/r_CURRENT_SCHEMA.html
+System information	CURRENT_SCHEMAS	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/r_CURRENT_SCHEMAS.html
+System information	CURRENT_SESSION_ARN	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/r_CURRENT_SESSION_ARN.html
+System information	CURRENT_USER	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/r_CURRENT_USER.html
+System information	CURRENT_USER_ID	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/r_CURRENT_USER_ID.html
+System information	DB_COLLATION	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/r_DB_COLLATION.html
+System information	DEFAULT_IAM_ROLE	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/r_DEFAULT_IAM_ROLE.html
+System information	GET_MOUNTED_ROLE	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/GET_MOUNTED_ROLE.html
+System information	HAS_ASSUMEROLE_PRIVILEGE	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/r_HAS_ASSUMEROLE_PRIVILEGE.html
+System information	HAS_DATABASE_PRIVILEGE	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/r_HAS_DATABASE_PRIVILEGE.html
+System information	HAS_SCHEMA_PRIVILEGE	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/r_HAS_SCHEMA_PRIVILEGE.html
+System information	HAS_TABLE_PRIVILEGE	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/r_HAS_TABLE_PRIVILEGE.html
+System information	LAST_USER_QUERY_ID	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/LAST_USER_QUERY_ID.html
+System information	PG_BACKEND_PID	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/PG_BACKEND_PID.html
+System information	PG_GET_COLS	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/PG_GET_COLS.html
+System information	PG_GET_GRANTEE_BY_IAM_ROLE	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/PG_GET_GRANTEE_BY_IAMROLE.html
+System information	PG_GET_IAM_ROLE_BY_USER	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/PG_GET_IAM_ROLE_BY_USER.html
+System information	PG_GET_LATE_BINDING_VIEW_COLS	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/PG_GET_LATE_BINDING_VIEW_COLS.html
+System information	PG_GET_SESSION_ROLES	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/PG_GET_SESSION_ROLES.html
+System information	PG_LAST_COPY_COUNT	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/PG_LAST_COPY_COUNT.html
+System information	PG_LAST_COPY_ID	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/PG_LAST_COPY_ID.html
+System information	PG_LAST_QUERY_ID	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/PG_LAST_QUERY_ID.html
+System information	PG_LAST_UNLOAD_COUNT	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/PG_LAST_UNLOAD_COUNT.html
+System information	PG_LAST_UNLOAD_ID	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/PG_LAST_UNLOAD_ID.html
+System information	ROLE_IS_MEMBER_OF	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/r_ROLE_IS_MEMBER_OF.html
+System information	SLICE_NUM Function	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/r_SLICE_NUM.html
+System information	USER_IS_MEMBER_OF	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/r_USER_IS_MEMBER_OF.html
+System information	VERSION	ref-system-information	https://docs.aws.amazon.com/redshift/latest/dg/r_VERSION.html
+VARBYTE	FROM_HEX	ref-varbyte	https://docs.aws.amazon.com/redshift/latest/dg/r_FROM_HEX.html
+VARBYTE	FROM_VARBYTE	ref-varbyte	https://docs.aws.amazon.com/redshift/latest/dg/r_FROM_VARBYTE.html
+VARBYTE	GETBIT	ref-varbyte	https://docs.aws.amazon.com/redshift/latest/dg/r_GETBIT.html
+VARBYTE	TO_HEX	ref-varbyte	https://docs.aws.amazon.com/redshift/latest/dg/r_TO_HEX.html
+VARBYTE	TO_VARBYTE	ref-varbyte	https://docs.aws.amazon.com/redshift/latest/dg/r_TO_VARBYTE.html
+Window	AVG window	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_AVG.html
+Window	COUNT window	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_COUNT.html
+Window	CUME_DIST window	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_CUME_DIST.html
+Window	DENSE_RANK window	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_DENSE_RANK.html
+Window	FIRST_VALUE window	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_first_value.html
+Window	LAG window	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_LAG.html
+Window	LAST_VALUE window	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_last_value.html
+Window	LEAD window	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_LEAD.html
+Window	LISTAGG window	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_LISTAGG.html
+Window	MAX window	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_MAX.html
+Window	MEDIAN window	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_MEDIAN.html
+Window	MIN window	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_MIN.html
+Window	NTH_VALUE window	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_NTH.html
+Window	NTILE window	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_NTILE.html
+Window	PERCENTILE_CONT window	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_PERCENTILE_CONT.html
+Window	PERCENTILE_DISC window	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_PERCENTILE_DISC.html
+Window	PERCENT_RANK window	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_PERCENT_RANK.html
+Window	RANK window	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_RANK.html
+Window	RATIO_TO_REPORT window	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_RATIO_TO_REPORT.html
+Window	ROW_NUMBER window	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_ROW_NUMBER.html
+Window	STDDEV_SAMP and STDDEV_POP	ref-window-1	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_STDDEV.html
+Window	SUM window	ref-window-2	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_SUM.html
+Window	VAR_SAMP and VAR_POP	ref-window-2	https://docs.aws.amazon.com/redshift/latest/dg/r_WF_VARIANCE.html
+范围外	CHANGE_QUERY_PRIORITY	管理操作或改变会话状态	https://docs.aws.amazon.com/redshift/latest/dg/r_CHANGE_QUERY_PRIORITY.html
+范围外	CHANGE_SESSION_PRIORITY	管理操作或改变会话状态	https://docs.aws.amazon.com/redshift/latest/dg/r_CHANGE_SESSION_PRIORITY.html
+范围外	CHANGE_USER_PRIORITY	管理操作或改变会话状态	https://docs.aws.amazon.com/redshift/latest/dg/r_CHANGE_USER_PRIORITY.html
+范围外	CURRENT_SETTING	管理操作或改变会话状态	https://docs.aws.amazon.com/redshift/latest/dg/r_CURRENT_SETTING.html
+范围外	PG_CANCEL_BACKEND	管理操作或改变会话状态	https://docs.aws.amazon.com/redshift/latest/dg/PG_CANCEL_BACKEND.html
+范围外	PG_TERMINATE_BACKEND	管理操作或改变会话状态	https://docs.aws.amazon.com/redshift/latest/dg/PG_TERMINATE_BACKEND.html
+范围外	REBOOT_CLUSTER	管理操作或改变会话状态	https://docs.aws.amazon.com/redshift/latest/dg/r_REBOOT_CLUSTER.html
+范围外	SET_CONFIG	管理操作或改变会话状态	https://docs.aws.amazon.com/redshift/latest/dg/r_SET_CONFIG.html
+Redshift 查询子句	Aggregation extensions	grammar-redshift	https://docs.aws.amazon.com/redshift/latest/dg/r_GROUP_BY_aggregation-extensions.html
+Redshift 查询子句	EXCLUDE column_list	grammar-redshift	https://docs.aws.amazon.com/redshift/latest/dg/r_EXCLUDE_list.html
+Redshift 查询子句	FROM clause	grammar-redshift	https://docs.aws.amazon.com/redshift/latest/dg/r_FROM_clause30.html
+Redshift 查询子句	GROUP BY clause	grammar-redshift	https://docs.aws.amazon.com/redshift/latest/dg/r_GROUP_BY_clause.html
+Redshift 查询子句	HAVING clause	grammar-redshift	https://docs.aws.amazon.com/redshift/latest/dg/r_HAVING_clause.html
+Redshift 查询子句	PIVOT and UNPIVOT examples	grammar-redshift	https://docs.aws.amazon.com/redshift/latest/dg/r_FROM_clause-pivot-unpivot-examples.html
+Redshift 查询子句	QUALIFY clause	grammar-redshift	https://docs.aws.amazon.com/redshift/latest/dg/r_QUALIFY_clause.html
+Redshift 查询子句	SELECT list	grammar-redshift	https://docs.aws.amazon.com/redshift/latest/dg/r_SELECT_list.html
+Redshift 查询子句	UNION, INTERSECT, and EXCEPT	grammar-redshift	https://docs.aws.amazon.com/redshift/latest/dg/r_UNION.html
+Redshift 查询子句	WHERE clause	grammar-redshift	https://docs.aws.amazon.com/redshift/latest/dg/r_WHERE_clause.html
+Redshift 查询子句	WITH clause	grammar-redshift	https://docs.aws.amazon.com/redshift/latest/dg/r_WITH_clause.html
+补充条目	FUNC_SHA1	documented-aliases	https://docs.aws.amazon.com/redshift/latest/dg/FUNC_SHA1.html
+补充条目	SHA	documented-aliases	https://docs.aws.amazon.com/redshift/latest/dg/SHA.html
+补充条目	DLOG1	documented-aliases	https://docs.aws.amazon.com/redshift/latest/dg/r_DLOG1.html
+补充条目	ST_Force3D	documented-aliases	https://docs.aws.amazon.com/redshift/latest/dg/ST_Force3D-function.html
+补充条目	ST_Length2D	documented-aliases	https://docs.aws.amazon.com/redshift/latest/dg/ST_Length2D-function.html
+补充条目	ST_Perimeter2D	documented-aliases	https://docs.aws.amazon.com/redshift/latest/dg/ST_Perimeter2D-function.html
+补充条目	BTTEXT_PATTERN_CMP	documented-aliases	https://docs.aws.amazon.com/redshift/latest/dg/r_BTTEXT_PATTERN_CMP.html
+补充条目	REPLICATE	documented-aliases	https://docs.aws.amazon.com/redshift/latest/dg/r_REPLICATE.html
+补充条目	CHAR_LENGTH	documented-aliases	https://docs.aws.amazon.com/redshift/latest/dg/r_CHAR_LENGTH.html
+补充条目	CHARACTER_LENGTH	documented-aliases	https://docs.aws.amazon.com/redshift/latest/dg/r_CHARACTER_LENGTH.html
+补充条目	LENGTH	documented-aliases	https://docs.aws.amazon.com/redshift/latest/dg/r_LENGTH.html
+补充条目	TEXTLEN	documented-aliases	https://docs.aws.amazon.com/redshift/latest/dg/r_TEXTLEN.html
+补充条目	USER	documented-aliases	https://docs.aws.amazon.com/redshift/latest/dg/r_USER.html
+补充条目	日期时间格式	format-and-node-scope	https://docs.aws.amazon.com/redshift/latest/dg/r_FORMAT_strings.html
+补充条目	数值格式	format-and-node-scope	https://docs.aws.amazon.com/redshift/latest/dg/r_Numeric_formating.html
+补充条目	Teradata 数值格式	format-and-node-scope	https://docs.aws.amazon.com/redshift/latest/dg/r_Numeric-format-teradata.html
+补充条目	日期部件	format-and-node-scope	https://docs.aws.amazon.com/redshift/latest/dg/r_Dateparts_for_datetime_functions.html
+补充条目	数值运算符	format-and-node-scope	https://docs.aws.amazon.com/redshift/latest/dg/r_OPERATOR_SYMBOLS.html
+补充条目	VARBYTE 运算符	format-and-node-scope	https://docs.aws.amazon.com/redshift/latest/dg/r_VARBYTE_OPERATORS.html
+补充条目	leader node 执行范围	format-and-node-scope	https://docs.aws.amazon.com/redshift/latest/dg/c_SQL_functions_leader_node_only.html

@@ -11,7 +11,7 @@ import {
 import { useI18n } from '@/hooks/web/useI18n'
 import type { FormInstance, FormRules } from 'element-plus-secondary'
 import { groupBy } from './options'
-import { EMAIL_REGEX } from '@/utils/validate'
+import { EMAIL_REGEX, isBlankName } from '@/utils/validate'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import { propTypes } from '@/utils/propTypes'
 import request from '@/config/axios'
@@ -109,6 +109,10 @@ const validateUsername = (_, value, callback) => {
 }
 
 const validateNickname = (_, value, callback) => {
+  if (isBlankName(value)) {
+    callback(new Error(t('common.please_input') + t('common.empty') + t('user.name')))
+    return
+  }
   if (value.startsWith(' ') || value.endsWith(' ')) {
     const msg = t('user.special_characters_are_not_supported')
     callback(new Error(msg))

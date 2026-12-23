@@ -37,6 +37,9 @@ const getFixedRangeKey = (index: number) => `__de_bullet_range_${index}__`
  * 子弹图
  */
 export class BulletGraph extends G2ChartView<RuntimeOptions, G2Bullet> {
+  // 保留子弹图原编辑规则：允许普通汇总，但不开放快速计算
+  quickCalc = false
+
   constructor() {
     super('bullet-graph', [])
   }

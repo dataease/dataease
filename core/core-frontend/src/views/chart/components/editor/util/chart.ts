@@ -575,6 +575,8 @@ export const DEFAULT_TABLE_CELL: ChartTableCellAttr = {
   tableFreeze: false,
   tableColumnFreezeHead: 0,
   tableRowFreezeHead: 0,
+  tableColumnFreezeTail: 0,
+  tableRowFreezeTail: 0,
   mergeCells: true
 }
 export const DEFAULT_TITLE_STYLE: ChartTextStyle = {
@@ -844,6 +846,45 @@ export const DEFAULT_YAXIS_STYLE: ChartAxisStyle = {
     thousandSeparator: true
   }
 }
+
+/**
+ * 旧箱线图的平均值开关独立于标签总开关，迁移时不能额外显示中位数
+ */
+export function initBoxPlotLabels(
+  attr: ChartAttr,
+  yAxis?: DeepPartial<ChartAxisStyle>,
+  typeChange = false
+) {
+  // 公共默认值保留显式 null，旧箱线图的空配置在此按未配置处理
+  attr.label ??= deepCopy(DEFAULT_LABEL)
+  attr.basicStyle ??= deepCopy(DEFAULT_BASIC_STYLE)
+  const { label, basicStyle } = attr
+  if (label.boxPlotShowMedian == null) {
+    // 旧图的通用标签开关和位置可能来自其他图表，仅主动切换类型时沿用已开启的标签
+    const showMedian = typeChange && label.show
+    label.show = showMedian || !!basicStyle.showMean
+    label.boxPlotShowMedian = showMedian || !label.show
+    label.position = 'top'
+  }
+  const mean = label.boxPlotMean
+  label.boxPlotMean = {
+    ...mean,
+    position: mean?.position ?? 'top',
+    fontSize: mean?.fontSize ?? DEFAULT_LABEL.fontSize,
+    color:
+      mean?.color ??
+      basicStyle.themeContrastColor ??
+      yAxis?.axisLabel?.color ??
+      DEFAULT_YAXIS_STYLE.axisLabel.color,
+    fullDisplay: mean?.fullDisplay ?? false,
+    labelFormatter: {
+      ...DEFAULT_YAXIS_STYLE.axisLabelFormatter,
+      ...yAxis?.axisLabelFormatter,
+      ...mean?.labelFormatter
+    }
+  }
+}
+
 export const DEFAULT_YAXIS_EXT_STYLE: ChartAxisStyle = {
   show: true,
   position: 'right',

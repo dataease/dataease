@@ -7,27 +7,26 @@
       :src="imgUrlTrans(propValue['url'])"
     />
     <div
-      v-else-if="showPosition.startsWith('canvas') || showPosition === 'popEdit'"
+      v-else-if="
+        !dvMainStore.mobileInPc &&
+        (showPosition === 'edit' || showPosition === 'popEdit' || showPosition.startsWith('canvas'))
+      "
       class="pic-upload"
     >
-      <span
-        ><el-button
-          @click="uploadImg"
-          text
-          style="font-family: inherit; color: #646a73"
-          :icon="Plus"
-          >{{ t('visualization.pic_upload_tips') }}</el-button
-        ></span
-      >
+      <input ref="files" type="file" accept=".jpeg,.jpg,.png,.gif,.svg" hidden @change="upload" />
+      <el-button text :icon="Plus" :disabled="uploading" @click="files?.click()">
+        {{ t('visualization.pic_upload_tips') }}
+      </el-button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { Plus } from '@element-plus/icons-vue'
-import { CSSProperties, computed, nextTick, toRefs } from 'vue'
+import { type CSSProperties, type PropType, computed, toRefs } from 'vue'
 import { imgUrlTrans } from '@/utils/imgUtils'
-import eventBus from '@/utils/eventBus'
+import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
+import { usePictureUpload } from './usePictureUpload'
 import { useI18n } from '@/hooks/web/useI18n'
 const { t } = useI18n()
 
@@ -41,16 +40,18 @@ const props = defineProps({
     default: 'preview'
   },
   element: {
-    type: Object,
-    default() {
-      return {
-        propValue: null
-      }
-    }
+    type: Object as PropType<{
+      id: string
+      propValue: { url: string }
+      style?: { adaptation?: string }
+    }>,
+    required: true
   }
 })
 
 const { propValue, element } = toRefs(props)
+const dvMainStore = dvMainStoreWithOut()
+const { files, uploading, upload } = usePictureUpload(() => element.value)
 
 const imageAdapter = computed(() => {
   const style: CSSProperties = {
@@ -66,11 +67,6 @@ const imageAdapter = computed(() => {
   }
   return style
 })
-const uploadImg = () => {
-  nextTick(() => {
-    eventBus.emit('uploadPicture', element.value.id)
-  })
-}
 </script>
 
 <style lang="less" scoped>

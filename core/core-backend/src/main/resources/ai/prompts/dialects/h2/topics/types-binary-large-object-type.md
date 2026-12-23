@@ -1,0 +1,51 @@
+# 类型转换与列类型 · BINARY LARGE OBJECT Type 至 BIGINT Type
+
+> 需要类型转换与列类型的签名、输入条件或返回值时读。BINARY LARGE OBJECT Type、BOOLEAN Type、TINYINT Type、SMALLINT Type、INTEGER Type、BIGINT Type。
+
+## BINARY LARGE OBJECT Type
+
+`{ BINARY LARGE OBJECT | BLOB } [ ( lengthLong [K|M|G|T|P]) ]`
+
+大型二进制值。兼容名 TINYBLOB MEDIUMBLOB LONGBLOB IMAGE。
+
+示例 `CAST(X'12AB' AS BLOB)`。本例返回 `BINARY LARGE OBJECT`，`X'12AB'`。
+
+## BOOLEAN Type
+
+`BOOLEAN`
+
+真、假或未知。兼容名 BIT BOOL。
+
+示例 `CAST(TRUE AS BOOLEAN)`。本例返回 `BOOLEAN`，`TRUE`。
+
+## TINYINT Type
+
+`TINYINT`
+
+有符号 8 位整数。
+
+示例 `CAST(42 AS TINYINT)`。本例返回 `TINYINT`，`42`。
+
+## SMALLINT Type
+
+`SMALLINT`
+
+有符号 16 位整数。兼容名 INT2。 桌面模式将 YEAR 类型映射为 SMALLINT，CAST(2025 AS YEAR) 返回 2025。
+
+示例 `CAST(300 AS SMALLINT)`。本例返回 `SMALLINT`，`300`。
+
+## INTEGER Type
+
+`INTEGER | INT`
+
+有符号 32 位整数。兼容名 MEDIUMINT INT4 SIGNED。
+
+示例 `CAST(40000 AS INT)`。本例返回 `INTEGER`，`40000`。
+
+## BIGINT Type
+
+`BIGINT`
+
+有符号 64 位整数。兼容名 INT8 LONG。
+
+示例 `CAST(3000000000 AS BIGINT)`。本例返回 `BIGINT`，`3000000000`。

@@ -36,19 +36,15 @@
 
 <script setup lang="ts">
 import { Plus } from '@element-plus/icons-vue'
-import { onMounted, reactive, ref, toRefs, watch } from 'vue'
+import { reactive, ref, toRefs, watch } from 'vue'
 import { imageUploadItem } from '@/utils/resourceImages'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import { beforeUploadCheck, uploadFileResult } from '@/api/staticResource'
-import { ElMessage } from 'element-plus-secondary'
-import { useI18n } from '@/hooks/web/useI18n'
 import ImgViewDialog from '@/custom-component/ImgViewDialog.vue'
 
 const snapshotStore = snapshotStoreWithOut()
 const emits = defineEmits(['onImgChange'])
 const files = ref(null)
-const maxImageSize = 15000000
-const { t } = useI18n()
 
 const props = defineProps({
   imgUrl: {
@@ -61,7 +57,6 @@ const props = defineProps({
 })
 
 const { themes, imgUrl } = toRefs(props)
-const imgUrlInner = ref(null)
 
 const state = reactive({
   fileList: [],
@@ -70,18 +65,8 @@ const state = reactive({
   uploadDisabled: false
 })
 
-const init = () => {
-  imgUrlInner.value = imgUrl.value
-  if (imgUrlInner.value) {
-    state.fileList.push(imageUploadItem(imgUrlInner.value))
-  } else {
-    state.fileList = []
-  }
-}
-
 const handleRemove = () => {
   state.uploadDisabled = false
-  imgUrlInner.value = null
   state.fileList = []
   emits('onImgChange')
 }
@@ -91,38 +76,28 @@ const handlePictureCardPreview = file => {
 }
 const upload = file => {
   uploadFileResult(file.file, fileUrl => {
+    if (!fileUrl) return
     snapshotStore.recordSnapshotCache('deUpload')
-    imgUrlInner.value = fileUrl
     emits('onImgChange', fileUrl)
   })
 }
 
 const reUpload = e => {
   const file = e.target.files[0]
-  if (file.size > maxImageSize) {
-    sizeMessage()
-    return
-  }
+  if (!file || !beforeUploadCheck(file)) return
   uploadFileResult(file, fileUrl => {
+    if (!fileUrl) return
     snapshotStore.recordSnapshotCache('uploadFileResult')
-    imgUrlInner.value = fileUrl
     emits('onImgChange', fileUrl)
   })
 }
 
-const sizeMessage = () => {
-  ElMessage.error(t('visualization.pic_size_error'))
-}
-
-onMounted(() => {
-  init()
-})
-
 watch(
-  () => imgUrl.value,
-  () => {
-    init()
-  }
+  imgUrl,
+  url => {
+    state.fileList = url ? [imageUploadItem(url)] : []
+  },
+  { immediate: true }
 )
 </script>
 

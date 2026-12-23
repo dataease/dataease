@@ -1,14 +1,14 @@
 <template>
   <p class="router-title">{{ t('webhook.title') }}</p>
   <div class="webhook-table__content border-radius-12" v-loading="loading">
-    <el-row class="top-operate">
-      <el-col :span="12">
+    <SettingTableToolbar class="top-operate">
+      <template #actions>
         <el-button @click="addHandler" type="primary">
           {{ t('webhook.add') }}
         </el-button>
-      </el-col>
+      </template>
 
-      <el-col :span="12" class="webhook-right-filter">
+      <template #filters>
         <el-input
           v-model="keyword"
           clearable
@@ -23,8 +23,8 @@
             </el-icon>
           </template>
         </el-input>
-      </el-col>
-    </el-row>
+      </template>
+    </SettingTableToolbar>
     <div
       class="auth-card-container"
       :class="{ 'show-bottom-container': state.multipleSelection.length }"
@@ -143,6 +143,7 @@ import { ref, reactive } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import request from '@/config/axios'
 import GridTable from '@/components/grid-table/src/GridTable.vue'
+import SettingTableToolbar from '@/views/system/common/SettingTableToolbar.vue'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import editor from '@/views/menu/system/webhook/editor.vue'
 const { t } = useI18n()
@@ -381,15 +382,6 @@ search()
   }
 }
 
-.webhook-right-filter {
-  text-align: right;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  .ed-input {
-    width: 300px;
-  }
-}
 .bottom-bar {
   position: absolute;
   bottom: 0;

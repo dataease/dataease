@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="52" height="20" viewBox="0 0 52 20" role="img" aria-labelledby="title" xml:lang="ar">
+  <title id="title">العربية</title>
+  <defs>
+    <linearGradient id="background" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#e1e1e1" />
+      <stop offset="100%" stop-color="#bfbfbf" />
+    </linearGradient>
+  </defs>
+  <rect width="52" height="20" rx="3" fill="url(#background)" />
+  <text x="26" y="14" fill="#333" font-family="Arial, DejaVu Sans, sans-serif" font-size="11" text-anchor="middle" direction="rtl">العربية</text>
+</svg>

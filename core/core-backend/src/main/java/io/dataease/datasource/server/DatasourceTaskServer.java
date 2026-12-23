@@ -9,9 +9,12 @@ import io.dataease.datasource.dao.auto.repository.CoreDatasourceTaskLogRepositor
 import io.dataease.datasource.dao.auto.repository.CoreDatasourceTaskRepository;
 import io.dataease.datasource.dao.auto.repository.QrtzTriggersRepository;
 import io.dataease.datasource.dto.CoreDatasourceTaskDTO;
+import io.dataease.datasource.manage.DatasourceScheduleManage;
 import io.dataease.datasource.manage.DatasourceSyncManage;
 import io.dataease.qrtz.dao.auto.repo.entity.QrtzTriggers;
 import io.dataease.utils.IDUtils;
+import io.dataease.utils.JsonUtil;
+import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.annotation.Resource;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,6 +23,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Component;
 import org.springframework.util.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -36,7 +40,7 @@ public class DatasourceTaskServer {
     @Resource
     private CoreDatasourceTaskLogRepository coreDatasourceTaskLogRepository;
     @Resource
-    private DatasourceSyncManage datasourceSyncManage;
+    private DatasourceScheduleManage datasourceScheduleManage;
 
 
     public CoreDatasourceTask selectById(Long taskId) {
@@ -73,9 +77,25 @@ public class DatasourceTaskServer {
     public void deleteByDSId(Long dsId) {
         List<CoreDatasourceTask> coreDatasourceTasks = coreDatasourceTaskRepository.findByDsId(dsId);
         if (!CollectionUtils.isEmpty(coreDatasourceTasks)) {
-            datasourceSyncManage.deleteSchedule(coreDatasourceTasks.get(0));
+            datasourceScheduleManage.deleteSchedule(coreDatasourceTasks.get(0));
         }
         coreDatasourceTaskRepository.deleteByDsId(dsId);
+    }
+
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
+
+    @org.springframework.transaction.annotation.Transactional
+    public void insertForCreate(CoreDatasourceTask task) {
+        task.setId(IDUtils.snowID());
+        entityManager.persist(task);
+        entityManager.flush();
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public void deleteCreatedTask(Long taskId, Long datasourceId) {
+        entityManager.createQuery("delete from CoreDatasourceTask t where t.id = :id and t.dsId = :ds")
+                .setParameter("id", taskId).setParameter("ds", datasourceId).executeUpdate();
     }
 
     public void insert(CoreDatasourceTask coreDatasourceTask) {
@@ -99,6 +119,62 @@ public class DatasourceTaskServer {
 
     public void updateByDsIds(List<Long> dsIds) {
         coreDatasourceTaskRepository.updateTaskStatusByDsIds(dsIds, TaskStatus.WaitingForExecution.name());
+    }
+
+    public void markUnderExecution(Long taskId) {
+        coreDatasourceTaskRepository.updateTaskStatusAndLastExecTime(taskId, TaskStatus.UnderExecution.name(), System.currentTimeMillis());
+    }
+
+    public void markSchedulePending(Long taskId) {
+        updateScheduleExtra(taskId, "PENDING", null);
+    }
+
+    public void markScheduleRegistered(Long taskId) {
+        updateScheduleExtra(taskId, "REGISTERED", null);
+    }
+
+    public void markScheduleFailed(Long taskId, String error) {
+        updateScheduleExtra(taskId, "FAILED", error);
+    }
+
+    public boolean isSchedulePendingOrFailed(Long taskId) {
+        String state = scheduleState(taskId);
+        return "PENDING".equals(state) || "FAILED".equals(state);
+    }
+
+    public List<CoreDatasourceTask> pendingScheduleTasks() {
+        return coreDatasourceTaskRepository.findPendingScheduleTasks();
+    }
+
+    private void updateScheduleExtra(Long taskId, String state, String error) {
+        CoreDatasourceTask task = selectById(taskId);
+        if (task == null) {
+            return;
+        }
+        java.util.Map<String, String> extra = new java.util.HashMap<>();
+        extra.put("schedule", state);
+        if (StringUtils.isNotBlank(error)) {
+            extra.put("scheduleError", error);
+        }
+        task.setExtraData(JsonUtil.toJSONString(extra).toString());
+        coreDatasourceTaskRepository.saveAndFlush(task);
+    }
+
+    private String scheduleState(Long taskId) {
+        CoreDatasourceTask task = selectById(taskId);
+        if (task == null) {
+            return null;
+        }
+        try {
+            JsonNode node = JsonUtil.parseObject(task.getExtraData(), JsonNode.class);
+            return node == null ? null : node.path("schedule").asText(null);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public void markInterruptedLogsByDsIds(List<Long> dsIds) {
+        coreDatasourceTaskLogRepository.markInterruptedByDsIds(dsIds, TaskStatus.Error.name(), System.currentTimeMillis());
     }
 
     public void checkTaskIsStopped(CoreDatasourceTask coreDatasourceTask) {

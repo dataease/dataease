@@ -10,6 +10,10 @@ import org.apache.http.HttpEntity;
 import org.apache.http.HttpResponse;
 import org.apache.http.HttpStatus;
 import org.apache.http.NameValuePair;
+import org.apache.http.TruncatedChunkException;
+import org.apache.http.client.HttpResponseException;
+import org.apache.http.client.ResponseHandler;
+import org.apache.http.client.config.RequestConfig;
 import org.apache.http.client.entity.EntityBuilder;
 import org.apache.http.client.entity.UrlEncodedFormEntity;
 import org.apache.http.client.methods.*;
@@ -194,7 +198,15 @@ public class HttpClientUtil {
                 throw new Exception(msg);
             }
             httpGet.abort();
-            if (response.getEntity() != null) response.getEntity().getContent().close();
+            if (response.getEntity() != null) {
+                InputStream content = response.getEntity().getContent();
+                try {
+                    content.close();
+                } catch (TruncatedChunkException e) {
+                    // Closing the stream can drain an unfinished chunk after our intentional abort.
+                    logger.debug("URL 校验成功，主动中止请求后关闭响应流时分块不完整", e);
+                }
+            }
             return true;
         } catch (Exception e) {
             logger.error("HttpClient查询失败", e);
@@ -287,6 +299,7 @@ public class HttpClientUtil {
      */
     public static String post(String url, String json, HttpClientConfig config) {
         CloseableHttpClient httpClient = null;
+        HttpResponse response = null;
         try {
             httpClient = buildHttpClient(url);
             HttpPost httpPost = new HttpPost(url);
@@ -304,11 +317,10 @@ public class HttpClientUtil {
             HttpEntity requestEntity = entityBuilder.build();
             httpPost.setEntity(requestEntity);
 
-            HttpResponse response = executeBounded(httpClient, httpPost, config.getMaxResponseBytes(), config.getResponseTimeout());
+            response = executeBounded(httpClient, httpPost, config.getMaxResponseBytes(), config.getResponseTimeout());
             return getResponseStr(response, config);
         } catch (Exception e) {
-            logger.error("HttpClient查询失败", e);
-            throw new DEException(SYSTEM_INNER_ERROR.code(), "HttpClient查询失败: " + e.getMessage());
+            throw jsonPostFailure(e, response);
         } finally {
             try {
                 if (httpClient != null) {
@@ -342,8 +354,7 @@ public class HttpClientUtil {
             HttpResponse response = executeBounded(httpClient, httpPost, config.getMaxResponseBytes(), config.getResponseTimeout());
             return response;
         } catch (Exception e) {
-            logger.error("HttpClient查询失败", e);
-            throw new DEException(SYSTEM_INNER_ERROR.code(), "HttpClient查询失败: " + e.getMessage());
+            throw jsonPostFailure(e, null);
         } finally {
             try {
                 if (httpClient != null) {
@@ -353,6 +364,15 @@ public class HttpClientUtil {
                 logger.error("HttpClient关闭连接失败", e);
             }
         }
+    }
+
+    private static DEException jsonPostFailure(Exception e, HttpResponse response) {
+        logger.error("HttpClient查询失败", e);
+        var failure = new DEException(SYSTEM_INNER_ERROR.code(), "HttpClient查询失败: " + e.getMessage());
+        if (e instanceof IOException) return failure.causedBy(e);
+        if (response != null && response.getStatusLine().getStatusCode() >= 400)
+            return failure.causedBy(new HttpResponseException(response.getStatusLine().getStatusCode(), e.getMessage()));
+        return failure;
     }
 
     public static String put(String url, String json, HttpClientConfig config) {
@@ -906,6 +926,18 @@ public class HttpClientUtil {
             } catch (Exception e) {
                 logger.error("HttpClient关闭连接失败", e);
             }
+        }
+    }
+
+    /** 二进制响应在连接关闭前交给调用方流式处理，沿用文件大小限制和整次传输截止时间。 */
+    public static <T> T postForFile(String url, HttpEntity body, int timeoutMs, ResponseHandler<T> handler) throws IOException {
+        HttpPost post = new HttpPost(url);
+        post.setEntity(body);
+        post.setConfig(RequestConfig.custom().setRedirectsEnabled(false).setConnectTimeout(timeoutMs)
+                .setConnectionRequestTimeout(timeoutMs).setSocketTimeout(timeoutMs).build());
+        try (CloseableHttpClient client = buildHttpClient(url);
+             CloseableHttpResponse response = executeBounded(client, post, RemoteTransfer.FILE_BYTES, timeoutMs)) {
+            return handler.handleResponse(response);
         }
     }
 

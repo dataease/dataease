@@ -2,7 +2,7 @@
 import icon_down_outlined1 from "@/assets/svg/icon_down_outlined-1.svg";
 import icon_down_outlined from "@/assets/svg/icon_down_outlined.svg";
 import icon_add_outlined from "@/assets/svg/icon_add_outlined.svg";
-import { computed, reactive, ref, toRefs, watch } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, toRefs, watch } from 'vue'
 import { useI18n } from "@/hooks/web/useI18n";
 import { ElIcon, FormInstance, FormRules } from "element-plus-secondary";
 import { ElForm, ElMessage } from "element-plus-secondary";
@@ -13,6 +13,7 @@ import { CustomPassword } from "@/components/custom-password";
 import { dsTypes, SYNC_DATASOURCE_ROLE } from './option'
 import { Icon } from "@/components/icon-custom";
 import dvInfo from "@/assets/svg/dv-info.svg";
+import { useDatasourceError } from './useDatasourceError'
 
 const { t } = useI18n();
 const prop = withDefaults(defineProps<{ form: any; activeStep: any }>(), {
@@ -58,9 +59,9 @@ const defaultRule = {
       trigger: "blur"
     },
     {
-      min: 2,
-      max: 25,
-      message: t("sync_datasource.input_limit_2_25", [2, 25]),
+      min: 1,
+      max: 64,
+      message: t('sync_datasource.input_limit_1_64', [1, 64]),
       trigger: "blur"
     }
   ]
@@ -240,28 +241,61 @@ const resetForm = () => {
 };
 
 const showSchema = ref(false);
+const { clear: clearSchemaError, present: presentSchemaError } = useDatasourceError()
+let schemaRequest = 0
+watch(
+  () => form.value,
+  () => {
+    schemaRequest++
+    clearSchemaError()
+  },
+  { deep: true }
+)
+onBeforeUnmount(() => schemaRequest++)
 
 const getDsSchema = () => {
-  showSchema.value = true;
-  const validateFrom = dsForm.value?.validate!;
-  validateFrom((val) => {
-    showSchema.value = false;
+  clearSchemaError()
+  const sequence = ++schemaRequest
+  showSchema.value = true
+  const validateFrom = dsForm.value!.validate
+  validateFrom(val => {
+    showSchema.value = false
     if (val) {
-      const request = JSON.parse(JSON.stringify(form.value));
-      request.configuration = Base64.encode(
-        JSON.stringify(request.configuration)
-      );
-      getSchemaApi(request).then((res) => {
-        schemas.value = res.data;
-        ElMessage.success(t("commons.success"));
-      });
+      const request = JSON.parse(JSON.stringify(form.value))
+      request.configuration = Base64.encode(JSON.stringify(request.configuration))
+      getSchemaApi(request, true)
+        .then(res => {
+          if (sequence !== schemaRequest) return
+          schemas.value = res.data
+          ElMessage.success(t('commons.success'))
+        })
+        .catch(error => {
+          if (sequence === schemaRequest) presentSchemaError(error)
+        })
     }
-  });
-};
+  })
+}
 
 const validatorSchema = () => {
   dsForm.value?.validateField("configuration.schema");
 };
+/**
+ * Doris 保存的 HTTP 端口可能是字符串，避免数字输入框挂载时改写原配置并触发凭据校验
+ */
+const dorisHttpPort = (key: 'fePort' | 'bePort') =>
+  computed({
+    get: () => {
+      const port = form.value.configuration[key]
+      return port == null || port === '' ? undefined : Number(port)
+    },
+    set: (value: number | null | undefined) => {
+      const config = form.value.configuration
+      config[key] = typeof config[key] === 'string' && value != null ? String(value) : value
+    }
+  })
+const fePort = dorisHttpPort('fePort')
+const bePort = dorisHttpPort('bePort')
+
 const dorisFeLabelPrefix = computed(() => {
   return (form.value.type === "doris" ? "FE " : "");
 });
@@ -346,7 +380,7 @@ const defaultReplication = computed(() => {
             prop="configuration.fePort"
           >
             <el-input-number
-              v-model="form.configuration.fePort"
+              v-model="fePort"
               autocomplete="off"
               step-strictly
               class="text-left"
@@ -376,7 +410,7 @@ const defaultReplication = computed(() => {
             prop="configuration.bePort"
           >
             <el-input-number
-              v-model="form.configuration.bePort"
+              v-model="bePort"
               autocomplete="off"
               step-strictly
               class="text-left"

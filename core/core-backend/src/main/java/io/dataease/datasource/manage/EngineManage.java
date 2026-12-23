@@ -1,12 +1,13 @@
 package io.dataease.datasource.manage;
 
+import java.util.Locale;
+
 import io.dataease.dao.auto.entity.CoreDatasource;
 import io.dataease.datasource.dao.auto.entity.CoreDeEngine;
 import io.dataease.datasource.dao.auto.repository.CoreDatasourceRepository;
 import io.dataease.datasource.dao.auto.repository.CoreDeEngineRepository;
 import io.dataease.datasource.provider.CalciteProvider;
 import io.dataease.datasource.security.JdbcUrlSecurityPolicy;
-import io.dataease.datasource.server.DatasourceServer;
 import io.dataease.datasource.type.H2;
 import io.dataease.datasource.type.StarRocks;
 import io.dataease.exception.DEException;
@@ -15,13 +16,11 @@ import io.dataease.extensions.datasource.dto.DatasourceRequest;
 import io.dataease.extensions.datasource.factory.ProviderFactory;
 import io.dataease.extensions.datasource.provider.Provider;
 import io.dataease.permission.util.V3UserUtil;
+import io.dataease.resource.move.ResourceMoveGuard;
 import io.dataease.result.ResultMessage;
 import io.dataease.template.dao.auto.entity.DeTemplateVersion;
 import io.dataease.template.dao.auto.mapper.DeTemplateVersionRepository;
-import io.dataease.utils.BeanUtils;
-import io.dataease.utils.IDUtils;
-import io.dataease.utils.JsonUtil;
-import io.dataease.utils.LocalModelUtils;
+import io.dataease.utils.*;
 import jakarta.annotation.Resource;
 import jakarta.persistence.criteria.Predicate;
 import org.apache.commons.lang3.StringUtils;
@@ -50,9 +49,16 @@ public class EngineManage {
     @Autowired
     private CoreDatasourceRepository coreDatasourceRepository;
     @Resource
+    private EngineConfigManage engineConfigManage;
+    @Resource
+    private CalciteProvider calciteProvider;
+    @Resource
+    private CommonThreadPool commonThreadPool;
+    private final Set<String> pendingPoolRefresh = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    @Resource
     private DataSourceManage dataSourceManage;
     @Resource
-    private DatasourceServer datasourceServer;
+    private ResourceMoveGuard resourceMoveGuard;
     @Value("${dataease.path.engine:jdbc:h2:/opt/dataease3.0/desktop_data;AUTO_SERVER=TRUE;AUTO_RECONNECT=TRUE;MODE=MySQL;CASE_INSENSITIVE_IDENTIFIERS=TRUE;DATABASE_TO_UPPER=FALSE}")
     private String engineUrl;
 
@@ -61,32 +67,16 @@ public class EngineManage {
 
 
     public CoreDeEngine info() throws DEException {
-        List<CoreDeEngine> deEngines = coreDeEngineRepository.findAll();
-        if (CollectionUtils.isEmpty(deEngines)) {
-            DEException.throwException("未完整设置数据引擎");
-        }
-        return deEngines.get(0);
+        return engineConfigManage.info();
     }
 
     public CoreDatasource getDeEngine() {
-        List<CoreDeEngine> deEngines = coreDeEngineRepository.findAll();
-        if (CollectionUtils.isEmpty(deEngines)) {
-            DEException.throwException("未完整设置数据引擎");
-        }
-        CoreDatasource coreDatasource = new CoreDatasource();
-        BeanUtils.copyBean(coreDatasource, deEngines.get(0));
-        return coreDatasource;
+        return engineConfigManage.getDeEngine();
     }
 
 
     public CoreDatasource deEngine() {
-        List<CoreDeEngine> deEngines = coreDeEngineRepository.findAll();
-        CoreDatasource coreDatasource = new CoreDatasource();
-        if (CollectionUtils.isEmpty(deEngines)) {
-            return null;
-        }
-        BeanUtils.copyBean(coreDatasource, deEngines.get(0));
-        return coreDatasource;
+        return engineConfigManage.deEngine();
     }
 
     public void validate(CoreDeEngine engine, boolean updateStatus) throws Exception {
@@ -114,9 +104,7 @@ public class EngineManage {
             Provider provider = ProviderFactory.getProvider(engine.getType());
             provider.checkStatus(datasourceRequest);
             status = "success";
-            if (provider instanceof CalciteProvider calciteProvider) {
-                calciteProvider.updateDsPoolAfterCheckStatus(datasource);
-            }
+            schedulePoolRefresh(engine, datasource);
         } catch (Exception e) {
             status = "Error";
             DEException.throwException("校验失败：" + e.getMessage());
@@ -128,6 +116,30 @@ public class EngineManage {
                     coreDeEngineRepository.saveAndFlush(engine);
                 }
             }
+        }
+    }
+
+    private void schedulePoolRefresh(CoreDeEngine engine, DatasourceDTO datasource) {
+        if (!(ProviderFactory.getProvider(engine.getType()) instanceof CalciteProvider calciteProvider)) {
+            return;
+        }
+        String key = engine.getId() == null ? "engine-" + System.identityHashCode(engine) : String.valueOf(engine.getId());
+        if (!pendingPoolRefresh.add(key)) {
+            return;
+        }
+        try {
+            commonThreadPool.addTask(() -> {
+                try {
+                    calciteProvider.updateDsPoolAfterCheckStatus(datasource);
+                } catch (Exception e) {
+                    LogUtil.error("Failed to update ds pool after check status: " + e.getMessage(), e);
+                } finally {
+                    pendingPoolRefresh.remove(key);
+                }
+            });
+        } catch (RuntimeException rejected) {
+            pendingPoolRefresh.remove(key);
+            LogUtil.error("Engine pool refresh rejected by shared queue: " + rejected.getMessage(), rejected);
         }
     }
 
@@ -291,8 +303,13 @@ public class EngineManage {
         initDatasource.setStatus("success");
         initDatasource.setTaskStatus("WaitingForExecution");
         V3UserUtil.setUid(1L);
+        resourceMoveGuard.lock();
         coreDatasourceRepository.findById(985188400292302848L).ifPresent(coreDatasource1 -> {
-            datasourceServer.delete(coreDatasource1.getId());
+            coreDatasourceRepository.deleteById(coreDatasource1.getId());
+            boolean notFullDs = List.of("folder", "Excel", "API").stream().allMatch(e -> !StringUtils.contains(coreDatasource1.getType(), e));
+            if (notFullDs) {
+                calciteProvider.delete(coreDatasource1);
+            }
         });
         dataSourceManage.innerSave(initDatasource);
     }
@@ -326,6 +343,10 @@ public class EngineManage {
             config.put("type", "mysql");
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
+            config.put("initialPoolSize", "5");
+            config.put("minPoolSize", "5");
+            config.put("maxPoolSize", "100");
+            config.put("queryTimeout", "30");
             return config;
         }
     }
@@ -347,6 +368,10 @@ public class EngineManage {
             config.put("type", "mysql");
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
+            config.put("initialPoolSize", "5");
+            config.put("minPoolSize", "5");
+            config.put("maxPoolSize", "100");
+            config.put("queryTimeout", "30");
             return config;
         }
     }
@@ -374,8 +399,8 @@ public class EngineManage {
                     }
                 }
                 config.put("extraParams", Arrays.stream(params.split("&"))
-                        .filter(item -> !item.startsWith("currentSchema="))
-                        .collect(java.util.stream.Collectors.joining("&")));
+                    .filter(item -> !item.startsWith("currentSchema="))
+                    .collect(java.util.stream.Collectors.joining("&")));
             } else {
                 config.put("extraParams", "");
             }
@@ -391,6 +416,10 @@ public class EngineManage {
             config.put("type", url.startsWith("jdbc:kingbase") ? "kingbase" : (url.startsWith("jdbc:gaussdb") ? "gaussdb" : "pg"));
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
+            config.put("initialPoolSize", "5");
+            config.put("minPoolSize", "5");
+            config.put("maxPoolSize", "100");
+            config.put("queryTimeout", "30");
             return config;
         }
     }
@@ -430,6 +459,10 @@ public class EngineManage {
             config.put("type", "sqlServer");
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
+            config.put("initialPoolSize", "5");
+            config.put("minPoolSize", "5");
+            config.put("maxPoolSize", "100");
+            config.put("queryTimeout", "30");
             return config;
         }
     }
@@ -452,8 +485,8 @@ public class EngineManage {
                     config.put("schema", schemaMatcher.group(2));
                 }
                 config.put("extraParams", Arrays.stream(params.split("&"))
-                        .filter(item -> !item.startsWith("schema="))
-                        .collect(java.util.stream.Collectors.joining("&")));
+                    .filter(item -> !item.startsWith("schema="))
+                    .collect(java.util.stream.Collectors.joining("&")));
             } else {
                 config.put("extraParams", "");
             }
@@ -464,8 +497,8 @@ public class EngineManage {
             config.put("dataBase", "");
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
-            config.put("initialPoolSize", "50");
-            config.put("minPoolSize", "50");
+            config.put("initialPoolSize", "5");
+            config.put("minPoolSize", "5");
             config.put("maxPoolSize", "100");
             config.put("queryTimeout", "30");
             return config;
@@ -509,6 +542,10 @@ public class EngineManage {
             config.put("type", "oracle");
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
+            config.put("initialPoolSize", "5");
+            config.put("minPoolSize", "5");
+            config.put("maxPoolSize", "100");
+            config.put("queryTimeout", "30");
             config.put("schema", getCurrentSchema(env.getProperty("spring.datasource.hikari.connection-init-sql")));
             return config;
         }
@@ -525,7 +562,7 @@ public class EngineManage {
             Pattern pattern = Pattern.compile("CURRENT_SCHEMA\\s*=\\s*([\\w\\d_#]+)", Pattern.CASE_INSENSITIVE);
             Matcher matcher = pattern.matcher(arg);
             if (matcher.find()) {
-                return matcher.group(1).toUpperCase();
+                return matcher.group(1).toUpperCase(Locale.ROOT);
             }
             // 如果没有匹配到，返回默认值
             return "USERS";
@@ -589,11 +626,11 @@ public class EngineManage {
         }
         Map<String, JdbcUrlParser> map = getParserMap(env);
         return map.entrySet().stream()
-                .filter(e -> url.startsWith(e.getKey()))
-                .map(e -> e.getValue().parse(url, env))
-                .filter(Objects::nonNull)
-                .findFirst()
-                .orElse(null);
+            .filter(e -> url.startsWith(e.getKey()))
+            .map(e -> e.getValue().parse(url, env))
+            .filter(Objects::nonNull)
+            .findFirst()
+            .orElse(null);
     }
 
 }

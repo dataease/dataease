@@ -1,23 +1,27 @@
 import { computed, ref, watch } from 'vue'
 import { materialCapabilities, materialContext } from '@/api/material'
 import { MATERIAL_LIBRARY_ENTRY_ENABLED } from '@/config/material'
+import { useAppStoreWithOut } from '@/store/modules/app'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
-import extensionEnabled from 'virtual:dataease-material-enabled'
 
 export const useMaterialLibrary = () => {
+  const appStore = useAppStoreWithOut()
   const canvas = dvMainStoreWithOut()
   const capable = ref(false)
   const editing = computed(() => canvas.editMode === 'edit' && !canvas.fullscreenFlag)
-  const available = computed(() => capable.value && editing.value)
+  const enabled = computed(
+    () => MATERIAL_LIBRARY_ENTRY_ENABLED && appStore.getXpackValid && editing.value
+  )
+  const available = computed(() => enabled.value && capable.value)
   watch(
-    () => canvas.editMode,
-    async (mode, _previousMode, onCleanup) => {
+    enabled,
+    async (value, _previousValue, onCleanup) => {
       let active = true
       onCleanup(() => {
         active = false
       })
       capable.value = false
-      if (!MATERIAL_LIBRARY_ENTRY_ENABLED || !extensionEnabled || mode !== 'edit') return
+      if (!value) return
       try {
         const result = await materialCapabilities()
         if (active) capable.value = result.data.available === true

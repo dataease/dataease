@@ -8,7 +8,7 @@ import { useCache } from '@/hooks/web/useCache'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import Workbranch from '@/views/mobile/components/Workbranch.vue'
 import request from '@/config/axios'
-import nothingNone from '@/assets/img/none.png'
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import VanTabs from 'vant/es/tabs'
 import VanNavBar from 'vant/es/nav-bar'
 import VanTab from 'vant/es/tab'
@@ -199,7 +199,7 @@ const formatterTime = val => {
       <TabPaneTable v-else-if="appStore.getXpackValid && activeTab === 'data-filling'" />
     </div>
     <div class="empty-img-mobile" v-if="!!emptyTips">
-      <img width="125" height="125" :src="nothingNone" alt="" />
+      <img width="125" height="125" :src="emptyStateIcons['no-data']" alt="" />
       <div class="empty-tips">
         {{ emptyTips }}
       </div>

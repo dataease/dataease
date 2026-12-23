@@ -1,3 +1,4 @@
+import { normalizeChartConfig } from '@/views/chart/components/js/panel/common/config'
 import { defineStore } from 'pinia'
 import type { MaterialBundle } from '@/api/material'
 import { store } from '../../index'
@@ -36,7 +37,25 @@ import {
 } from '@/utils/componentUtils'
 import { formatterItem } from '@/views/chart/components/js/formatter'
 import { checkFilterRemove } from '@/custom-component/v-query/QueryUtils'
+import { forEachCanvasComponent } from '@/utils/canvasComponentTree'
 const { t } = useI18n()
+
+const normalizeOuterTreePath = (path: string) =>
+  path.includes('-de-') ? path : path.replace(/,/g, '-de-')
+
+const getOuterTreePaths = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value
+        .filter(
+          path =>
+            Array.isArray(path) && path.length && path.every(level => typeof level === 'string')
+        )
+        .map(path => path.join('-de-'))
+    : []
+
+type LinkageTrackInfo = Record<string, string[]>
+const linkageViewId = (key: string) => key.split('#')[0]
+let linkageChangeSequence = 0
 
 const BATCH_MISC_EXCLUDE_PROPS: Record<string, string[]> = {
   gauge: ['gaugeMinType', 'gaugeMinField', 'gaugeMin', 'gaugeMaxType', 'gaugeMaxField', 'gaugeMax'],
@@ -137,7 +156,11 @@ export const dvMainStore = defineStore('dataVisualization', {
       isClickComponent: false,
       // 大屏基础信息
       dvInfo: {
-        ...({} as { materialBundle?: MaterialBundle; materialSourceTemplateId?: string }),
+        ...({} as {
+          contentId?: string | null
+          materialBundle?: MaterialBundle
+          materialSourceTemplateId?: string
+        }),
         dataState: null,
         optType: null,
         id: null,
@@ -177,7 +200,9 @@ export const dvMainStore = defineStore('dataVisualization', {
       // 和当前组件联动的目标组件
       targetLinkageInfo: [],
       // 当前仪表板联动 下钻 上卷等信息
-      nowPanelTrackInfo: {},
+      nowPanelTrackInfo: {} as LinkageTrackInfo,
+      // 数据集及组件的未保存变更优先于服务端的联动配置。
+      invalidatedLinkageViewIds: {} as Record<string, number>,
       // 当前仪表板的跳转信息基础信息
       nowPanelJumpInfo: {},
       // 当前仪表板的跳转信息(只包括仪表板)
@@ -387,7 +412,14 @@ export const dvMainStore = defineStore('dataVisualization', {
       this.canvasStyleData.scale = value
     },
     setCanvasViewInfo(canvasViewInfo) {
-      this.canvasViewInfo = canvasViewInfo
+      // 历史图表只补公共缺省项，不执行类型切换，也不改写已选择的字段或显式样式
+      this.canvasViewInfo = Object.fromEntries(
+        Object.entries(canvasViewInfo || {}).map(([id, view]) => [
+          id,
+          normalizeChartConfig(view as ChartObj)
+        ])
+      )
+      this.ensureVQueryViewInfo()
     },
     getAppDataInfo() {
       return this.appData
@@ -559,14 +591,13 @@ export const dvMainStore = defineStore('dataVisualization', {
         Object.keys(idMap).forEach(function (oldComponentId) {
           if (canvasViewInfoPre[oldComponentId]) {
             const newComponentId = idMap[oldComponentId]
+            // 复制保留移动配置和扩展成员；ID 及联动开关仍由当前复制流程重建
             const newView = {
-              ...deepCopy(canvasViewInfoPre[oldComponentId]),
+              ...normalizeChartConfig(canvasViewInfoPre[oldComponentId]),
               id: newComponentId,
               linkageActive: false,
               jumpActive: false
             }
-            newView['customAttrMobile'] = null
-            newView['customStyleMobile'] = null
             _this.canvasViewInfo[newComponentId] = newView
           }
         })
@@ -574,13 +605,10 @@ export const dvMainStore = defineStore('dataVisualization', {
     },
 
     initUserView(component, currentFont) {
-      const defaultConfig = JSON.parse(JSON.stringify(BASE_VIEW_CONFIG))
-      if (component.innerType === 'bar-range') {
-        defaultConfig.customStyle.xAxis.axisLine.show = false
-        defaultConfig.customStyle.xAxis.splitLine.show = true
-        defaultConfig.customStyle.yAxis.axisLine.show = true
-        defaultConfig.customStyle.yAxis.splitLine.show = false
-      }
+      // 新建初始化：传 {} 取得完整公共默认配置，再设置实际图表类型
+      // 此处不能提前传 type，否则新表格会套用旧配置缺少 mergeCells 时不合并的兼容规则
+      // 图表专属初始化在下方调用 setupDefaultOptions，普通历史读取不执行这一步
+      const defaultConfig = normalizeChartConfig({}) as typeof BASE_VIEW_CONFIG
       let newView = {
         ...defaultConfig,
         id: component.id,
@@ -592,10 +620,10 @@ export const dvMainStore = defineStore('dataVisualization', {
           staticMap: component.staticMap
         }
       } as unknown as ChartObj
-      // 处理配置项默认值，不同图表的同一配置项默认值不同
+      // 应用该图表的新建设置，允许在公共默认值基础上调整，而非仅补缺失项
       const chartViewInstance = chartViewManager.getChartView(newView.render, newView.type)
       if (chartViewInstance) {
-        newView = chartViewInstance.setupDefaultOptions(newView)
+        newView = chartViewInstance.setupDefaultOptions(newView, 'create')
         if (!component.isPlugin && chartViewInstance.library === ChartLibraryType.G2) {
           // 原有图表默认项装配完成后，仅让新建 G2 图表的轴线颜色跟随主题
           const axisStyles = [
@@ -633,49 +661,72 @@ export const dvMainStore = defineStore('dataVisualization', {
         this.initUserView(component, currentFont)
       }
       if (component.component === 'VQuery') {
-        const { color, titleColor, labelColor, borderColor, bgColor, text, titleLayout, layout } =
-          this.canvasStyleData.component.filterStyle || {}
-        const newView = {
-          ...JSON.parse(JSON.stringify(BASE_VIEW_CONFIG)),
-          id: component.id,
-          title: t('visualization.query_component'),
-          type: component.innerType,
-          customStyle: {
-            component: {
-              show: true,
-              color,
-              titleShow: false,
-              text,
-              textColorShow: false,
-              labelColor,
-              borderColor,
-              title: '',
-              borderWidth: 1,
-              bgColor,
-              titleColor,
-              titleLayout,
-              layout,
-              btnList: ['sure'],
-              fontSize: '14',
-              labelShow: true,
-              fontWeight: '',
-              fontStyle: '',
-              fontSizeBtn: '14',
-              fontWeightBtn: '',
-              fontStyleBtn: '',
-              queryConditionWidth: 227,
-              nameboxSpacing: 8,
-              placeholderShow: true,
-              placeholderSize: 14,
-              queryConditionSpacing: 16,
-              queryConditionHeight: 32,
-              labelColorBtn: '#ffffff',
-              btnColor: '#3370ff'
-            }
+        this.initVQueryView(component)
+      }
+    },
+    initVQueryView(component) {
+      const { color, titleColor, labelColor, borderColor, bgColor, text, titleLayout, layout } =
+        this.canvasStyleData.component.filterStyle || {}
+      const newView = {
+        ...JSON.parse(JSON.stringify(BASE_VIEW_CONFIG)),
+        id: component.id,
+        title: t('visualization.query_component'),
+        type: component.innerType,
+        customStyle: {
+          component: {
+            show: true,
+            color,
+            titleShow: false,
+            text,
+            textColorShow: false,
+            labelColor,
+            borderColor,
+            title: '',
+            borderWidth: 1,
+            bgColor,
+            titleColor,
+            titleLayout,
+            layout,
+            btnList: ['sure'],
+            fontSize: '14',
+            labelShow: true,
+            fontWeight: '',
+            fontStyle: '',
+            fontSizeBtn: '14',
+            fontWeightBtn: '',
+            fontStyleBtn: '',
+            queryConditionWidth: 227,
+            nameboxSpacing: 8,
+            placeholderShow: true,
+            placeholderSize: 14,
+            queryConditionSpacing: 16,
+            queryConditionHeight: 32,
+            labelColorBtn: '#ffffff',
+            btnColor: '#3370ff'
           }
         }
-        this.canvasViewInfo[component.id] = newView
       }
+      this.canvasViewInfo[component.id] = newView
+      return newView
+    },
+    // 查询组件的样式存在视图里，历史画布缺失视图时补一份默认配置，保证样式面板可用
+    ensureVQueryViewInfo() {
+      if (!this.canvasViewInfo) return
+      const walk = list => {
+        if (!list) return
+        list.forEach(component => {
+          if (component.component === 'VQuery') {
+            if (!this.canvasViewInfo[component.id]) {
+              this.initVQueryView(component)
+            }
+          } else if (component.component === 'Group') {
+            walk(component.propValue)
+          } else if (component.component === 'DeTabs') {
+            component.propValue?.forEach(tab => walk(tab.componentData))
+          }
+        })
+      }
+      walk(this.componentData)
     },
     setLinkageTargetInfo(targetLinkageInfo) {
       this.linkageSettingStatus = true
@@ -696,27 +747,32 @@ export const dvMainStore = defineStore('dataVisualization', {
       })
     },
 
-    deleteComponentById(componentId, componentData = this.componentData, deep = false) {
+    deleteComponentById(
+      componentId,
+      componentData = this.componentData,
+      deep = false,
+      preserveLinkage = false
+    ) {
       if (componentId) {
         const indexResult = []
         componentData.forEach((component, index) => {
           if (componentId === component.id) {
             indexResult.push(index)
           } else if (deep && component.component === 'Group') {
-            this.deleteComponentById(componentId, component.propValue || [])
-          } else if (deep && component.innerType === 'DeTabs') {
+            this.deleteComponentById(componentId, component.propValue || [], true, preserveLinkage)
+          } else if (deep && ['DeTabs', 'DeScreen'].includes(component.component)) {
             component.propValue.forEach(ele => {
-              this.deleteComponentById(componentId, ele.componentData || [])
+              this.deleteComponentById(componentId, ele.componentData || [], true, preserveLinkage)
             })
           }
         })
         indexResult.forEach(indexItem => {
-          this.deleteComponent(indexItem, componentData)
+          this.deleteComponent(indexItem, componentData, preserveLinkage)
         })
       }
     },
 
-    deleteComponent(index?, componentData = this.componentData) {
+    deleteComponent(index?, componentData = this.componentData, preserveLinkage = false) {
       if (index === undefined) {
         index = this.curComponentIndex
       }
@@ -725,11 +781,17 @@ export const dvMainStore = defineStore('dataVisualization', {
         const deletedComponent = componentData[index]
         this.curComponentIndex = null
         componentData.splice(index, 1)
+        if (deletedComponent && !preserveLinkage) {
+          this.removeCanvasComponentLinkage(deletedComponent)
+        }
         // VQuery 组件
         checkFilterRemove(deletedComponent)
       }
     },
     updateCurDvInfo(dvInfo) {
+      if (String(this.dvInfo.id) !== String(dvInfo.id)) {
+        this.invalidatedLinkageViewIds = {}
+      }
       this.dvInfo = dvInfo
       this.curOriginThemes = dvInfo.type === 'dashboard' ? 'light' : 'dark'
     },
@@ -742,44 +804,23 @@ export const dvMainStore = defineStore('dataVisualization', {
         component.style.top = baseHeight * (component.y - 1) + baseMarginTop
       })
     },
-    clearTargetViewLinkage(viewId, item) {
-      if (item.linkageFilters && item.linkageFilters.length > 0) {
-        const historyLinkageFiltersLength = item.linkageFilters.length
-        const newList = item.linkageFilters.filter(linkage => linkage.sourceViewId !== viewId)
-        item.linkageFilters.splice(0, item.linkageFilters.length)
-        // 重新push 可保证数组指针不变 可以watch到
-        if (newList.length > 0) {
-          newList.forEach(newLinkage => {
-            item.linkageFilters.push(newLinkage)
-          })
-        }
-        // 如果linkageFilters内容长度有变化 则需要重新查询
-        if (historyLinkageFiltersLength !== newList.length) {
-          useEmitt().emitter.emit('query-data-' + item.id)
-        }
-      }
-    },
-    // 清除相同sourceViewId 的 联动条件
     clearViewLinkage(viewId) {
-      this.componentData.forEach(item => {
-        if (item.component === 'UserView' && item.innerType != 'VQuery') {
-          this.clearTargetViewLinkage(viewId, item)
-        } else if (item.component === 'Group') {
-          item.propValue?.forEach(groupItem => {
-            this.clearTargetViewLinkage(viewId, groupItem)
-          })
-        } else if (item.component === 'DeTabs') {
-          item.propValue?.forEach(tabItem => {
-            tabItem.componentData?.forEach(tabComponent => {
-              this.clearTargetViewLinkage(viewId, tabComponent)
-            })
-          })
+      const id = String(viewId)
+      forEachCanvasComponent(this.componentData, item => {
+        const filters = item.linkageFilters
+        if (!filters?.length) return
+        const remaining = filters.filter(filter => String(filter.sourceViewId) !== id)
+        if (remaining.length !== filters.length) {
+          filters.splice(0, filters.length, ...remaining)
+          useEmitt().emitter.emit('query-data-' + item.id)
         }
       })
     },
     addCurBatchComponent(componentInfo) {
       const id = componentInfo.id
       const componentType = componentInfo.component
+      // 错误占位没有样式配置，不参与批量样式编辑
+      if (componentType === 'UserView' && this.canvasViewInfo[id]?.configError) return
       this.curBatchOptComponents.push(id)
       // 图表批量操作
       if (componentType === 'UserView') {
@@ -939,6 +980,7 @@ export const dvMainStore = defineStore('dataVisualization', {
         // 修改对应图表的参数
         this.curBatchOptComponents.forEach(viewId => {
           const viewInfo = this.canvasViewInfo[viewId]
+          if (viewInfo.configError) return
           //针对双轴图chart-mix
           if (
             viewInfo.type.includes('chart-mix') &&
@@ -1127,7 +1169,7 @@ export const dvMainStore = defineStore('dataVisualization', {
       this.curMultiplexingComponents = {}
     },
     addCanvasViewInfo(viewId, viewInfo) {
-      this.canvasViewInfo[viewId] = viewInfo
+      this.canvasViewInfo[viewId] = normalizeChartConfig(viewInfo)
     },
     removeCanvasViewInfo(viewId) {
       delete this.canvasViewInfo[viewId]
@@ -1137,8 +1179,38 @@ export const dvMainStore = defineStore('dataVisualization', {
       this.curLinkageView = null
       this.targetLinkageInfo = []
     },
-    setNowPanelTrackInfo(trackInfo) {
-      this.nowPanelTrackInfo = trackInfo
+    setNowPanelTrackInfo(trackInfo: LinkageTrackInfo) {
+      const invalidated = this.invalidatedLinkageViewIds
+      const chartIds = new Set<string>()
+      forEachCanvasComponent(this.componentData, item => {
+        if (item.component === 'UserView' && item.innerType !== 'VQuery' && item.id != null) {
+          chartIds.add(String(item.id))
+        }
+      })
+      const isCurrentChart = (key: string) => {
+        const id = linkageViewId(key)
+        return chartIds.has(id) && !invalidated[id]
+      }
+      const filtered: LinkageTrackInfo = {}
+      Object.entries(trackInfo ?? {}).forEach(([source, targets]) => {
+        if (!isCurrentChart(source)) return
+        const remaining = targets.filter(isCurrentChart)
+        if (remaining.length) filtered[source] = remaining
+      })
+      this.nowPanelTrackInfo = filtered
+    },
+    restorePanelTrackInfo(trackInfo: LinkageTrackInfo, invalidated: Record<string, number> = {}) {
+      this.invalidatedLinkageViewIds = { ...invalidated }
+      // 本地草稿可能来自另一次浏览器会话，后续变更使用更新的编号。
+      linkageChangeSequence = Math.max(linkageChangeSequence, ...Object.values(invalidated))
+      this.setNowPanelTrackInfo(trackInfo)
+    },
+    confirmLinkageChanges(saved: Record<string, number>) {
+      Object.entries(saved).forEach(([id, generation]) => {
+        if (this.invalidatedLinkageViewIds[id] === generation) {
+          delete this.invalidatedLinkageViewIds[id]
+        }
+      })
     },
     setNowPanelJumpInfo(jumpInfo) {
       this.nowPanelJumpInfo = jumpInfo.baseJumpInfoMap
@@ -1155,7 +1227,7 @@ export const dvMainStore = defineStore('dataVisualization', {
     },
     // 添加联动 下钻 等查询组件
     addViewTrackFilter(data, sourceData?) {
-      const viewId = data.viewId
+      const viewId = String(data.viewId)
       let trackInfo
       if (data.option === 'linkage') {
         // 维度日期类型转换
@@ -1167,7 +1239,8 @@ export const dvMainStore = defineStore('dataVisualization', {
       } else {
         trackInfo = this.nowPanelJumpInfoTargetPanel
       }
-      const preActiveComponentIds = []
+      const affectedTargetIds = new Set<string>()
+      let applied = false
       const checkQDList = [...data.dimensionList, ...data.quotaList]
       // 仅箱线图联动维度支持精确空值条件，跳转和指标沿用原有规则
       const boxPlotDimensions =
@@ -1175,58 +1248,23 @@ export const dvMainStore = defineStore('dataVisualization', {
           ? data.dimensionList
           : []
       const customFilterInfo = data.customFilter
-      for (let indexOuter = 0; indexOuter < this.componentData.length; indexOuter++) {
-        const element = this.componentData[indexOuter]
-        if (element.id !== viewId) {
-          if (['UserView', 'VQuery'].includes(element.component)) {
-            this.trackFilterCursor(
-              element,
-              checkQDList,
-              trackInfo,
-              preActiveComponentIds,
-              viewId,
-              customFilterInfo,
-              boxPlotDimensions
-            )
-            this.componentData[indexOuter] = element
-          } else if (element.component === 'Group') {
-            element.propValue?.forEach((groupItem, index) => {
-              if (groupItem.id !== viewId) {
-                this.trackFilterCursor(
-                  groupItem,
-                  checkQDList,
-                  trackInfo,
-                  preActiveComponentIds,
-                  viewId,
-                  customFilterInfo,
-                  boxPlotDimensions
-                )
-                element.propValue[index] = groupItem
-              }
-            })
-          } else if (element.component === 'DeTabs') {
-            element.propValue?.forEach(tabItem => {
-              tabItem.componentData?.forEach((tabComponent, index) => {
-                if (tabComponent.id !== viewId) {
-                  this.trackFilterCursor(
-                    tabComponent,
-                    checkQDList,
-                    trackInfo,
-                    preActiveComponentIds,
-                    viewId,
-                    customFilterInfo,
-                    boxPlotDimensions
-                  )
-                  tabItem.componentData[index] = tabComponent
-                }
-              })
-            })
-          }
+      forEachCanvasComponent(this.componentData, element => {
+        if (String(element.id) === viewId || !['UserView', 'VQuery'].includes(element.component)) {
+          return
         }
-      }
-      preActiveComponentIds.forEach(viewId => {
-        useEmitt().emitter.emit('query-data-' + viewId)
+        const targetApplied = this.trackFilterCursor(
+          element,
+          checkQDList,
+          trackInfo,
+          affectedTargetIds,
+          viewId,
+          customFilterInfo,
+          boxPlotDimensions
+        )
+        applied ||= targetApplied
       })
+      affectedTargetIds.forEach(id => useEmitt().emitter.emit('query-data-' + id))
+      return applied
     },
     addWebParamsFilter(params, curComponentData = this.componentData) {
       if (params) {
@@ -1396,6 +1434,8 @@ export const dvMainStore = defineStore('dataVisualization', {
           paramValueStr = params[sourceInfo]
           parmaValueSource = params[sourceInfo]
         }
+        const treePaths =
+          outerParamsVersion === 'v2' ? getOuterTreePaths(params[sourceInfo].treePaths) : []
         let operator = 'in'
         if (paramValue && !Array.isArray(paramValue)) {
           paramValue = [paramValue]
@@ -1444,19 +1484,27 @@ export const dvMainStore = defineStore('dataVisualization', {
             }
             preActiveComponentIds.push(element.id)
           }
-          if (element.component === 'VQuery') {
-            element.propValue?.forEach(filterItem => {
+          if (element.component === 'VQuery' && Array.isArray(element.propValue)) {
+            element.propValue.forEach(filterItem => {
               if (filterItem.id === targetViewId) {
-                let queryParams = paramValue
+                const isTree = filterItem.displayType === '9'
+                const originalPaths = isTree && treePaths.length ? treePaths : undefined
+                let queryParams = originalPaths || paramValue
+                if (!queryParams || (!isTree && treePaths.length && !paramValue?.length)) return
+
                 const targetMatchMode = targetInfoArray[2] // 目标匹配模式
                 if (targetMatchMode === 'filter') {
-                  paramValue = paramValue.map(option => {
-                    if (typeof option === 'string' && option.includes(',')) {
-                      return option.replace(/,/g, '-de-')
-                    }
-                    return option
-                  })
-                  queryParams = paramValue
+                  if (!originalPaths) {
+                    queryParams = paramValue.map(option => {
+                      if (isTree && option != null) {
+                        return normalizeOuterTreePath(String(option))
+                      }
+                      if (typeof option === 'string' && option.includes(',')) {
+                        return option.replace(/,/g, '-de-')
+                      }
+                      return option
+                    })
+                  }
                   // do filter
                   filterItem['optionFilter'] = queryParams
                   if (filterItem.defaultValueCheck) {
@@ -1472,7 +1520,7 @@ export const dvMainStore = defineStore('dataVisualization', {
                     }
                   }
                 } else {
-                  if (!['1', '7'].includes(filterItem.displayType)) {
+                  if (!originalPaths && !['1', '7'].includes(filterItem.displayType)) {
                     // 查询组件除了时间组件 其他入参只支持文本 这里全部转为文本
                     queryParams = paramValue.map(number => String(number))
                   }
@@ -1513,16 +1561,14 @@ export const dvMainStore = defineStore('dataVisualization', {
                     // 8 文本搜索
                     filterItem['conditionValueF'] = parmaValueSource + ''
                     filterItem['defaultConditionValueF'] = parmaValueSource + ''
-                  } else if (filterItem.displayType === '9') {
-                    // 9 下拉树
+                  } else if (isTree) {
+                    const paths = originalPaths || queryParams.map(normalizeOuterTreePath)
                     if (filterItem.multiple) {
-                      // multiple === true 多选
-                      filterItem['selectValue'] = queryParams
-                      filterItem['defaultValue'] = queryParams
+                      filterItem['selectValue'] = paths
+                      filterItem['defaultValue'] = paths
                     } else {
-                      // 单选
-                      filterItem['selectValue'] = queryParams[0]
-                      filterItem['defaultValue'] = queryParams[0]
+                      filterItem['selectValue'] = paths[0]
+                      filterItem['defaultValue'] = paths[0]
                     }
                   } else if (filterItem.displayType === '22') {
                     filterItem['defaultNumValueStart'] = queryParams[0]
@@ -1530,7 +1576,7 @@ export const dvMainStore = defineStore('dataVisualization', {
                     filterItem['numValueStart'] = queryParams[0]
                     filterItem['numValueEnd'] = queryParams[1]
                   }
-                  if ('DE_EMPTY' === paramValueStr) {
+                  if (!originalPaths && 'DE_EMPTY' === paramValueStr) {
                     filterItem['selectValue'] = null
                     filterItem['defaultValue'] = null
                     filterItem['conditionValueF'] = null
@@ -1585,34 +1631,18 @@ export const dvMainStore = defineStore('dataVisualization', {
       element,
       checkQDList,
       trackInfo,
-      preActiveComponentIds,
+      affectedTargetIds: Set<string>,
       viewId,
       customFilter?,
       boxPlotDimensions = []
     ) {
-      let currentFilters = element.linkageFilters || [] // 当前联动filter
-      if (['table-info', 'table-normal'].includes(element.innerType)) {
-        currentFilters = []
-      }
-      if (currentFilters.length) {
-        for (let i = currentFilters.length - 1; i >= 0; i--) {
-          if (currentFilters[i].filterType === 3) {
-            currentFilters.splice(i, 1)
-          }
-        }
-      }
-      let sourceLinkageChanged = false
-      if (element.component === 'UserView' && currentFilters.length) {
-        for (let i = currentFilters.length - 1; i >= 0; i--) {
-          if (currentFilters[i].sourceViewId === viewId) {
-            currentFilters.splice(i, 1)
-            sourceLinkageChanged = true
-          }
-        }
-      }
-      if (sourceLinkageChanged) {
-        preActiveComponentIds.includes(element.id) || preActiveComponentIds.push(element.id)
-      }
+      const previousFilters = element.linkageFilters || []
+      // 每个来源只替换自己的条件，表格和指标过滤沿用同样的规则。
+      const currentFilters = previousFilters.filter(
+        filter => String(filter.sourceViewId) !== viewId
+      )
+      let applied = false
+      let appliedCustomFilter = false
       // 联动的图表情况历史条件
       const skipEmptyValue = this.canvasViewInfo[viewId]?.type === 'multi-scatter'
       checkQDList.forEach(QDItem => {
@@ -1624,19 +1654,19 @@ export const dvMainStore = defineStore('dataVisualization', {
         }
         const sourceInfo = viewId + '#' + QDItem.id
         // 获取所有目标联动信息
-        const targetInfoList = trackInfo[sourceInfo] || []
+        const targetInfoList = trackInfo?.[sourceInfo] || []
         const paramValue = [QDItem.value]
         targetInfoList.forEach(targetInfo => {
           const targetInfoArray = targetInfo.split('#')
           const targetViewId = targetInfoArray[0] // 目标图表
-          if (element.component === 'UserView' && element.id === targetViewId) {
+          if (element.component === 'UserView' && String(element.id) === targetViewId) {
             // 如果含有customFilter 仅加入customFilter
             if (customFilter && checkIsSameDs(this.canvasViewInfo, viewId, element.id)) {
-              currentFilters.push({
-                filterType: 3,
-                customFilter: customFilter,
-                sourceViewId: viewId
-              })
+              if (!appliedCustomFilter && customFilter.items?.length) {
+                currentFilters.push({ filterType: 3, customFilter, sourceViewId: viewId })
+                appliedCustomFilter = true
+                applied = true
+              }
             } else {
               // 如果目标图表 和 当前循环组件id相等 则进行条件增减
               const targetFieldId = targetInfoArray[1] // 目标图表列ID
@@ -1651,7 +1681,7 @@ export const dvMainStore = defineStore('dataVisualization', {
                   viewIds: [targetViewId],
                   sourceViewId: viewId
                 }
-              } else if (QDItem.timeValue && Array.isArray(QDItem.timeValue)) {
+              } else if (hasTimeRange) {
                 // 如果dimension.timeValue存在值且是数组 目前判断为是时间组件
                 condition = {
                   fieldId: targetFieldId,
@@ -1660,10 +1690,7 @@ export const dvMainStore = defineStore('dataVisualization', {
                   viewIds: [targetViewId],
                   sourceViewId: viewId
                 }
-              } else if (
-                (QDItem.value !== null && QDItem.value !== '') ||
-                (boxPlotDimension && QDItem.value === '')
-              ) {
+              } else if (hasValue || (boxPlotDimension && QDItem.value === '')) {
                 condition = {
                   fieldId: targetFieldId,
                   operator: 'eq',
@@ -1683,21 +1710,21 @@ export const dvMainStore = defineStore('dataVisualization', {
                   // 兼容性准备 viewIds 只会存放一个值
                   if (
                     targetFieldId === filter.fieldId &&
-                    filter.viewIds.includes(targetViewId) &&
-                    (!filter.sourceViewId || filter.sourceViewId === viewId)
+                    filter.viewIds?.some(id => String(id) === targetViewId) &&
+                    (!filter.sourceViewId || String(filter.sourceViewId) === viewId)
                   ) {
                     currentFilters.splice(j, 1)
                   }
                 }
                 // 不存在该条件 且 条件有效 直接保存该条件
                 currentFilters.push(condition)
+                applied = true
               }
             }
-            preActiveComponentIds.includes(element.id) || preActiveComponentIds.push(element.id)
           }
           if (element.component === 'VQuery' && Array.isArray(element.propValue)) {
             element.propValue?.forEach(filterItem => {
-              if (filterItem.id === targetViewId) {
+              if (String(filterItem.id) === targetViewId) {
                 if (
                   ['H_m_s', 'M_d'].includes(QDItem.linkageDateStyle) &&
                   ['1', '7'].includes(filterItem.displayType)
@@ -1759,37 +1786,27 @@ export const dvMainStore = defineStore('dataVisualization', {
                   filterItem['conditionValueF'] = queryParams[0]
                   filterItem['defaultConditionValueF'] = queryParams[0]
                 }
+                applied = true
               }
             })
           }
         })
       })
-      element.linkageFilters = currentFilters
+      if (
+        element.component === 'UserView' &&
+        (applied || previousFilters.length !== currentFilters.length)
+      ) {
+        element.linkageFilters = currentFilters
+        affectedTargetIds.add(String(element.id))
+      }
+      return applied
     },
 
     clearPanelLinkageInfo() {
-      this.componentData.forEach(item => {
-        if (item.component === 'UserView') {
-          if (item.linkageFilters && item.linkageFilters.length > 0) {
-            item.linkageFilters.splice(0, item.linkageFilters.length)
-            useEmitt().emitter.emit('query-data-' + item.id)
-          }
-        } else if (item.component === 'Group') {
-          item.propValue?.forEach(groupItem => {
-            if (groupItem.linkageFilters && groupItem.linkageFilters.length > 0) {
-              groupItem.linkageFilters.splice(0, groupItem.linkageFilters.length)
-              useEmitt().emitter.emit('query-data-' + groupItem.id)
-            }
-          })
-        } else if (item.component === 'DeTabs') {
-          item.propValue?.forEach(tabItem => {
-            tabItem.componentData?.forEach(tabComponent => {
-              if (tabComponent.linkageFilters && tabComponent.linkageFilters.length > 0) {
-                tabComponent.linkageFilters.splice(0, tabComponent.linkageFilters.length)
-                useEmitt().emitter.emit('query-data-' + tabComponent.id)
-              }
-            })
-          })
+      forEachCanvasComponent(this.componentData, item => {
+        if (item.linkageFilters?.length) {
+          item.linkageFilters.splice(0)
+          useEmitt().emitter.emit('query-data-' + item.id)
         }
       })
     },
@@ -1809,6 +1826,7 @@ export const dvMainStore = defineStore('dataVisualization', {
       this.tabMoveOutComponentId = componentId
     },
     resetDvInfo() {
+      this.invalidatedLinkageViewIds = {}
       this.dvInfo = {
         dataState: null,
         optType: null,
@@ -1937,25 +1955,60 @@ export const dvMainStore = defineStore('dataVisualization', {
       this.componentData = []
       this.canvasViewInfo = {}
     },
-    removeLinkageInfo(targetId) {
-      if (!!targetId && !!this.nowPanelTrackInfo) {
-        Object.keys(this.nowPanelTrackInfo).forEach(trackId => {
-          const targetInfo = this.nowPanelTrackInfo[trackId]
-          for (let i = 0; i < targetInfo.length; i++) {
-            if (targetInfo[i].indexOf(targetId) > -1) {
-              targetInfo.splice(i, 1)
-              i--
-            }
-          }
+    invalidateChartLinkage(viewId: string | number) {
+      if (viewId) this.invalidateChartLinkages(new Set([String(viewId)]))
+    },
+    removeCanvasComponentLinkage(component: Parameters<typeof forEachCanvasComponent>[0][number]) {
+      const viewIds = new Set<string>()
+      const sourceIds = new Set<string>()
+      forEachCanvasComponent([component], item => {
+        if (item.component !== 'UserView' || !item.id) return
+        viewIds.add(String(item.id))
+        item.linkageFilters?.forEach(filter => {
+          if (filter.sourceViewId) sourceIds.add(String(filter.sourceViewId))
         })
-        Object.keys(this.nowPanelTrackInfo).forEach(trackId => {
-          if (trackId.indexOf(targetId) > -1 || this.nowPanelTrackInfo[trackId].length === 0) {
-            delete this.nowPanelTrackInfo[trackId]
-          }
-        })
-      }
+      })
+      this.invalidateChartLinkages(viewIds, sourceIds)
+    },
+    invalidateChartLinkages(viewIds: Set<string>, sourceIds = new Set<string>()) {
+      if (!viewIds.size) return
+      const trackInfo: LinkageTrackInfo = this.nowPanelTrackInfo
+      viewIds.forEach(id => {
+        this.invalidatedLinkageViewIds[id] = ++linkageChangeSequence
+      })
+      Object.entries(trackInfo).forEach(([source, targets]) => {
+        if (targets.some(target => viewIds.has(linkageViewId(target)))) {
+          sourceIds.add(linkageViewId(source))
+        }
+      })
+      this.setNowPanelTrackInfo(trackInfo)
+
+      const remainingSources = new Set<string>()
+      const emitter = useEmitt().emitter
+      forEachCanvasComponent(this.componentData, item => {
+        const filters = item.linkageFilters
+        if (!filters?.length) return
+        if (viewIds.has(String(item.id))) {
+          filters.forEach(filter => {
+            if (filter.sourceViewId) sourceIds.add(String(filter.sourceViewId))
+          })
+          filters.splice(0)
+          return
+        }
+        const remaining = filters.filter(filter => !viewIds.has(String(filter.sourceViewId)))
+        remaining.forEach(filter => remainingSources.add(String(filter.sourceViewId)))
+        if (remaining.length !== filters.length) {
+          filters.splice(0, filters.length, ...remaining)
+          emitter.emit('query-data-' + item.id)
+        }
+      })
+      sourceIds.forEach(id => {
+        if (!remainingSources.has(id)) viewIds.add(id)
+      })
+      viewIds.forEach(viewId => emitter.emit('clearPanelLinkage', { viewId }))
     },
     canvasDataInit() {
+      this.invalidatedLinkageViewIds = {}
       this.canvasViewInfo = {}
       this.componentData = []
       this.componentDataMultiply = []

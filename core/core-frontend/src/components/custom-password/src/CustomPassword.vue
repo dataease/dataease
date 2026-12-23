@@ -9,6 +9,7 @@ const props = defineProps<{
   modelValue?: string
   revealResourceId?: string | number
   revealSecretType?: import('@/api/sensitive').SecretType
+  revealWhenEmpty?: boolean
 }>()
 // Respect the original field's visibility control; credentials alone never add a new entry point.
 const showPassword = computed(() => {
@@ -18,7 +19,7 @@ const showPassword = computed(() => {
 const canReveal = computed(
   () =>
     showPassword.value &&
-    props.modelValue === '******' &&
+    (props.revealWhenEmpty ? !props.modelValue : props.modelValue === '******') &&
     !!props.revealResourceId &&
     !!props.revealSecretType
 )

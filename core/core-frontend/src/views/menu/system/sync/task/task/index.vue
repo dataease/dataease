@@ -2,6 +2,7 @@
 import icon_succeed_filled from '@/assets/svg/icon_succeed_filled.svg'
 import icon_close_filled from '@/assets/svg/icon_close_filled.svg'
 import icon_sync_progress from '@/assets/svg/icon_sync_progress.svg'
+import icon_warning_filled from '@/assets/svg/icon_warning_filled.svg'
 import iconMaybe_outlined from '@/assets/svg/icon-maybe_outlined.svg'
 import icon_searchOutline_outlined from '@/assets/svg/icon_search-outline_outlined.svg'
 import iconFilter from '@/assets/svg/icon-filter.svg'
@@ -43,11 +44,17 @@ const taskFormDialogRef = ref()
 const fieldAdjustmentRef = ref<InstanceType<typeof FieldAdjustmentDialog>>()
 const fullRefreshRef = ref<InstanceType<typeof FullRefreshDialog>>()
 /**
- * 只有未完成维护在列表中显示处理入口，成功历史记录不长期占用名称行；后端仍独立执行门禁
+ * 只有未完成维护在任务状态下显示处理入口，成功历史记录不长期占用列表；后端仍独立执行门禁
  */
 const maintenanceBlocked = (row: ITaskInfoRes) =>
   !!row.maintenanceState && row.maintenanceState !== 'DONE'
+const maintenanceRunning = (row: ITaskInfoRes) =>
+  !row.executionNeedsAttention &&
+  !row.maintenanceNeedsAttention &&
+  (row.maintenanceState === 'APPLYING' ||
+    (row.maintenanceState === 'REINIT_REQUIRED' && row.logStatus === 'RUNNING'))
 const maintenanceLabel = (row: ITaskInfoRes) => {
+  if (row.executionNeedsAttention) return t('sync_maintenance.execution_needs_attention')
   if (row.maintenanceNeedsAttention) return t('sync_maintenance.needs_attention')
   if (row.maintenanceState === 'REINIT_REQUIRED' && row.logStatus === 'RUNNING')
     return t('sync_maintenance.initializing_short')
@@ -600,6 +607,18 @@ const delHandler = (row: ITaskInfoRes) => {
 const logStatus = ref()
 const jobLogDetailRef = ref()
 const showLogDetail = async row => {
+  // 最近执行结果独立于日志保留，不能用清理后剩余的旧日志替代
+  const isCurrentLog =
+    row.logId &&
+    (row.status === 'running'
+      ? row.logStatus === 'RUNNING'
+      : row.triggerLastTime != null &&
+        row.executorStartTime != null &&
+        row.triggerLastTime === row.executorStartTime)
+  if (!isCurrentLog) {
+    ElMessage.warning(t('sync_task.execution_log_unavailable'))
+    return
+  }
   logStatus.value = row.logStatus
   if (await jobLogDetailRef.value?.openLog(row.logId)) stopInterval()
 }
@@ -631,11 +650,15 @@ const partDataUpdate = () => {
       const resItem = resDataMap[item.id]
       if (resItem) {
         item.logId = resItem.logId
+        item.executorStartTime = resItem.executorStartTime
         item.status = resItem.status
         item.logStatus = resItem.logStatus
         item.lastExecuteStatus = resItem.lastExecuteStatus
+        item.triggerLastTime = resItem.triggerLastTime
+        item.triggerNextTime = resItem.triggerNextTime
         item.maintenanceState = resItem.maintenanceState
         item.maintenanceNeedsAttention = resItem.maintenanceNeedsAttention
+        item.executionNeedsAttention = resItem.executionNeedsAttention
         if (maintenanceBlocked(resItem)) isRunning = true
         if (item.currentTime) {
           if (item.currentTime > resItem.executorStartTime || resItem.status === 'running') {
@@ -644,9 +667,6 @@ const partDataUpdate = () => {
           item.currentTime = undefined
         } else if (resItem.status === 'running' || resItem.logStatus === 'RUNNING') {
           isRunning = true
-        } else {
-          item.triggerLastTime = resItem.triggerLastTime
-          item.triggerNextTime = resItem.triggerNextTime
         }
       }
     })
@@ -707,7 +727,8 @@ const copyInfo = async val => {
           <el-button
             @click="drawerMainOpen"
             :plain="!!state.conditions.length"
-            :class="state.conditions.length ? 'filter-condition-button' : 'filter-button'"
+            :secondary="!state.conditions.length"
+            :class="{ 'filter-condition-button': state.conditions.length }"
           >
             <template #icon>
               <Icon name="icon-filter">
@@ -749,26 +770,10 @@ const copyInfo = async val => {
             min-width="170"
           >
             <template #default="scope">
-              <div
-                class="task-span-link"
-                :class="{
-                  'maintenance-task-name':
-                    maintenanceBlocked(scope.row) || scope.row.maintenanceNeedsAttention
-                }"
-              >
+              <div class="task-span-link">
                 <span class="task-name-text" :title="scope.row.name" @click="edit(scope.row)">{{
                   scope.row.name
                 }}</span>
-                <el-button
-                  v-if="maintenanceBlocked(scope.row) || scope.row.maintenanceNeedsAttention"
-                  class="maintenance-status"
-                  link
-                  type="warning"
-                  :title="maintenanceLabel(scope.row)"
-                  @click.stop="fieldAdjustmentRef?.open(scope.row.id, scope.row.name)"
-                >
-                  {{ maintenanceLabel(scope.row) }}
-                </el-button>
               </div>
             </template>
           </el-table-column>
@@ -834,10 +839,9 @@ const copyInfo = async val => {
                   @click="showLogDetail(scope.row)"
                   class="error-info"
                   v-if="
-                    ((scope.row.lastExecuteStatus !== null &&
-                      scope.row.lastExecuteStatus !== 'SUCCESS') ||
-                      scope.row.status === 'running') &&
-                    scope.row.logId
+                    scope.row.status === 'running' ||
+                    ((scope.row.lastExecuteStatus ?? scope.row.logStatus) &&
+                      (scope.row.lastExecuteStatus ?? scope.row.logStatus) !== 'SUCCESS')
                   "
                 >
                   <icon name="icon-maybe_outlined">
@@ -855,7 +859,7 @@ const copyInfo = async val => {
             min-width="170"
           >
             <template #default="scope">
-              <div style="display: flex; align-items: center">
+              <div class="task-status-cell">
                 <div
                   class="status"
                   :class="statusClass(scope.row.status)"
@@ -863,6 +867,30 @@ const copyInfo = async val => {
                 >
                   <span style="padding: 0 8px">{{ getStatusLabel(scope.row.status) }}</span>
                 </div>
+                <el-button
+                  v-if="
+                    maintenanceBlocked(scope.row) ||
+                    scope.row.maintenanceNeedsAttention ||
+                    scope.row.executionNeedsAttention
+                  "
+                  class="maintenance-status"
+                  :class="{ 'is-progress': maintenanceRunning(scope.row) }"
+                  link
+                  :title="maintenanceLabel(scope.row)"
+                  @click.stop="fieldAdjustmentRef?.open(scope.row.id, scope.row.name)"
+                >
+                  <el-icon :size="14" :class="{ 'is-loading': maintenanceRunning(scope.row) }">
+                    <Icon>
+                      <component
+                        :is="
+                          maintenanceRunning(scope.row) ? icon_sync_progress : icon_warning_filled
+                        "
+                        class="svg-icon"
+                      />
+                    </Icon>
+                  </el-icon>
+                  <span class="maintenance-status-text">{{ maintenanceLabel(scope.row) }}</span>
+                </el-button>
               </div>
             </template>
           </el-table-column>
@@ -916,7 +944,7 @@ const copyInfo = async val => {
             show-overflow-tooltip
             prop="target.tableName"
             :label="t('sync_task.target_table')"
-            min-width="170"
+            min-width="140"
           >
             <template #default="scope">
               <span>{{ scope.row.target.tableName }}</span>
@@ -1046,28 +1074,46 @@ const copyInfo = async val => {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.maintenance-task-name {
+.task-status-cell {
   display: flex;
   align-items: flex-start;
   flex-direction: column;
   gap: 4px;
-  padding: 2px 0;
   min-width: 0;
   .maintenance-status {
-    max-width: 100%;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    font-size: 12px;
-    line-height: 18px;
+    --maintenance-color: #947000;
+    --ed-button-text-color: var(--maintenance-color);
+    --ed-button-hover-link-text-color: var(--maintenance-color);
+    --ed-button-active-color: var(--maintenance-color);
+
+    max-width: calc(100% - 4px);
+    margin-left: 4px;
+    font-family: inherit;
+    font-size: inherit;
+    line-height: 1.5;
+
+    &.is-progress {
+      --maintenance-color: #2c5fd9;
+    }
+
+    .ed-icon {
+      flex-shrink: 0;
+    }
+
+    .maintenance-status-text {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
   }
   :deep(.ed-button.maintenance-status) {
     height: auto;
     padding: 0;
     text-align: left;
     > span {
+      gap: 4px;
       min-width: 0;
-      overflow: hidden;
+      max-width: 100%;
       text-overflow: ellipsis;
     }
   }

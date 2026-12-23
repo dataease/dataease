@@ -8,7 +8,7 @@ import {
   getSpreadsheetFilterEnumValue
 } from '../../../../api/filter-option'
 import { sortSpreadsheetFilterDatasetRows } from '../../utils/filter-values'
-import { matchesSpreadsheetOuterParamOption } from '../../utils/outer-param-options'
+import { matchesSpreadsheetSelectOption } from '../../utils/outer-param-options'
 
 interface SelectOption {
   label: string
@@ -123,7 +123,8 @@ const optionRequestKey = computed(() => {
       condition.sortType === 'customSort' ? 'asc' : condition.sortType || 'asc',
       condition.sortList || [],
       resultMode.value,
-      condition.optionFilter
+      condition.optionFilter,
+      condition.optionFilterKeys
     ])
   }
   return JSON.stringify(['auto', getAutoFieldIds(), resultMode.value, condition.optionFilter])
@@ -167,7 +168,7 @@ const loadOptions = async () => {
       return
     }
     options.value = nextOptions.filter(option =>
-      matchesSpreadsheetOuterParamOption(option.label, props.condition.optionFilter)
+      matchesSpreadsheetSelectOption(option.value, option.label, props.condition)
     )
     // 默认首项属于初始化结果，父组件会等待所有候选项就绪后再放行实例首次查询。
     syncDefaultFirstItem()

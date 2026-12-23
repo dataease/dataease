@@ -1,4 +1,6 @@
 <script lang="ts" setup>
+import icon_bold_outlined from '@/assets/svg/icon_bold_outlined.svg'
+import icon_italic_outlined from '@/assets/svg/icon_italic_outlined.svg'
 import icon_info_outlined from '@/assets/svg/icon_info_outlined.svg'
 import { computed, onMounted, PropType, reactive, ref, watch } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
@@ -224,7 +226,7 @@ const labelPositionVList = [
 ]
 
 const labelPositionV = computed(() => {
-  if (['line', 'area-stack', 'area'].includes(chartType.value)) {
+  if (['line', 'area-stack', 'area', 'box-plot'].includes(chartType.value)) {
     return labelPositionVList.filter(item => item.value !== 'middle')
   }
   return labelPositionVList
@@ -343,6 +345,17 @@ const showProperty = prop => {
   return props.propertyInner?.includes(prop)
 }
 
+const fontToggles = computed(() =>
+  [
+    { key: 'isBolder' as const, title: t('chart.bolder'), icon: icon_bold_outlined },
+    { key: 'isItalic' as const, title: t('chart.italic'), icon: icon_italic_outlined }
+  ].filter(item => showProperty(item.key))
+)
+const toggleFont = (key: 'isBolder' | 'isItalic') => {
+  state.labelForm[key] = !state.labelForm[key]
+  changeLabelAttr(key)
+}
+
 const showEmpty = computed(() => {
   return (
     props.propertyInner.length === 0 ||
@@ -449,6 +462,8 @@ function initPosition() {
       } else if (state?.labelForm?.position === 'inner' || state?.labelForm?.position === 'outer') {
         state.labelForm.position = 'middle'
       }
+    } else if (chartType.value === 'box-plot') {
+      state.labelForm.position = oldPosition === 'bottom' ? 'bottom' : 'top'
     } else if (showProperty('vPosition')) {
       if (state?.labelForm?.position === 'left') {
         state.labelForm.position = 'bottom'
@@ -615,7 +630,7 @@ const isProgressBar = computed(() => {
           <el-tooltip :content="t('chart.font_size')" :effect="toolTip" placement="top">
             <el-select
               size="small"
-              style="width: 108px"
+              :style="{ width: fontToggles.length ? '64px' : '108px' }"
               :effect="themes"
               v-model.number="state.labelForm.fontSize"
               :placeholder="t('chart.text_fontsize')"
@@ -628,6 +643,27 @@ const isProgressBar = computed(() => {
                 :value="option.value"
               />
             </el-select>
+          </el-tooltip>
+        </el-form-item>
+        <el-form-item
+          v-for="item in fontToggles"
+          :key="item.key"
+          class="form-item"
+          :class="'form-item-' + themes"
+        >
+          <template #label>&nbsp;</template>
+          <el-tooltip :content="item.title" :effect="toolTip" placement="top">
+            <button
+              type="button"
+              class="label-font-toggle"
+              :class="{ dark: themes === 'dark' }"
+              :aria-label="item.title"
+              :aria-pressed="!!state.labelForm[item.key]"
+              :disabled="!state.labelForm.show"
+              @click="toggleFont(item.key)"
+            >
+              <el-icon><component :is="item.icon" class="svg-icon" /></el-icon>
+            </button>
           </el-tooltip>
         </el-form-item>
       </el-space>
@@ -2051,6 +2087,38 @@ const isProgressBar = computed(() => {
 </template>
 
 <style lang="less" scoped>
+.label-font-toggle {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #1f2329;
+  font-size: 16px;
+  cursor: pointer;
+
+  &.dark {
+    color: #a6a6a6;
+  }
+  &:enabled:hover {
+    background: rgba(31, 35, 41, 0.1);
+  }
+  &.dark:enabled:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+  &[aria-pressed='true'] {
+    color: var(--ed-color-primary);
+    background: var(--ed-color-primary-1a, rgba(51, 112, 255, 0.1));
+  }
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+
 .form-item-checkbox {
   margin-bottom: 8px !important;
 }

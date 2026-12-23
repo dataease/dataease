@@ -1,0 +1,1 @@
+toStartOfMonth(date_column)

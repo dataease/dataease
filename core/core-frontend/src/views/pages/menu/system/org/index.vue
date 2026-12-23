@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { ArrowDownBold } from '@element-plus/icons-vue'
 import icon_add_outlined from '@/assets/svg/icon_add_outlined.svg'
 import icon_searchOutline_outlined from '@/assets/svg/icon_search-outline_outlined.svg'
@@ -14,6 +15,7 @@ import { ElIcon, ElMessage, ElMessageBox, ElTree, ElCheckbox } from 'element-plu
 import { useI18n } from '@/hooks/web/useI18n'
 import { Icon } from '@/components/icon-custom'
 import GridTable from '@/components/grid-table/src/GridTable.vue'
+import SettingSplitLayout from '@/views/system/common/SettingSplitLayout.vue'
 import DeptEditor from '@/views/menu/system/org/DeptEditor.vue'
 import AddMemberDialog from '@/views/menu/system/org/AddMemberDialog.vue'
 import {
@@ -36,6 +38,7 @@ const addMemberDialogRef = ref()
 const keyword = ref('')
 const currentOrgId = ref<string | null>(null)
 const currentOrgName = ref('')
+const openOrgMenuId = ref<string | null>(null)
 const expandRowKeys = ref<string[]>([])
 const syncDelResource = ref<boolean>(false)
 interface OrgNode {
@@ -89,6 +92,11 @@ const loadTree = async () => {
 
 const handleTreeSearch = () => {
   loadTree()
+}
+
+const handleOrgMenuVisible = (visible: boolean, orgId: string) => {
+  if (visible) openOrgMenuId.value = orgId
+  else if (openOrgMenuId.value === orgId) openOrgMenuId.value = null
 }
 
 const handleNodeClick = (data: OrgNode) => {
@@ -319,91 +327,104 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="sys-org-container">
+  <SettingSplitLayout class="sys-org-container">
     <!-- Left: Organization Tree -->
-    <div class="org-tree-panel">
-      <div class="org-tree-header">
-        <span class="org-tree-title">{{ t('org.org_title') }}</span>
-        <el-icon class="hover-icon_primary" @click="handleAddOrg">
-          <Icon name="icon_add_outlined"><icon_add_outlined class="svg-icon" /></Icon>
-        </el-icon>
-      </div>
-      <div class="org-tree-search">
-        <el-input
-          v-model="keyword"
-          clearable
-          :placeholder="t('commons.search')"
-          @change="handleTreeSearch"
-        >
-          <template #prefix>
-            <el-icon>
-              <Icon name="icon_search-outline_outlined">
-                <icon_searchOutline_outlined class="svg-icon" />
-              </Icon>
-            </el-icon>
-          </template>
-        </el-input>
-      </div>
-      <div class="org-tree-body">
-        <el-tree
-          ref="treeRef"
-          :data="treeData"
-          lazy
-          :props="treeProps"
-          node-key="id"
-          :default-expanded-keys="expandRowKeys"
-          :expand-on-click-node="false"
-          highlight-current
-          @node-click="handleNodeClick"
-          @node-expand="handleNodeExpand"
-        >
-          <template #default="{ node, data }">
-            <span class="custom-tree-node">
-              <span class="tree-node-label">{{ node.label }}</span>
-              <span class="icon-more">
-                <el-icon class="hover-icon" @click.stop="handleAddChild(data)">
-                  <Icon name="icon_add_outlined"><icon_add_outlined class="svg-icon" /></Icon>
-                </el-icon>
-                <el-dropdown
-                  trigger="click"
-                  popper-class="org-node-menu"
-                  @command="(cmd: string) => { if (cmd === 'toOrg') handleEnterOrg(data); else if (cmd === 'rename') handleRename(data); else if (cmd === 'delete') handleDelete(data); }"
-                >
-                  <el-icon class="hover-icon" @click.stop>
-                    <Icon name="icon_more_outlined"><icon_more_outlined class="svg-icon" /></Icon>
+    <template #sidebar>
+      <div class="org-tree-panel setting-split-sidebar">
+        <div class="org-tree-header">
+          <span class="org-tree-title">{{ t('org.org_title') }}</span>
+          <el-icon class="hover-icon_primary" @click="handleAddOrg">
+            <Icon name="icon_add_outlined"><icon_add_outlined class="svg-icon" /></Icon>
+          </el-icon>
+        </div>
+        <div class="org-tree-search">
+          <el-input
+            v-model="keyword"
+            clearable
+            :placeholder="t('commons.search')"
+            @change="handleTreeSearch"
+          >
+            <template #prefix>
+              <el-icon>
+                <Icon name="icon_search-outline_outlined">
+                  <icon_searchOutline_outlined class="svg-icon" />
+                </Icon>
+              </el-icon>
+            </template>
+          </el-input>
+        </div>
+        <el-scrollbar class="org-tree-body">
+          <el-tree
+            ref="treeRef"
+            :data="treeData"
+            lazy
+            :props="treeProps"
+            node-key="id"
+            :default-expanded-keys="expandRowKeys"
+            :expand-on-click-node="false"
+            highlight-current
+            @node-click="handleNodeClick"
+            @node-expand="handleNodeExpand"
+          >
+            <template #default="{ node, data }">
+              <span class="custom-tree-node" :class="{ 'menu-open': openOrgMenuId === data.id }">
+                <span class="tree-node-label">{{ node.label }}</span>
+                <span class="icon-more">
+                  <el-icon class="hover-icon" @click.stop="handleAddChild(data)">
+                    <Icon name="icon_add_outlined"><icon_add_outlined class="svg-icon" /></Icon>
                   </el-icon>
-                  <template #dropdown>
-                    <el-dropdown-menu>
-                      <el-dropdown-item command="toOrg">
-                        <el-icon
-                          ><Icon name="icon_enter"><icon_enter class="svg-icon" /></Icon
-                        ></el-icon>
-                        进入组织
-                      </el-dropdown-item>
-                      <el-dropdown-item command="rename" divided>
-                        <el-icon
-                          ><Icon name="icon_edit_outlined"
-                            ><icon_edit_outlined class="svg-icon" /></Icon
-                        ></el-icon>
-                        {{ t('dataset.rename') }}
-                      </el-dropdown-item>
-                      <el-dropdown-item v-if="data.id !== 1 && data.id !== '1'" command="delete">
-                        <el-icon
-                          ><Icon name="icon_delete-trash_outlined"
-                            ><icon_deleteTrash_outlined class="svg-icon" /></Icon
-                        ></el-icon>
-                        <span>{{ t('common.delete') }}</span>
-                      </el-dropdown-item>
-                    </el-dropdown-menu>
-                  </template>
-                </el-dropdown>
+                  <el-dropdown
+                    trigger="click"
+                    placement="right-start"
+                    :popper-options="{
+                      modifiers: [
+                        {
+                          name: 'flip',
+                          options: {
+                            fallbackPlacements: ['right-end', 'left-start', 'left-end']
+                          }
+                        }
+                      ]
+                    }"
+                    popper-class="org-node-menu"
+                    @visible-change="visible => handleOrgMenuVisible(visible, data.id)"
+                    @command="(cmd: string) => { if (cmd === 'toOrg') handleEnterOrg(data); else if (cmd === 'rename') handleRename(data); else if (cmd === 'delete') handleDelete(data); }"
+                  >
+                    <el-icon class="hover-icon" @click.stop>
+                      <Icon name="icon_more_outlined"><icon_more_outlined class="svg-icon" /></Icon>
+                    </el-icon>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="toOrg">
+                          <el-icon
+                            ><Icon name="icon_enter"><icon_enter class="svg-icon" /></Icon
+                          ></el-icon>
+                          进入组织
+                        </el-dropdown-item>
+                        <el-dropdown-item command="rename" divided>
+                          <el-icon
+                            ><Icon name="icon_edit_outlined"
+                              ><icon_edit_outlined class="svg-icon" /></Icon
+                          ></el-icon>
+                          {{ t('dataset.rename') }}
+                        </el-dropdown-item>
+                        <el-dropdown-item v-if="data.id !== 1 && data.id !== '1'" command="delete">
+                          <el-icon
+                            ><Icon name="icon_delete-trash_outlined"
+                              ><icon_deleteTrash_outlined class="svg-icon" /></Icon
+                          ></el-icon>
+                          <span>{{ t('common.delete') }}</span>
+                        </el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
+                </span>
               </span>
-            </span>
-          </template>
-        </el-tree>
+            </template>
+          </el-tree>
+        </el-scrollbar>
       </div>
-    </div>
-
+    </template>
     <!-- Right: Member List -->
     <div class="org-member-panel">
       <template v-if="currentOrgId">
@@ -535,11 +556,14 @@ onMounted(async () => {
       </template>
       <template v-else>
         <div class="member-empty">
-          <el-empty :description="t('org.select_org_first')" />
+          <el-empty
+            :image="emptyStateIcons['select-left-resource']"
+            :description="t('org.select_org_first')"
+          />
         </div>
       </template>
     </div>
-  </div>
+  </SettingSplitLayout>
 
   <DeptEditor ref="deptEditorRef" @saved="handleOrgCreated" />
   <AddMemberDialog ref="addMemberDialogRef" @saved="handleMemberAdded" />
@@ -547,7 +571,6 @@ onMounted(async () => {
 
 <style lang="less" scoped>
 .sys-org-container {
-  display: flex;
   height: calc(100% - 8px);
   /* 用视口高度做硬上限：父级高度被内容撑开时，百分比高度会失效并导致整体超出屏幕 */
   max-height: calc(100vh - 106px);
@@ -558,14 +581,12 @@ onMounted(async () => {
 }
 
 .org-tree-panel {
-  width: 280px;
-  min-width: 280px;
   background: var(--ContentBG, #ffffff);
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  padding: 16px;
+  padding: 16px 0;
   border-top-left-radius: 12px;
   border-bottom-left-radius: 12px;
 
@@ -573,7 +594,8 @@ onMounted(async () => {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 12px;
+    padding: 0 16px;
+    margin-bottom: 16px;
 
     .org-tree-title {
       font-size: 16px;
@@ -604,7 +626,8 @@ onMounted(async () => {
   }
 
   .org-tree-search {
-    margin-bottom: 12px;
+    padding: 0 16px;
+    margin-bottom: 8px;
 
     :deep(.ed-input) {
       width: 100%;
@@ -614,14 +637,19 @@ onMounted(async () => {
   .org-tree-body {
     flex: 1;
     min-height: 0;
-    overflow-y: auto;
+    padding: 0 8px;
+
+    :deep(.ed-tree__empty-text) {
+      color: var(--N600, #646a73);
+    }
 
     :deep(.ed-tree-node__content) {
-      height: 32px;
+      height: 40px;
     }
 
     .custom-tree-node {
       width: calc(100% - 30px);
+      height: 100%;
       display: flex;
       align-items: center;
       padding-right: 4px;
@@ -653,7 +681,8 @@ onMounted(async () => {
         }
       }
 
-      &:hover {
+      &:hover,
+      &.menu-open {
         .tree-node-label {
           width: calc(100% - 48px);
         }
@@ -758,6 +787,11 @@ onMounted(async () => {
 .org-node-menu {
   min-width: 120px;
   margin-top: -2px !important;
+
+  &[data-popper-reference-hidden='true'] {
+    visibility: hidden;
+    pointer-events: none;
+  }
 
   .handle-icon {
     font-size: 16px;

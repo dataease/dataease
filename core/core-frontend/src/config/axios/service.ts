@@ -9,6 +9,7 @@ import axios, {
   AxiosHeaders
 } from 'axios'
 import { tryShowLoading, tryHideLoading } from '@/utils/loading'
+import { isErrorToastRecentlyShown, markErrorToastShown } from '@/utils/errorToastDedupe'
 import qs from 'qs'
 import { usePermissionStoreWithOut } from '@/store/modules/permission'
 import { useEmbedded } from '@/store/modules/embedded'
@@ -16,6 +17,7 @@ import { useLinkStoreWithOut } from '@/store/modules/link'
 import { config } from './config'
 import { configHandler } from './refresh'
 import { isMobile, getLocale, isLink } from '@/utils/utils'
+import { requestLanguageTag } from '@/utils/locale'
 import { useI18n } from '@/hooks/web/useI18n'
 // 注意：不得在模块顶层 const { t } = useI18n() —— 本模块求值早于 setupI18n，
 // 顶层捕获会永久得到降级透传 t（永远返回 key）。必须在函数体内实时调用 useI18n()。
@@ -45,6 +47,7 @@ type InternalAxiosRequestConfigWidthLoading<T> = T & {
 
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import router from '@/router'
+import { loginPath } from '@/utils/loginRedirect'
 import { type QueryRequest } from './queryScope'
 import {
   cancelMap,
@@ -117,11 +120,6 @@ const service: AxiosInstanceWithLoading = axios.create({
   baseURL: PATH_URL, // api 的 base_url
   timeout: time ? time * 1000 : config.request_timeout // 请求超时时间
 })
-const mapping = {
-  'zh-CN': 'zh-CN',
-  en: 'en-US',
-  tw: 'zh-TW'
-}
 const permissionStore = usePermissionStoreWithOut()
 const linkStore = useLinkStoreWithOut()
 let reloadingLink = false
@@ -157,6 +155,20 @@ service.interceptors.request.use(
         value.toString(16).padStart(2, '0')
       ).join('')
     )
+    if (config.method === 'get' && config.params) {
+      let url = config.url as string
+      url += '?'
+      const keys = Object.keys(config.params)
+      for (const key of keys) {
+        if (config.params[key] !== void 0 && config.params[key] !== null) {
+          url += `${key}=${encodeURIComponent(config.params[key])}&`
+        }
+      }
+      url = url.substring(0, url.length - 1)
+      config.params = {}
+      config.url = url
+    }
+
     await securityConfig(config, service.getUri(config))
     if (
       config.method === 'post' &&
@@ -180,22 +192,7 @@ service.interceptors.request.use(
     }
     const locale = getLocale()
     if (locale) {
-      const val = mapping[locale] || locale
-      ;(config.headers as AxiosRequestHeaders)['Accept-Language'] = val
-    }
-
-    if (config.method === 'get' && config.params) {
-      let url = config.url as string
-      url += '?'
-      const keys = Object.keys(config.params)
-      for (const key of keys) {
-        if (config.params[key] !== void 0 && config.params[key] !== null) {
-          url += `${key}=${encodeURIComponent(config.params[key])}&`
-        }
-      }
-      url = url.substring(0, url.length - 1)
-      config.params = {}
-      config.url = url
+      ;(config.headers as AxiosRequestHeaders)['Accept-Language'] = requestLanguageTag(locale)
     }
 
     if (config.queryRequest) {
@@ -274,6 +271,9 @@ const rejectBusinessResponse = (
   }
 ) => {
   const failure = new DataEaseError(response)
+  const syncOperation = /^\/sync\/(?:task|datasource|summary)(?:\/|$)/.test(
+    response.config?.url || ''
+  )
   const legacySessionFailure = response.data.code === 80001 && !response.data.category
   if (legacySessionFailure && revalidateLink(response.config)) {
     return Promise.reject(failure)
@@ -282,14 +282,24 @@ const rejectBusinessResponse = (
     !response?.config?.url.startsWith('/xpackComponent/contentPlugin/') &&
     response?.data?.code !== 60003
   ) {
-    let errMsg = response.data.msg
+    let errMsg = syncOperation ? failure.message : response.data.msg
     if (errMsg?.includes('rsa info has been changed')) {
       wsCache.delete('DataEaseKey')
       errMsg = useI18n().t('common.secret_changed_tips')
     }
     const local = response.config.handleErrorLocally
     if (!(typeof local === 'function' ? local(failure) : local)) {
-      ElMessage({ type: 'error', message: errMsg, showClose: true, grouping: true })
+      const toastKey = failure.toastKey || errMsg
+      if (!isErrorToastRecentlyShown(toastKey)) {
+        ElMessage({
+          type: 'error',
+          message: errMsg,
+          showClose: true,
+          grouping: true,
+          customClass: syncOperation ? 'sync-task-error-message' : undefined
+        })
+        markErrorToastShown(toastKey)
+      }
       failure.presented = true
     }
     if (legacySessionFailure) {
@@ -298,7 +308,7 @@ const rejectBusinessResponse = (
       if (router.currentRoute.value.fullPath) {
         queryRedirectPath = router.currentRoute.value.fullPath as string
       }
-      router.push(`/login?redirect=${queryRedirectPath}`)
+      router.push(loginPath(queryRedirectPath))
     }
   } else if (response?.config?.url.startsWith('/xpackComponent/contentPlugin/')) {
     console.error(
@@ -329,6 +339,13 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
     }
   }
   const normalized = toDataEaseError(error)
+  const syncOperation = /^\/sync\/(?:task|datasource|summary)(?:\/|$)/.test(error.config?.url || '')
+  const header = AxiosHeaders.from(error.response?.headers as AxiosHeaders)
+  const authorizationConflict =
+    normalized.httpStatus === 409 && header.get('X-DE-Error-Reason') === 'CONFLICT'
+  if (authorizationConflict) {
+    normalized.message = useI18n().t('common.authorization_conflict_tips')
+  }
   const local = error.config?.handleErrorLocally
   if (typeof local === 'function' ? local(normalized) : local) return Promise.reject(normalized)
   if (error.message?.includes('timeout of')) {
@@ -342,6 +359,16 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
   }
 
   if (!error?.response) {
+    if (syncOperation && !normalized.presented) {
+      ElMessage({
+        type: 'error',
+        message: normalized.message,
+        showClose: true,
+        grouping: true,
+        customClass: 'sync-task-error-message'
+      })
+      normalized.presented = true
+    }
     return Promise.reject(normalized)
   }
 
@@ -368,7 +395,6 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
     normalized.presented = true
     return Promise.reject(normalized)
   }
-  const header = AxiosHeaders.from(error.response?.headers as AxiosHeaders)
   const reason = header.get('X-DE-Error-Reason') || normalized.category
   if (
     normalized.messageKey === 'i18n_error_key_changed' ||
@@ -378,7 +404,14 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
     wsCache.delete('DataEaseKey')
     normalized.message = useI18n().t('common.secret_changed_tips')
   }
-  if (normalized.code === 50005 && normalized.httpStatus === 409) return Promise.reject(normalized)
+  if (
+    !syncOperation &&
+    !authorizationConflict &&
+    normalized.code === 50005 &&
+    normalized.httpStatus === 409
+  ) {
+    return Promise.reject(normalized)
+  }
   const gatewayFailure = header.has('DE-GATEWAY-FLAG') || reason === 'UNAUTHENTICATED'
   const embeddedRequest = AxiosHeaders.from(error.config?.headers).has('X-EMBEDDED-TOKEN')
   if (embeddedRequest && (gatewayFailure || normalized.httpStatus === 401)) {
@@ -392,19 +425,26 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
     return Promise.reject(normalized)
   }
   const forbiddenFailure =
-    header.has('DE-FORBIDDEN-FLAG') || header.get('X-DE-Error-Reason') === 'FORBIDDEN'
+    header.has('DE-FORBIDDEN-FLAG') ||
+    header.get('X-DE-Error-Reason') === 'FORBIDDEN' ||
+    (syncOperation && normalized.code === 70001 && reason === 'FORBIDDEN')
   if (
     !error.config.url.startsWith('/xpackComponent/contentPlugin/') &&
     normalized.code !== 60003 &&
     !forbiddenFailure &&
     !gatewayFailure
   ) {
-    ElMessage({
-      type: 'error',
-      message: normalized.message,
-      showClose: true,
-      grouping: true
-    })
+    const toastKey = normalized.toastKey || normalized.message
+    if (!isErrorToastRecentlyShown(toastKey)) {
+      ElMessage({
+        type: 'error',
+        message: normalized.message,
+        showClose: true,
+        grouping: true,
+        customClass: syncOperation ? 'sync-task-error-message' : undefined
+      })
+      markErrorToastShown(toastKey)
+    }
   } else if (error?.config?.url.startsWith('/xpackComponent/contentPlugin/')) {
     console.error(
       "never mind this error about '/xpackComponent/contentPlugin/', just a reminder to support the official license"
@@ -426,7 +466,7 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
     if (router.currentRoute.value.fullPath) {
       queryRedirectPath = router.currentRoute.value.fullPath as string
     }
-    router.push(`/login?redirect=${queryRedirectPath}`)
+    router.push(loginPath(queryRedirectPath))
   }
   if (forbiddenFailure) {
     if (header.get('DE-FORBIDDEN-FLAG') === 'Resource not exist' || reason === 'NOT_FOUND') {

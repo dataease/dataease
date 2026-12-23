@@ -1,0 +1,69 @@
+# LATERAL VIEW 展开函数的 OUTER 变体
+
+> 当空输入也要在展开后保留一条记录时读。
+
+### EXPLODE_BITMAP_OUTER
+
+`EXPLODE_BITMAP_OUTER(<bitmap>)`
+
+与 EXPLODE_BITMAP 展开相同的元素或字段。原函数没有产生行时，OUTER 形式补一行 NULL，供 LATERAL VIEW 保留输入记录。
+
+### EXPLODE_JSON_ARRAY_DOUBLE_OUTER
+
+`EXPLODE_JSON_ARRAY_DOUBLE_OUTER(<json>)`
+
+与 EXPLODE_JSON_ARRAY_DOUBLE 展开相同的元素或字段。原函数没有产生行时，OUTER 形式补一行 NULL，供 LATERAL VIEW 保留输入记录。
+
+### EXPLODE_JSON_ARRAY_INT_OUTER
+
+`EXPLODE_JSON_ARRAY_INT_OUTER(<json>)`
+
+与 EXPLODE_JSON_ARRAY_INT 展开相同的元素或字段。原函数没有产生行时，OUTER 形式补一行 NULL，供 LATERAL VIEW 保留输入记录。
+
+### EXPLODE_JSON_ARRAY_JSON_OUTER
+
+`EXPLODE_JSON_ARRAY_JSON_OUTER(<json>)`
+
+与 EXPLODE_JSON_ARRAY_JSON 展开相同的元素或字段。原函数没有产生行时，OUTER 形式补一行 NULL，供 LATERAL VIEW 保留输入记录。
+
+### EXPLODE_JSON_ARRAY_STRING_OUTER
+
+`EXPLODE_JSON_ARRAY_STRING_OUTER(<json>)`
+
+与 EXPLODE_JSON_ARRAY_STRING 展开相同的元素或字段。原函数没有产生行时，OUTER 形式补一行 NULL，供 LATERAL VIEW 保留输入记录。
+
+### EXPLODE_JSON_OBJECT_OUTER
+
+`EXPLODE_JSON_OBJECT_OUTER(<json>)`
+
+与 EXPLODE_JSON_OBJECT 展开相同的元素或字段。原函数没有产生行时，OUTER 形式补一行 NULL，供 LATERAL VIEW 保留输入记录。
+
+### EXPLODE_MAP_OUTER
+
+`EXPLODE_MAP_OUTER(map<k,v>)`
+
+与 EXPLODE_MAP 展开相同的元素或字段。原函数没有产生行时，OUTER 形式补一行 NULL，供 LATERAL VIEW 保留输入记录。
+
+### EXPLODE_NUMBERS_OUTER
+
+`EXPLODE_NUMBERS_OUTER(<n>)`
+
+与 EXPLODE_NUMBERS 展开相同的元素或字段。原函数没有产生行时，OUTER 形式补一行 NULL，供 LATERAL VIEW 保留输入记录。
+
+### EXPLODE_OUTER
+
+`EXPLODE_OUTER(<array>)`
+
+与 EXPLODE 展开相同的元素或字段。原函数没有产生行时，OUTER 形式补一行 NULL，供 LATERAL VIEW 保留输入记录。
+
+### EXPLODE_SPLIT_OUTER
+
+`EXPLODE_SPLIT_OUTER(<str>, <delimiter>)`
+
+与 EXPLODE_SPLIT 展开相同的元素或字段。原函数没有产生行时，OUTER 形式补一行 NULL，供 LATERAL VIEW 保留输入记录。
+
+### POSEXPLODE_OUTER
+
+`POSEXPLODE_OUTER(<arr>)`
+
+与 POSEXPLODE 展开相同的元素或字段。原函数没有产生行时，OUTER 形式补一行 NULL，供 LATERAL VIEW 保留输入记录。

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import icon_searchOutline_outlined from '@/assets/svg/icon_search-outline_outlined.svg'
+import icon_close_filled from '@/assets/svg/icon_close_filled.svg'
+import iconMaybe_outlined from '@/assets/svg/icon-maybe_outlined.svg'
 import threshold_full from '@/assets/svg/threshold_full.svg'
 import GridTable from '@/components/grid-table/src/GridTable.vue'
 import { ElIcon } from 'element-plus-secondary'
@@ -168,6 +170,31 @@ const timestampFormatDate = value => {
                 <Icon name="threshold_full"><threshold_full class="svg-icon" /></Icon>
               </el-icon>
             </span>
+            <span v-else-if="scope.row.status === false && scope.row.msg" class="failure-status">
+              <el-icon
+                size="16"
+                color="#F54A45"
+                role="img"
+                :aria-label="t('threshold.check_failed')"
+              >
+                <Icon name="icon_close_filled"><icon_close_filled class="svg-icon" /></Icon>
+              </el-icon>
+              <el-popover trigger="click" placement="top" :content="scope.row.msg">
+                <template #reference>
+                  <button
+                    type="button"
+                    class="failure-help"
+                    :aria-label="t('threshold.show_failure_reason')"
+                  >
+                    <el-icon>
+                      <Icon name="icon-maybe_outlined"
+                        ><iconMaybe_outlined class="svg-icon"
+                      /></Icon>
+                    </el-icon>
+                  </button>
+                </template>
+              </el-popover>
+            </span>
             <span v-else />
           </template>
         </el-table-column>
@@ -190,6 +217,26 @@ const timestampFormatDate = value => {
 </template>
 
 <style scoped lang="less">
+.failure-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  vertical-align: middle;
+}
+
+.failure-help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+
 .threshold-content-col {
   display: inline-flex;
   overflow: hidden;

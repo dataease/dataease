@@ -5,6 +5,7 @@ import io.dataease.api.permissions.user.vo.UserFormVO;
 import io.dataease.api.permissions.variable.dto.SysVariableValueDto;
 import io.dataease.api.permissions.variable.dto.SysVariableValueItem;
 import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
 import io.dataease.extensions.datasource.dto.TableFieldWithValue;
@@ -34,6 +35,8 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import java.math.BigDecimal;
 import java.sql.Types;
 import java.text.SimpleDateFormat;
+import java.time.DateTimeException;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -49,6 +52,8 @@ public class SqlparserUtils {
     private static final String PREPARED_BINDING_TOKEN_PREFIX = "DE_BIND_";
     private static final String SubstitutedSql = " 'DE-BI' = 'DE-BI' ";
     private boolean removeSysParams;
+    private boolean parametersSkipped;
+    private final boolean skipIncompletePredicates;
     boolean hasVariables = false;
     private UserFormVO userEntity;
     private final List<Map<String, String>> sysParams = new ArrayList<>();
@@ -56,6 +61,12 @@ public class SqlparserUtils {
     private int preparedBindingIndex;
     private static final String deVariablePattern = "\\$DE_PARAM\\{(.*?)\\}";
     private List<SqlVariableDetails> defaultsSqlVariableDetails = new ArrayList<>();
+
+    public SqlparserUtils() { this(false); }
+
+    public SqlparserUtils(boolean skipIncompletePredicates) {
+        this.skipIncompletePredicates = skipIncompletePredicates;
+    }
 
     public String handleVariableDefaultValue(String sql, String sqlVariableDetails, boolean isEdit, boolean isFromDataSet, List<SqlVariableDetails> parameters, boolean isCross, Map<Long, DatasourceSchemaDTO> dsMap, PluginManageApi pluginManage, UserFormVO userEntity) {
         return handleVariableDefaultValueWithPreparedParams(sql, sqlVariableDetails, isEdit, isFromDataSet, parameters, isCross, dsMap, pluginManage, userEntity).getSql();
@@ -69,7 +80,9 @@ public class SqlparserUtils {
         Pattern r = Pattern.compile(deVariablePattern);
         Matcher m = r.matcher(sql);
         if (m.find()) {
-            return new DeSqlparserUtils().handleVariableDefaultValueWithPreparedParams(sql, sqlVariableDetails, isEdit, isFromDataSet, parameters, isCross, dsMap, pluginManage, userEntity);
+            var parser = new DeSqlparserUtils();
+            parser.skipIncompletePredicates = skipIncompletePredicates;
+            return parser.handleVariableDefaultValueWithPreparedParams(sql, sqlVariableDetails, isEdit, isFromDataSet, parameters, isCross, dsMap, pluginManage, userEntity);
         }
 
         DatasourceSchemaDTO ds = dsMap.entrySet().iterator().next().getValue();
@@ -77,6 +90,7 @@ public class SqlparserUtils {
         this.preparedBindings.clear();
         this.preparedBindingIndex = 0;
         hasVariables = false;
+        parametersSkipped = false;
         sql = sql.trim();
         if (sql.endsWith(";")) {
             sql = sql.substring(0, sql.length() - 1);
@@ -183,7 +197,8 @@ public class SqlparserUtils {
         }
     }
 
-    private static boolean isParams(String paramId) {
+    public static boolean isSystemVariableId(String paramId) {
+        if (paramId == null) return false;
         if (Arrays.asList("sysParams.userId", "sysParams.userEmail", "sysParams.userName", "sysParams.userPhone", "sysParams.orgName").contains(paramId)) {
             return true;
         }
@@ -216,7 +231,7 @@ public class SqlparserUtils {
             matcher = pattern.matcher(tmpSql);
             while (matcher.find()) {
                 String paramId = matcher.group().substring(7, matcher.group().length() - 1);
-                if (!isParams(paramId)) {
+                if (!isSystemVariableId(paramId)) {
                     continue;
                 }
                 hasVariables = true;
@@ -232,7 +247,7 @@ public class SqlparserUtils {
                     continue;
                 }
                 String paramId = matcher.group().substring(7, matcher.group().length() - 1);
-                if (!isParams(paramId)) {
+                if (!isSystemVariableId(paramId)) {
                     continue;
                 }
                 QuotedLiteralContext quotedLiteralContext = findQuotedLiteralContext(tmpSql, matcher.start(), matcher.end());
@@ -275,8 +290,8 @@ public class SqlparserUtils {
         if (CollectionUtils.isNotEmpty(select.getWithItemsList())) {
             for (Iterator<WithItem> iter = select.getWithItemsList().iterator(); iter.hasNext(); ) {
                 WithItem withItem = iter.next();
-                ParenthesedSelect parenthesedSelect = (ParenthesedSelect) withItem.getSelect();
-                parenthesedSelect.setSelect((Select) CCJSqlParserUtil.parse(removeVariables(parenthesedSelect.getSelect().toString(), dsType)));
+                ParenthesedSelect parenthesizedSelect = (ParenthesedSelect) withItem.getSelect();
+                parenthesizedSelect.setSelect((Select) CCJSqlParserUtil.parse(removeVariables(parenthesizedSelect.getSelect().toString(), dsType)));
             }
         }
 
@@ -308,9 +323,9 @@ public class SqlparserUtils {
         for (SelectItem selectItem : plainSelect.getSelectItems()) {
             try {
                 if (selectItem.getExpression() instanceof ParenthesedSelect) {
-                    ParenthesedSelect parenthesedSelect = (ParenthesedSelect) selectItem.getExpression();
-                    parenthesedSelect.setSelect((Select) CCJSqlParserUtil.parse(removeVariables(((Select) selectItem.getExpression()).getPlainSelect().toString(), dsType)));
-                    selectItem.setExpression(parenthesedSelect);
+                    ParenthesedSelect parenthesizedSelect = (ParenthesedSelect) selectItem.getExpression();
+                    parenthesizedSelect.setSelect((Select) CCJSqlParserUtil.parse(removeVariables(((Select) selectItem.getExpression()).getPlainSelect().toString(), dsType)));
+                    selectItem.setExpression(parenthesizedSelect);
                 }
             } catch (Exception e) {
                 LogUtil.error(e);
@@ -323,7 +338,7 @@ public class SqlparserUtils {
     private void handleFromItems(PlainSelect plainSelect, String dsType) throws Exception {
         FromItem fromItem = plainSelect.getFromItem();
         if (fromItem instanceof ParenthesedSelect) {
-            handleParenthesedSelect(fromItem, dsType);
+            handleParenthesizedSelect(fromItem, dsType);
             plainSelect.setFromItem(fromItem);
         } else {
             if (fromItem instanceof ParenthesedFromItem) {
@@ -331,13 +346,13 @@ public class SqlparserUtils {
                 while (fromItem instanceof ParenthesedFromItem) {
                     fromItem = ((ParenthesedFromItem) fromItem).getFromItem();
                 }
-                handleParenthesedSelect(fromItem, dsType);
+                handleParenthesizedSelect(fromItem, dsType);
             }
             plainSelect.setFromItem(fromItem);
         }
     }
 
-    private void handleParenthesedSelect(FromItem fromItem, String dsType) throws Exception {
+    private void handleParenthesizedSelect(FromItem fromItem, String dsType) throws Exception {
         if (((ParenthesedSelect) fromItem).getSelect() instanceof SetOperationList) {
             StringBuilder result = new StringBuilder();
             SetOperationList setOperationList = (SetOperationList) ((ParenthesedSelect) fromItem).getSelect().getSelectBody();
@@ -478,8 +493,8 @@ public class SqlparserUtils {
         if (select != null && CollectionUtils.isNotEmpty(select.getWithItemsList())) {
             for (Iterator<WithItem> iter = select.getWithItemsList().iterator(); iter.hasNext(); ) {
                 WithItem withItem = iter.next();
-                ParenthesedSelect parenthesedSelect = (ParenthesedSelect) withItem.getSelect();
-                parenthesedSelect.setSelect((Select) CCJSqlParserUtil.parse(removeVariables(parenthesedSelect.getSelect().toString(), dsType)));
+                ParenthesedSelect parenthesizedSelect = (ParenthesedSelect) withItem.getSelect();
+                parenthesizedSelect.setSelect((Select) CCJSqlParserUtil.parse(removeVariables(parenthesizedSelect.getSelect().toString(), dsType)));
             }
         }
         return plainSelect.toString();
@@ -955,7 +970,7 @@ public class SqlparserUtils {
                 preparedValueBuilder.append(unescapeQuotedLiteralText(literalSegment.content()));
                 continue;
             }
-            if (!isParams(literalSegment.content())) {
+            if (!isSystemVariableId(literalSegment.content())) {
                 return null;
             }
             hasVariable = true;
@@ -1062,7 +1077,7 @@ public class SqlparserUtils {
     private List<String> resolvePreparedValues(SqlVariableDetails sqlVariableDetails) {
         if (StringUtils.equals(sqlVariableDetails.getOperator(), "in")) {
             if (sqlVariableDetails.getDeType() == 1) {
-                SimpleDateFormat simpleDateFormat = new SimpleDateFormat(sqlVariableDetails.getType().size() > 1 ? (String) sqlVariableDetails.getType().get(1).replace("DD", "dd").replace("YYYY", "yyyy") : "yyyy");
+                SimpleDateFormat simpleDateFormat = dateParameterFormat(sqlVariableDetails);
                 if (StringUtils.endsWith(sqlVariableDetails.getId(), START_END_SEPARATOR)) {
                     return Collections.singletonList(simpleDateFormat.format(new Date(Long.parseLong((String) sqlVariableDetails.getValue().get(1)))));
                 }
@@ -1072,7 +1087,7 @@ public class SqlparserUtils {
         }
         if (StringUtils.equals(sqlVariableDetails.getOperator(), "between") || StringUtils.equals(sqlVariableDetails.getOperator(), "eq")) {
             if (sqlVariableDetails.getDeType() == 1) {
-                SimpleDateFormat simpleDateFormat = new SimpleDateFormat(sqlVariableDetails.getType().size() > 1 ? (String) sqlVariableDetails.getType().get(1).replace("DD", "dd").replace("YYYY", "yyyy") : "yyyy");
+                SimpleDateFormat simpleDateFormat = dateParameterFormat(sqlVariableDetails);
                 if (StringUtils.endsWith(sqlVariableDetails.getId(), START_END_SEPARATOR)) {
                     return Collections.singletonList(simpleDateFormat.format(new Date(Long.parseLong((String) sqlVariableDetails.getValue().get(1)))));
                 }
@@ -1084,6 +1099,22 @@ public class SqlparserUtils {
             return Collections.singletonList(sqlVariableDetails.getValue().get(0));
         }
         return CollectionUtils.isEmpty(sqlVariableDetails.getValue()) ? Collections.emptyList() : Collections.singletonList(sqlVariableDetails.getValue().get(0));
+    }
+
+    /**
+     * 按日期值来源时区恢复用户选择的日期，兼容未携带时区的旧请求
+     */
+    static SimpleDateFormat dateParameterFormat(SqlVariableDetails sqlVariableDetails) {
+        SimpleDateFormat format = new SimpleDateFormat(sqlVariableDetails.getType().size() > 1
+                ? sqlVariableDetails.getType().get(1).replace("DD", "dd").replace("YYYY", "yyyy") : "yyyy");
+        if (StringUtils.isNotEmpty(sqlVariableDetails.getTimeZone())) {
+            try {
+                format.setTimeZone(TimeZone.getTimeZone(ZoneId.of(sqlVariableDetails.getTimeZone())));
+            } catch (DateTimeException e) {
+                throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+            }
+        }
+        return format;
     }
 
     public static int resolveDeType(SqlVariableDetails sqlVariableDetails) {
@@ -1177,6 +1208,7 @@ public class SqlparserUtils {
         matcher.appendTail(sqlBuilder);
         SqlVariableHandleResult result = new SqlVariableHandleResult(sqlBuilder.toString());
         result.setTableFieldWithValues(orderedBindings);
+        result.setParametersSkipped(parametersSkipped);
         return result;
     }
 
@@ -1189,16 +1221,31 @@ public class SqlparserUtils {
     private record LiteralSegment(boolean variable, String content) {
     }
 
-    private String replaceQuotedIdentifiers(String sql, String prefix, String suffix) {
-        Matcher matcher = Pattern.compile("(`.*?`)").matcher(sql);
+    // Match whole quoted tokens so backticks inside literals or native identifiers stay untouched.
+    private static final Pattern QUOTED_SQL = Pattern.compile(
+            "'(?:[^']|'')*+'|\"(?:[^\"]|\"\")*+\"|"
+                    + "(?<![\\p{L}\\p{N}_$])(\\$(?:[\\p{L}_][\\p{L}\\p{N}_]*)?\\$)(?s:.*?)\\1|"
+                    + "`(?<identifier>(?:[^`]|``)*+)`");
+    private static final Pattern BRACKET_QUOTED_SQL = Pattern.compile(QUOTED_SQL.pattern() + "|\\[(?:[^\\]]|\\]\\])*+\\]");
+
+    static String replaceQuotedIdentifiers(String sql, String prefix, String suffix) {
+        if (sql.indexOf('`') < 0 || ("`".equals(prefix) && "`".equals(suffix))) return sql;
+        Matcher matcher = ("[".equals(prefix) ? BRACKET_QUOTED_SQL : QUOTED_SQL).matcher(sql);
         StringBuilder builder = new StringBuilder();
         while (matcher.find()) {
-            String group = matcher.group();
-            String info = group.substring(1, group.length() - 1);
-            matcher.appendReplacement(builder, Matcher.quoteReplacement(prefix + info + suffix));
+            String name = matcher.group("identifier");
+            if (name == null) continue;
+            name = name.replace("``", "`");
+            if (StringUtils.isNotEmpty(suffix)) name = name.replace(suffix, suffix + suffix);
+            matcher.appendReplacement(builder, Matcher.quoteReplacement(prefix + name + suffix));
         }
         matcher.appendTail(builder);
         return builder.toString();
+    }
+
+    private String skipPredicate() {
+        parametersSkipped = true;
+        return SubstitutedSql;
     }
 
     private String handleSubstitutedSql(String sql) {
@@ -1208,14 +1255,14 @@ public class SqlparserUtils {
             while (matcher.find()) {
                 PreparedSqlFragment preparedSqlFragment = buildPreparedSysSqlFragment(matcher.group(1), false);
                 if (preparedSqlFragment == null) {
-                    return SubstitutedSql;
+                    return skipPredicate();
                 }
                 matcher.appendReplacement(sqlBuffer, Matcher.quoteReplacement(preparedSqlFragment.replacement()));
             }
             matcher.appendTail(sqlBuffer);
             return sqlBuffer.toString();
         } else {
-            return SubstitutedSql;
+            return skipPredicate();
         }
     }
 
@@ -1227,14 +1274,14 @@ public class SqlparserUtils {
             while (matcher.find()) {
                 PreparedSqlFragment preparedSqlFragment = buildPreparedSysSqlFragment(matcher.group(1), true);
                 if (preparedSqlFragment == null) {
-                    return SubstitutedSql;
+                    return skipPredicate();
                 }
                 matcher.appendReplacement(sqlBuffer, Matcher.quoteReplacement(preparedSqlFragment.replacement()));
             }
             matcher.appendTail(sqlBuffer);
             return sqlBuffer.toString();
         } else {
-            return SubstitutedSql;
+            return skipPredicate();
         }
     }
 

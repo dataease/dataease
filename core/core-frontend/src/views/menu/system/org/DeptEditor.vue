@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { isBlankName } from '@/utils/validate'
 import { ref, reactive, computed, onBeforeUnmount } from 'vue'
 import { ElMessage, ElLoading } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
@@ -52,6 +53,13 @@ const rule = reactive<FormRules>({
   name: [
     {
       required: true,
+      validator: (_rule, value, callback) => {
+        callback(
+          isBlankName(value)
+            ? new Error(t('common.please_input') + t('common.empty') + t('org.name'))
+            : undefined
+        )
+      },
       trigger: 'blur',
       message: t('common.please_input') + t('common.empty') + t('org.name')
     },

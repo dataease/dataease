@@ -1,6 +1,7 @@
 package io.dataease.chart.charts.impl.pie;
 
 import io.dataease.chart.charts.impl.YoyChartHandler;
+import jakarta.annotation.PostConstruct;
 import io.dataease.extensions.view.dto.*;
 import org.springframework.stereotype.Component;
 

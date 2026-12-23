@@ -1,0 +1,177 @@
+# 文本与正则函数的运算符重载
+
+> 做前缀匹配、正则过滤、拼接或核对文本运算符的左右类型时读。
+
+按表达式的排序规则比较文本和处理大小写；同一数据库中也可以为列或表达式指定不同排序规则。
+
+## !~
+
+- `name !~ text → boolean`　区分大小写的正则匹配取反。
+- `text !~ text → boolean`　区分大小写的正则匹配取反。
+- `character !~ text → boolean`　区分大小写的正则匹配取反。
+
+例如 `SELECT 'pg_catalog'::name !~ 'qty'::text` 得到 `t`。
+
+## !~*
+
+- `name !~* text → boolean`　忽略大小写的正则匹配取反。
+- `text !~* text → boolean`　忽略大小写的正则匹配取反。
+- `character !~* text → boolean`　忽略大小写的正则匹配取反。
+
+例如 `SELECT 'pg_catalog'::name !~* 'qty'::text` 得到 `t`。
+
+## !~~
+
+- `name !~~ text → boolean`　不匹配 LIKE 模式。
+- `text !~~ text → boolean`　不匹配 LIKE 模式。
+- `character !~~ text → boolean`　不匹配 LIKE 模式。
+
+例如 `SELECT 'pg_catalog'::name !~~ 'qty'::text` 得到 `t`。
+
+## !~~*
+
+- `name !~~* text → boolean`　忽略大小写的LIKE匹配取反。
+- `text !~~* text → boolean`　忽略大小写的LIKE匹配取反。
+- `character !~~* text → boolean`　忽略大小写的LIKE匹配取反。
+
+例如 `SELECT 'pg_catalog'::name !~~* 'qty'::text` 得到 `t`。
+
+## <
+
+- `name < text → boolean`　小于。
+- `text < name → boolean`　小于。
+- `name < name → boolean`　小于。
+- `text < text → boolean`　小于。
+- `character < character → boolean`　小于。
+
+例如 `SELECT 'pg_catalog'::name < 'qty'::text` 得到 `t`。
+
+## <=
+
+- `name <= text → boolean`　小于等于。
+- `text <= name → boolean`　小于等于。
+- `name <= name → boolean`　小于等于。
+- `text <= text → boolean`　小于等于。
+- `character <= character → boolean`　小于等于。
+
+例如 `SELECT 'pg_catalog'::name <= 'qty'::text` 得到 `t`。
+
+## <>
+
+- `name <> text → boolean`　不相等。
+- `text <> name → boolean`　不相等。
+- `text <> text → boolean`　不相等。
+- `name <> name → boolean`　不相等。
+- `character <> character → boolean`　不相等。
+
+例如 `SELECT 'pg_catalog'::name <> 'qty'::text` 得到 `t`。
+
+## =
+
+- `name = name → boolean`　相等。
+- `text = text → boolean`　相等。
+- `name = text → boolean`　相等。
+- `text = name → boolean`　相等。
+- `character = character → boolean`　相等。
+
+例如 `SELECT 'pg_catalog'::name = 'pg_catalog'::name` 得到 `t`。
+
+## >
+
+- `name > text → boolean`　大于。
+- `text > name → boolean`　大于。
+- `name > name → boolean`　大于。
+- `text > text → boolean`　大于。
+- `character > character → boolean`　大于。
+
+例如 `SELECT 'pg_catalog'::name > 'qty'::text` 得到 `f`。
+
+## >=
+
+- `name >= text → boolean`　大于等于。
+- `text >= name → boolean`　大于等于。
+- `name >= name → boolean`　大于等于。
+- `text >= text → boolean`　大于等于。
+- `character >= character → boolean`　大于等于。
+
+例如 `SELECT 'pg_catalog'::name >= 'qty'::text` 得到 `f`。
+
+## @@
+
+- `text @@ text → boolean`　全文检索匹配。
+
+例如 `SELECT 'Q2'::text @@ 'qty'::text` 得到 `f`。
+
+## ^@
+
+- `text ^@ text → boolean`　是否以前缀开头。
+
+例如 `SELECT 'Q2'::text ^@ 'qty'::text` 得到 `f`。
+
+## ||
+
+- `text || text → text`　顺序拼接。
+- `text || anynonarray → text`　顺序拼接。
+- `anynonarray || text → text`　顺序拼接。
+
+例如 `SELECT 'Q2'::text || 'qty'::text` 得到 `Q2qty`。
+
+## ~
+
+- `name ~ text → boolean`　区分大小写的正则匹配。
+- `text ~ text → boolean`　区分大小写的正则匹配。
+- `character ~ text → boolean`　区分大小写的正则匹配。
+
+例如 `SELECT 'pg_catalog'::name ~ 'qty'::text` 得到 `f`。
+
+## ~*
+
+- `name ~* text → boolean`　忽略大小写的正则匹配。
+- `text ~* text → boolean`　忽略大小写的正则匹配。
+- `character ~* text → boolean`　忽略大小写的正则匹配。
+
+例如 `SELECT 'pg_catalog'::name ~* 'qty'::text` 得到 `f`。
+
+## ~<=~
+
+- `text ~<=~ text → boolean`　小于等于。
+- `character ~<=~ character → boolean`　小于等于。
+
+例如 `SELECT 'Q2'::text ~<=~ 'qty'::text` 得到 `t`。
+
+## ~<~
+
+- `text ~<~ text → boolean`　小于。
+- `character ~<~ character → boolean`　小于。
+
+例如 `SELECT 'Q2'::text ~<~ 'qty'::text` 得到 `t`。
+
+## ~>=~
+
+- `text ~>=~ text → boolean`　大于等于。
+- `character ~>=~ character → boolean`　大于等于。
+
+例如 `SELECT 'Q2'::text ~>=~ 'qty'::text` 得到 `f`。
+
+## ~>~
+
+- `text ~>~ text → boolean`　大于。
+- `character ~>~ character → boolean`　大于。
+
+例如 `SELECT 'Q2'::text ~>~ 'qty'::text` 得到 `f`。
+
+## ~~
+
+- `name ~~ text → boolean`　按 LIKE 模式匹配。
+- `text ~~ text → boolean`　按 LIKE 模式匹配。
+- `character ~~ text → boolean`　按 LIKE 模式匹配。
+
+例如 `SELECT 'pg_catalog'::name ~~ 'qty'::text` 得到 `f`。
+
+## ~~*
+
+- `name ~~* text → boolean`　忽略大小写的LIKE匹配。
+- `text ~~* text → boolean`　忽略大小写的LIKE匹配。
+- `character ~~* text → boolean`　忽略大小写的LIKE匹配。
+
+例如 `SELECT 'pg_catalog'::name ~~* 'qty'::text` 得到 `f`。

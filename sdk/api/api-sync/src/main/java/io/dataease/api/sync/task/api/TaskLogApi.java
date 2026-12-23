@@ -38,11 +38,11 @@ public interface TaskLogApi {
     TaskFieldChangeLogVO fieldChangeDetail(@PathVariable("logId") String logId);
 
     @PostMapping("/events/delete/{taskType}/{logId}")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     void deleteEvent(@PathVariable("taskType") TaskLogType taskType, @PathVariable("logId") String logId);
 
     @PostMapping("/events/clear")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     TaskLogClearResultVO clearEventLogs(@RequestBody TaskLogVO request);
 
     @PostMapping("/pager/{goPage}/{pageSize}")
@@ -58,31 +58,31 @@ public interface TaskLogApi {
     void checkLogConnection(@PathVariable("logId") String logId);
 
     @PostMapping("/save")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     void saveLog(@RequestBody TaskLogVO logDetail);
 
     @PostMapping("/update")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     void updateLog(@RequestBody TaskLogVO logDetail);
 
     @PostMapping("/deleteByJobId/{jobId}")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     void deleteByJobId(@PathVariable("jobId") String jobId);
 
     @PostMapping("/delete/{logId}")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     void deleteById(@PathVariable("logId") String logId);
 
     @PostMapping("/clear")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     TaskLogClearResultVO clearJobLog(@RequestBody TaskLogVO taskLogVO);
 
     @GetMapping("/clear/result")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     TaskLogClearResultVO clearResult();
 
     @PostMapping("terminationTask/{logId}")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     void terminationTask(@PathVariable("logId") String logId);
 
     @PostMapping("/getLogResourceId")

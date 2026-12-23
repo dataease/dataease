@@ -23,6 +23,7 @@ import {
   update,
   updateStatus,
   findEditById,
+  getSpreadsheetConflictVersion,
   recoverToPublished,
   SpreadsheetPublishStatus
 } from '@/views/menu/spreadsheet/api/index'
@@ -32,7 +33,28 @@ import type {
   SpreadsheetVO
 } from '@/views/menu/spreadsheet/api/index'
 import UniverSheet from '@/views/menu/spreadsheet/components/UniverSheet.vue'
+import {
+  bindCopyDraft,
+  prepareCopy,
+  saveCopy,
+  type SpreadsheetCopyDraft
+} from '@/views/menu/spreadsheet/api/copy'
 import SpreadsheetToolbar from '@/views/menu/spreadsheet/components/SpreadsheetToolbar.vue'
+import SpreadsheetExcelImportDialog from '@/views/menu/spreadsheet/components/SpreadsheetExcelImportDialog.vue'
+import SpreadsheetExcelExport from '@/views/menu/spreadsheet/components/SpreadsheetExcelExport.vue'
+import {
+  appendImportedSheets,
+  buildDefinedNames,
+  getCurrentDefinedNames,
+  getCurrentSheetNames
+} from '@/views/menu/spreadsheet/excel-import/append'
+import {
+  takeEmbeddedImportDraft,
+  takeImportDraft,
+  startImportDraftCleanup,
+  type ExcelImportDraft
+} from '@/views/menu/spreadsheet/excel-import/draft'
+import type { ImportedWorkbook } from '@/views/menu/spreadsheet/excel-import/protocol'
 import SpreadsheetResourceGroupOpt from '@/views/menu/spreadsheet/components/SpreadsheetResourceGroupOpt.vue'
 import PluginActionToolbar from '@/views/menu/spreadsheet/components/PluginActionToolbar.vue'
 import PluginRenderIndicator from '@/views/menu/spreadsheet/components/PluginRenderIndicator.vue'
@@ -44,12 +66,13 @@ import { useAppStoreWithOut } from '@/store/modules/app'
 import { useEmbedded } from '@/store/modules/embedded'
 import { useResizeObserver } from '@vueuse/core'
 import { onInitReady } from '@/utils/canvasUtils'
-import type { IWorkbookData } from '@univerjs/core'
+import { mergeWorksheetSnapshotWithDefault, type IWorkbookData } from '@univerjs/core'
 import { ISidebarService } from '@univerjs/ui'
 import {
   createDefaultWorkbookData,
   parseSheetData,
-  serializeSheetData
+  serializeSheetData,
+  type UniverInstance
 } from '@/views/menu/spreadsheet/utils/univerConfig'
 import { loadSpreadsheetBindingContext } from '@/views/menu/spreadsheet/utils/binding-context'
 import { SPREADSHEET_EVENTS } from '@/views/menu/spreadsheet/utils/events'
@@ -84,11 +107,16 @@ const isEmbedded = appStore.getIsDataEaseBi || appStore.getIsIframe
 const session = reactive({
   id: router.currentRoute.value.query.id as string | undefined,
   mode: router.currentRoute.value.query.opt as string | undefined,
+  sourceId: router.currentRoute.value.query.sourceId as string | undefined,
+  importId: router.currentRoute.value.query.importId as string | undefined,
   pid: router.currentRoute.value.query.pid as string | undefined
 })
 if (isEmbedded) {
-  session.id = embeddedStore.opt === 'create' ? '' : embeddedStore.resourceId
+  const copying = embeddedStore.opt === 'copy'
+  session.sourceId = copying ? embeddedStore.resourceId : undefined
+  session.id = copying || embeddedStore.opt === 'create' ? '' : embeddedStore.resourceId
   session.mode = session.id ? 'edit' : 'create'
+  if (copying) session.mode = 'copy'
   session.pid = embeddedStore.pid
 }
 
@@ -101,18 +129,26 @@ const routeMode = computed(() => {
 })
 const routeSheetId = computed(() => {
   if (isEmbedded) return session.id
+  if (routeMode.value === 'copy') return undefined
   return router.currentRoute.value.query.id as string | undefined
 })
+const routeSourceId = computed(() =>
+  isEmbedded ? session.sourceId : (router.currentRoute.value.query.sourceId as string | undefined)
+)
+let copyDraft: SpreadsheetCopyDraft | undefined
 const routePid = computed(() => {
   if (isEmbedded) return session.pid
   return router.currentRoute.value.query.pid as string | undefined
 })
 const editorRoutePath = router.currentRoute.value.path
+const routeImportId = computed(() => router.currentRoute.value.query.importId as string | undefined)
 const sessionMatchesRoute = computed(
   () =>
     isEmbedded ||
     (router.currentRoute.value.path === editorRoutePath &&
       session.id === routeSheetId.value &&
+      session.sourceId === routeSourceId.value &&
+      session.importId === routeImportId.value &&
       session.mode === routeMode.value)
 )
 let sessionRevision = 0
@@ -134,8 +170,12 @@ const hasChanges = ref(false)
 const spreadsheetStatus = ref(SpreadsheetPublishStatus.Unpublished)
 const spreadsheetRemark = ref('')
 const spreadsheetVersion = ref(1)
+let draftVersionUnknown = false
 const spreadsheetName = ref(t('spreadsheet.new_spreadsheet'))
 const saving = ref(false)
+const fieldActions = ref(0)
+provide('spreadsheetFieldActions', fieldActions)
+const copyFieldBusy = computed(() => session.mode === 'copy' && fieldActions.value > 0)
 const publishing = ref(false)
 const recovering = ref(false)
 const mutating = computed(() => saving.value || publishing.value || recovering.value)
@@ -147,6 +187,7 @@ const isCurrentSession = (revision: number) =>
 const pendingPublish = ref(false)
 const openingOuterParams = ref(false)
 const outerParamsVisible = ref(false)
+const outerParamsExpectedVersion = ref(1)
 const outerParamsContext = shallowRef<SpreadsheetOuterParamsContext>({
   conditions: [],
   dataAreas: []
@@ -157,6 +198,52 @@ const closePreviewOnFullscreenExit = ref(false)
 const datasetReplacementVisible = ref(false)
 const datasetReplacementScope = ref<DatasetReplacementScope>('workbook')
 const datasetReplacementComponentId = ref<string>()
+const importTarget = shallowRef<UniverInstance>()
+const importDateSystem = computed(() =>
+  importTarget.value?.univerApi.getActiveWorkbook()?.getWorkbook().getDateSystem()
+)
+const importVisible = ref(false)
+const importExistingNames = ref<string[]>([])
+const importExistingDefinedNames = ref<string[]>([])
+let applyingImport = false
+const excelExportRef = ref()
+const exportDisabled = computed(
+  () =>
+    !sessionAvailable.value ||
+    mutating.value ||
+    openingOuterParams.value ||
+    outerParamsVisible.value
+)
+const exportAvailable = computed(() => !!excelExportRef.value?.canExport)
+const openExcelExport = () => excelExportRef.value?.open()
+
+const openExcelImport = () => {
+  const instance = univerSheetRef.value?.getUniverInstance()
+  if (!instance || !sessionAvailable.value || mutating.value || previewVisible.value) return
+  importTarget.value = instance
+  importExistingNames.value = getCurrentSheetNames(instance)
+  importExistingDefinedNames.value = getCurrentDefinedNames(instance)
+  importVisible.value = true
+}
+
+const appendFromExcel = (workbook: ImportedWorkbook) => {
+  const target = importTarget.value
+  if (!target || target !== univerInstanceRef.value || !sessionAvailable.value || mutating.value) {
+    throw new Error(t('spreadsheet.excel_import.applyFailed'))
+  }
+  // 仅在整批追加成功后标记草稿，回滚中的 Univer 事件不能触发保存。
+  applyingImport = true
+  try {
+    if (!appendImportedSheets(target, workbook)) {
+      importExistingNames.value = getCurrentSheetNames(target)
+      importExistingDefinedNames.value = getCurrentDefinedNames(target)
+      throw new Error(t('spreadsheet.excel_import.applyFailed'))
+    }
+  } finally {
+    applyingImport = false
+  }
+  markSpreadsheetChanged()
+}
 
 const resourceGroupOpt = ref()
 const resourceGroupOptShow = ref(false)
@@ -168,6 +255,7 @@ const createLocalizedDefaultWorkbookData = () =>
 
 let baselineSheetData = ''
 let baselineSpreadsheetName = ''
+let baselineSpreadsheetRemark = ''
 let draftCacheTimer: ReturnType<typeof setTimeout> | undefined
 let draftCheckRevision = 0
 let draftCheckPending = false
@@ -196,6 +284,7 @@ const cleanSheetData = async (sheetData: string): Promise<string> => {
 const updateSavedBaseline = (sheetData: string, name: string) => {
   baselineSheetData = sheetData
   baselineSpreadsheetName = name
+  baselineSpreadsheetRemark = spreadsheetRemark.value
 }
 
 const buildDraftCache = (sheetData: string): SpreadsheetDraftCache | undefined => {
@@ -204,7 +293,7 @@ const buildDraftCache = (sheetData: string): SpreadsheetDraftCache | undefined =
   }
   return {
     sheetId: session.id,
-    sourceVersion: spreadsheetVersion.value,
+    baseVersion: draftVersionUnknown ? undefined : spreadsheetVersion.value,
     name: spreadsheetName.value,
     remark: spreadsheetRemark.value,
     sheetData,
@@ -231,8 +320,10 @@ const syncDraftCache = async () => {
   }
 
   const currentRevision = draftCheckRevision
+  let rawSheetData: string | undefined
   try {
-    const currentSheetData = await cleanSheetData(getCurrentRawSheetData())
+    rawSheetData = getCurrentRawSheetData()
+    const currentSheetData = await cleanSheetData(rawSheetData)
     if (currentRevision !== draftCheckRevision) {
       return
     }
@@ -240,7 +331,8 @@ const syncDraftCache = async () => {
     draftCheckPending = false
     const contentChanged = currentSheetData !== baselineSheetData
     const nameChanged = spreadsheetName.value !== baselineSpreadsheetName
-    hasChanges.value = contentChanged || nameChanged
+    const remarkChanged = spreadsheetRemark.value !== baselineSpreadsheetRemark
+    hasChanges.value = contentChanged || nameChanged || remarkChanged
     if (hasChanges.value) {
       cacheCurrentDraft(currentSheetData)
     } else {
@@ -252,13 +344,13 @@ const syncDraftCache = async () => {
     }
     draftCheckPending = false
     hasChanges.value = true
-    cacheCurrentDraft(getCurrentRawSheetData())
+    if (rawSheetData) cacheCurrentDraft(rawSheetData)
     console.warn('[Spreadsheet] Failed to compare spreadsheet draft:', error)
   }
 }
 
 const markSpreadsheetChanged = () => {
-  if (loading.value) {
+  if (loading.value || applyingImport) {
     return
   }
   if (session.mode !== 'edit' || !session.id) {
@@ -296,7 +388,11 @@ const cacheRawDraftBeforeUnload = () => {
     return
   }
   // 页面卸载阶段不能等待异步清理；恢复时会再次经过快照清理器。
-  cacheCurrentDraft(getCurrentRawSheetData())
+  try {
+    cacheCurrentDraft(getCurrentRawSheetData())
+  } catch (error) {
+    console.warn('[Spreadsheet] Failed to capture spreadsheet draft:', error)
+  }
 }
 
 const handleBeforeCreateDataset = async (): Promise<boolean> => {
@@ -380,6 +476,8 @@ const applyPluginEditorPayload = (payload: PluginEditPayload | null): void => {
 
 const resetWorkbookEditor = () => {
   loading.value = true
+  importVisible.value = false
+  importTarget.value = undefined
   outerParamsVisible.value = false
   openingOuterParams.value = false
   stopDraftCheck()
@@ -530,6 +628,38 @@ useEmitt({
 
 type SaveDestination = { name: string; pid: string | number }
 
+const updateWithConflictConfirmation = async (
+  editor: SpreadsheetEditor,
+  revision: number
+): Promise<SpreadsheetVO | undefined> => {
+  let expectedVersion = spreadsheetVersion.value
+  let confirmOverwrite = draftVersionUnknown
+  while (isCurrentSession(revision)) {
+    if (confirmOverwrite) {
+      try {
+        await ElMessageBox.confirm(t('spreadsheet.title') + t('visualization.save_conflict_tips'), {
+          confirmButtonType: 'danger',
+          type: 'warning',
+          autofocus: false,
+          showClose: false
+        })
+      } catch {
+        return
+      }
+      if (!isCurrentSession(revision)) return
+    }
+    try {
+      return await update({ ...editor, expectedVersion })
+    } catch (error) {
+      const currentVersion = getSpreadsheetConflictVersion(error)
+      if (currentVersion === undefined) throw error
+      // 每次确认只覆盖当时看到的版本；确认期间再有人保存，仍要重新提示。
+      expectedVersion = currentVersion
+      confirmOverwrite = true
+    }
+  }
+}
+
 const persistSpreadsheet = async (
   destination?: SaveDestination,
   silentSuccess = false
@@ -537,6 +667,11 @@ const persistSpreadsheet = async (
   if (!sessionAvailable.value || saving.value || recovering.value) {
     return undefined
   }
+  if (
+    session.mode === 'copy' &&
+    (!copyDraft || copyFieldBusy.value || datasetReplacementVisible.value)
+  )
+    return
   if (session.mode !== 'edit' && !session.id && !destination) {
     resourceGroupOptShow.value = true
     nextTick(() => {
@@ -550,9 +685,7 @@ const persistSpreadsheet = async (
   try {
     await flushDraftBeforeLeaving()
     if (!isCurrentSession(revision)) return undefined
-    const rawSheetDataStr =
-      univerSheetRef.value?.getSheetData() ||
-      JSON.stringify(workbookData.value || createLocalizedDefaultWorkbookData())
+    const rawSheetDataStr = getCurrentRawSheetData()
     const cleanedSheetData = await pluginSnapshotCleaningService.clean(JSON.parse(rawSheetDataStr))
     if (!isCurrentSession(revision)) return undefined
     const currentSheetDataStr = serializeSheetData(cleanedSheetData)
@@ -561,13 +694,27 @@ const persistSpreadsheet = async (
       name: destination ? destination.name : spreadsheetName.value,
       sheetData: currentSheetDataStr,
       remark: spreadsheetRemark.value,
-      version: spreadsheetVersion.value,
       id: session.id || undefined,
       pid: destination ? destination.pid : session.pid || 0,
       nodeType: 'sheet'
     }
 
-    const result = session.id ? await update(editor) : await create(editor)
+    let result: SpreadsheetVO
+    if (session.mode === 'copy' && copyDraft) {
+      result = await saveCopy(copyDraft, editor)
+      if (!isCurrentSession(revision)) return
+      bindCopyDraft(univerApiRef.value)
+      copyDraft = undefined
+      // 新标签页首存后，让原资源树按当前权限重新加载。
+      if (!isEmbedded)
+        window.opener?.postMessage(SPREADSHEET_EVENTS.COPY_SAVED, window.location.origin)
+    } else if (session.id) {
+      const updated = await updateWithConflictConfirmation(editor, revision)
+      if (!updated) return
+      result = updated
+    } else {
+      result = await create(editor)
+    }
     if (!isCurrentSession(revision)) return undefined
 
     if (!silentSuccess) {
@@ -579,9 +726,12 @@ const persistSpreadsheet = async (
     session.id = String(result.id)
     session.pid = String(result.pid ?? 0)
     session.mode = 'edit'
+    session.sourceId = undefined
+    session.importId = undefined
     spreadsheetStatus.value = result.status ?? SpreadsheetPublishStatus.Unpublished
     spreadsheetRemark.value = result.remark ?? spreadsheetRemark.value
     spreadsheetVersion.value = result.version ?? spreadsheetVersion.value
+    draftVersionUnknown = false
     hasChanges.value = false
     if (destination) {
       resourceGroupOptShow.value = false
@@ -626,6 +776,7 @@ const persistAndOpenOuterParams = async () => {
     if (!saved || !isCurrentSession(revision)) {
       return
     }
+    if (saved.version === undefined) throw new Error(t('spreadsheet.outer_params_load_error'))
     const savedWorkbook = parseSheetData(saved.sheetData)
     if (!savedWorkbook) {
       throw new Error(t('spreadsheet.outer_params_load_error'))
@@ -636,6 +787,7 @@ const persistAndOpenOuterParams = async () => {
     }
 
     outerParamsContext.value = context
+    outerParamsExpectedVersion.value = saved.version
     outerParamsVisible.value = true
   } catch (error) {
     if (isCurrentSession(revision)) {
@@ -666,30 +818,51 @@ const handleOpenOuterParams = () => {
 }
 
 const handleOuterParamsSaved = (config: SpreadsheetOuterParamsConfig) => {
-  if (config.spreadsheetId !== session.id || !sessionAvailable.value) {
+  if (
+    !sessionAvailable.value ||
+    !outerParamsVisible.value ||
+    config.spreadsheetId !== session.id ||
+    spreadsheetVersion.value !== outerParamsExpectedVersion.value ||
+    config.version === undefined
+  ) {
     return
   }
+  spreadsheetVersion.value = config.version
+  if (hasChanges.value || draftCheckPending) markSpreadsheetChanged()
   if (spreadsheetStatus.value === SpreadsheetPublishStatus.Published) {
     spreadsheetStatus.value = SpreadsheetPublishStatus.SavedUnpublished
   }
 }
 
-const publishSavedSpreadsheet = async (id: string | number) => {
-  if (!sessionAvailable.value || session.id !== String(id)) return
+const publishSavedSpreadsheet = async (saved: SpreadsheetVO) => {
+  if (!sessionAvailable.value || session.id !== String(saved.id)) return
+  if (saved.version === undefined) throw new Error(t('spreadsheet.publish_error'))
   const revision = sessionRevision
-  const result = await updateStatus({
-    id,
-    status: SpreadsheetPublishStatus.Published
-  })
+  let result: SpreadsheetVO
+  try {
+    // 发布只接受刚刚保存的版本，两次请求之间出现了新稿就终止发布。
+    result = await updateStatus({
+      id: saved.id,
+      status: SpreadsheetPublishStatus.Published,
+      expectedVersion: saved.version
+    })
+  } catch (error) {
+    if (!isCurrentSession(revision)) return
+    if (getSpreadsheetConflictVersion(error) === undefined) throw error
+    presentError(error, t('spreadsheet.publish_version_conflict'))
+    return
+  }
   if (!isCurrentSession(revision)) return
   spreadsheetStatus.value = result.status ?? SpreadsheetPublishStatus.Published
   spreadsheetRemark.value = result.remark ?? spreadsheetRemark.value
   spreadsheetVersion.value = result.version ?? spreadsheetVersion.value
+  if (hasChanges.value || draftCheckPending) markSpreadsheetChanged()
   ElMessage.success(t('spreadsheet.publish_success'))
 }
 
 const handlePublish = async () => {
   if (!sessionAvailable.value || mutating.value) return
+  if (session.mode === 'copy') return
   if (!session.id) {
     pendingPublish.value = true
     await persistSpreadsheet(undefined, true)
@@ -702,7 +875,7 @@ const handlePublish = async () => {
     if (!saved) {
       return
     }
-    await publishSavedSpreadsheet(saved.id)
+    await publishSavedSpreadsheet(saved)
   } catch (error) {
     console.error(error)
     presentError(error, t('spreadsheet.publish_error'))
@@ -721,7 +894,7 @@ const resourceOptFinish = async (destination: SaveDestination) => {
 
   publishing.value = true
   try {
-    await publishSavedSpreadsheet(result.id)
+    await publishSavedSpreadsheet(result)
   } catch (error) {
     console.error(error)
     presentError(error, t('spreadsheet.publish_error'))
@@ -729,6 +902,11 @@ const resourceOptFinish = async (destination: SaveDestination) => {
     publishing.value = false
     pendingPublish.value = false
   }
+}
+
+const cancelSaveDialog = () => {
+  resourceGroupOptShow.value = false
+  pendingPublish.value = false
 }
 
 const handleRecoverPublished = async () => {
@@ -743,6 +921,7 @@ const handleRecoverPublished = async () => {
 
   const revision = sessionRevision
   const sheetId = session.id
+  const expectedVersion = spreadsheetVersion.value
   recovering.value = true
   try {
     await ElMessageBox.confirm(t('commons.prompt'), {
@@ -759,7 +938,7 @@ const handleRecoverPublished = async () => {
 
   try {
     if (!isCurrentSession(revision)) return
-    const result = await recoverToPublished(sheetId)
+    const result = await recoverToPublished(sheetId, expectedVersion)
     if (!isCurrentSession(revision)) return
     const publishedWorkbookData = parseSheetData(result.sheetData)
     if (!publishedWorkbookData) {
@@ -778,6 +957,7 @@ const handleRecoverPublished = async () => {
     spreadsheetStatus.value = result.status ?? SpreadsheetPublishStatus.Published
     spreadsheetRemark.value = result.remark ?? ''
     spreadsheetVersion.value = result.version ?? spreadsheetVersion.value
+    draftVersionUnknown = false
     updateSavedBaseline(recoveredSheetData, spreadsheetName.value)
     hasChanges.value = false
     deleteSpreadsheetDraftCache(sheetId)
@@ -787,7 +967,11 @@ const handleRecoverPublished = async () => {
     if (!isCurrentSession(revision)) return
     console.error(error)
     loading.value = false
-    presentError(error, t('spreadsheet.recover_publish_error'))
+    const message =
+      getSpreadsheetConflictVersion(error) === undefined
+        ? 'spreadsheet.recover_publish_error'
+        : 'spreadsheet.operation_version_conflict'
+    presentError(error, t(message))
   } finally {
     recovering.value = false
   }
@@ -808,15 +992,22 @@ const handleCancelPublish = async () => {
   try {
     const result = await updateStatus({
       id: session.id,
-      status: SpreadsheetPublishStatus.Unpublished
+      status: SpreadsheetPublishStatus.Unpublished,
+      expectedVersion: spreadsheetVersion.value
     })
     if (!isCurrentSession(revision)) return
     spreadsheetStatus.value = result.status ?? SpreadsheetPublishStatus.Unpublished
     spreadsheetVersion.value = result.version ?? spreadsheetVersion.value
+    if (hasChanges.value || draftCheckPending) markSpreadsheetChanged()
     ElMessage.success(t('spreadsheet.cancel_publish_success'))
   } catch (error) {
+    if (!isCurrentSession(revision)) return
     console.error(error)
-    presentError(error, t('spreadsheet.cancel_publish_error'))
+    const message =
+      getSpreadsheetConflictVersion(error) === undefined
+        ? 'spreadsheet.cancel_publish_error'
+        : 'spreadsheet.operation_version_conflict'
+    presentError(error, t(message))
   } finally {
     publishing.value = false
   }
@@ -888,9 +1079,7 @@ const handleRename = (name: string) => {
   markSpreadsheetChanged()
 }
 
-const handleExport = () => {
-  ElMessage.info(t('spreadsheet.coming_soon'))
-}
+const getExportSheetData = () => cleanSheetData(getCurrentRawSheetData())
 
 const handleOpenWorkbookDatasetReplacement = () => {
   datasetReplacementScope.value = 'workbook'
@@ -917,7 +1106,7 @@ const handlePreview = async (fullscreen = false) => {
 
   try {
     if (!isCurrentSession(revision)) return
-    const rawSnapshot = univerSheetRef.value?.getSheetData()
+    const rawSnapshot = getCurrentRawSheetData()
     const snapshot = parseSheetData(rawSnapshot) ?? createLocalizedDefaultWorkbookData()
     const cleanedSnapshot = await pluginSnapshotCleaningService.clean(snapshot)
     if (!isCurrentSession(revision)) return
@@ -931,6 +1120,8 @@ const handlePreview = async (fullscreen = false) => {
     closePreviewOnFullscreenExit.value = enteredFullscreen
     previewVisible.value = true
     previewOpened = true
+  } catch (error) {
+    if (isCurrentSession(revision)) presentError(error, t('spreadsheet.load_error'))
   } finally {
     if (!previewOpened && enteredFullscreen && document.fullscreenElement === editorRootRef.value) {
       await document.exitFullscreen()
@@ -947,6 +1138,7 @@ const handleClosePreview = () => {
 
 const handleUniverReady = () => {
   univerApiRef.value = univerSheetRef.value?.getUniverApi()
+  bindCopyDraft(univerApiRef.value, copyDraft)
   univerInstanceRef.value = univerSheetRef.value?.getUniverInstance()
   if (isEmbedded) {
     onInitReady({ resourceId: session.id })
@@ -959,25 +1151,30 @@ provide('univerApi', univerApiRef)
 const restoreCachedDraft = async (sheetId: string, revision: number) => {
   const cachedDraft = getSpreadsheetDraftCache(sheetId)
   if (!cachedDraft) return
-  if (cachedDraft.sourceVersion !== spreadsheetVersion.value) {
-    deleteSpreadsheetDraftCache(sheetId)
-    return
-  }
 
   try {
-    const cachedWorkbookData = clearUniverProtectionResources(
-      parseSheetData(cachedDraft.sheetData) ?? createLocalizedDefaultWorkbookData()
-    )
+    const parsedWorkbook = parseSheetData(cachedDraft.sheetData)
+    if (!parsedWorkbook?.sheets) {
+      deleteSpreadsheetDraftCache(sheetId)
+      return
+    }
+    const cachedWorkbookData = clearUniverProtectionResources(parsedWorkbook)
     const cachedSheetData = serializeSheetData(cachedWorkbookData)
     const cacheHasChanges =
-      cachedSheetData !== baselineSheetData || cachedDraft.name !== baselineSpreadsheetName
+      cachedSheetData !== baselineSheetData ||
+      cachedDraft.name !== baselineSpreadsheetName ||
+      cachedDraft.remark !== baselineSpreadsheetRemark
     if (!cacheHasChanges) {
       deleteSpreadsheetDraftCache(sheetId)
       return
     }
 
+    const recoveryTip =
+      cachedDraft.baseVersion === spreadsheetVersion.value
+        ? 'spreadsheet.cache_use_tips'
+        : 'spreadsheet.draft_version_conflict'
     await ElMessageBox.confirm(t('commons.prompt'), {
-      tip: t('spreadsheet.cache_use_tips'),
+      tip: t(recoveryTip),
       confirmButtonText: t('visualization.yes'),
       cancelButtonText: t('visualization.no'),
       confirmButtonType: 'primary',
@@ -989,6 +1186,9 @@ const restoreCachedDraft = async (sheetId: string, revision: number) => {
     workbookData.value = cachedWorkbookData
     spreadsheetName.value = cachedDraft.name
     spreadsheetRemark.value = cachedDraft.remark
+    // 老草稿保留自己的保存基线；没有可信版本时，首次提交前单独确认。
+    draftVersionUnknown = cachedDraft.baseVersion === undefined
+    if (cachedDraft.baseVersion !== undefined) spreadsheetVersion.value = cachedDraft.baseVersion
     hasChanges.value = true
     cacheCurrentDraft(cachedSheetData)
   } catch {
@@ -999,6 +1199,7 @@ const restoreCachedDraft = async (sheetId: string, revision: number) => {
 }
 
 const loadSpreadsheet = async () => {
+  copyDraft = undefined
   cacheRawDraftBeforeUnload()
   const revision = ++sessionRevision
   loadController?.abort()
@@ -1012,6 +1213,7 @@ const loadSpreadsheet = async () => {
   spreadsheetName.value = t('spreadsheet.new_spreadsheet')
   spreadsheetRemark.value = ''
   spreadsheetVersion.value = 1
+  draftVersionUnknown = false
   spreadsheetStatus.value = SpreadsheetPublishStatus.Unpublished
   pendingPublish.value = false
   resourceGroupOptShow.value = false
@@ -1020,6 +1222,8 @@ const loadSpreadsheet = async () => {
   closePreviewOnFullscreenExit.value = false
   session.id = routeSheetId.value
   session.mode = routeMode.value
+  session.sourceId = routeSourceId.value
+  session.importId = routeImportId.value
   session.pid = routePid.value
   if (editorRootRef.value && document.fullscreenElement === editorRootRef.value) {
     await document.exitFullscreen().catch(error => console.warn(error))
@@ -1029,18 +1233,64 @@ const loadSpreadsheet = async () => {
   if (!isCurrentSession(revision)) return
 
   const sheetId = session.id
-  if (!sheetId) {
-    workbookData.value = createLocalizedDefaultWorkbookData()
+  if (!sheetId && session.mode !== 'copy') {
+    try {
+      let draft: ExcelImportDraft | undefined
+      if (isEmbedded) {
+        draft = takeEmbeddedImportDraft()
+      } else if (session.importId) {
+        draft = await takeImportDraft(session.importId)
+        if (!isCurrentSession(revision)) return
+        if (!draft) {
+          ElMessage.error(t('spreadsheet.excel_import.draftUnavailable'))
+          await handleBack()
+          return
+        }
+      }
+      const workbook = createLocalizedDefaultWorkbookData()
+      if (draft) {
+        spreadsheetName.value = draft.name
+        workbook.name = draft.name
+        workbook.sheetOrder = draft.sheets.map(sheet => sheet.id)
+        workbook.sheets = Object.fromEntries(
+          draft.sheets.map(sheet => [sheet.id, mergeWorksheetSnapshotWithDefault(sheet)])
+        )
+        // 首轮公式计算前加载 Univer 原生工作簿名称，保存和重开沿用同一份资源。
+        if (draft.definedNames.length) {
+          const names = buildDefinedNames(draft.definedNames)
+          const data = JSON.stringify(Object.fromEntries(names.map(item => [item.id, item])))
+          workbook.resources = [
+            ...(workbook.resources ?? []),
+            { name: 'SHEET_DEFINED_NAME_PLUGIN', data }
+          ]
+        }
+        hasChanges.value = true
+      }
+      workbookData.value = workbook
+    } catch (error) {
+      if (isCurrentSession(revision)) {
+        presentError(error, t('spreadsheet.excel_import.applyFailed'))
+        await handleBack()
+      }
+      return
+    }
     loading.value = false
     return
   }
 
   try {
     // 带资源 ID 的页面必须加载编辑稿，不能把新建空白内容保存到已有资源。
-    if (session.mode !== 'edit') {
+    let spreadsheetInfo: SpreadsheetVO
+    if (session.mode === 'copy' && session.sourceId) {
+      const sourceId = session.sourceId
+      spreadsheetInfo = await prepareCopy(sourceId)
+      if (!isCurrentSession(revision)) return
+      copyDraft = { sourceId, draftId: String(spreadsheetInfo.id) }
+    } else if (session.mode === 'edit' && sheetId) {
+      spreadsheetInfo = await findEditById(sheetId, controller.signal)
+    } else {
       throw new Error('Invalid spreadsheet edit mode')
     }
-    const spreadsheetInfo = await findEditById(sheetId, controller.signal)
     if (!isCurrentSession(revision)) return
     if (!spreadsheetInfo) {
       throw new Error('Spreadsheet not found')
@@ -1059,7 +1309,7 @@ const loadSpreadsheet = async () => {
     spreadsheetVersion.value = spreadsheetInfo.version ?? 1
     updateSavedBaseline(serializeSheetData(workbookData.value), spreadsheetInfo.name)
 
-    await restoreCachedDraft(sheetId, revision)
+    if (sheetId) await restoreCachedDraft(sheetId, revision)
     if (!isCurrentSession(revision)) return
     loading.value = false
   } catch (e) {
@@ -1067,18 +1317,32 @@ const loadSpreadsheet = async () => {
     console.error(e)
     presentError(e, t('spreadsheet.load_error'))
     loading.value = true
+    if (session.mode === 'copy') await handleBack()
   }
 }
 
 if (!isEmbedded) {
   onBeforeRouteUpdate((to, from) => {
-    if (to.query.id === from.query.id && to.query.opt === from.query.opt) return true
+    if (
+      to.query.id === from.query.id &&
+      to.query.sourceId === from.query.sourceId &&
+      to.query.opt === from.query.opt &&
+      to.query.importId === from.query.importId
+    )
+      return true
     // 新建保存只补充当前会话的 ID，不属于切换资源。
-    if (!loading.value && to.query.id === session.id && to.query.opt === session.mode) return true
+    if (
+      !loading.value &&
+      to.query.id === session.id &&
+      to.query.sourceId === session.sourceId &&
+      to.query.opt === session.mode &&
+      to.query.importId === session.importId
+    )
+      return true
     return confirmLeave()
   })
   onBeforeRouteLeave(() => discardAndLeave || confirmLeave())
-  watch([routeSheetId, routeMode], () => {
+  watch([routeSheetId, routeMode, routeImportId, routeSourceId], () => {
     if (router.currentRoute.value.path !== editorRoutePath) return
     if (!loading.value && sessionMatchesRoute.value) return
     void loadSpreadsheet()
@@ -1090,6 +1354,7 @@ onBeforeMount(() => {
 })
 
 onMounted(() => {
+  if (!isEmbedded) startImportDraftCleanup()
   window.addEventListener('pagehide', cacheRawDraftBeforeUnload)
 })
 
@@ -1110,7 +1375,7 @@ onBeforeUnmount(() => {
     ref="editorRootRef"
     class="spreadsheet-editor"
     :class="{ embedded: isEmbedded }"
-    v-loading="loading || openingOuterParams"
+    v-loading="loading || openingOuterParams || (session.mode === 'copy' && saving)"
   >
     <SpreadsheetToolbar
       :key="sessionRevision"
@@ -1118,11 +1383,15 @@ onBeforeUnmount(() => {
       :saving="saving"
       :publishing="publishing"
       :recovering="recovering"
-      :disabled="!sessionAvailable || openingOuterParams || outerParamsVisible"
+      :publish-disabled="session.mode === 'copy'"
+      :disabled="!sessionAvailable || openingOuterParams || outerParamsVisible || copyFieldBusy"
       :status="spreadsheetStatus"
+      :export-available="exportAvailable"
+      :export-disabled="exportDisabled"
       @back="handleBack"
       @save="handleSave"
-      @export="handleExport"
+      @import-excel="openExcelImport"
+      @export-excel="openExcelExport"
       @preview="handlePreview"
       @fullscreen-preview="handleFullscreenPreview"
       @publish="handlePublish"
@@ -1131,6 +1400,18 @@ onBeforeUnmount(() => {
       @replace-dataset="handleOpenWorkbookDatasetReplacement"
       @outer-params="handleOpenOuterParams"
       @rename="handleRename"
+    />
+
+    <SpreadsheetExcelExport
+      ref="excelExportRef"
+      source="edit"
+      :resource-id="session.id"
+      :name="spreadsheetName"
+      :dirty="hasChanges"
+      :sheet="univerSheetRef"
+      :disabled="exportDisabled"
+      :get-edit-data="getExportSheetData"
+      hide-trigger
     />
 
     <div class="editor-main">
@@ -1156,16 +1437,29 @@ onBeforeUnmount(() => {
         />
       </div>
     </div>
+    <SpreadsheetExcelImportDialog
+      v-if="importVisible"
+      v-model="importVisible"
+      mode="append"
+      :target-name="spreadsheetName"
+      :existing-names="importExistingNames"
+      :existing-defined-names="importExistingDefinedNames"
+      :date-system="importDateSystem"
+      :apply="appendFromExcel"
+    />
     <SpreadsheetResourceGroupOpt
       v-if="resourceGroupOptShow"
       ref="resourceGroupOpt"
+      :draft-id="copyDraft?.draftId"
+      :saving="saving"
       @finish="resourceOptFinish"
-      @cancel="pendingPublish = false"
+      @cancel="cancelSaveDialog"
     />
     <SpreadsheetOuterParamsDialog
       v-if="outerParamsVisible && session.id"
       v-model="outerParamsVisible"
       :spreadsheet-id="session.id"
+      :expected-version="outerParamsExpectedVersion"
       :context="outerParamsContext"
       @saved="handleOuterParamsSaved"
     />

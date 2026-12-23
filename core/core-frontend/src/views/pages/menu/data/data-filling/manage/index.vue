@@ -1,4 +1,6 @@
 <script lang="tsx" setup>
+import ResourceMoveDialog from '@/views/common/ResourceMoveDialog.vue'
+import { canOfferMove } from '@/views/common/resourceMove'
 import icon_intoItem_outlined from '@/assets/svg/icon_into-item_outlined.svg'
 import icon_rename_outlined from '@/assets/svg/icon_rename_outlined.svg'
 import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
@@ -56,6 +58,8 @@ import type { BusiTreeNode } from '@/models/tree/TreeNode'
 import { useMoveLine } from '@/hooks/web/useMoveLine'
 import { cloneDeep, filter, forEach, forIn, includes, join, map, some } from 'lodash-es'
 import treeSort from '@/utils/treeSortUtils'
+import { useResourceTreeSearch } from '@/utils/resourceTreeSearch'
+import { getHighlightSegments } from '@/utils/utils'
 import { useCache } from '@/hooks/web/useCache'
 import InfoDetail from '@/views/menu/data/data-filling/manage/InfoDetail.vue'
 import GridTable from '@/components/grid-table/src/GridTable.vue'
@@ -155,7 +159,7 @@ const showDownloadDrawer = ref(false)
 const { width, node } = useMoveLine('DATA-FILLING')
 
 const rootManage = ref(false)
-const disabledMove = ref(true)
+const moveDialog = ref<InstanceType<typeof ResourceMoveDialog>>()
 const dsName = ref('')
 const rawDatasourceList = ref([])
 
@@ -424,8 +428,8 @@ const handleNodeClick = data => {
 const dsListTree = ref()
 const expandedKey = ref([])
 const dsListTreeShow = ref(true)
-watch(dsName, (val: string) => {
-  dsListTree.value.filter(val)
+const { filterNode } = useResourceTreeSearch(dsListTree, dsName, {
+  canView: data => data.weight > 0
 })
 const updateTreeExpand = () => {
   dsListTreeShow.value = false
@@ -447,11 +451,6 @@ const nodeCollapse = data => {
   if (data.id) {
     expandedKey.value.splice(expandedKey.value.indexOf(data.id), 1)
   }
-}
-
-const filterNode = (value: string, data: BusiTreeNode) => {
-  if (!value) return true
-  return data.name?.toLowerCase().includes(value.toLowerCase())
 }
 
 const handleEdit = async data => {
@@ -522,6 +521,10 @@ const handleFormTree = (cmd: string, data?: Tree) => {
   }
 }
 const operation = (cmd: string, data: Tree, nodeType: string) => {
+  if (cmd === 'move') {
+    moveDialog.value?.open('data-filling', data, originResourceTree)
+    return
+  }
   if (cmd === 'copy') {
     handleCopy(data)
   } else if (cmd === 'delete') {
@@ -620,8 +623,7 @@ const getMenuList = (val: boolean, data?: any) => {
         }
       ].concat(menuList)
   return list.filter(item => {
-    if (disabledMove.value && item.command === 'move') return false
-    if (data?.orgRoot && item.command === 'move') return false
+    if (item.command === 'move') return canOfferMove(data, !appStore.getXpackValid)
     return true
   })
 }
@@ -1094,17 +1096,25 @@ function getMultipleValueList(data) {
           </el-input>
           <el-dropdown @command="handleSortTypeChange" trigger="click">
             <el-icon class="filter-icon-span">
-              <el-tooltip :offset="16" effect="dark" :content="sortTypeTip" placement="top">
-                <Icon v-if="state.curSortType.includes('asc')" name="dv-sort-asc" class="opt-icon">
+              <el-tooltip
+                v-if="state.curSortType.includes('asc')"
+                :offset="16"
+                effect="dark"
+                :content="sortTypeTip"
+                placement="top"
+              >
+                <Icon name="dv-sort-asc" class="opt-icon">
                   <dvSortAsc />
                 </Icon>
               </el-tooltip>
-              <el-tooltip :offset="16" effect="dark" :content="sortTypeTip" placement="top">
-                <Icon
-                  v-if="state.curSortType.includes('desc')"
-                  name="dv-sort-desc"
-                  class="opt-icon"
-                >
+              <el-tooltip
+                v-if="state.curSortType.includes('desc')"
+                :offset="16"
+                effect="dark"
+                :content="sortTypeTip"
+                placement="top"
+              >
+                <Icon name="dv-sort-desc" class="opt-icon">
                   <dvSortDesc class="svg-icon opt-icon" />
                 </Icon>
               </el-tooltip>
@@ -1161,7 +1171,15 @@ function getMultipleValueList(data) {
                     :title="node.label"
                     class="label-tooltip ellipsis"
                     :class="data.type === 'Excel' && 'excel'"
-                    >{{ node.label }}</span
+                    ><template
+                      v-for="(segment, index) in getHighlightSegments(node.label, dsName)"
+                      :key="index"
+                    >
+                      <span v-if="segment.highlight" class="resource-tree-highlight">{{
+                        segment.text
+                      }}</span>
+                      <template v-else>{{ segment.text }}</template>
+                    </template></span
                   >
                 </el-tooltip>
                 <span
@@ -1169,7 +1187,15 @@ function getMultipleValueList(data) {
                   :title="node.label"
                   class="label-tooltip ellipsis"
                   :class="data.type === 'Excel' && 'excel'"
-                  >{{ node.label }}</span
+                  ><template
+                    v-for="(segment, index) in getHighlightSegments(node.label, dsName)"
+                    :key="index"
+                  >
+                    <span v-if="segment.highlight" class="resource-tree-highlight">{{
+                      segment.text
+                    }}</span>
+                    <template v-else>{{ segment.text }}</template>
+                  </template></span
                 >
                 <div class="icon-more" v-if="data.weight >= 7">
                   <handle-more
@@ -1329,7 +1355,8 @@ function getMultipleValueList(data) {
                   @click="drawerMainOpen"
                   :disabled="dsLoading || !state.paginationConfig.key"
                   :plain="!!searchConditions.length"
-                  :class="searchConditions.length ? 'filter-condition-button' : 'filter-button'"
+                  :secondary="!searchConditions.length"
+                  :class="{ 'filter-condition-button': searchConditions.length }"
                 >
                   <template #icon>
                     <Icon name="icon-filter">
@@ -1490,7 +1517,10 @@ function getMultipleValueList(data) {
         </div>
       </template>
       <template v-else-if="mounted">
-        <empty-background :description="t('data_fill.on_the_left')" img-type="select" />
+        <empty-background
+          :description="t('data_fill.on_the_left')"
+          img-type="select-left-resource"
+        />
       </template>
     </div>
   </div>
@@ -1527,6 +1557,7 @@ function getMultipleValueList(data) {
       @finish="finishUpload"
     />
   </el-drawer>
+  <ResourceMoveDialog ref="moveDialog" @moved="listDf()" @refresh="listDf()" />
 </template>
 
 <style lang="less" scoped>
@@ -1850,7 +1881,7 @@ function getMultipleValueList(data) {
 
         .name {
           margin-left: 8px;
-          max-width: 200px;
+          max-width: 400px;
         }
 
         .create-user {

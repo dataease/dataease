@@ -1,6 +1,9 @@
 package io.dataease.dataset.server;
 
 
+import io.dataease.ai.audit.AiAuditDrafts;
+import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.api.dataset.DatasetTreeApi;
 import io.dataease.api.dataset.dto.DataSetExportRequest;
 import io.dataease.api.dataset.dto.DatasetNodeDTO;
@@ -19,6 +22,7 @@ import io.dataease.log.DeLog;
 import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
 import io.dataease.model.ResourceDeleteRequest;
+import io.dataease.resource.CoreResourceMoveStore;
 import io.dataease.resource.RootFolderCreatePermissionManage;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletResponse;
@@ -34,7 +38,12 @@ import java.util.*;
 @RequestMapping("datasetTree")
 public class DatasetTreeServer implements DatasetTreeApi {
     @Resource
+    private CoreResourceMoveStore resourceMoveStore;
+
+    @Resource
     private DatasetGroupManage datasetGroupManage;
+    @Resource
+    private AiAuditDrafts aiAuditDrafts;
     @Resource
     private io.dataease.dataset.dao.auto.mapper.CoreDatasetGroupRepository coreDatasetGroupRepository;
     @Resource
@@ -50,15 +59,8 @@ public class DatasetTreeServer implements DatasetTreeApi {
     public DatasetGroupInfoDTO save(DatasetGroupInfoDTO datasetNodeDTO) throws Exception {
         if (datasetNodeDTO.getId() == null) {
             rootFolderCreatePermissionManage.check(datasetNodeDTO.getPid(), BusiResourceEnum.DATASET);
-        } else if (datasetNodeDTO.getPid() != null) {
-            var saved = coreDatasetGroupRepository.findById(datasetNodeDTO.getId()).orElseThrow(() ->
-                    io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.NOT_FOUND,
-                            "i18n_error_not_found"));
-            if (!Objects.equals(saved.getPid(), datasetNodeDTO.getPid())) {
-                rootFolderCreatePermissionManage.check(datasetNodeDTO.getPid(), BusiResourceEnum.DATASET);
-            }
         }
-        return datasetGroupManage.save(datasetNodeDTO, false, true);
+        return saveDataset(datasetNodeDTO);
     }
 
     @DeLog(id = "#p0.id", ot = LogOT.MODIFY, st = LogST.DATASET)
@@ -75,14 +77,24 @@ public class DatasetTreeServer implements DatasetTreeApi {
     @Override
     public DatasetNodeDTO create(DatasetGroupInfoDTO dto) throws Exception {
         rootFolderCreatePermissionManage.check(dto.getPid(), BusiResourceEnum.DATASET);
-        return datasetGroupManage.save(dto, false, true);
+        return saveDataset(dto);
+    }
+
+    private DatasetGroupInfoDTO saveDataset(DatasetGroupInfoDTO dto) throws Exception {
+        String draftId = dto.getId() == null ? dto.getAiDatasetDraftId() : null;
+        DatasetGroupInfoDTO saved = datasetGroupManage.save(dto, false, true);
+        // The save transaction has committed and released the resource lock.
+        if (draftId != null && "dataset".equalsIgnoreCase(saved.getNodeType())) {
+            aiAuditDrafts.bindAfterSave(draftId, saved.getId());
+        }
+        return saved;
     }
 
     @DeLog(id = "#p0.id", ot = LogOT.MODIFY, st = LogST.DATASET)
     @Override
     public DatasetNodeDTO move(DatasetGroupInfoDTO dto) throws Exception {
-        rootFolderCreatePermissionManage.check(dto.getPid(), BusiResourceEnum.DATASET);
-        return datasetGroupManage.move(dto);
+        resourceMoveStore.move(BusiResourceEnum.DATASET, dto.getId(), dto.getPid(), dto);
+        return dto;
     }
 
     @Override

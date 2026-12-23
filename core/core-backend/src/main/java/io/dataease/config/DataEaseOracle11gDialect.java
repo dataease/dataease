@@ -8,6 +8,7 @@ import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.mapping.Table;
 import org.hibernate.dialect.OracleSqlAstTranslator;
 import org.hibernate.query.sqm.FetchClauseType;
+import org.hibernate.service.spi.ServiceRegistryImplementor;
 import org.hibernate.sql.ast.SqlAstTranslator;
 import org.hibernate.sql.ast.SqlAstTranslatorFactory;
 import org.hibernate.sql.ast.spi.StandardSqlAstTranslatorFactory;
@@ -18,6 +19,9 @@ import org.hibernate.tool.schema.internal.StandardTableExporter;
 import org.hibernate.tool.schema.internal.StandardTableMigrator;
 import org.hibernate.tool.schema.internal.TableMigrator;
 import org.hibernate.tool.schema.spi.Exporter;
+import org.hibernate.tool.schema.spi.SchemaManagementTool;
+
+import java.util.Map;
 
 /**
  * Oracle 11g 以下 版本的方言实现，主要是分页不支持offset和fetch语法
@@ -26,6 +30,12 @@ import org.hibernate.tool.schema.spi.Exporter;
  * @date 2025/7/4 16:40
  **/
 public class DataEaseOracle11gDialect extends OracleDialect {
+
+    @Override
+    public SchemaManagementTool getFallbackSchemaManagementTool(Map<String, Object> configurationValues,
+                                                                ServiceRegistryImplementor registry) {
+        return new DataEaseOracleSchemaManagementTool();
+    }
 
     @Override
     public Exporter<Table> getTableExporter() {

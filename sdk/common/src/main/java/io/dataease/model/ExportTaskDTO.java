@@ -17,6 +17,7 @@ public class ExportTaskDTO  {
 
     private String fileSizeUnit;
 
+    @JsonSerialize(using = ToStringSerializer.class)
     private Long exportFrom;
 
     private String exportStatus;

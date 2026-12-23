@@ -6,12 +6,14 @@ import {
   originNameHandleBackWithArr
 } from '@/utils/CalculateFields'
 import { type Field } from '@/api/chart'
+import type { Field as DatasetField } from '@/views/visualized/data/dataset/form/util'
 import { cloneDeep } from 'lodash-es'
 import type { BusiTreeNode, BusiTreeRequest } from '@/models/tree/TreeNode'
 import { filterFreeFolder, nameTrim } from '@/utils/utils'
 export interface DatasetOrFolder {
   name: string
   action?: string
+  aiDatasetDraftId?: string
   isCross?: boolean
   id?: number | string
   pid?: number | string
@@ -71,6 +73,9 @@ export interface Dataset {
 }
 
 export interface Table {
+  semanticDescription?: string
+  semanticGrain?: string
+  semanticConfirmed?: boolean
   datasourceId: string
   name: string
   tableName: string
@@ -133,24 +138,35 @@ export const moveDatasetTree = async (data: DatasetOrFolder): Promise<IResponse>
   })
 }
 
-export const getDatasetTree = async (data: BusiTreeRequest): Promise<IResponse> => {
+export const getDatasetTree = async (
+  data: BusiTreeRequest,
+  handleErrorLocally = false
+): Promise<IResponse> => {
   data.busiFlag = 'dataset'
-  return request.post({ url: '/datasetTree/tree', data }).then(res => {
+  return request.post({ url: '/datasetTree/tree', data, handleErrorLocally }).then(res => {
     return res?.data
   })
 }
 
-export const getDatasetCreationFolders = async (): Promise<BusiTreeNode[]> => {
-  const res = await getDatasetTree({ leaf: false, weight: 7 })
+export const getDatasetCreationFolders = async (
+  handleErrorLocally = false
+): Promise<BusiTreeNode[]> => {
+  const res = await getDatasetTree({ leaf: false, weight: 7 }, handleErrorLocally)
   const folders = (res ?? []) as unknown as BusiTreeNode[]
   filterFreeFolder(folders, 'dataset')
   return folders
 }
 
-export const barInfoApi = async (id, signal?: AbortSignal): Promise<IResponse> => {
-  return request.get({ url: `/datasetTree/barInfo/${id}`, data: {}, signal }).then(res => {
-    return res?.data
-  })
+export const barInfoApi = async (
+  id,
+  signal?: AbortSignal,
+  handleErrorLocally = false
+): Promise<IResponse> => {
+  return request
+    .get({ url: `/datasetTree/barInfo/${id}`, data: {}, signal, handleErrorLocally })
+    .then(res => {
+      return res?.data
+    })
 }
 
 export const delDatasetTree = async (data: {
@@ -195,18 +211,41 @@ export const getDatasourceList = async (weight?: number): Promise<IResponse> => 
 }
 
 export const getTables = async (data): Promise<Table[]> => {
-  return request.post({ url: `/datasource/getTables`, data }).then(res => {
-    return res?.data
-  })
+  return request.post({ url: `/datasource/getTables`, data }).then(res => res?.data)
 }
 
 export const getTableField = async (data, queryRequest?: QueryRequest): Promise<IResponse> => {
-  return request.post({ url: '/datasetData/tableField', data, queryRequest }).then(res => {
-    return res?.data
-  })
+  return request.post({ url: '/datasetData/tableField', data, queryRequest }).then(res => res?.data)
 }
 
-export const getPreviewData = async (data, queryRequest?: QueryRequest): Promise<IResponse> => {
+export interface SqlOutputEvidence {
+  columns: { name: string; type: string | null; extractedType: number | null }[]
+  token: string
+}
+
+export const getSqlOutputFields = async (
+  data: {
+    datasourceId: string
+    id: string
+    info: string
+    tableName: string
+    type: 'sql'
+    sqlVariableDetails?: string | null
+    isCross: boolean
+  },
+  queryRequest?: QueryRequest
+): Promise<{ fields: DatasetField[]; evidence?: SqlOutputEvidence | null }> => {
+  return request
+    .post({ url: '/datasetData/sqlOutputFields', data, queryRequest })
+    .then(res => res?.data)
+}
+
+export const getPreviewData = async (
+  data,
+  queryRequest?: QueryRequest
+): Promise<
+  IResponse & { validation?: 'DETAIL_PASS' | 'NO_PREVIEW_ROWS' | 'AGGREGATE_PLACEHOLDER' }
+> => {
   const copyData = cloneDeep(data)
   originNameHandle(copyData.allFields)
   return request
@@ -246,7 +285,7 @@ export const getDatasetDetails = async (id): Promise<Dataset> => {
   })
 }
 
-export const getPreviewSql = async (data): Promise<IResponse> => {
+export const getPreviewSql = async (data): Promise<IResponse & { previewEvidence?: string }> => {
   return request.post({ url: '/datasetData/previewSql', data }).then(res => {
     return res?.data
   })

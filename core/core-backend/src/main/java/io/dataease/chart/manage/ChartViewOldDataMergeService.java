@@ -1,10 +1,8 @@
 package io.dataease.chart.manage;
 import io.dataease.utils.LogUtil;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import io.dataease.dao.auto.entity.CoreChartView;
 import io.dataease.chart.dao.auto.mapper.CoreChartViewRepository;
-import io.dataease.extensions.view.dto.ChartCustomFilterItemDTO;
 import io.dataease.extensions.view.dto.ChartFieldCustomFilterDTO;
 import io.dataease.extensions.view.filter.FilterTreeItem;
 import io.dataease.extensions.view.filter.FilterTreeObj;
@@ -15,7 +13,6 @@ import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -43,23 +40,13 @@ public class ChartViewOldDataMergeService {
         }
 
         for (CoreChartView view : chartViewWithBLOBs) {
-            TypeReference<List<ChartFieldCustomFilterDTO>> tokenType = new TypeReference<>() {
-            };
-            List<ChartFieldCustomFilterDTO> fieldCustomFilter;
-            // 尝试将历史数据转成list，如果转换出现异常，则忽略该视图继续执行下一个
             try {
-                fieldCustomFilter = JsonUtil.parseList(view.getCustomFilter(), tokenType);
-            } catch (Exception e) {
-                continue;
-            }
-
-            if (CollectionUtils.isEmpty(fieldCustomFilter)) {
-                // 将 '[]' 转换成 '{}'
-                view.setCustomFilter("{}");
-            } else {
-                // array -> tree
-                FilterTreeObj tree = transArr2Obj(fieldCustomFilter);
+                FilterTreeObj tree = ChartConfigConverter.readFilter(view.getCustomFilter());
                 view.setCustomFilter((String) JsonUtil.toJSONString(tree));
+            } catch (io.dataease.exception.DEException e) {
+                // 损坏配置保留原文，继续处理其他记录，不把解析失败写成空过滤器
+                LogUtil.error("Invalid chart filter: " + view.getId());
+                continue;
             }
 
             try {
@@ -72,81 +59,7 @@ public class ChartViewOldDataMergeService {
     }
 
     public FilterTreeObj transArr2Obj(List<ChartFieldCustomFilterDTO> fieldCustomFilter) {
-        FilterTreeObj tree = new FilterTreeObj();
-        tree.setItems(new ArrayList<>());
-        if (fieldCustomFilter.size() == 1) {
-            ChartFieldCustomFilterDTO filterDTO = fieldCustomFilter.get(0);
-            tree.setLogic(filterDTO.getLogic());
-            if (StringUtils.equalsIgnoreCase(filterDTO.getFilterType(), "enum")) {
-                FilterTreeItem item = new FilterTreeItem();
-                item.setType("item");
-                item.setFieldId(filterDTO.getId());
-                item.setFilterType(filterDTO.getFilterType());
-                item.setEnumValue(filterDTO.getEnumCheckField());
-                tree.getItems().add(item);
-            } else {
-                List<ChartCustomFilterItemDTO> filter = filterDTO.getFilter();
-                if (CollectionUtils.isNotEmpty(filter)) {
-                    for (ChartCustomFilterItemDTO f : filter) {
-                        FilterTreeItem item = new FilterTreeItem();
-                        item.setType("item");
-                        item.setFieldId(filterDTO.getId());
-                        item.setFilterType(filterDTO.getFilterType());
-                        item.setTerm(f.getTerm());
-                        item.setValue(f.getValue());
-                        item.setEnumValue(new ArrayList<>());
-                        tree.getItems().add(item);
-                    }
-                }
-            }
-        } else {
-            tree.setLogic("and");
-            for (ChartFieldCustomFilterDTO dto : fieldCustomFilter) {
-                if (StringUtils.equalsIgnoreCase(dto.getFilterType(), "enum")) {
-                    FilterTreeItem item = new FilterTreeItem();
-                    item.setType("item");
-                    item.setFieldId(dto.getId());
-                    item.setFilterType(dto.getFilterType());
-                    item.setEnumValue(dto.getEnumCheckField());
-                    tree.getItems().add(item);
-                } else {
-                    List<ChartCustomFilterItemDTO> filter = dto.getFilter();
-                    if (CollectionUtils.isNotEmpty(filter)) {
-                        if (filter.size() == 1) {
-                            ChartCustomFilterItemDTO f = filter.get(0);
-                            FilterTreeItem item = new FilterTreeItem();
-                            item.setType("item");
-                            item.setFieldId(dto.getId());
-                            item.setFilterType(dto.getFilterType());
-                            item.setTerm(f.getTerm());
-                            item.setValue(f.getValue());
-                            item.setEnumValue(new ArrayList<>());
-                            tree.getItems().add(item);
-                        } else {
-                            FilterTreeItem item = new FilterTreeItem();
-                            item.setType("tree");
-                            item.setEnumValue(new ArrayList<>());
-                            FilterTreeObj subTree = new FilterTreeObj();
-                            subTree.setLogic(dto.getLogic());
-                            subTree.setItems(new ArrayList<>());
-                            for (ChartCustomFilterItemDTO f : filter) {
-                                FilterTreeItem itemTree = new FilterTreeItem();
-                                itemTree.setType("item");
-                                itemTree.setFieldId(dto.getId());
-                                itemTree.setFilterType(dto.getFilterType());
-                                itemTree.setTerm(f.getTerm());
-                                itemTree.setValue(f.getValue());
-                                itemTree.setEnumValue(new ArrayList<>());
-                                subTree.getItems().add(itemTree);
-                            }
-                            item.setSubTree(subTree);
-                            tree.getItems().add(item);
-                        }
-                    }
-                }
-            }
-        }
-        return tree;
+        return ChartConfigConverter.readFilter((String) JsonUtil.toJSONString(fieldCustomFilter));
     }
 
     /**
@@ -163,7 +76,7 @@ public class ChartViewOldDataMergeService {
         for (CoreChartView view : chartViewWithBLOBs) {
             FilterTreeObj filterTreeObj;
             try {
-                filterTreeObj = JsonUtil.parseObject(view.getCustomFilter(), FilterTreeObj.class);
+                filterTreeObj = ChartConfigConverter.readFilter(view.getCustomFilter());
             } catch (Exception e) {
                 continue;
             }
@@ -196,7 +109,7 @@ public class ChartViewOldDataMergeService {
         }
         for (FilterTreeItem item : items) {
             if (StringUtils.equalsIgnoreCase(item.getType(), "item")) {
-                item.setFilterTypeTime("dateValue");
+                if (item.getFilterTypeTime() == null) item.setFilterTypeTime("dateValue");
             } else {
                 doFix(item.getSubTree().getItems());
             }

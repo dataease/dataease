@@ -16,6 +16,12 @@ public class SpreadsheetOuterParamsDTO {
     @JsonSerialize(using = ToStringSerializer.class)
     private Long spreadsheetId;
 
+    /** 读取或保存外参后返回的电子表格版本。 */
+    private Integer version;
+
+    /** 保存外参时必须与当前电子表格版本一致。 */
+    private Integer expectedVersion;
+
     @NotNull
     private Boolean checked;
 

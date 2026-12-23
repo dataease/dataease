@@ -34,7 +34,7 @@ import {
   ViewMeta
 } from '@antv/s2'
 import { isEqual, isNumber, merge } from 'lodash-es'
-import { TABLE_EDITOR_PROPERTY, TABLE_EDITOR_PROPERTY_INNER } from './common'
+import { limitTableFrozenRows, TABLE_EDITOR_PROPERTY, TABLE_EDITOR_PROPERTY_INNER } from './common'
 const { t } = useI18n()
 
 class ImageCell extends CustomDataCell {
@@ -92,6 +92,8 @@ export class TableNormal extends S2ChartView<TableSheet> {
       'tableFreeze',
       'tableColumnFreezeHead',
       'tableRowFreezeHead',
+      'tableColumnFreezeTail',
+      'tableRowFreezeTail',
       'mergeCells'
     ],
     'summary-selector': ['showSummary', 'summaryLabel']
@@ -291,6 +293,8 @@ export class TableNormal extends S2ChartView<TableSheet> {
     if (tableCell.tableFreeze && !tableCell.mergeCells) {
       s2Options.frozen.colCount = tableCell.tableColumnFreezeHead ?? 0
       s2Options.frozen.rowCount = tableCell.tableRowFreezeHead ?? 0
+      s2Options.frozen.trailingColCount = tableCell.tableColumnFreezeTail ?? 0
+      s2Options.frozen.trailingRowCount = tableCell.tableRowFreezeTail ?? 0
     }
     // tooltip
     this.configTooltip(chart, s2Options)
@@ -496,13 +500,14 @@ export class TableNormal extends S2ChartView<TableSheet> {
     const { showSummary, summaryLabel } = basicStyle
     const data = s2DataConfig.data
     const { xAxis, yAxis } = chart
-    if (showSummary && data?.length) {
+    const dataRowCount = data?.length ?? 0
+    const hasSummaryRow = showSummary && dataRowCount > 0
+    limitTableFrozenRows(s2Options.frozen, dataRowCount, hasSummaryRow)
+    if (hasSummaryRow) {
       // 设置汇总行高度和表头一致
       const heightByField = {}
       heightByField[data.length] = tableHeader.tableTitleHeight
       s2Options.style.rowCell = { heightByField }
-      // 计算汇总加入到数据里，冻结最后一行
-      s2Options.frozen.trailingRowCount = 1
       const summaryObj = getSummaryRow(
         data,
         yAxis,
@@ -520,7 +525,7 @@ export class TableNormal extends S2ChartView<TableSheet> {
     }
     s2Options.dataCell = (viewMeta, sheet) => {
       // 总计行处理
-      if (showSummary && viewMeta.rowIndex === data.length - 1) {
+      if (hasSummaryRow && viewMeta.rowIndex === dataRowCount) {
         if (viewMeta.colIndex === 0) {
           if (tableHeader.showIndex || xAxis?.length) {
             viewMeta.fieldValue = summaryLabel ?? t('chart.total_show')

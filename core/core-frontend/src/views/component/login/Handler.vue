@@ -1,6 +1,7 @@
 <template>
-  <div v-if="loginCategory.qrcode" :class="{'de-qr-hidden': !qrStatus}">
-    <QrTab 
+  <BindingCallback v-if="bindingCallback" login-page @failed="bindingFailed" />
+  <div v-if="loginCategory.qrcode" :class="{ 'de-qr-hidden': !qrStatus }">
+    <QrTab
       v-if="qrStatus"
       :wecom="loginCategory.wecom"
       :dingtalk="loginCategory.dingtalk"
@@ -8,34 +9,32 @@
       :larksuite="loginCategory.larksuite"
     />
   </div>
-  <el-divider v-if="anyEnable" class="de-other-login-divider">{{ t('login.other_login') }}</el-divider>
+  <el-divider v-if="anyEnable" class="de-other-login-divider">{{
+    t('login.other_login')
+  }}</el-divider>
   <el-form-item v-if="anyEnable" class="other-login-item">
-    <div class="login-list" >
-      <QrcodeLdap 
-        v-if="loginCategory.qrcode || loginCategory.ldap" 
-        ref="qrcodeLdapHandler" 
-        :qrcode="loginCategory.qrcode" 
+    <div class="login-list">
+      <QrcodeLdap
+        v-if="loginCategory.qrcode || loginCategory.ldap"
+        ref="qrcodeLdapHandler"
+        :qrcode="loginCategory.qrcode"
         :ldap="loginCategory.ldap"
         @status-change="qrStatusChange"
       />
-      <Oidc v-if="loginCategory.oidc" @switch-category="switcherCategory"/>
-      <Oauth2 ref="oauth2Handler" v-if="loginCategory.oauth2" @switch-category="switcherCategory"/>
-      <Cas v-if="loginCategory.cas" @switch-category="switcherCategory"/>
-      <Saml2 ref="saml2Handler" v-if="loginCategory.saml2"  @switch-category="switcherCategory"/>
+      <Oidc v-if="loginCategory.oidc" @switch-category="switcherCategory" />
+      <Oauth2 ref="oauth2Handler" v-if="loginCategory.oauth2" @switch-category="switcherCategory" />
+      <Cas v-if="loginCategory.cas" @switch-category="switcherCategory" />
+      <Saml2 ref="saml2Handler" v-if="loginCategory.saml2" @switch-category="switcherCategory" />
     </div>
   </el-form-item>
 
-  <mfa-step v-if="showMfa" :mfa-data="state.mfaData" @close="showMfa = false"/>
-  <platform-error v-if="platformLoginMsg" :msg="platformLoginMsg"/>
+  <mfa-step v-if="showMfa" :mfa-data="state.mfaData" @close="showMfa = false" />
+  <platform-error v-if="platformLoginMsg" :msg="platformLoginMsg" />
 </template>
 
 <script lang="ts" setup>
-import {
-  isBindingCallback,
-  pendingBinding,
-  bindingReturnPath,
-  bindingCallbackPath
-} from '@/utils/platformBinding'
+import { bindingCallbackState } from '@/utils/platformBinding'
+import BindingCallback from './BindingCallback.vue'
 import { exchangeOauth2Token, oauth2CodeKey } from '@/utils/oauth2Login'
 import { ref, onMounted, reactive, nextTick } from 'vue'
 import QrcodeLdap from './QrcodeLdap.vue'
@@ -47,13 +46,15 @@ import QrTab from './QrTab.vue'
 import request from '@/config/axios'
 import { useCache } from '@/hooks/web/useCache'
 import router from '@/router'
+import { loginReturnPath } from '@/utils/loginRedirect'
 import { platformLoginApi, platformTokenApi, loginCategoryApi } from '@/api/login'
 import type { MfaData } from '@/api/login'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import { getQueryString, isLarkPlatform, isPlatformClient, checkPlatform } from '@/utils/utils'
 import { loadClient, LoginCategory } from './PlatformClient'
 import MfaStep from './MfaStep.vue'
-import { logoutHandler } from "@/utils/logout";
+import { logoutHandler } from '@/utils/logout'
+import { consumeBindingFailure } from '@/utils/bindingFailure'
 import { useI18n } from '@/hooks/web/useI18n'
 import PlatformError from './PlatformError.vue'
 
@@ -78,31 +79,33 @@ const state = reactive({
     uid: ''
   } as MfaData
 })
-const emits = defineEmits(['switchTab', 'autoCallback'])
-const init = (cb) => {
-  queryCategoryStatus().then(res => {
-    if (res['data']) {
-      const list: any[] = res['data'] as any[]
-      list.forEach(item => {
-        loginCategory.value[item.name] = item.enable
-        if (item.enable) {
-          anyEnable.value = true
-        }
-      })
-    }
-    if (res?.code === 0) {
-      wsCache.delete('oidc-error')
-      !loadClient(loginCategory.value) && cb && cb()
-    } else if (!wsCache.get('oidc-error')) {
-      wsCache.set('oidc-error', 1)
-      window.location.reload()
-    }
-  }).catch(() => {
-    if (!wsCache.get('oidc-error')) {
-      wsCache.set('oidc-error', 1)
-      window.location.reload()
-    }
-  })
+const emits = defineEmits(['switchTab', 'autoCallback', 'mfa-start'])
+const init = cb => {
+  queryCategoryStatus()
+    .then(res => {
+      if (res['data']) {
+        const list: any[] = res['data'] as any[]
+        list.forEach(item => {
+          loginCategory.value[item.name] = item.enable
+          if (item.enable) {
+            anyEnable.value = true
+          }
+        })
+      }
+      if (res?.code === 0) {
+        wsCache.delete('oidc-error')
+        !loadClient(loginCategory.value) && cb && cb()
+      } else if (!wsCache.get('oidc-error')) {
+        wsCache.set('oidc-error', 1)
+        window.location.reload()
+      }
+    })
+    .catch(() => {
+      if (!wsCache.get('oidc-error')) {
+        wsCache.set('oidc-error', 1)
+        window.location.reload()
+      }
+    })
 }
 
 const qrStatusChange = (activeComponent: string) => {
@@ -116,18 +119,16 @@ const qrStatusChange = (activeComponent: string) => {
 const showMfa = ref(false)
 const toMfa = (mfa: MfaData) => {
   state.mfaData = mfa
+  emits('mfa-start')
   showMfa.value = true
-  if (document.getElementsByClassName('preheat-container')?.length) {
-    document.getElementsByClassName('preheat-container')[0].setAttribute('style', 'display: none;')
-  }
 }
 const ssoLogin = category => {
   const array = [
-    {category: 'ldap', proxy: ''},
-    {category: 'oidc', proxy: '/oidcbi/#'},
-    {category: 'cas', proxy: '/casbi/#'},
-    {category: 'oauth2', proxy: '/#'},
-    {category: 'saml2', proxy: '/#'},
+    { category: 'ldap', proxy: '' },
+    { category: 'oidc', proxy: '/oidcbi/#' },
+    { category: 'cas', proxy: '/casbi/#' },
+    { category: 'oauth2', proxy: '/#' },
+    { category: 'saml2', proxy: '/#' }
   ]
   if (category) {
     if (category === 1) {
@@ -138,9 +139,9 @@ const ssoLogin = category => {
 }
 
 const switcherCategory = (param: Categoryparam) => {
-  const {category, proxy} = param
+  const { category, proxy } = param
   const curOrigin = window.location.origin
-  const curLocation = getCurLocation()
+  const curLocation = loginReturnPath(router.currentRoute.value)
   if (!category || category === 'simple' || category === 'ldap') {
     qrStatus.value = false
     emits('switchTab', category || 'simple')
@@ -170,52 +171,47 @@ const switcherCategory = (param: Categoryparam) => {
   window.location.href = nextPage
 }
 
-const getCurLocation = () => {
-  let queryRedirectPath = '/workbranch/index'
-  if (router.currentRoute.value.query.redirect) {
-    queryRedirectPath = router.currentRoute.value.query.redirect as string
-  }
-  return queryRedirectPath
-}
-
-const platformLogin = origin => {  
-  platformLoginApi(origin, userStore.getToken).then(res => {
-    const mfa = res.data?.mfa
-    if (mfa?.enabled) {
-      mfa['origin'] = origin
-      toMfa(mfa)
-      return
-    }
-    const token = res.data.token
-    if (token && isPlatformClient()) {
-     wsCache.set('de-platform-client', true)
-    }
-    userStore.setToken(token)
-    userStore.setExp(res.data.exp)
-    userStore.setTime(Date.now())
-    if (origin === 10 || isLarkPlatform()) {
-      let locationHash = window.location.hash
-      if (locationHash?.startsWith('#/login?redirect=/')) {
-        locationHash = locationHash.replace('#/login?redirect=/', '#/')
+const platformLogin = origin => {
+  platformLoginApi(origin, userStore.getToken)
+    .then(res => {
+      const mfa = res.data?.mfa
+      if (mfa?.enabled) {
+        mfa['origin'] = origin
+        toMfa(mfa)
+        return
       }
-      window.location.href = window.location.origin + window.location.pathname + locationHash
-    } else {
-      const queryRedirectPath = getCurLocation()
-      router.push({ path: queryRedirectPath }) 
-    }
-  }).catch((e: any) => {
-    userStore.setToken('')
-    if (isLarkPlatform()) {
-      setTimeout(() => {
-        window.location.href = window.location.origin + window.location.pathname + window.location.hash
-      }, 2000)
-    } else {
-      setTimeout(() => {
-        logoutHandler(true, true)
-        platformLoginMsg.value = e?.message || e
-      }, 1500);
-    }
-  })
+      const token = res.data.token
+      if (token && isPlatformClient()) {
+        wsCache.set('de-platform-client', true)
+      }
+      userStore.setToken(token)
+      userStore.setExp(res.data.exp)
+      userStore.setTime(Date.now())
+      if (origin === 10 || isLarkPlatform()) {
+        const route = router.currentRoute.value
+        const locationHash =
+          route.path === '/login' && route.query.redirect
+            ? '#' + loginReturnPath(route)
+            : window.location.hash
+        window.location.href = window.location.origin + window.location.pathname + locationHash
+      } else {
+        router.push(loginReturnPath(router.currentRoute.value))
+      }
+    })
+    .catch((e: any) => {
+      userStore.setToken('')
+      if (isLarkPlatform()) {
+        setTimeout(() => {
+          window.location.href =
+            window.location.origin + window.location.pathname + window.location.hash
+        }, 2000)
+      } else {
+        setTimeout(() => {
+          logoutHandler(true, true)
+          platformLoginMsg.value = e?.message || e
+        }, 1500)
+      }
+    })
 }
 
 const queryCategoryStatus = () => {
@@ -245,7 +241,7 @@ const larkToken = async () => {
   return res.data
 }
 
-const saml2Token = (cb) => {
+const saml2Token = cb => {
   const token = getQueryString('saml2Token')
   if (!token) {
     return
@@ -254,18 +250,20 @@ const saml2Token = (cb) => {
   cb && cb()
 }
 
-const oauth2Token = (cb) => {
+const oauth2Token = cb => {
   const state = getQueryString('state') || ''
   const code = getQueryString(oauth2CodeKey(state))
-  exchangeOauth2Token(code, state).then(res => {
-    userStore.setToken(res.data.token)
-    cb && cb()
-  }).catch(() => {
-    setTimeout(() => {
-      window.location.href = window.location.origin + window.location.pathname + window.location.hash
-    }, 2000)
-  })
-  
+  exchangeOauth2Token(code, state)
+    .then(res => {
+      userStore.setToken(res.data.token)
+      cb && cb()
+    })
+    .catch(() => {
+      setTimeout(() => {
+        window.location.href =
+          window.location.origin + window.location.pathname + window.location.hash
+      }, 2000)
+    })
 }
 
 const larksuiteToken = async () => {
@@ -315,7 +313,8 @@ const auto2Platform = async () => {
       } else {
         resultParam.loadingText = '加载中...'
         document.getElementsByClassName('ed-loading-text')?.length &&
-          (document.getElementsByClassName('ed-loading-text')[0]['innerText'] = resultParam.loadingText)
+          (document.getElementsByClassName('ed-loading-text')[0]['innerText'] =
+            resultParam.loadingText)
       }
       nextTick(() => {
         ssoLogin(res.data)
@@ -329,23 +328,20 @@ const auto2Platform = async () => {
   emits('autoCallback', resultParam)
 }
 
+const bindingCallback = bindingCallbackState()
+const bindingFailed = () => emits('autoCallback', { preheat: false, activeName: 'simple' })
 onMounted(() => {
+  if (bindingCallback) return
+  const failedBinding = consumeBindingFailure()
   wsCache.delete('de-platform-client')
   init(async () => {
+    if (failedBinding) return bindingFailed()
     const state = callBackType()
-    if (isBindingCallback(state)) {
-      const pending = pendingBinding(state)
-      if (pending && pending.returnPath !== bindingReturnPath()) {
-        window.location.replace(
-          bindingCallbackPath(pending) + window.location.search + window.location.hash
-        )
-      }
-      return
-    } else if (window.location.pathname.includes('/casbi/')) {
+    if (window.location.pathname.includes('/casbi/')) {
       platformLogin(3)
     } else if (window.location.pathname.includes('/oidcbi/')) {
       platformLogin(2)
-    } else if(state?.includes('dingtalk')) {
+    } else if (state?.includes('dingtalk')) {
       await dingtalkToken()
       platformLogin(5)
     } else if (state?.includes('larksuite')) {
@@ -372,9 +368,9 @@ onMounted(() => {
 })
 
 defineExpose({
-  ssoLogin, toMfa
+  ssoLogin,
+  toMfa
 })
-
 </script>
 
 <style lang="less" scoped>
@@ -389,7 +385,7 @@ defineExpose({
   display: none;
 }
 .de-other-login-divider {
-  border-top: 1px solid #1F232926;
+  border-top: 1px solid #1f232926;
 }
 .other-login-item {
   margin-bottom: 0;

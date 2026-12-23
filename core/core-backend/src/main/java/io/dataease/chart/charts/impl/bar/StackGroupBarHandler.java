@@ -1,5 +1,6 @@
 package io.dataease.chart.charts.impl.bar;
 
+import jakarta.annotation.PostConstruct;
 import io.dataease.chart.utils.ChartDataBuild;
 import io.dataease.extensions.view.dto.*;
 import lombok.Getter;
@@ -12,8 +13,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
-import static io.dataease.extensions.view.dto.ChartAxis.extStack;
-import static io.dataease.extensions.view.dto.ChartAxis.xAxisExt;
 
 @Component
 public class StackGroupBarHandler extends BarHandler {

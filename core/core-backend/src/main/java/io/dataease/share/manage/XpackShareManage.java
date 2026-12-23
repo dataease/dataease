@@ -47,6 +47,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
@@ -134,7 +135,7 @@ public class XpackShareManage {
         }
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void doSwitcher(Long resourceId) {
         Long oid = shareAuthorizationManage.requireManage(resourceId);
         Long userId = V3UserUtil.getUid();
@@ -171,7 +172,7 @@ public class XpackShareManage {
         xpackShareRepository.saveAndFlush(xpackShare);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public String editUuid(XpackShareUuidEditor editor) {
         Long resourceId = editor.getResourceId();
         shareAuthorizationManage.requireManage(resourceId);
@@ -375,33 +376,36 @@ public class XpackShareManage {
         return System.currentTimeMillis() > xpackShare.getExp();
     }
 
+    private record SharePassword(String uuid, String pwd) {}
+
+    private SharePassword readPassword(String ciphertext) {
+        if (StringUtils.isBlank(ciphertext)) return null;
+        String text;
+        try {
+            text = RsaUtils.decryptStr(ciphertext);
+        } catch (RsaUtils.InvalidTransportException e) {
+            return null;
+        }
+        int separator = text.indexOf(',');
+        // Older links used an eight-character UUID without a separator.
+        if (separator < 0) {
+            return text.length() > 8 ? new SharePassword(text.substring(0, 8), text.substring(8)) : null;
+        }
+        if (separator == 0 || separator == text.length() - 1) return null;
+        return new SharePassword(text.substring(0, separator), text.substring(separator + 1));
+    }
+
     private boolean pwdValid(XpackShare xpackShare, String ciphertext) {
         if (StringUtils.isBlank(xpackShare.getPwd())) return true;
-        if (StringUtils.isBlank(ciphertext)) return false;
-        String text = RsaUtils.decryptStr(ciphertext);
-        int splitIndex = text.indexOf(",");
-        String pwd;
-        if (splitIndex == -1) {
-            splitIndex = 8;
-            pwd = text.substring(splitIndex);
-        } else {
-            pwd = text.substring(splitIndex + 1);
-        }
-        String uuid = text.substring(0, splitIndex);
-        return StringUtils.equals(xpackShare.getUuid(), uuid) && StringUtils.equals(xpackShare.getPwd(), pwd);
+        SharePassword password = readPassword(ciphertext);
+        return password != null && StringUtils.equals(xpackShare.getUuid(), password.uuid())
+                && StringUtils.equals(xpackShare.getPwd(), password.pwd());
     }
 
     public boolean validatePwd(XpackSharePwdValidator validator) {
-        String ciphertext = RsaUtils.decryptStr(validator.getCiphertext());
-        String pwd;
-        int splitIndex = ciphertext.indexOf(",");
-        if (splitIndex == -1) {
-            splitIndex = 8;
-            pwd = ciphertext.substring(splitIndex);
-        } else {
-            pwd = ciphertext.substring(splitIndex + 1);
-        }
-        String uuid = ciphertext.substring(0, splitIndex);
+        SharePassword password = readPassword(validator.getCiphertext());
+        if (password == null) return false;
+        String uuid = password.uuid();
         Specification<XpackShare> xpackShareSpec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(cb.equal(root.get("uuid"), uuid));
@@ -413,7 +417,7 @@ public class XpackShareManage {
         shareAuthorizationManage.requireValidShare(xpackShare);
         // Password verification is not share authorization. After reloading, the client
         // obtains its token from proxyInfo only after every share policy has passed.
-        return StringUtils.equals(xpackShare.getUuid(), uuid) && StringUtils.equals(xpackShare.getPwd(), pwd);
+        return StringUtils.equals(xpackShare.getUuid(), uuid) && StringUtils.equals(xpackShare.getPwd(), password.pwd());
     }
 
     private void generateLinkToken(XpackShare xpackShare, String ticket) {

@@ -30,6 +30,7 @@ public class CoreMaterialResourceAccess implements MaterialResourceAccess {
     @Resource private SnapshotDataVisualizationInfoRepository snapshots;
     @Resource private VisualizationTemplateRepository templates;
     @Resource private PerBusiResourceRepository registeredResources;
+    @Resource private io.dataease.resource.RootFolderCreatePermissionManage destinations;
     private final ObjectProvider<InteractiveAuthApi> authProvider;
 
     public CoreMaterialResourceAccess(ObjectProvider<InteractiveAuthApi> authProvider) {
@@ -56,7 +57,9 @@ public class CoreMaterialResourceAccess implements MaterialResourceAccess {
             boolean screen = "dataV".equals(context.getResourceType());
             BusiResourceEnum type = screen ? BusiResourceEnum.SCREEN : BusiResourceEnum.PANEL;
             Long parentId = context.getParentId();
-            if (parentId == null || parentId == 0L) {
+            if (!LicenseUtil.licenseValid()) {
+                destinations.check(parentId, type);
+            } else if (parentId == null || parentId == 0L) {
                 long menuId = (screen ? AuthResourceEnum.SCREEN : AuthResourceEnum.PANEL).getMenuId();
                 InteractiveAuthApi auth = requireAuth();
                 if (!auth.menuIds().contains(menuId) || !hasWritableDestination(auth, type)) throw denied();
@@ -126,7 +129,7 @@ public class CoreMaterialResourceAccess implements MaterialResourceAccess {
         if (V3UserUtil.getLink() != null) {
             io.dataease.utils.CommonBeanFactory.getBean(io.dataease.share.manage.ShareVisitorPermissionManage.class)
                     .require(io.dataease.share.manage.ShareVisitorPermissionManage.EXPORT_IMAGE);
-        } else {
+        } else if (LicenseUtil.licenseValid()) {
             DataVisualizationInfo resource = resources.findById(context.getResourceId()).orElseThrow(this::denied);
             requireAuth().checkAuth(new BusiPerCheckDTO(resource.getId(),
                     "dataV".equals(resource.getType()) ? BusiResourceEnum.SCREEN : BusiResourceEnum.PANEL,
@@ -160,7 +163,7 @@ public class CoreMaterialResourceAccess implements MaterialResourceAccess {
         boolean ownDraft = edit && Objects.equals(resource.getPid(), -1L)
                 && Objects.equals(resource.getCreateBy(), String.valueOf(uid));
         // Community trees exclude registered enterprise resources, even after a license expires.
-        if (!Objects.equals(uid, 1L) || V3UserUtil.getProxy().isProxy()
+        if (V3UserUtil.getProxy().isProxy()
                 || Boolean.TRUE.equals(resource.getDeleteFlag()) || !"leaf".equals(resource.getNodeType())
                 || (Objects.equals(resource.getPid(), -1L) && !ownDraft)
                 || registeredResources.existsById(resource.getId())) {

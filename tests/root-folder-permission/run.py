@@ -23,12 +23,19 @@ sources = [root / path for path in (
     'core/core-backend/src/main/java/io/dataease/config/MaterialImportAspect.java',
     'core/core-backend/src/main/java/io/dataease/visualization/server/DataVisualizationServer.java',
     'core/core-backend/src/main/java/io/dataease/resource/RootFolderCreatePermissionManage.java',
+    'core/core-backend/src/main/java/io/dataease/resource/CoreResourceMoveStore.java',
+    'core/core-backend/src/main/java/io/dataease/datasource/manage/DatasourceSaveOrchestrator.java',
+    'core/core-backend/src/main/java/io/dataease/visualization/manage/CoreVisualizationManage.java',
+    'sdk/api/api-base/src/main/java/io/dataease/api/ds/vo/BusiCreateFolderRequest.java',
+    'sdk/api/api-base/src/main/java/io/dataease/api/visualization/request/DataVisualizationBaseRequest.java',
+    'sdk/api/api-base/src/main/java/io/dataease/api/dataset/union/DatasetGroupInfoDTO.java',
     'core/core-backend/src/main/java/io/dataease/datasource/server/DatasourceServer.java',
     'core/core-backend/src/main/java/io/dataease/dataset/server/DatasetTreeServer.java',
     'core/core-backend/src/main/java/io/dataease/substitute/permissions/login/SubstituleLoginServer.java',
     'tests/root-folder-permission/Regression.java',
     'tests/root-folder-permission/CommunityRegression.java',
 )]
+sources += list((root / 'sdk/common/src/main/java/io/dataease/resource/move').glob('*.java'))
 
 
 def run(command):

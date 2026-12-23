@@ -12,7 +12,7 @@ import org.hibernate.annotations.Comment;
 @Setter
 @Entity
 @Comment("数据集分组表")
-@Table(name = "core_dataset_group")
+@Table(name = "core_dataset_group", indexes = @jakarta.persistence.Index(name = "idx_dataset_group_pid_id", columnList = "pid, id"))
 public class CoreDatasetGroup {
     @Id
     @Column(name = "id", nullable = false)

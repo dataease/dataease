@@ -21,7 +21,9 @@ let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 let countdownTimer: ReturnType<typeof setInterval> | undefined
 const business = computed(() =>
-  props.secretType.startsWith('ENGINE_')
+  props.secretType === 'AI_MODEL_API_KEY'
+    ? 'ai_model'
+    : props.secretType.startsWith('ENGINE_')
     ? 'engine'
     : props.secretType.startsWith('SYNC_')
     ? 'sync'

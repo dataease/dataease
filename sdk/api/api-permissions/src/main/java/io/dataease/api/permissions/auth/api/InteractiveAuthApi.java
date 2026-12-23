@@ -6,6 +6,7 @@ import com.github.xiaoymin.knife4j.annotations.ApiSupport;
 import io.dataease.api.permissions.auth.dto.*;
 import io.dataease.api.permissions.auth.vo.PermissionValVO;
 import io.dataease.api.permissions.auth.vo.ResourceNodeVO;
+import io.dataease.constant.BusiResourceEnum;
 import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
 import io.dataease.model.ExportTaskDTO;
@@ -17,12 +18,60 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @Tag(name = "内部资源交互")
 @ApiSupport(order = 998)
 @Hidden
 public interface InteractiveAuthApi {
+
+    /** Internal target authorization, deliberately unmapped. Old extensions and null/AOP returns deny. */
+    default Boolean checkAiAuditAccess(Long actorId, Long currentOrganizationId, Long proxyOrganizationId, Long auditOrganizationId) {
+        return Boolean.FALSE;
+    }
+
+    /** Internal intersection with caller-supplied audit scopes, where null identifies global records. */
+    default Set<Long> aiAuditOrganizations(Long actorId, Long currentOrganizationId, Long proxyOrganizationId,
+            Set<Long> candidates) {
+        var allowed = new HashSet<Long>();
+        for (Long candidate : candidates) {
+            try {
+                if (Boolean.TRUE.equals(checkAiAuditAccess(actorId, currentOrganizationId, proxyOrganizationId, candidate))) {
+                    allowed.add(candidate);
+                }
+            } catch (RuntimeException unavailable) {
+                // An old provider's failed target check grants no access to that target.
+            }
+        }
+        return allowed;
+    }
+
+    /** Internal only. Older extensions require the caller to check READ for each candidate. */
+    default Set<Long> readableAiAuditResources(BusiResourceEnum type, Set<Long> candidates) {
+        throw new UnsupportedOperationException("Batch audit resource authorization unavailable");
+    }
+
+    /** Explicit internal AI authorization. Missing capabilities and intercepted null results deny. */
+    default Boolean checkAiCommunityAllowed(Long actorId) { return Boolean.FALSE; }
+    default Boolean checkAiAllowed(Long actorId, Long organizationId, Long proxyOrganizationId, boolean configuration) { return Boolean.FALSE; }
+
+    /** 社区模式内部账号检查；复用已有认证身份，不检查企业菜单或组织。 */
+    default void checkAiCommunityAccess(Long actorId) {
+        throw new UnsupportedOperationException("AI community identity unavailable");
+    }
+
+    /** 全局 AI 配置目录的最小投影；无 HTTP 路由，不改变组织管理及业务资源授权。 */
+    record AiOrganization(Long id, String name, Long parentId) { }
+    default List<AiOrganization> aiOrganizations(Long actorId, Long organizationId, Long proxyOrganizationId) {
+        throw new UnsupportedOperationException("AI organization directory unavailable");
+    }
+
+    /** 内部 Java 调用：按明确主体校验 AI 身份及可选配置菜单使用权，不暴露 HTTP 路由。 */
+    default void checkAiAccess(Long actorId, Long organizationId, Long proxyOrganizationId, boolean configuration) {
+        throw new UnsupportedOperationException("AI authorization unavailable");
+    }
 
     @Operation(summary = "查询菜单ID")
     @ApiOperationSupport(order = 1)
@@ -70,6 +119,9 @@ public interface InteractiveAuthApi {
     @ApiOperationSupport(order = 8)
     @PostMapping("/checkAuth")
     void checkAuth(@RequestBody BusiPerCheckDTO checkDTO);
+
+    @PostMapping("/checkMenu")
+    void checkMenu(@RequestBody BusiPerCheckDTO checkDTO);
 
     /** Authorize a real destination directory before creating or moving resources.
      * Older permission providers must reject this operation rather than bypass authorization.

@@ -24,8 +24,8 @@ const sortFunc = (sortParams: SortFuncParam) => {
   const data = cloneDeep(sortParams.data)
   return data.sort((a, b) => {
     // 总计行放最后
-    if (a['SUMMARY']) {
-      return 1
+    if (a.SUMMARY || b.SUMMARY) {
+      return Number(Boolean(a.SUMMARY)) - Number(Boolean(b.SUMMARY))
     }
     const field = sortParams.sortFieldId
     const aValue = a[field]
@@ -45,7 +45,12 @@ const sortFunc = (sortParams: SortFuncParam) => {
     return aValue > bValue ? -1 : 1
   })
 }
-const sort = (type?) => {
+const sort = (type?: 'asc' | 'desc') => {
+  const sortDetails = props.table.store.get('sortDetails')
+  if (typeof sortDetails === 'function') {
+    sortDetails(props.meta.field, type)
+    return
+  }
   props.table.updateSortMethodMap(props.meta.field, type, true)
   props.table.emit(S2Event.RANGE_SORT, [
     {

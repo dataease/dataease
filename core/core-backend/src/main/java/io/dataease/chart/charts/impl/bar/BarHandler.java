@@ -2,6 +2,7 @@ package io.dataease.chart.charts.impl.bar;
 import io.dataease.utils.LogUtil;
 
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
+import jakarta.annotation.PostConstruct;
 import io.dataease.chart.charts.impl.YoyChartHandler;
 import io.dataease.engine.utils.Utils;
 import io.dataease.extensions.datasource.dto.DatasourceRequest;

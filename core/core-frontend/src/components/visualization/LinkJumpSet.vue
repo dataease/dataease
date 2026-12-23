@@ -149,13 +149,14 @@
                 </el-form-item>
               </el-header>
 
-              <el-main
-                class="settings-main"
-                :class="{ 'has-target-warning': targetLoadError || hasInvalidSpreadsheetBinding }"
-              >
+              <el-main class="settings-main">
                 <template v-if="state.linkJumpInfo">
                   <template v-if="isInternalTarget">
-                    <el-form label-position="top" class="main-form" v-loading="targetLoading">
+                    <el-form
+                      label-position="top"
+                      class="main-form internal-jump-form"
+                      v-loading="targetLoading"
+                    >
                       <div class="m-row">
                         <div style="flex: 1">
                           <el-form-item>
@@ -247,7 +248,6 @@
                             >
                             </el-tab-pane>
                             <el-tab-pane
-                              v-if="!isSpreadsheetTarget"
                               :label="t('visualization.with_filter_params')"
                               name="filter"
                             >
@@ -267,19 +267,8 @@
                             </el-col>
                             <el-col :span="8"></el-col>
                           </el-row>
-                          <div
-                            class="main-scrollbar-container"
-                            :class="{
-                              'main-scrollbar-container-min':
-                                state.linkJumpInfo?.jumpType === 'newPop'
-                            }"
-                          >
-                            <el-scrollbar
-                              height="fit-content"
-                              :max-height="
-                                state.linkJumpInfo?.jumpType === 'newPop' ? '138px' : '178px'
-                              "
-                            >
+                          <div class="main-scrollbar-container">
+                            <el-scrollbar>
                               <div
                                 style="display: flex; margin-bottom: 6px"
                                 v-for="(
@@ -420,21 +409,25 @@
                             </el-button>
                           </div>
                         </template>
-                        <template v-if="!isSpreadsheetTarget && state.activeCollapse === 'filter'">
+                        <template v-if="state.activeCollapse === 'filter'">
                           <template v-if="state.currentOutParams.length === 0">
-                            <span
-                              >{{ t('visualization.link_target_tips1')
-                              }}<a
+                            <span v-if="!isSpreadsheetTarget || targetDetailsLoaded">
+                              {{
+                                isSpreadsheetTarget
+                                  ? t('spreadsheet.no_published_outer_params')
+                                  : t('visualization.link_target_tips1')
+                              }}
+                              <a
                                 class="target_jump"
                                 @click="resourceEdit(state.linkJumpInfo.targetDvId)"
                                 >{{ t('visualization.link_target_tips2') }}</a
-                              ></span
-                            >
+                              >
+                            </span>
                           </template>
                           <template v-else-if="state.linkJumpCurFilterFieldArray.length === 0">
                             <span>{{ t('visualization.jump_no_banding_tips') }}</span>
                           </template>
-                          <template v-else-if="state.currentOutParams.length > 0">
+                          <template v-else>
                             <el-row style="margin-bottom: 8px" :gutter="8">
                               <el-col :span="12"> {{ t('visualization.source_filter') }} </el-col>
                               <el-col :span="1"></el-col>
@@ -442,22 +435,12 @@
                                 {{ t('visualization.link_outer_params') }}
                               </el-col>
                             </el-row>
-                            <div
-                              class="main-scrollbar-container"
-                              :class="{
-                                'main-scrollbar-container-min':
-                                  state.linkJumpInfo?.jumpType === 'newPop'
-                              }"
-                            >
-                              <el-scrollbar height="fit-content" max-height="178px">
+                            <div class="main-scrollbar-container">
+                              <el-scrollbar>
                                 <div
                                   style="display: flex; margin-bottom: 6px"
-                                  v-for="(
-                                    targetViewInfo, index
-                                  ) in state.linkJumpInfo.targetViewInfoList.filter(
-                                    item => item.targetType === 'outerParams'
-                                  )"
-                                  :key="index"
+                                  v-for="targetViewInfo in filterBindings"
+                                  :key="targetViewInfo.targetId"
                                 >
                                   <div style="flex: 1">
                                     <el-select
@@ -500,13 +483,20 @@
                                       :disabled="!targetViewInfo.sourceFieldActiveId"
                                       :placeholder="t('visualization.select_param')"
                                       style="width: 100%"
-                                      @change="viewInfoOnChange(targetViewInfo)"
+                                      @change="targetViewInfo.targetFieldId = '1000001'"
                                     >
                                       <el-option
                                         v-for="item in state.currentOutParams"
                                         :key="item.id"
                                         :label="item.title"
                                         :value="item.id"
+                                        :disabled="
+                                          isSpreadsheetTarget &&
+                                          filterBindings.some(
+                                            row =>
+                                              row !== targetViewInfo && row.targetViewId === item.id
+                                          )
+                                        "
                                       >
                                         <span class="custom-option">
                                           <Icon
@@ -540,7 +530,6 @@
                               </el-scrollbar>
                               <el-button
                                 style="margin-top: 8px"
-                                :disabled="!state.linkJumpInfo.targetDvId"
                                 type="primary"
                                 :icon="Plus"
                                 text
@@ -707,6 +696,7 @@ import { useEmitt } from '@/hooks/web/useEmitt'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import { useCache } from '@/hooks/web/useCache'
 import { useEmbedded } from '@/store/modules/embedded'
+import { getKeyList } from '@/custom-component/v-query/QueryUtils'
 import { guid } from '@/views/visualized/data/dataset/form/util'
 import treeSort from '@/utils/treeSortUtils'
 const OpenHandler = defineAsyncComponent(
@@ -739,6 +729,24 @@ const targetSource = computed(() =>
 const sourceFields = computed(() =>
   isSpreadsheetTarget.value ? state.spreadsheetSourceFields : state.linkJumpCurViewFieldArray
 )
+const filterBindings = computed(() =>
+  (state.linkJumpInfo?.targetViewInfoList || []).filter(item => item.targetType === 'outerParams')
+)
+const savedFilterBindings = new Set<string>()
+// 对照打开弹窗时的原值，区分历史残留和用户这次新增、修改的绑定。
+const filterBindingKey = (info, row) =>
+  JSON.stringify([
+    info.sourceFieldId,
+    info.targetDvId,
+    row.targetId,
+    row.sourceFieldActiveId,
+    row.targetViewId,
+    row.targetFieldId
+  ])
+const isSavedSpreadsheetFilter = (info, row) =>
+  info.linkType === 'spreadsheet' &&
+  row.targetType === 'outerParams' &&
+  savedFilterBindings.has(filterBindingKey(info, row))
 const targetLoading = ref(false)
 const targetTreeLoading = ref(false)
 const targetLoadError = ref('')
@@ -749,7 +757,8 @@ const hasInvalidSpreadsheetBinding = computed(
     targetDetailsLoaded.value &&
     state.linkJumpInfo?.targetViewInfoList.some(
       binding =>
-        binding.targetViewId && !isSpreadsheetBindingValid(binding, state.currentLinkPanelViewArray)
+        !isSavedSpreadsheetFilter(state.linkJumpInfo, binding) &&
+        !isSpreadsheetBindingValid(binding, state.currentLinkPanelViewArray)
     )
 )
 let dialogVersion = 0
@@ -837,6 +846,7 @@ const resetParams = () => {
   state.loading = false
   targetTreeLoading.value = false
   state.linkJump = null
+  savedFilterBindings.clear()
   state.linkJumpInfoArray = []
   state.linkJumpInfoXArray = []
   state.linkJumpCurViewFieldArray = []
@@ -858,7 +868,12 @@ const initCurFilterFieldArray = componentDataCheck => {
   componentDataCheck.forEach(componentItem => {
     if (componentItem.component === 'VQuery' && componentItem.propValue instanceof Array) {
       componentItem.propValue.forEach(filterItem => {
-        if (filterItem.checkedFields.includes(state.viewId)) {
+        // 树形控件的各层可以关联不同图表，取实际生效的层级绑定。
+        const tree = String(filterItem.displayType) === '9'
+        const viewIds = tree
+          ? getKeyList({ ...filterItem, displayType: '9' })
+          : filterItem.checkedFields
+        if (viewIds?.includes(state.viewId)) {
           state.linkJumpCurFilterFieldArray.push({
             id: filterItem.id,
             name: filterItem.name,
@@ -959,6 +974,12 @@ const init = viewItem => {
       state.linkJumpInfoArray = []
       state.linkJumpInfoXArray = []
       state.linkJump.linkJumpInfoArray.forEach(linkJumpInfo => {
+        if (linkJumpInfo.linkType === 'spreadsheet') {
+          for (const row of linkJumpInfo.targetViewInfoList || []) {
+            if (row.targetType === 'outerParams')
+              savedFilterBindings.add(filterBindingKey(linkJumpInfo, row))
+          }
+        }
         if (checkJumpStr.indexOf(linkJumpInfo.sourceFieldId) > -1) {
           state.mapJumpInfoArray[linkJumpInfo.sourceFieldId] = linkJumpInfo
           state.linkJumpInfoArray.push(linkJumpInfo)
@@ -967,7 +988,7 @@ const init = viewItem => {
           state.linkJumpInfoArray.push(linkJumpInfo)
         }
       })
-      const firstNode = state.linkJumpInfoArray[0]
+      const firstNode = state.linkJumpInfoXArray[0]
       state.initState = true
       nextTick(() => {
         if (!isCurrent()) return
@@ -979,11 +1000,29 @@ const init = viewItem => {
 }
 
 const isSpreadsheetBindingValid = (
-  binding: { targetType: string; targetViewId: string; targetFieldId: string },
+  binding: {
+    targetType: string
+    sourceFieldActiveId: string
+    targetViewId: string
+    targetFieldId: string
+  },
   targets: SpreadsheetJumpTarget[]
 ) => {
-  const target = targets.find(item => item.id === String(binding.targetViewId))
-  if (binding.targetType !== 'view' || !target || target.disabled) return false
+  if (binding.targetType === 'outerParams') {
+    const sources = state.linkJumpCurFilterFieldArray
+    if (
+      binding.sourceFieldActiveId &&
+      !sources.some(field => String(field.id) === String(binding.sourceFieldActiveId))
+    ) {
+      return false
+    }
+  }
+  if (!binding.targetViewId) return true
+  const target = targets.find(item => {
+    const targetType = item.type === 'outerParams' ? 'outerParams' : 'view'
+    return targetType === binding.targetType && item.id === String(binding.targetViewId)
+  })
+  if (!target || target.disabled) return false
   // 尚未选择字段不代表绑定失效，已选择的字段才需要核对是否仍然可用。
   return (
     !binding.targetFieldId ||
@@ -1006,12 +1045,13 @@ const save = async () => {
         }
         linkJumpInfo.targetViewInfoList &&
           linkJumpInfo.targetViewInfoList.forEach(function (link) {
+            if (isSavedSpreadsheetFilter(linkJumpInfo, link)) return
             const invalidSpreadsheetSource =
               linkJumpInfo.linkType === 'spreadsheet' &&
-              (link.targetType !== 'view' ||
-                !state.spreadsheetSourceFields.some(
-                  field => String(field.id) === String(link.sourceFieldActiveId)
-                ))
+              link.targetType === 'view' &&
+              !state.spreadsheetSourceFields.some(
+                field => String(field.id) === String(link.sourceFieldActiveId)
+              )
             if (
               !(link.sourceFieldActiveId && link.targetFieldId && link.targetViewId) ||
               invalidSpreadsheetSource
@@ -1047,18 +1087,21 @@ const save = async () => {
   const isCurrent = () => dialogShow.value && revision === dialogVersion
   state.loading = true
   try {
-    // 保存时重新核对所有电子表格目标，不能只校验当前源字段的候选缓存。
-    const targetIds = [...new Set<string>(spreadsheetLinks.map(info => String(info.targetDvId)))]
+    // 点击字段及变更的查询绑定按当前发布稿校验，历史查询绑定随原配置一起保存。
+    const bindingsToCheck = spreadsheetLinks.flatMap(info =>
+      (info.targetViewInfoList || [])
+        .filter(binding => !isSavedSpreadsheetFilter(info, binding))
+        .map(binding => ({ targetId: String(info.targetDvId), binding }))
+    )
+    const targetIds = [...new Set<string>(bindingsToCheck.map(item => item.targetId))]
     const entries = await Promise.all(
       targetIds.map(async id => [id, await loadSpreadsheetJumpTargets(id)] as const)
     )
     if (!isCurrent()) return
     const targetsById = new Map(entries)
-    const invalid = spreadsheetLinks.some(info =>
-      (info.targetViewInfoList || []).some(
-        binding =>
-          !isSpreadsheetBindingValid(binding, targetsById.get(String(info.targetDvId)) || [])
-      )
+    const invalid = bindingsToCheck.some(
+      ({ targetId, binding }) =>
+        !isSpreadsheetBindingValid(binding, targetsById.get(targetId) || [])
     )
     if (invalid) {
       ElMessage.error(t('spreadsheet.outer_params_invalid_target'))
@@ -1103,7 +1146,13 @@ const nodeClick = data => {
   }
   selectedTargetId =
     state.linkJumpInfo.targetDvId == null ? undefined : String(state.linkJumpInfo.targetDvId)
-  state.activeCollapse = isSpreadsheetTarget.value || !isIndicator.value ? 'view' : 'filter'
+  const bindings = state.linkJumpInfo.targetViewInfoList
+  const onlyFilters =
+    isSpreadsheetTarget.value &&
+    bindings.length > 0 &&
+    bindings.every(item => item.targetType === 'outerParams')
+  state.activeCollapse =
+    onlyFilters || (isIndicator.value && !isSpreadsheetTarget.value) ? 'filter' : 'view'
   if (isInternalTarget.value) {
     void loadTargetTree()
     if (state.linkJumpInfo.targetDvId) {
@@ -1200,8 +1249,11 @@ const loadTargetDetails = async targetId => {
       const targets = await loadSpreadsheetJumpTargets(targetId)
       if (!isCurrent()) return
       state.currentLinkPanelViewArray = targets
+      state.currentOutParams = targets.filter(target => target.type === 'outerParams')
       state.viewIdFieldArrayMap = Object.fromEntries(
-        targets.map(target => [target.id, target.fields])
+        targets
+          .filter(target => target.type !== 'outerParams')
+          .map(target => [target.id, target.fields])
       )
       targetDetailsLoaded.value = true
       return
@@ -1263,7 +1315,8 @@ const targetResourceChange = targetId => {
   clearTargetContext()
   state.linkJumpInfo.targetViewInfoList = []
   if (!targetId) return
-  if (!isIndicator.value || isSpreadsheetTarget.value) addLinkJumpField()
+  // 电子表格可仅携带查询条件，未选择点击映射时不预填空行。
+  if (!isIndicator.value && !isSpreadsheetTarget.value) addLinkJumpField()
   void loadTargetDetails(targetId)
 }
 const addLinkJumpField = (type = 'view') => {
@@ -1686,10 +1739,6 @@ span {
     padding: 16px;
     overflow: hidden;
 
-    &.has-target-warning {
-      overflow-y: auto;
-    }
-
     .empty {
       width: 100%;
       height: 100%;
@@ -1714,23 +1763,32 @@ span {
         align-items: center;
         justify-content: center;
       }
+    }
+    .internal-jump-form {
+      display: flex;
+      flex-direction: column;
 
+      > :not(.main-scrollbar-container) {
+        flex-shrink: 0;
+      }
+
+      // 警告和操作按钮按内容占高，只让绑定列表在剩余空间内滚动。
       .main-scrollbar-container {
-        height: calc(100% - 132px);
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
 
         :deep(.ed-scrollbar) {
-          height: fit-content;
-          max-height: 208px;
+          height: auto;
+          min-height: 0;
+        }
+
+        > .ed-button {
+          align-self: flex-start;
+          flex-shrink: 0;
         }
       }
     }
-  }
-}
-
-.main-scrollbar-container-min {
-  :deep(.ed-scrollbar) {
-    height: fit-content;
-    max-height: 138px !important;
   }
 }
 

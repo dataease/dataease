@@ -320,7 +320,7 @@ const list = [
     component: 'VQuery',
     name: t('visualization.query_component'),
     label: t('visualization.query_component'),
-    propValue: '',
+    propValue: [],
     icon: 'icon_search',
     innerType: 'VQuery',
     isHang: false,

@@ -67,7 +67,7 @@ const init = ref({
     `${getResourceBaseUrl()}tinymce-dataease-private/skins/content/default/content.css`
   ),
   plugins:
-    'advlist autolink link image lists charmap  media wordcount table contextmenu directionality pagebreak', // 插件
+    'advlist autolink link image lists charmap  media wordcount table directionality pagebreak', // 插件
   // 工具栏
   toolbar:
     'undo redo |fontselect fontsizeselect |forecolor backcolor bold italic |underline strikethrough | splitDateButton lineheight| formatselect |' +

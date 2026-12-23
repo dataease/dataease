@@ -2,6 +2,7 @@
 import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import { useI18n } from '@/hooks/web/useI18n'
+import { useEmitt } from '@/hooks/web/useEmitt'
 import FunctionCfg from '@/views/chart/components/editor/editor-senior/components/FunctionCfg.vue'
 import ScrollCfg from '@/views/chart/components/editor/editor-senior/components/ScrollCfg.vue'
 import AssistLine from '@/views/chart/components/editor/editor-senior/components/AssistLine.vue'
@@ -19,6 +20,7 @@ import {
   updateJumpSetActive
 } from '@/api/visualization/linkJump'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
+import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import {
   getPanelAllLinkageInfo,
   removeLinkage,
@@ -37,6 +39,7 @@ const SeniorHandler = defineAsyncComponent(
   () => import('@/views/component/threshold-warning/SeniorHandler.vue')
 )
 const dvMainStore = dvMainStoreWithOut()
+const snapshotStore = snapshotStoreWithOut()
 
 const { nowPanelTrackInfo, nowPanelJumpInfo, dvInfo, componentData, curComponent, batchOptStatus } =
   storeToRefs(dvMainStore)
@@ -211,35 +214,48 @@ const linkJumpActiveChange = () => {
     dvMainStore.setNowPanelJumpInfo(rsp.data)
   })
 }
-const linkageActiveChange = () => {
-  const params = {
-    dvId: dvInfo.value.id,
-    sourceViewId: chart.value.id,
-    activeStatus: chart.value.linkageActive
+const refreshLinkageAfterChange = async (
+  change: (dvId: typeof dvInfo.value.id, sourceViewId: ChartObj['id']) => Promise<unknown>
+) => {
+  const canvas = dvInfo.value
+  const { id } = canvas
+  const sourceViewId = chart.value.id
+  const isCurrent = () => dvInfo.value === canvas && canvas.id === id
+  if (id == null || sourceViewId == null) return
+  await change(id, sourceViewId)
+  if (!isCurrent()) return
+  dvMainStore.clearViewLinkage(sourceViewId)
+  useEmitt().emitter.emit('clearPanelLinkage', { viewId: sourceViewId })
+  const { data } = await getPanelAllLinkageInfo(id)
+  if (isCurrent()) {
+    dvMainStore.setNowPanelTrackInfo(data)
+    snapshotStore.recordSnapshotCache('changeLinkage')
   }
-  updateLinkageActive(params).then(rsp => {
-    dvMainStore.setNowPanelTrackInfo(rsp.data)
-  })
 }
+
+const linkageActiveChange = () =>
+  refreshLinkageAfterChange((dvId, sourceViewId) =>
+    updateLinkageActive({
+      dvId,
+      sourceViewId,
+      activeStatus: chart.value.linkageActive
+    })
+  )
 const appStore = useAppStoreWithOut()
 const isDataEaseBi = computed(() => appStore.getIsDataEaseBi)
 
-const removeLinkageSenior = () => {
-  removeLinkage({ dvId: dvInfo.value.id, sourceViewId: chart.value.id }).then(rsp => {
-    // 刷新联动信息
-    getPanelAllLinkageInfo(dvInfo.value.id).then(rsp => {
-      dvMainStore.setNowPanelTrackInfo(rsp.data)
-    })
-  })
-}
+const removeLinkageSenior = () =>
+  refreshLinkageAfterChange((dvId, sourceViewId) => removeLinkage({ dvId, sourceViewId }))
 
-const removeJumpSenior = () => {
-  removeJumpSet({ sourceDvId: dvInfo.value.id, sourceViewId: chart.value.id }).then(rspCur => {
-    // 刷新跳转信息
-    queryVisualizationJumpInfo(dvInfo.value.id).then(rsp => {
-      dvMainStore.setNowPanelJumpInfo(rsp.data)
-    })
-  })
+const removeJumpSenior = async () => {
+  const canvas = dvInfo.value
+  await removeJumpSet({ sourceDvId: canvas.id, sourceViewId: chart.value.id })
+  if (dvInfo.value !== canvas) return
+  const { data } = await queryVisualizationJumpInfo(canvas.id)
+  if (dvInfo.value === canvas) {
+    dvMainStore.setNowPanelJumpInfo(data)
+    snapshotStore.recordSnapshotCache('removeJump')
+  }
 }
 </script>
 
@@ -304,6 +320,7 @@ const removeJumpSenior = () => {
             v-if="showProperties('scroll-cfg')"
             v-model="chart.senior.scrollCfg.open"
             name="scroll"
+            class="scroll-setting"
             @modelChange="onScrollCfgChange"
           >
             <scroll-cfg
@@ -528,6 +545,9 @@ span {
   }
   :deep(.style-collapse) {
     border-bottom: none;
+  }
+  :deep(.scroll-setting .ed-collapse-item__content) {
+    padding-bottom: 8px !important;
   }
 }
 

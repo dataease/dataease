@@ -4,20 +4,23 @@ import { Icon } from '@/components/icon-custom'
 import referenceTable from '@/assets/svg/reference-table.svg'
 import icon_sql_outlined_1 from '@/assets/svg/icon_sql_outlined_1.svg'
 import icon_searchOutline_outlined from '@/assets/svg/icon_search-outline_outlined.svg'
-import nothingTree from '@/assets/img/nothing-tree.png'
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { cloneDeep } from 'lodash-es'
-import { getPreviewData, getTableField } from '@/api/dataset'
+import { getPreviewData, getSqlOutputFields, getTableField } from '@/api/dataset'
+import type { SqlOutputEvidence } from '@/api/dataset'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 const fieldsQuery = useLatestQuery('node-fields')
 const previewQuery = useLatestQuery('node-preview')
 import { useI18n } from '@/hooks/web/useI18n'
 import type { CascaderOption, CascaderValue } from 'element-plus-secondary'
 import UnionFieldList from './UnionFieldList.vue'
+import DatasetSemanticEditor from './DatasetSemanticEditor.vue'
 import DatasetNodeMenu from './DatasetNodeMenu.vue'
 import DatasetPanelFullscreen from './DatasetPanelFullscreen.vue'
 import FieldTypeDriftTip from './FieldTypeDriftTip.vue'
 import icon_warning_colorful from '@/assets/svg/icon_warning_colorful.svg'
 import type { Field, Node } from './util'
+import { matchesNodeFieldLookup, nodeFieldLookup } from './nodeFieldLookup'
 
 type FieldTypePath = (number | string)[]
 type DatasetField = Field & { dateFormatType?: string; deTypeArr?: FieldTypePath }
@@ -39,8 +42,23 @@ const emit = defineEmits<{
   fieldName: [id: string, value: string]
   fieldType: [id: string, value: FieldTypePath, confirmDrift?: boolean]
   keepFieldType: [id: string]
+  sqlOutputFields: [nodeId: string, evidence?: SqlOutputEvidence | null]
+  semanticChange: [nodeId: string, value: Partial<Node & Field>, fieldId?: string]
 }>()
 const { t } = useI18n()
+const fieldSemanticLabel = (field: {
+  semanticBusinessName?: string
+  semanticDescription?: string
+}) => field.semanticBusinessName || field.semanticDescription
+
+const updateSemantic = (row: Field, value: Partial<Field>) => {
+  Object.assign(row, value)
+  fieldDrafts.value[row.originName] = { ...fieldDrafts.value[row.originName], semantic: value }
+  for (const field of [...(selectedNode.value?.currentDsFields ?? []), ...props.allFields]) {
+    if (field.id && field.id === row.id) Object.assign(field, value)
+  }
+  if (selectedNode.value && row.id) emit('semanticChange', selectedNode.value.id, value, row.id)
+}
 const search = ref('')
 const fieldSearch = ref('')
 const selectedId = ref('')
@@ -82,7 +100,12 @@ const dirty = computed(() => {
 
 // typeTouched 区分"用户在面板里主动选过类型"与"取消勾选时自动记录的类型"：后者只是为了让字段
 // 重新勾选后能还原已配置类型，不能当作对待确认状态的确认。
-type FieldDraft = { name?: string; typePath?: FieldTypePath; typeTouched?: boolean }
+type FieldDraft = {
+  name?: string
+  typePath?: FieldTypePath
+  typeTouched?: boolean
+  semantic?: Partial<Field>
+}
 const nodeFieldDrafts = new Map<string, Record<string, FieldDraft>>()
 const fieldDrafts = ref<Record<string, FieldDraft>>({})
 const getDatasetField = (field: Field) =>
@@ -101,8 +124,12 @@ const getConfiguredFieldType = (field: Field) => {
   return Number(deType)
 }
 const getFieldTypeOptions = (field: Field) => {
-  const options =
-    getDatasetField(field).deExtractType === 0 ? props.fieldOptions : props.fieldOptionsText
+  // 类型待确认期间沿用上一次保存 SQL 的检测类型选择选项集：
+  // 否则 deExtractType 从时间变成文本时，时间节点会突然带出格式子项，
+  // 把已配置的 [1]（时间）显示成默认的 yyyy-MM-dd。
+  const extractType =
+    getDrift(field) !== null ? getDriftBaseline(field) : getDatasetField(field).deExtractType
+  const options = extractType === 0 ? props.fieldOptions : props.fieldOptionsText
   return field.checked
     ? options
     : options.map(option => ({
@@ -169,11 +196,23 @@ const getDriftBaseline = (field: Field) => {
   )
 }
 const driftCount = computed(() => fields.value.filter(field => getDrift(field) !== null).length)
+const semanticSnapshot = (field: Field) => ({
+  semanticBusinessName: field.semanticBusinessName ?? '',
+  semanticDescription: field.semanticDescription ?? '',
+  semanticAliases: field.semanticAliases ?? '',
+  semanticValueReferences: field.semanticValueReferences ?? '[]',
+  semanticConfirmed: field.semanticConfirmed ?? false
+})
 const resetFields = () => {
   const savedFields = selectedNode.value?.currentDsFields || []
   fields.value = fields.value.map(field => {
     const saved = savedFields.find(item => item.originName === field.originName)
-    return { ...field, ...(saved || {}), id: saved?.id, checked: !!saved }
+    return {
+      ...field,
+      ...(saved ? { ...saved, ...semanticSnapshot(saved) } : {}),
+      id: saved?.id,
+      checked: !!saved
+    }
   })
   selectedFields.value = fields.value.filter(field => field.checked)
 }
@@ -201,24 +240,28 @@ const loadFields = async () => {
   loading.value = true
   const query = fieldsQuery.start()
   try {
-    const result = await getTableField(
-      {
-        datasourceId: node.datasourceId,
-        id: node.id,
-        info: node.info,
-        tableName: node.tableName,
-        type: node.type,
-        sqlVariableDetails: node.sqlVariableDetails,
-        isCross: props.isCross
-      },
-      query
+    const lookup = nodeFieldLookup(node, props.isCross)
+    const result =
+      lookup.type === 'sql'
+        ? await getSqlOutputFields({ ...lookup, type: 'sql' }, query)
+        : { fields: (await getTableField(lookup, query)) as unknown as Field[] }
+    if (
+      request !== fieldRequest ||
+      !query.isCurrent() ||
+      !matchesNodeFieldLookup(lookup, selectedNode.value, props.isCross)
     )
-    if (request !== fieldRequest || !query.isCurrent()) return
-    fields.value = (result as unknown as Field[]).map(field => {
+      return
+    if ('evidence' in result) emit('sqlOutputFields', lookup.id, result.evidence)
+    fields.value = result.fields.map(field => {
       const saved = selectedNode.value?.currentDsFields.find(
         item => item.originName === field.originName
       )
-      return { ...field, ...(saved || {}), checked: !!saved }
+      return {
+        ...field,
+        ...(saved ? { ...saved, ...semanticSnapshot(saved) } : {}),
+        ...fieldDrafts.value[field.originName]?.semantic,
+        checked: !!saved
+      }
     })
     selectedFields.value = fields.value.filter(field => field.checked)
     fieldsLoaded.value = true
@@ -270,6 +313,12 @@ const commit = (): Promise<boolean> => {
   })()
   return pendingCommit
 }
+// 草稿保存已配置类型，不使用用于下拉回显的 normalizeFieldType 结果，
+// 避免把 [1]（时间）写成默认的 [1, 'yyyy-MM-dd'] 后在重新勾选时丢时间部分。
+const getConfiguredFieldTypePath = (field: Field): FieldTypePath => {
+  const saved = getDatasetField(field) as DatasetField
+  return saved.deTypeArr?.length ? [...saved.deTypeArr] : [saved.deType]
+}
 const changeFields = (value: Field[]) => {
   if (applying.value || !fieldsLoaded.value) return
   selectedFields.value
@@ -277,7 +326,7 @@ const changeFields = (value: Field[]) => {
     .forEach(field => {
       fieldDrafts.value[field.originName] = {
         name: getDatasetFieldName(field),
-        typePath: getDatasetFieldType(field)
+        typePath: getConfiguredFieldTypePath(field)
       }
     })
   selectedFields.value = value
@@ -339,17 +388,7 @@ const preview = async () => {
 // Drag previews replace the cloned node tree without changing the field query inputs.
 const fieldSourceKey = computed(() => {
   const node = selectedNode.value
-  return node
-    ? JSON.stringify([
-        node.id,
-        node.datasourceId,
-        node.tableName,
-        node.type,
-        node.info,
-        node.sqlVariableDetails,
-        props.isCross
-      ])
-    : ''
+  return node ? JSON.stringify(nodeFieldLookup(node, props.isCross)) : ''
 })
 watch(fieldSourceKey, () => {
   void loadFields()
@@ -397,7 +436,7 @@ defineExpose({ commit, selectNode, hasPendingChanges })
       </el-input>
       <div class="node-items">
         <div v-if="!filteredNodes.length" class="node-empty">
-          <img :src="nothingTree" />
+          <img :src="search.trim() ? emptyStateIcons['no-results'] : emptyStateIcons['no-data']" />
           <span>{{
             search.trim() ? t('data_set.relevant_content_found') : t('data_set.no_data')
           }}</span>
@@ -436,6 +475,9 @@ defineExpose({ commit, selectNode, hasPendingChanges })
             @toggle="emit('toggleFullscreen')"
           />
         </div>
+        <div v-if="false" class="semantic-summary">
+          <div v-if="selectedNode.semanticDescription">{{ selectedNode.semanticDescription }}</div>
+        </div>
         <div class="node-tabs-row">
           <el-tabs v-model="activeTab" class="node-tabs">
             <el-tab-pane
@@ -457,6 +499,15 @@ defineExpose({ commit, selectNode, hasPendingChanges })
               ></el-icon>
             </template>
           </el-input>
+          <el-button
+            v-show="activeTab === 'preview'"
+            class="node-preview-refresh"
+            :disabled="!fieldsLoaded || !selectedNode.currentDsFields.length"
+            :loading="previewLoading"
+            secondary
+            @click="preview"
+            >{{ t('data_set.refresh_data') }}</el-button
+          >
         </div>
         <div v-show="activeTab === 'fields'" class="node-fields">
           <div v-if="driftCount" class="node-review" role="status">
@@ -539,17 +590,27 @@ defineExpose({ commit, selectNode, hasPendingChanges })
                   ><span class="field-remark">{{ row.description }}</span></template
                 >
               </el-table-column>
+              <el-table-column
+                v-if="false"
+                class-name="dataset-semantic-cell"
+                :label="t('datasourceMetadata.fieldSemantics')"
+                min-width="200"
+              >
+                <template #default="{ row }">
+                  <span v-if="row.semanticBusinessName || row.semanticDescription">{{
+                    fieldSemanticLabel(row)
+                  }}</span>
+                  <span v-else class="semantic-empty">-</span>
+                  <dataset-semantic-editor
+                    :target="row"
+                    @change="value => updateSemantic(row, value)"
+                  />
+                </template>
+              </el-table-column>
             </template>
           </union-field-list>
         </div>
         <div v-show="activeTab === 'preview'" v-loading="previewLoading" class="node-preview">
-          <el-button
-            :disabled="!fieldsLoaded || !selectedNode.currentDsFields.length"
-            :loading="previewLoading"
-            secondary
-            @click="preview"
-            >{{ t('data_set.refresh_data') }}</el-button
-          >
           <el-table :data="previewRows" height="100%" border>
             <el-table-column
               v-for="field in previewFields"
@@ -561,41 +622,64 @@ defineExpose({ commit, selectNode, hasPendingChanges })
           </el-table>
         </div>
       </template>
-      <el-empty v-else :description="t('dataset.pls_slc_tbl_left')" />
+      <el-empty
+        v-else
+        :image="emptyStateIcons['select-left-resource']"
+        :description="t('dataset.pls_slc_tbl_left')"
+      />
     </section>
   </div>
 </template>
 
 <style scoped lang="less">
+.semantic-empty {
+  color: var(--ed-text-color-secondary);
+}
+
 @import '@/style/mixin.less';
 
 .node-tabs-row {
-  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
   flex-shrink: 0;
-  margin-top: -4px;
+  /* 表头高对齐数据集预览页：控件 32px + 上下各 12px；负 margin 抵消加高，分割线保持原位 */
+  height: 56px;
+  margin-top: -10px;
   margin-bottom: 16px;
+  box-sizing: border-box;
+  border-bottom: 1px solid rgba(31, 35, 41, 0.15);
 }
 .node-tabs {
-  .border-bottom-tab(24px);
-  margin-left: 0;
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  :deep(.ed-tabs__header),
+  :deep(.ed-tabs__nav-wrap),
+  :deep(.ed-tabs__nav-scroll),
+  :deep(.ed-tabs__nav),
+  :deep(.ed-tabs__item) {
+    height: 100%;
+  }
   :deep(.ed-tabs__header) {
     margin-bottom: 0;
+    align-items: stretch;
+  }
+  :deep(.ed-tabs__nav-wrap::after) {
+    content: none;
   }
   :deep(.ed-tabs__item) {
     font-size: 14px;
-  }
-  :deep(.ed-tabs__nav-wrap) {
-    padding-right: 256px;
   }
 }
 .details-fullscreen {
   flex-shrink: 0;
 }
+.node-field-search,
+.node-preview-refresh {
+  flex-shrink: 0;
+}
 .node-field-search {
-  position: absolute;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
   width: 240px;
 }
 
@@ -679,7 +763,14 @@ defineExpose({ commit, selectNode, hasPendingChanges })
   flex-direction: column;
   padding: 16px 24px;
 }
+.semantic-summary {
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
+  color: var(--ed-text-color-secondary);
+  font-size: 14px;
+}
 .node-title {
+  margin-bottom: 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -714,7 +805,7 @@ defineExpose({ commit, selectNode, hasPendingChanges })
     }
     :deep(.field-type-drift-tip) {
       position: absolute;
-      right: 26px;
+      right: 38px;
       top: 50%;
       transform: translateY(-50%);
     }
@@ -787,8 +878,6 @@ defineExpose({ commit, selectNode, hasPendingChanges })
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  align-items: flex-start;
   .ed-table {
     flex: 1;
     min-height: 0;

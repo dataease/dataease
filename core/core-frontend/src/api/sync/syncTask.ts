@@ -1,4 +1,5 @@
 import request from '@/config/axios'
+import type { DataEaseError } from '@/config/axios/error'
 
 export interface IGetTaskInfoReq {
   id?: string
@@ -119,6 +120,7 @@ export interface ITarget {
   tableName: string
   datasourceId: string
   targetProperty: string
+  dorisBatchSize?: number | null
   fieldMappingVersion?: number
   dsList?: {
     id: string
@@ -143,6 +145,7 @@ export type SinkKeyPolicy = 'OPTIONAL' | 'REQUIRED' | 'PROVIDER_GENERATED'
 export class ITaskInfoRes {
   maintenanceState?: string
   maintenanceNeedsAttention?: boolean
+  executionNeedsAttention?: boolean
   logStatus?: string
   editable?: boolean
   editableCheckFailed?: boolean
@@ -281,14 +284,18 @@ export interface ISinkFieldNameRules {
 }
 
 export const getDatasourceTableListApi = (dsId: string) => {
-  return request.get({ url: `/sync/datasource/table/list/${dsId}` })
+  return request.get({
+    url: `/sync/datasource/table/list/${dsId}`,
+    handleErrorLocally: (error: DataEaseError) =>
+      ['UPSTREAM', 'UPSTREAM_TIMEOUT', 'INTERNAL'].includes(error.category || '')
+  })
 }
 
 /**
  * 维护只发送最终字段差异，不使用原任务编辑接口的完整配置保存流程
  */
 export interface IFieldAdjustmentChange {
-  action: 'ADD' | 'UPDATE' | 'DELETE'
+  action: 'ADD' | 'UPDATE' | 'DELETE' | 'REMOVE_MAPPING'
   originalTargetName?: string
   after?: ITableField
 }
@@ -390,6 +397,7 @@ export interface ITaskMaintenance {
     | 'TARGET_READ_FAILED'
     | 'SCHEMA_MISMATCH'
     | 'PRECISION_UNSPECIFIED'
+    | 'MAPPING_CLEANUP_REQUIRED'
     | 'SOURCE_READ_FAILED'
     | 'TASK_RUNNING'
   error?: string
@@ -479,6 +487,15 @@ export const getTaskMaintenanceApi = (id: string, fullRefresh = false) =>
     handleErrorLocally: true,
     url: `/sync/task/maintenance/${id}`,
     ...(fullRefresh ? { params: { fullRefresh: true } } : {})
+  })
+
+/**
+ * 概览仅展示保存配置，编辑前仍须读取完整上下文
+ */
+export const getTaskMaintenanceOverviewApi = (id: string) =>
+  request.get<Promise<{ data: ITaskMaintenance }>>({
+    handleErrorLocally: true,
+    url: `/sync/task/maintenance/overview/${id}`
   })
 
 /**

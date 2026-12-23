@@ -15,13 +15,14 @@ import java.util.List;
 public class Kingbase extends Pg {
     private String driver = "com.kingbase8.Driver";
     private String extraParams = "";
-    private List<String> illegalParameters = Arrays.asList("socketFactory", "socketFactoryArg", "sslfactory", "sslhostnameverifier", "sslpasswordcallback", "authenticationPluginClassName", "logger", "loggerFile", "loggerLevel");
+    private List<String> illegalParameters = Arrays.asList("socketFactory", "socketFactoryArg", "sslfactory", "sslhostnameverifier", "sslpasswordcallback", "authenticationPluginClassName", "logger", "loggerFile", "loggerLevel", "ConfigurePath");
 
     @Override
     public String getJdbc() {
         if (StringUtils.isNoneEmpty(getUrlType()) && !getUrlType().equalsIgnoreCase("hostName")) {
+            String decodedJdbcUrl = URLDecoder.decode(getJdbcUrl());
             for (String illegalParameter : illegalParameters) {
-                if (URLDecoder.decode(getJdbcUrl()).contains(illegalParameter)) {
+                if (JdbcUrlSecurityPolicy.containsJdbcParameterName(decodedJdbcUrl, illegalParameter)) {
                     DEException.throwException("Illegal parameter: " + illegalParameter);
                 }
             }
@@ -54,8 +55,9 @@ public class Kingbase extends Pg {
                 jdbcUrl += "&currentSchema=\"" + getSchema().trim() + "\"";
             }
         }
+        String decodedJdbcUrl = URLDecoder.decode(jdbcUrl);
         for (String illegalParameter : illegalParameters) {
-            if (URLDecoder.decode(jdbcUrl).toLowerCase().contains(illegalParameter.toLowerCase()) || URLDecoder.decode(jdbcUrl).contains(illegalParameter.toLowerCase())) {
+            if (JdbcUrlSecurityPolicy.containsJdbcParameterName(decodedJdbcUrl, illegalParameter)) {
                 DEException.throwException("Illegal parameter: " + illegalParameter);
             }
         }

@@ -12,7 +12,7 @@ import org.hibernate.annotations.Comment;
 @Getter
 @Setter
 @Entity
-@Table(name = "core_datasource")
+@Table(name = "core_datasource", indexes = @jakarta.persistence.Index(name = "idx_datasource_pid_id", columnList = "pid, id"))
 @Comment("数据源")
 public class CoreDatasource {
     @Id

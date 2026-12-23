@@ -8,6 +8,7 @@ import { useLocaleStoreWithOut } from '@/store/modules/locale'
 import { onInitReady } from '@/utils/canvasUtils'
 import EmptyBackground from '@/components/empty-background/src/EmptyBackground.vue'
 import UniverSheet from '@/views/menu/spreadsheet/components/UniverSheet.vue'
+import SpreadsheetExcelExport from '@/views/menu/spreadsheet/components/SpreadsheetExcelExport.vue'
 import PluginRenderIndicator from '@/views/menu/spreadsheet/components/PluginRenderIndicator.vue'
 import { findById, SpreadsheetPublishStatus } from '@/views/menu/spreadsheet/api'
 import { parseSheetData } from '@/views/menu/spreadsheet/utils/univerConfig'
@@ -17,9 +18,11 @@ const { t } = useI18n()
 const resourceId = props.resourceId ?? useEmbedded().resourceId
 const localeStore = useLocaleStoreWithOut()
 const currentLang = computed(() => localeStore.getCurrentLocale.lang)
-const previewRootRef = ref<HTMLElement>()
+const workbookContainer = ref<HTMLElement>()
 const spreadsheetRef = ref<InstanceType<typeof UniverSheet>>()
 const workbookData = shallowRef<Partial<IWorkbookData>>()
+const publishedSheetData = shallowRef<string>()
+const spreadsheetName = ref('')
 const loading = ref(true)
 const emptyDescription = ref(t('spreadsheet.no_data'))
 let disposed = false
@@ -29,7 +32,7 @@ onBeforeUnmount(() => {
 })
 
 // DIV 容器尺寸可能独立变化，直接复用电子表格已有的尺寸刷新入口。
-useResizeObserver(previewRootRef, () => spreadsheetRef.value?.resize())
+useResizeObserver(workbookContainer, () => spreadsheetRef.value?.resize())
 
 onBeforeMount(async () => {
   try {
@@ -47,6 +50,8 @@ onBeforeMount(async () => {
       return
     }
     workbookData.value = parseSheetData(spreadsheet.sheetData) || undefined
+    publishedSheetData.value = spreadsheet.sheetData
+    spreadsheetName.value = spreadsheet.name
   } catch (error) {
     if (disposed) return
     console.error(error)
@@ -58,17 +63,28 @@ onBeforeMount(async () => {
 </script>
 
 <template>
-  <div ref="previewRootRef" class="spreadsheet-embedded-preview" v-loading="loading">
+  <div class="spreadsheet-embedded-preview" v-loading="loading">
     <template v-if="workbookData">
-      <UniverSheet
-        ref="spreadsheetRef"
-        :model-value="workbookData"
-        :spreadsheet-id="resourceId"
-        :locale="currentLang"
-        mode="preview"
-        @ready="onInitReady({ resourceId })"
+      <SpreadsheetExcelExport
+        v-if="props.resourceId && publishedSheetData"
+        class="export-action"
+        :resource-id="resourceId"
+        source="preview"
+        :name="spreadsheetName"
+        :sheet="spreadsheetRef"
+        :published-data="publishedSheetData"
       />
-      <PluginRenderIndicator />
+      <div ref="workbookContainer" class="workbook">
+        <UniverSheet
+          ref="spreadsheetRef"
+          :model-value="workbookData"
+          :spreadsheet-id="resourceId"
+          :locale="currentLang"
+          mode="preview"
+          @ready="onInitReady({ resourceId })"
+        />
+        <PluginRenderIndicator />
+      </div>
     </template>
     <EmptyBackground v-else-if="!loading" :description="emptyDescription" img-type="none" />
   </div>
@@ -77,8 +93,21 @@ onBeforeMount(async () => {
 <style lang="less" scoped>
 .spreadsheet-embedded-preview {
   position: relative;
+  display: flex;
+  flex-direction: column;
   width: 100%;
   height: 100%;
   overflow: hidden;
+
+  :deep(.export-action) {
+    align-self: flex-end;
+    margin: 8px 16px;
+  }
+
+  .workbook {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+  }
 }
 </style>

@@ -327,7 +327,7 @@ onBeforeMount(() => {
         <empty-background
           v-if="dataInitState"
           :description="t('visualization.select_screen_tips')"
-          img-type="select"
+          img-type="select-left-dashboard"
         />
       </template>
       <template v-else-if="mounted">

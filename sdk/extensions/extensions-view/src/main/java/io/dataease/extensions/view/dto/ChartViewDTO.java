@@ -1,5 +1,6 @@
 package io.dataease.extensions.view.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import lombok.Data;
@@ -12,6 +13,12 @@ import java.util.Map;
  */
 @Data
 public class ChartViewDTO extends ChartViewBaseDTO {
+    /**
+     * 画布读取单个图表失败时的错误摘要，仅供前端展示，不属于持久化配置
+     * 有值时其余配置不可用，不能补默认值后保存；服务端还会校验原记录以防误覆盖
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String configError;
     private Map<String, Object> data;
     private String privileges;
     private Boolean isLeaf;

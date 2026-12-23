@@ -7,6 +7,10 @@ declare interface Chart {
   name: string
   type: string
   title: string
+  /**
+   * 画布读取时后端返回的配置错误；该图仅保留身份信息，不补默认值、不进入查询或配置编辑
+   */
+  configError?: string
   drill?: boolean
   refreshViewEnable: boolean
   refreshTime: number

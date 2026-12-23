@@ -14,6 +14,11 @@ export interface SpreadsheetJumpParams {
   dimensionList: SpreadsheetJumpField[]
   quotaList: SpreadsheetJumpField[]
   customFilter?: unknown
+  // 按发布版外参 ID 传值，兼容旧跳转链接用 null 表示没有选值。
+  queryParams?: Record<
+    string,
+    { operator: string; value: unknown[]; treePaths?: string[][] } | null
+  >
 }
 
 export interface SpreadsheetLinkageFilter {

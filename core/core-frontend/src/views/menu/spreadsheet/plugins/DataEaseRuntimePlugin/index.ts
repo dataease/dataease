@@ -1,4 +1,6 @@
 import { DataEaseHyperLinkController } from './controllers/hyper-link.controller'
+import { SpreadsheetTableQueryService } from '../../services/table-query.service'
+import type { SpreadsheetRuntimeOptions } from '../../types/mode'
 import type { Dependency } from '@univerjs/core'
 import { Inject, Injector, Plugin, touchDependencies, UniverInstanceType } from '@univerjs/core'
 import {
@@ -21,12 +23,19 @@ export class DataEaseRuntimePlugin extends Plugin {
   static override type = UniverInstanceType.UNIVER_SHEET
   static override pluginName = DATAEASE_RUNTIME_PLUGIN
 
-  constructor(@Inject(Injector) private readonly injector: Injector) {
+  constructor(
+    private readonly options: SpreadsheetRuntimeOptions = {},
+    @Inject(Injector) private readonly injector: Injector
+  ) {
     super()
   }
 
   override onStarting(): void {
     const dependencies: Dependency[] = [
+      [
+        SpreadsheetTableQueryService,
+        { useValue: new SpreadsheetTableQueryService(this.injector, this.options.exportContext) }
+      ],
       [PluginRenderStatusService],
       [PluginRenderHoverService],
       [PluginRenderHoverLayerService],

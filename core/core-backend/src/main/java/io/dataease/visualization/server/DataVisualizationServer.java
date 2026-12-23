@@ -1,9 +1,11 @@
 package io.dataease.visualization.server;
+import io.dataease.resource.CoreResourceMoveStore;
+import io.dataease.resource.move.LockedResourceManageCheck;
+import io.dataease.resource.move.ResourceMoveGuard;
 import io.dataease.utils.LogUtil;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.querydsl.core.Tuple;
 import com.querydsl.core.types.Projections;
 import com.querydsl.jpa.impl.JPAQueryFactory;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
@@ -37,7 +39,6 @@ import io.dataease.dao.auto.repo.PerBusiResourceRepository;
 import io.dataease.dataset.dao.auto.mapper.CoreDatasetGroupRepository;
 import io.dataease.dataset.dao.auto.mapper.CoreDatasetTableRepository;
 import io.dataease.dataset.manage.DatasetGroupManage;
-import io.dataease.dataset.manage.DatasetSQLManage;
 import io.dataease.dataset.utils.DatasetUtils;
 import io.dataease.datasource.dao.auto.entity.QCoreDatasourceTask;
 import io.dataease.datasource.dao.auto.repository.CoreDatasourceRepository;
@@ -49,6 +50,7 @@ import io.dataease.resource.RootFolderCreatePermissionManage;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import io.dataease.extensions.view.dto.ChartViewDTO;
+import io.dataease.chart.manage.ChartConfigConverter;
 import io.dataease.i18n.Translator;
 import io.dataease.license.config.XpackInteract;
 import io.dataease.license.manage.CoreLicManage;
@@ -73,7 +75,6 @@ import io.dataease.visualization.dao.auto.mapper.*;
 import io.dataease.visualization.manage.*;
 import io.dataease.visualization.utils.VisualizationUtils;
 import jakarta.annotation.Resource;
-import jakarta.persistence.EntityManager;
 import jakarta.persistence.criteria.Predicate;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
@@ -81,6 +82,7 @@ import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -96,6 +98,14 @@ import java.util.stream.Collectors;
 @RequestMapping("/dataVisualization")
 public class DataVisualizationServer implements DataVisualizationApi {
     @Resource
+    private ResourceMoveGuard resourceMoveGuard;
+    @Resource
+    private LockedResourceManageCheck lockedResourceManageCheck;
+
+    @Resource
+    private CoreResourceMoveStore resourceMoveStore;
+
+    @Resource
     private RootFolderCreatePermissionManage rootFolderCreatePermissionManage;
 
     private BusiResourceEnum destinationType(String type) {
@@ -107,8 +117,6 @@ public class DataVisualizationServer implements DataVisualizationApi {
     private ImportedImageManage importedImages;
     @Resource
     private JPAQueryFactory queryFactory;
-    @Resource
-    private EntityManager entityManager;
     @Resource
     private CoreChartViewRepository coreChartViewRepository;
     @Resource
@@ -122,6 +130,9 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
     @Resource
     private CoreVisualizationManage coreVisualizationManage;
+
+    @Resource
+    private VisualizationDraftManage visualizationDraftManage;
 
     @Resource
     private ChartDataManage chartDataManage;
@@ -175,16 +186,10 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Resource
     private SnapshotDataVisualizationInfoRepository snapshotDataVisualizationInfoRepository;
     @Resource
-    private DatasetSQLManage datasetSQLManage;
     @Autowired
     private VisualizationLinkJumpRepository visualizationLinkJumpRepository;
     @Autowired
     private VisualizationLinkageRepository visualizationLinkageRepository;
-    @Resource
-    private VisualizationLinkJumpManage visualizationLinkJumpManage;
-
-    @Resource
-    private VisualizationLinkageManage visualizationLinkageManage;
 
     @Override
     public DataVisualizationVO findCopyResource(Long dvId, String busiFlag) {
@@ -221,15 +226,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
             busiFlag = resource.getType();
             request.setBusiFlag(busiFlag);
         }
-        // 如果是编辑查询 则进行镜像检查
         if (DataVisualizationConstants.QUERY_SOURCE.MAIN_EDIT.equals(request.getSource())) {
-            Specification<SnapshotDataVisualizationInfo> spec = (root, query, criteriaBuilder) -> {
-                return criteriaBuilder.and(criteriaBuilder.equal(root.get("id"), dvId), root.get("status").in(Arrays.asList(CommonConstants.DV_STATUS.UNPUBLISHED, CommonConstants.DV_STATUS.SAVED_UNPUBLISHED)));
-            };
-            if (!snapshotDataVisualizationInfoRepository.exists(spec)) {
-                coreVisualizationManage.dvSnapshotRecover(dvId);
-            }
-
+            visualizationDraftManage.initializeSnapshot(dvId);
         }
         DataVisualizationVO result = coreVisualizationManage.findDvInfo(dvId, busiFlag, resourceTable);
         if (result != null) {
@@ -247,10 +245,12 @@ public class DataVisualizationServer implements DataVisualizationApi {
                 result.setCreatorName(userName);
             }
             //获取图表信息
-            List<ChartViewDTO> chartViewDTOS = chartViewManege.listBySceneId(dvId, resourceTable);
+            List<ChartViewDTO> chartViewDTOS = chartViewManege.listForCanvas(dvId, resourceTable);
             if (!CollectionUtils.isEmpty(chartViewDTOS)) {
-                // 增加过滤当前使用的图表信息
-                Map<Long, ChartViewDTO> viewInfo = chartViewDTOS.stream().filter(item -> result.getComponentData().indexOf("\"id\":\"" + item.getId()) > 0).collect(Collectors.toMap(ChartViewDTO::getId, chartView -> chartView));
+                Set<Long> viewIds = VisualizationUtils.canvasViewIds(result.getComponentData());
+                Map<Long, ChartViewDTO> viewInfo = chartViewDTOS.stream()
+                        .filter(item -> viewIds.contains(item.getId()))
+                        .collect(Collectors.toMap(ChartViewDTO::getId, chartView -> chartView));
                 result.setCanvasViewInfo(viewInfo);
             }
             VisualizationWatermark watermark = visualizationWatermarkRepository.findById("system_default").orElse(null);
@@ -377,9 +377,12 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
     @DeLog(id = "#p0.id", pid = "#p0.pid", ot = LogOT.CREATE, stExp = "#p0.type")
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public String saveCanvas(DataVisualizationBaseRequest request) throws Exception {
-        checkSaveDestination(request);
+        var resourceType = destinationType(request.getType());
+        Long expectedCanvasOrg = resourceMoveStore.checkCreationDestination(resourceType, request.getPid());
+        Long expectedDatasetOrg = request.getAppData() == null ? null
+                : resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASET, request.getDatasetFolderPid());
         /*
          * 发布兼容逻辑
          * saveCanvas 为初次保存 包括 模板 应用 普通创建 所有变更操作都走snapshot表
@@ -445,6 +448,11 @@ public class DataVisualizationServer implements DataVisualizationApi {
                 datasetFolderNewRequest.setName(datasetFolderName);
                 datasetFolderNewRequest.setNodeType("folder");
                 datasetFolderNewRequest.setPid(datasetFolderPid);
+                resourceMoveGuard.lock();
+                if (!Objects.equals(expectedDatasetOrg,
+                        resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASET, datasetFolderPid))) {
+                    throw DEException.of(ErrorCategory.CONFLICT, "i18n_error_conflict");
+                }
                 DatasetGroupInfoDTO datasetFolderNew = datasetGroupManage.save(datasetFolderNewRequest, false, false);
                 Long datasetFolderNewId = datasetFolderNew.getId();
                 //新建数据集
@@ -504,6 +512,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
                     coreDatasetTableFieldRepository.saveAndFlush(dsTableFields);
                 });
 
+                // All imported datasets share this newly created folder and the same structure lock.
+                resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASET, datasetFolderNewId);
                 List<String> dsGroupNameSave = new ArrayList<>();
                 // 持久化数据集
                 newDsGroupInfo.forEach(dsGroup -> {
@@ -550,7 +560,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
                             dsGroup.setUnion(JsonUtil.parseList(dsGroup.getInfo(), new TypeReference<>() {
                             }));
                         }
-                        datasetSQLManage.mergeDatasetCrossDefault(dsGroup);
+                        datasetGroupManage.mergeDatasetCrossDefault(dsGroup);
                     }
                     datasetGroupManage.innerSave(dsGroup);
                 });
@@ -596,11 +606,20 @@ public class DataVisualizationServer implements DataVisualizationApi {
         } else {
             visualizationInfo.setSelfWatermarkStatus(false);
         }
+        resourceMoveGuard.lock();
+        Long destinationOrg = resourceMoveStore.checkCreationDestination(resourceType, request.getPid());
+        if (!Objects.equals(destinationOrg, expectedCanvasOrg)) {
+            throw DEException.of(ErrorCategory.CONFLICT, "i18n_error_conflict");
+        }
+        visualizationInfo.setOrgId(destinationOrg);
         if (DataVisualizationConstants.RESOURCE_OPT_TYPE.COPY.equals(request.getOptType())) {
+            requireOwnedProvisional(visualizationDraftManage.lock(request.getId()));
             // 复制更新 新建权限插入
             dataVisualizationInfoRepository.deleteById(request.getId());
             snapshotDataVisualizationInfoRepository.deleteById(request.getId());
             visualizationInfo.setNodeType(DataVisualizationConstants.NODE_TYPE.LEAF);
+        } else if (request.getId() != null && dataVisualizationInfoRepository.existsById(request.getId())) {
+            throw DEException.of(ErrorCategory.CONFLICT, "i18n_error_conflict");
         }
         // 文件夹走默认发布 非文件夹默认未发布
         visualizationInfo.setStatus(DataVisualizationConstants.NODE_TYPE.FOLDER.equals(visualizationInfo.getNodeType()) ? CommonConstants.DV_STATUS.PUBLISHED : CommonConstants.DV_STATUS.UNPUBLISHED);
@@ -697,7 +716,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
             });
         }
         //保存图表信息
-        chartDataManage.saveChartViewFromVisualization(request.getComponentData(), newDvId, canvasViews);
+        chartDataManage.saveChartViewFromVisualization(VisualizationUtils.canvasViewIds(request.getComponentData()), newDvId, canvasViews);
         return newDvId.toString();
     }
 
@@ -741,34 +760,33 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
     @DeLog(id = "#p0.id", ot = LogOT.MODIFY, stExp = "#p0.type")
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public DataVisualizationVO updateCanvas(DataVisualizationBaseRequest request) {
-        if (request.getId() == null) {
-            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
-        }
-        // Serialize saves, including legacy callers. Check and all writes share this transaction.
-        DataVisualizationInfo saved = dataVisualizationInfoRepository.lockForSave(request.getId())
-                .filter(info -> !Boolean.TRUE.equals(info.getDeleteFlag()))
-                .orElseThrow(() -> io.dataease.exception.DEException.of(
-                        io.dataease.exception.ErrorCategory.NOT_FOUND, "i18n_error_not_found"));
-        if (Boolean.TRUE.equals(request.getCheckHistory())
-                && !java.util.Objects.equals(saved.getContentId(), request.getExpectedContentId())) {
-            throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.CONFLICT, "i18n_error_conflict")
-                    .setErrorData(java.util.Collections.singletonMap("currentContentId", saved.getContentId()));
-        }
+        resourceMoveGuard.lock();
+        boolean contentOnly = canvasProjectionMatches(request);
+        DataVisualizationInfo saved = visualizationDraftManage.lockAndCheck(request);
         if (request.getCanvasViewInfo() == null || request.getPid() == null) {
             throw io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
-        if (!java.util.Objects.equals(saved.getPid(), request.getPid())) {
-            rootFolderCreatePermissionManage.check(request.getPid(), destinationType(saved.getType()));
+        if (Objects.equals(saved.getPid(), -1L)) {
+            requireOwnedProvisional(saved);
+        } else {
+            lockedResourceManageCheck.check(saved.getId(), destinationType(saved.getType()), false);
+            // Normalize before the business and permission-tree writes consume this request.
+            request.setPid(saved.getPid());
         }
+        if (!java.util.Objects.equals(saved.getPid(), request.getPid())) {
+            if (!Objects.equals(saved.getPid(), -1L) || request.getPid() < 0) {
+                throw DEException.of(ErrorCategory.CONFLICT, "i18n_error_conflict");
+            }
+            resourceMoveStore.checkCreationDestination(destinationType(saved.getType()), request.getPid());
+        }
+        checkNameForWrite(request, saved);
         for (Map.Entry<Long, ChartViewDTO> ele : request.getCanvasViewInfo().entrySet()) {
             DatasetUtils.viewDecode(ele.getValue());
         }
         Long dvId = request.getId();
-        if (dvId == null) {
-            DEException.throwException("ID can not be null");
-        }
+        Set<Long> viewIds = VisualizationUtils.canvasViewIds(request.getComponentData());
         DataVisualizationInfo visualizationInfo = new DataVisualizationInfo();
         BeanUtils.copyBean(visualizationInfo, request);
         if (request.getSelfWatermarkStatus() != null && request.getSelfWatermarkStatus()) {
@@ -777,68 +795,125 @@ public class DataVisualizationServer implements DataVisualizationApi {
             visualizationInfo.setSelfWatermarkStatus(false);
         }
 
-        // 检查当前节点的pid是否一致如果不一致 需要调用move 接口(预存 可能会出现pid =-1的情况)
-        if (request.getPid() != -1) {
-            Specification<DataVisualizationInfo> spec = (root, query, cb) -> {
-                List<Predicate> predicates = new ArrayList<>();
-                predicates.add(cb.equal(root.get("id"), dvId));
-                predicates.add(cb.equal(root.get("pid"), request.getPid()));
-                return cb.and(predicates.toArray(new Predicate[0]));
-            };
-            if (!dataVisualizationInfoRepository.exists(spec)) {
-                request.setMoveFromUpdate(true);
-                coreVisualizationManage.move(request);
+        preserveBusinessMetadata(visualizationInfo, saved);
+        visualizationInfo.setStatus(editedStatus(saved.getStatus()));
+        boolean filing = Objects.equals(saved.getPid(), -1L) && !Objects.equals(saved.getPid(), request.getPid());
+        if (filing) {
+            if (LicenseUtil.licenseValid()) {
+                coreVisualizationManage.registerProvisional(visualizationInfo);
+                var registered = perBusiResourceRepository.findById(saved.getId()).orElseThrow(
+                        () -> DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden"));
+                if (!Objects.equals(registered.getPid(), request.getPid())
+                        || !Objects.equals(registered.getRtId(), destinationType(saved.getType()).getFlag())) {
+                    throw DEException.of(ErrorCategory.CONFLICT, "i18n_error_conflict");
+                }
+                visualizationInfo.setOrgId(registered.getOrgId());
             }
         }
-        // 状态修改统一为后端操作：历史状态检查 如果 状态为 0（未发布） 或者 2（已发布未保存）则状态不变
-        // 如果当前状态为 1 则状态修改为  2（已发布未保存）
-        Integer curStatus = dataVisualizationInfoRepository.findDvInfoStats(dvId);
-        visualizationInfo.setStatus(curStatus == 1 ? CommonConstants.DV_STATUS.SAVED_UNPUBLISHED : curStatus);
-        coreVisualizationManage.innerEdit(visualizationInfo);
+        if (contentOnly) {
+            coreVisualizationManage.saveDraftContent(visualizationInfo);
+        } else {
+            coreVisualizationManage.innerEdit(visualizationInfo);
+        }
+        if (filing && LicenseUtil.licenseValid() && visualizationInfo.getOrgId() == null) {
+            // The generic non-null repository merge cannot clear a provisional workspace on a root filing.
+            var resource = QDataVisualizationInfo.dataVisualizationInfo;
+            var draft = QSnapshotDataVisualizationInfo.snapshotDataVisualizationInfo;
+            queryFactory.update(resource).setNull(resource.orgId).where(resource.id.eq(dvId)).execute();
+            queryFactory.update(draft).setNull(draft.orgId).where(draft.id.eq(dvId)).execute();
+        }
         //保存图表信息
-        chartDataManage.saveChartViewFromVisualization(request.getComponentData(), dvId, request.getCanvasViewInfo());
+        chartDataManage.saveChartViewFromVisualization(viewIds, dvId, request.getCanvasViewInfo());
         return new DataVisualizationVO(visualizationInfo.getStatus());
+    }
+
+    private void preserveBusinessMetadata(DataVisualizationInfo edit, DataVisualizationInfo stored) {
+        edit.setType(stored.getType());
+        edit.setNodeType(stored.getNodeType());
+        edit.setOrgId(stored.getOrgId());
+        edit.setOrgRoot(stored.getOrgRoot());
+        edit.setCreateBy(stored.getCreateBy());
+        edit.setCreateTime(stored.getCreateTime());
+        edit.setDeleteFlag(stored.getDeleteFlag());
+        edit.setDeleteBy(stored.getDeleteBy());
+        edit.setDeleteTime(stored.getDeleteTime());
+    }
+
+    private Integer editedStatus(Integer status) {
+        if (Objects.equals(status, CommonConstants.DV_STATUS.PUBLISHED)) return CommonConstants.DV_STATUS.SAVED_UNPUBLISHED;
+        return status;
+    }
+
+    private void requireOwnedProvisional(DataVisualizationInfo resource) {
+        if (!Objects.equals(resource.getPid(), -1L)
+                || !Objects.equals(resource.getCreateBy(), String.valueOf(V3UserUtil.getUid()))
+                || perBusiResourceRepository.existsById(resource.getId())) {
+            throw DEException.of(ErrorCategory.CONFLICT, "i18n_error_conflict");
+        }
+    }
+
+    // Content-only writes use the structure lock without advancing the permission revision.
+    private boolean canvasProjectionMatches(DataVisualizationBaseRequest request) {
+        if (request.getId() == null || request.getPid() == null || request.getPid() < 0 || request.getName() == null) return false;
+        var v = QDataVisualizationInfo.dataVisualizationInfo;
+        var info = queryFactory.select(v.pid, v.name, v.status, v.type).from(v).where(v.id.eq(request.getId())).fetchOne();
+        if (info == null || !Objects.equals(info.get(v.pid), request.getPid()) || !Objects.equals(info.get(v.name), request.getName()))
+            return false;
+        if (!LicenseUtil.licenseValid()) return true;
+        var per = QPerBusiResource.perBusiResource;
+        Integer nextStatus = editedStatus(info.get(v.status));
+        if (nextStatus == null) return false;
+        return queryFactory.selectOne().from(per).where(per.id.eq(request.getId()), per.pid.eq(request.getPid()),
+                per.rtId.eq(destinationType(info.get(v.type)).getFlag()), per.name.eq(request.getName()),
+                per.extraFlag.eq(Boolean.TRUE.equals(request.getMobileLayout()) ? 1 : 0),
+                per.extraFlag1.eq(nextStatus)).fetchFirst() != null;
     }
 
     @Override
     @Transactional
     public void updatePublishStatus(DataVisualizationBaseRequest request) {
+        resourceMoveGuard.lock();
         if (request == null || request.getId() == null || StringUtils.isBlank(request.getName())
-                || request.getStatus() == null || ((request.getStatus() == 0 || request.getStatus() == 1)
-                && request.getActiveViewIds() == null)) {
-            throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+                || request.getStatus() == null || request.getStatus() < CommonConstants.DV_STATUS.UNPUBLISHED
+                || request.getStatus() > CommonConstants.DV_STATUS.SAVED_UNPUBLISHED) {
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
-        /**
-         * 如果当前传入状态是1（已发布），则原始状态0（未发布）-》1（已发布）；2（已保存未发布）-》1（已发布）
-         * 统一处理为1.删除主表数据，2.将镜像表数据统一copy到主表 不删除镜像数据（发布状态后镜像数据和主表数据是保持一致的）
-         * 其他状态仅更新主表和镜像表状态
-         * */
+        visualizationDraftManage.lockAndCheck(request);
         Long dvId = request.getId();
+        Integer status = request.getStatus();
+        if (status == CommonConstants.DV_STATUS.PUBLISHED
+                && snapshotDataVisualizationInfoRepository.findSnapshotDvInfoEntity(dvId, null).isEmpty()) {
+            throw DEException.of(ErrorCategory.NOT_FOUND, "i18n_error_not_found");
+        }
+
         DataVisualizationInfo visualizationInfo = new DataVisualizationInfo();
         visualizationInfo.setMobileLayout(request.getMobileLayout());
         visualizationInfo.setId(dvId);
         visualizationInfo.setName(request.getName());
-        visualizationInfo.setStatus(request.getStatus());
+        visualizationInfo.setStatus(status);
         coreVisualizationManage.innerEdit(visualizationInfo);
-        if (CommonConstants.DV_STATUS.PUBLISHED == request.getStatus()) {
-            coreVisualizationManage.removeDvCore(dvId);
-            // 先执行删除再清理托管状态，保证同 ID 图表从镜像重新插入且发布失败时整体回滚
-            entityManager.flush();
-            entityManager.clear();
-            coreVisualizationManage.dvRestore(dvId);
-            chartViewManege.publishThreshold(dvId, request.getActiveViewIds());
-        } else if (CommonConstants.DV_STATUS.UNPUBLISHED == request.getStatus()) {
-            chartViewManege.publishThreshold(dvId, request.getActiveViewIds());
+        if (status == CommonConstants.DV_STATUS.PUBLISHED) {
+            Set<Long> activeViewIds = coreVisualizationManage.dvRestore(dvId);
+            chartViewManege.publishThreshold(dvId, new ArrayList<>(activeViewIds));
+        } else if (status == CommonConstants.DV_STATUS.UNPUBLISHED) {
+            chartViewManege.publishThreshold(dvId, List.of());
         }
     }
 
     @Override
     @Transactional
     public void recoverToPublished(DataVisualizationBaseRequest request) {
-        coreVisualizationManage.dvSnapshotRecover(request.getId());
+        resourceMoveGuard.lock();
+        DataVisualizationInfo current = visualizationDraftManage.lockAndCheck(request);
+        if (!Objects.equals(current.getStatus(), CommonConstants.DV_STATUS.PUBLISHED)
+                && !Objects.equals(current.getStatus(), CommonConstants.DV_STATUS.SAVED_UNPUBLISHED)) {
+            throw DEException.of(ErrorCategory.CONFLICT, "i18n_resource_not_published");
+        }
+        coreVisualizationManage.dvSnapshotRecover(current.getId());
         DataVisualizationInfo visualizationInfo = new DataVisualizationInfo();
-        visualizationInfo.setId(request.getId());
-        visualizationInfo.setName(request.getName());
+        visualizationInfo.setId(current.getId());
+        visualizationInfo.setName(current.getName());
+        visualizationInfo.setContentId(UUID.randomUUID().toString());
         visualizationInfo.setStatus(CommonConstants.DV_STATUS.PUBLISHED);
         coreVisualizationManage.innerEdit(visualizationInfo);
     }
@@ -851,11 +926,44 @@ public class DataVisualizationServer implements DataVisualizationApi {
     @Override
     @Transactional
     public void updateBase(DataVisualizationBaseRequest request) {
+        resourceMoveGuard.lock();
+        if (Boolean.TRUE.equals(request.getOrgRoot())) {
+            renameOrganizationFolder(request);
+            return;
+        }
         if (request.getId() != null) {
-            coreVisualizationManage.innerEdit(BeanUtils.copyBean(new DataVisualizationInfo(), request));
+            DataVisualizationInfo saved = visualizationDraftManage.lock(request.getId());
+            if (Objects.equals(saved.getPid(), -1L)) {
+                requireOwnedProvisional(saved);
+            } else {
+                lockedResourceManageCheck.check(saved.getId(), destinationType(saved.getType()), false);
+            }
+            request.setPid(saved.getPid());
+            checkNameForWrite(request, saved);
+            DataVisualizationInfo info = BeanUtils.copyBean(new DataVisualizationInfo(), request);
+            info.setPid(saved.getPid());
+            preserveBusinessMetadata(info, saved);
+            coreVisualizationManage.innerEdit(info);
         } else {
             DEException.throwException("Id can not be null");
         }
+    }
+
+    private void renameOrganizationFolder(DataVisualizationBaseRequest request) {
+        lockedResourceManageCheck.check(request.getId(), destinationType(request.getType()), true);
+        var folder = perBusiResourceRepository.findById(request.getId())
+                .orElseThrow(() -> DEException.of(ErrorCategory.NOT_FOUND, "i18n_resource_not_exists"));
+        if (Boolean.TRUE.equals(folder.getLeaf()) || StringUtils.isBlank(request.getName())) {
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        }
+        // Organization folders live in the resource registry and have no canvas or draft row.
+        var rename = new DataVisualizationInfo();
+        rename.setId(folder.getId());
+        rename.setOrgRoot(true);
+        rename.setName(request.getName().trim());
+        rename.setStatus(folder.getExtraFlag1());
+        rename.setMobileLayout(Objects.equals(folder.getExtraFlag(), 1));
+        coreVisualizationManage.innerEdit(rename);
     }
 
     /**
@@ -927,11 +1035,9 @@ public class DataVisualizationServer implements DataVisualizationApi {
     }
 
     @DeLog(id = "#p0.id", pid = "#p0.pid", ot = LogOT.MODIFY, stExp = "#p0.type")
-    @Transactional
     @Override
     public void move(DataVisualizationBaseRequest request) {
-        rootFolderCreatePermissionManage.check(request.getPid(), destinationType(request.getType()));
-        coreVisualizationManage.move(request);
+        resourceMoveStore.move(destinationType(request.getType()), request.getId(), request.getPid(), request);
     }
 
     @Override
@@ -952,51 +1058,19 @@ public class DataVisualizationServer implements DataVisualizationApi {
      * @Description: 复制仪表板
      * 复制步骤 1.复制基础可视化数据；2.复制图表数据；3.附加数据（包括联动信息，跳转信息，外部参数信息等仪表板附加信息）
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     @Override
     public String copy(DataVisualizationBaseRequest request) {
-        Long sourceDvId = request.getId(); //源仪表板ID
-        Long newDvId = IDUtils.snowID(); //目标仪表板ID
-        Long copyId = IDUtils.snowID() / 100; // 本次复制执行ID
-        // 复制仪表板
-        DataVisualizationInfo source = dataVisualizationInfoRepository.findById(sourceDvId).orElse(null);
-        DataVisualizationInfo newDv = new DataVisualizationInfo();
-        BeanUtils.copyBean(newDv, source);
-        newDv.setName(request.getName());
-        newDv.setId(newDvId);
-        newDv.setPid(request.getPid());
-        newDv.setCreateTime(System.currentTimeMillis());
-        // 复制图表 chart_view
-        chartViewManege.viewCopyWithDv(sourceDvId, newDvId, copyId, CommonConstants.RESOURCE_TABLE.CORE);
-        chartViewManege.viewCopyWithDv(sourceDvId, newDvId, copyId, CommonConstants.RESOURCE_TABLE.SNAPSHOT);
-        QCoreChartView coreChartView = QCoreChartView.coreChartView;
-        // 替换画布中的图表引用只需复制前后的 ID，避免重复加载完整配置。
-        List<Tuple> viewList = queryFactory
-                .select(coreChartView.id, coreChartView.copyFrom)
-                .from(coreChartView)
-                .where(coreChartView.copyId.eq(copyId))
-                .fetch();
-        if (!CollectionUtils.isEmpty(viewList)) {
-            String componentData = newDv.getComponentData();
-            // componentData viewId 数据  并保存
-            for (Tuple viewInfo : viewList) {
-                Long sourceViewId = viewInfo.get(coreChartView.copyFrom);
-                Long targetViewId = viewInfo.get(coreChartView.id);
-                componentData = componentData.replace(String.valueOf(sourceViewId), String.valueOf(targetViewId));
-            }
-            newDv.setComponentData(componentData);
-        }
-        // 复制图表联动信息
-        visualizationLinkageManage.copyLinkage(copyId);
-        visualizationLinkageManage.copyLinkageField(copyId);
-        // 复制图表跳转信息
-        visualizationLinkJumpManage.copyLinkJump(copyId);
-        visualizationLinkJumpManage.copyLinkJumpInfo(copyId);
-        visualizationLinkJumpManage.copyLinkJumpTargetInfo(copyId);
-        DataVisualizationInfo visualizationInfoTarget = new DataVisualizationInfo();
-        BeanUtils.copyBean(visualizationInfoTarget, newDv);
-        visualizationInfoTarget.setPid(-1L);
-        coreVisualizationManage.preInnerSave(visualizationInfoTarget);
+        resourceMoveGuard.lock();
+        Long sourceDvId = request.getId();
+        DataVisualizationInfo source = visualizationDraftManage.lock(sourceDvId);
+        Long newDvId = IDUtils.snowID();
+        DataVisualizationInfo target = BeanUtils.copyBean(new DataVisualizationInfo(), source);
+        target.setId(newDvId);
+        target.setPid(-1L);
+        target.setName(request.getName());
+        coreVisualizationManage.preInnerSave(target);
+        coreVisualizationManage.copyResource(sourceDvId, newDvId);
         return String.valueOf(newDvId);
     }
 
@@ -1095,20 +1169,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
             Map<Long, VisualizationTemplateExtendDataDTO> extendDataInfo = new HashMap<>();
             for (Map.Entry<String, String> entry : dynamicDataMap.entrySet()) {
                 String originViewId = entry.getKey();
-                Object viewInfo = entry.getValue();
-                try {
-                    // 旧模板图表过滤器适配
-                    if (viewInfo instanceof Map && ((Map) viewInfo).get("customFilter") instanceof ArrayList) {
-                        ((Map) viewInfo).put("customFilter", new HashMap<>());
-                    }
-                } catch (Exception e) {
-                    LogUtil.error("History Adaptor Error", e);
-                }
-                String originViewData = JsonUtil.toJSONString(entry.getValue()).toString();
-                ChartViewDTO chartView = JsonUtil.parseObject(originViewData, ChartViewDTO.class);
-                if (chartView == null) {
-                    continue;
-                }
+                ChartViewDTO chartView = ChartConfigConverter.fromTemplate(entry.getValue());
+                String originViewData = ChartConfigConverter.toJson(chartView);
                 Long newViewId = IDUtils.snowID();
                 chartView.setId(newViewId);
                 chartView.setSceneId(newDvId);
@@ -1140,6 +1202,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
                 result.setMaterialSourceTemplateId(request.getTemplateId());
             }
             return result;
+        } catch (DEException e) {
+            throw e;
         } catch (Exception e) {
             LogUtil.error(e);
             DEException.throwException("解析错误");
@@ -1227,8 +1291,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
         SnapshotDataVisualizationInfo dvInfo = snapshotDataVisualizationInfoRepository.findById(dvId).orElse(null);
         if (dvInfo != null && !CollectionUtils.isEmpty(result)) {
-            String componentData = dvInfo.getComponentData();
-            return aggregatedResult.stream().filter(item -> componentData.indexOf("\"id\":\"" + item.getId()) > 0).toList();
+            Set<Long> activeChartIds = VisualizationUtils.activeChartIds(dvInfo.getComponentData());
+            return aggregatedResult.stream().filter(item -> activeChartIds.contains(item.getId())).toList();
         } else {
             return aggregatedResult;
 
@@ -1365,7 +1429,9 @@ public class DataVisualizationServer implements DataVisualizationApi {
     public void nameCheck(DataVisualizationBaseRequest request) {
 
         if (DataVisualizationConstants.RESOURCE_OPT_TYPE.MOVE.equals(request.getOpt()) || DataVisualizationConstants.RESOURCE_OPT_TYPE.RENAME.equals(request.getOpt()) || DataVisualizationConstants.RESOURCE_OPT_TYPE.EDIT.equals(request.getOpt()) || DataVisualizationConstants.RESOURCE_OPT_TYPE.COPY.equals(request.getOpt())) {
-            if (request.getPid() == null) {
+            if (request.getPid() == null || request.getId() != null
+                    && (DataVisualizationConstants.RESOURCE_OPT_TYPE.RENAME.equals(request.getOpt())
+                    || DataVisualizationConstants.RESOURCE_OPT_TYPE.EDIT.equals(request.getOpt()))) {
                 if (request.getId() == null) {
                     DEException.throwException(ResultCode.PARAM_NOT_COMPLETE.code(), ResultCode.PARAM_NOT_COMPLETE.message());
                 }
@@ -1377,6 +1443,24 @@ public class DataVisualizationServer implements DataVisualizationApi {
             }
         }
 
+        checkVisualizationName(request);
+    }
+
+    /** Called under the structure lock after the current directory and permissions are resolved. */
+    private void checkNameForWrite(DataVisualizationBaseRequest request, DataVisualizationInfo saved) {
+        DataVisualizationBaseRequest candidate = new DataVisualizationBaseRequest();
+        candidate.setId(saved.getId());
+        candidate.setPid(request.getPid());
+        candidate.setName(request.getName() == null ? saved.getName() : request.getName());
+        candidate.setType(saved.getType());
+        candidate.setNodeType(saved.getNodeType());
+        candidate.setOpt(DataVisualizationConstants.RESOURCE_OPT_TYPE.EDIT);
+        // Do not resolve the directory again through the public preflight: a provisional
+        // resource still has pid=-1 while its first filing targets a real directory.
+        checkVisualizationName(candidate);
+    }
+
+    private void checkVisualizationName(DataVisualizationBaseRequest request) {
         Specification<DataVisualizationInfo> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(cb.equal(root.get("deleteFlag"), DataVisualizationConstants.DELETE_FLAG.AVAILABLE));
@@ -1457,11 +1541,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
         }
 
         if (CollectionUtils.isNotEmpty(viewIds) && dvInfo != null) {
-            String componentData = dvInfo.getComponentData();
-            result = viewIds.stream()
-                    .filter(viewId -> componentData.indexOf("\"id\":\"" + viewId) > 0)
-                    .collect(Collectors.toList());
-
+            Set<Long> activeChartIds = VisualizationUtils.activeChartIds(dvInfo.getComponentData());
+            result = viewIds.stream().filter(activeChartIds::contains).toList();
         }
         return result;
     }

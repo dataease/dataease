@@ -5,9 +5,7 @@ import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.chart.charts.ChartHandlerManager;
 import io.dataease.chart.constant.ChartConstants;
 import io.dataease.chart.manage.ChartDataManage;
-import io.dataease.chart.manage.ChartViewManege;
-import io.dataease.chart.utils.ChartDataBuild;
-import io.dataease.constant.SQLConstants;
+import io.dataease.chart.utils.ChartDataBuild;import io.dataease.constant.SQLConstants;
 import io.dataease.dataset.manage.DatasetTableFieldManage;
 import io.dataease.engine.func.FunctionConstant;
 import io.dataease.engine.sql.SQLProvider;
@@ -61,8 +59,6 @@ public class DefaultChartHandler extends AbstractChartPlugin {
     protected ChartHandlerManager chartHandlerManager;
     @Resource
     protected DatasetTableFieldManage datasetTableFieldManage;
-    @Resource
-    protected ChartViewManege chartViewManege;
     @Resource
     protected ChartFilterTreeService chartFilterTreeService;
     @Getter

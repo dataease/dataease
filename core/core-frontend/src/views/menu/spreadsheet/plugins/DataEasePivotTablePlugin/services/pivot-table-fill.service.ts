@@ -18,9 +18,7 @@ import {
   PluginRenderLoadingService,
   PluginRenderStatusService
 } from '../../DataEaseRuntimePlugin/services/table'
-import { SpreadsheetFilterRuntimeService } from '../../DataEaseFilterPlugin/services/filter-runtime.service'
-import { SpreadsheetOuterParamsService } from '../../DataEaseOuterParamsPlugin/services/outer-params.service'
-import { SpreadsheetLinkJumpService } from '../../DataEaseLinkJumpPlugin/services/link-jump.service'
+import { SpreadsheetTableQueryService } from '../../../services/table-query.service'
 import {
   addWorksheetMergesSilently,
   removeWorksheetMergesSilently
@@ -38,8 +36,7 @@ interface PivotTableFillOptions {
 }
 
 export class PivotTableFillService {
-  private readonly dataService = new PivotTableDataService()
-  private readonly layoutService = new PivotTableLayoutService()
+  private readonly dataService: PivotTableDataService
 
   constructor(
     @Inject(PivotTableDisplayStateService)
@@ -52,19 +49,17 @@ export class PivotTableFillService {
     private readonly editProtectionService: PivotTableEditProtectionService,
     @Inject(PluginRenderLoadingService)
     private readonly pluginRenderLoadingService: PluginRenderLoadingService,
-    @Inject(SpreadsheetFilterRuntimeService)
-    private readonly spreadsheetFilterRuntimeService: SpreadsheetFilterRuntimeService,
-    @Inject(SpreadsheetOuterParamsService)
-    private readonly spreadsheetOuterParamsService: SpreadsheetOuterParamsService,
-    @Inject(SpreadsheetLinkJumpService)
-    private readonly spreadsheetLinkJumpService: SpreadsheetLinkJumpService,
+    @Inject(SpreadsheetTableQueryService)
+    private readonly tableQueryService: SpreadsheetTableQueryService,
     @Inject(TableRenderExpansionService)
     private readonly tableRenderExpansionService: TableRenderExpansionService,
     @Inject(PluginRenderStatusService)
     private readonly pluginRenderStatusService: PluginRenderStatusService,
     @Inject(IRenderManagerService)
     private readonly renderManagerService: IRenderManagerService
-  ) {}
+  ) {
+    this.dataService = new PivotTableDataService(tableQueryService)
+  }
 
   async fillByConfig(
     univerApi: any,
@@ -177,26 +172,13 @@ export class PivotTableFillService {
     }
 
     try {
-      if (unitId) {
-        await this.spreadsheetFilterRuntimeService.waitForValues(unitId)
-        if (!isCurrentWorksheet()) return false
-      }
-      const outerParamsFilter = unitId
-        ? await this.spreadsheetOuterParamsService.getFieldFilters(unitId, config.id)
-        : []
-      const linkageFilters = unitId
-        ? await this.spreadsheetLinkJumpService.getFieldFilters(unitId, config.id)
-        : []
-      if (!isCurrentWorksheet()) return false
-      // 外参加载期间查询条件可能变化，实际取数前再读取最新条件。
-      const queryConfig = unitId
-        ? this.spreadsheetFilterRuntimeService.applyQueryFilterToConfig(unitId, config)
-        : config
-      const result = await this.dataService.queryData(
-        queryConfig,
-        outerParamsFilter,
-        linkageFilters
+      const filters = await this.tableQueryService.getFilters(
+        unitId,
+        config.id,
+        config.data?.queryFilter
       )
+      if (!isCurrentWorksheet()) return false
+      const result = await this.dataService.queryData(config, filters)
       if (!isCurrentWorksheet()) return false
       if (unitId) {
         // 查询期间可能发生合法的行列删除，写入前必须重新读取实例的最新坐标。
@@ -208,7 +190,8 @@ export class PivotTableFillService {
         )
         start = this.rangeService.parseCell(config.placement.startCell)
       }
-      const layout = this.layoutService.build(config, result)
+      const layoutService = new PivotTableLayoutService(worksheet.getWorkbook().getDateSystem())
+      const layout = layoutService.build(config, result)
       await this.ensureSheetSize(
         univerApi,
         worksheet,

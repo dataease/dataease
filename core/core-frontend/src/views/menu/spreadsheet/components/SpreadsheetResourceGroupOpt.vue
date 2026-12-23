@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import dvFolder from '@/assets/svg/dv-folder.svg'
-import { ref, reactive, toRefs } from 'vue'
+import { ref, reactive } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { tree as getTree, nameCheck } from '../api/index'
 import { ElMessage } from 'element-plus-secondary'
@@ -8,9 +8,10 @@ import type { BusiTreeNode } from '@/models/tree/TreeNode'
 import { Icon } from '@/components/icon-custom'
 
 const { t } = useI18n()
+const props = defineProps<{ draftId?: string; saving: boolean }>()
 
 const state = reactive({
-  tData: [] as BusiTreeNode[],
+  tData: [] as BusiTreeNode[]
 })
 
 const resourceDialogShow = ref(false)
@@ -26,6 +27,7 @@ const emits = defineEmits<{
 }>()
 
 const resetForm = () => {
+  if (props.saving) return
   resourceDialogShow.value = false
   resourceForm.name = ''
   resourceForm.pid = '0'
@@ -41,26 +43,13 @@ const getFolderTree = (tree: BusiTreeNode[]): BusiTreeNode[] => {
     }))
 }
 
-const findNodeById = (nodes: BusiTreeNode[], id: string): BusiTreeNode | null => {
+const findWritableFolder = (nodes: BusiTreeNode[], pid?: string | number): BusiTreeNode | null => {
   for (const node of nodes) {
-    if (node.id === id) {
+    if (node.weight >= 7 && (pid === undefined || String(node.id) === String(pid))) {
       return node
     }
     if (node.children?.length) {
-      const found = findNodeById(node.children, id)
-      if (found) return found
-    }
-  }
-  return null
-}
-
-const findFirstValidFolder = (nodes: BusiTreeNode[]): BusiTreeNode | null => {
-  for (const node of nodes) {
-    if (node.weight > 0 && !node.leaf) {
-      return node
-    }
-    if (node.children?.length) {
-      const found = findFirstValidFolder(node.children)
+      const found = findWritableFolder(node.children, pid)
       if (found) return found
     }
   }
@@ -69,8 +58,7 @@ const findFirstValidFolder = (nodes: BusiTreeNode[]): BusiTreeNode | null => {
 
 const optInit = (name: string, pid: number | string = 0) => {
   resourceForm.name = name
-  // IDs are serialized as strings in DataEase, so keep pid as string to match tree nodes
-  resourceForm.pid = pid && String(pid) !== '0' ? String(pid) : '0'
+  resourceForm.pid = ''
 
   loading.value = true
   getTree({
@@ -78,26 +66,25 @@ const optInit = (name: string, pid: number | string = 0) => {
     leaf: false,
     resourceTable: 'core',
     weight: 7
-  }).then(res => {
-    const nodeData = (res as unknown as BusiTreeNode[]) || []
-    if (nodeData.length && nodeData[0]['id'] === '0' && nodeData[0]['name'] === 'root') {
-      nodeData[0]['name'] = t('spreadsheet.title')
-    }
-    state.tData = getFolderTree(nodeData)
-    if (!findNodeById(state.tData, resourceForm.pid as string)) {
-      const firstValid = findFirstValidFolder(state.tData)
-      if (firstValid) {
-        resourceForm.pid = firstValid.id as string
-      }
-    }
-  }).finally(() => {
-    loading.value = false
   })
+    .then(res => {
+      const nodeData = (res as unknown as BusiTreeNode[]) || []
+      if (nodeData.length && nodeData[0]['id'] === '0' && nodeData[0]['name'] === 'root') {
+        nodeData[0]['name'] = t('spreadsheet.title')
+      }
+      state.tData = getFolderTree(nodeData)
+      const folder = findWritableFolder(state.tData, pid) ?? findWritableFolder(state.tData)
+      resourceForm.pid = folder?.id ?? ''
+    })
+    .finally(() => {
+      loading.value = false
+    })
 
   resourceDialogShow.value = true
 }
 
 const handleConfirm = async () => {
+  if (loading.value || props.saving || resourceForm.pid === '') return
   if (!resourceForm.name?.trim()) {
     ElMessage.warning(t('spreadsheet.name_required'))
     return
@@ -106,17 +93,19 @@ const handleConfirm = async () => {
   loading.value = true
   try {
     const isNameRepeat = await nameCheck({
+      // 首存成功但响应丢失时，同一副本可以用原名称重试。
+      id: props.draftId,
       name: resourceForm.name,
       pid: resourceForm.pid,
       nodeType: 'sheet'
     })
 
+    if (!resourceDialogShow.value) return
     if (isNameRepeat) {
       ElMessage.warning(t('visualization.name_repeat'))
       return
     }
 
-    resourceDialogShow.value = false
     emits('finish', {
       name: resourceForm.name,
       pid: resourceForm.pid
@@ -127,21 +116,15 @@ const handleConfirm = async () => {
   }
 }
 
-const nodeClick = (data: BusiTreeNode) => {
-  if (!data.leaf) {
-    resourceForm.pid = data.id as string
-  }
-}
-
 const propsTree = {
   label: 'name',
-  children: 'children'
+  children: 'children',
+  disabled: (node: BusiTreeNode) => !(node.weight >= 7)
 }
 
 defineExpose({
   optInit
 })
-
 </script>
 
 <template>
@@ -153,11 +136,7 @@ defineExpose({
     @submit.prevent
     append-to-body
   >
-    <el-form
-      v-loading="loading"
-      label-position="top"
-      :model="resourceForm"
-    >
+    <el-form v-loading="loading || saving" label-position="top" :model="resourceForm">
       <el-form-item :label="t('visualization.name')" prop="name">
         <el-input
           v-model="resourceForm.name"
@@ -172,7 +151,6 @@ defineExpose({
           v-model="resourceForm.pid"
           :data="state.tData"
           :props="propsTree"
-          @node-click="nodeClick"
           node-key="id"
           filterable
           check-strictly
@@ -190,8 +168,15 @@ defineExpose({
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="resetForm()">{{ t('common.cancel') }}</el-button>
-      <el-button type="primary" @click="handleConfirm()">{{ t('common.sure') }}</el-button>
+      <el-button :disabled="saving" @click="resetForm()">{{ t('common.cancel') }}</el-button>
+      <el-button
+        type="primary"
+        :disabled="resourceForm.pid === ''"
+        :loading="loading || saving"
+        @click="handleConfirm()"
+      >
+        {{ t('common.sure') }}
+      </el-button>
     </template>
   </el-dialog>
 </template>

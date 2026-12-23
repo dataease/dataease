@@ -1,4 +1,6 @@
 <script lang="tsx" setup>
+import ResourceMoveDialog from '@/views/common/ResourceMoveDialog.vue'
+import { canOfferMove } from '@/views/common/resourceMove'
 import icon_copy_filled from '@/assets/svg/icon_copy_filled.svg'
 import icon_dataset from '@/assets/svg/icon_dataset.svg'
 import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
@@ -71,6 +73,7 @@ import { cloneDeep } from 'lodash-es'
 import { fieldType } from '@/utils/attr'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import treeSort from '@/utils/treeSortUtils'
+import { useResourceTreeSearch } from '@/utils/resourceTreeSearch'
 import RowAuth from '@/views/chart/components/editor/filter/auth-tree/RowAuth.vue'
 
 import {
@@ -83,7 +86,7 @@ import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { useCache } from '@/hooks/web/useCache'
 import { RefreshLeft } from '@element-plus/icons-vue'
 import { iconFieldMap } from '@/components/icon-group/field-list'
-import { exportPermission, isFreeFolder } from '@/utils/utils'
+import { exportPermission, getHighlightSegments, isFreeFolder } from '@/utils/utils'
 const Pane = defineAsyncComponent(
   () => import('@/views/component/row-col-permission/pane/index.vue')
 )
@@ -116,7 +119,7 @@ interface Node {
 }
 const appStore = useAppStoreWithOut()
 const rootManage = ref(false)
-const disabledMove = ref(true)
+const moveDialog = ref<InstanceType<typeof ResourceMoveDialog>>()
 const showExport = ref(false)
 const rowAuth = ref()
 const exportDatasetLoading = ref(false)
@@ -225,6 +228,23 @@ let allFields = []
 let columnsPreview = []
 let dataPreview = []
 
+type SemanticDetails = {
+  name?: string
+  semanticBusinessName?: string
+  semanticDescription?: string
+  semanticAliases?: string
+  semanticValueReferences?: string
+}
+const semanticDetails = ref<SemanticDetails>()
+const semanticDetailsVisible = ref(false)
+const semanticReferences = computed<{ value: string; meaning?: string }[]>(() =>
+  JSON.parse(semanticDetails.value?.semanticValueReferences || '[]')
+)
+const openSemanticDetails = (field: SemanticDetails) => {
+  semanticDetails.value = { ...field }
+  semanticDetailsVisible.value = true
+}
+
 const allFieldsColumns = [
   {
     key: 'name',
@@ -256,6 +276,35 @@ const allFieldsColumns = [
     dataKey: 'description',
     title: t('data_set.field_notes'),
     width: 250
+  },
+  {
+    key: 'semanticBusinessName',
+    dataKey: 'semanticBusinessName',
+    title: t('datasourceMetadata.fieldSemantics'),
+    width: 300,
+    cellRenderer: ({ rowData }) => {
+      const semantic = rowData.semanticBusinessName || rowData.semanticDescription
+      return (
+        <div class="semantic-preview-cell">
+          {semantic ? (
+            <span class="ellipsis" title={semantic}>
+              {semantic}
+            </span>
+          ) : (
+            <span class="semantic-empty">-</span>
+          )}
+          <ElButton
+            class="semantic-details-button"
+            text
+            type="primary"
+            size="small"
+            onClick={() => openSemanticDetails(rowData)}
+          >
+            {t('datasourceMetadata.semanticDetails')}
+          </ElButton>
+        </div>
+      )
+    }
   }
 ]
 
@@ -277,10 +326,7 @@ const { handleDrop, allowDrop, handleDragStart } = treeDraggble(
   originResourceTree
 )
 
-const allowDrag = (node: any) => {
-  if (disabledMove.value) return false
-  return !node.data?.orgRoot
-}
+const allowDrag = () => false
 
 const generateColumns = (arr: Field[]) =>
   arr.map(ele => ({
@@ -617,7 +663,10 @@ const handleClick = (tabName: TabPaneName) => {
       break
     }
     case 'structPreview':
-      columns.value = allFieldsColumns
+      // 暂时隐藏结构预览中的语义展示及查看入口。
+      columns.value = allFieldsColumns.filter(
+        column => column.key !== 'semanticBusinessName' || false
+      )
       tableData.value = allFields
       break
     case 'row':
@@ -630,6 +679,10 @@ const handleClick = (tabName: TabPaneName) => {
 }
 const relationChartRef = ref()
 const operation = (cmd: string, data: BusiTreeNode, nodeType: string) => {
+  if (cmd === 'move') {
+    moveDialog.value?.open('dataset', data, originResourceTree.value)
+    return
+  }
   if (cmd === 'copy') {
     if (isDataEaseBi.value) {
       embedded.clearState()
@@ -843,19 +896,16 @@ const panelLoad = paneInfo => {
   tablePanes.value = paneInfo
 }
 const datasetListTree = ref()
-
-watch(nickName, (val: string) => {
-  datasetListTree.value.filter(val)
+const { filterNode: filterResourceNode } = useResourceTreeSearch(datasetListTree, nickName, {
+  canView: data => data.weight > 0
 })
 const sideTreeStatus = ref(true)
 const changeSideTreeStatus = val => {
   sideTreeStatus.value = val
 }
 
-const filterNode = (value: string, data: BusiTreeNode) => {
-  if (!value) return true
-  return data.name?.toLowerCase().includes(value.toLowerCase())
-}
+const filterNode = (value: string, data: BusiTreeNode, node?: any) =>
+  filterResourceNode(value, data, node)
 const mouseenter = () => {
   appStore.setArrowSide(true)
 }
@@ -875,8 +925,7 @@ const getMenuList = (val: boolean, data?: any) => {
         }
       ].concat(menuList)
   return list.filter(item => {
-    if (disabledMove.value && item.command === 'move') return false
-    if (data?.orgRoot && item.command === 'move') return false
+    if (item.command === 'move') return canOfferMove(data, !appStore.getXpackValid)
     return true
   })
 }
@@ -1025,11 +1074,29 @@ const proxyAllowDrop = throttle((arg1, arg2) => {
                   :content="t('common.no_permission_node')"
                   placement="top-start"
                 >
-                  <span :title="node.label" class="label-tooltip ellipsis">{{ node.label }}</span>
+                  <span :title="node.label" class="label-tooltip ellipsis"
+                    ><template
+                      v-for="(segment, index) in getHighlightSegments(node.label, nickName)"
+                      :key="index"
+                    >
+                      <span v-if="segment.highlight" class="resource-tree-highlight">{{
+                        segment.text
+                      }}</span>
+                      <template v-else>{{ segment.text }}</template>
+                    </template></span
+                  >
                 </el-tooltip>
-                <span v-else :title="node.label" class="label-tooltip ellipsis">{{
-                  node.label
-                }}</span>
+                <span v-else :title="node.label" class="label-tooltip ellipsis"
+                  ><template
+                    v-for="(segment, index) in getHighlightSegments(node.label, nickName)"
+                    :key="index"
+                  >
+                    <span v-if="segment.highlight" class="resource-tree-highlight">{{
+                      segment.text
+                    }}</span>
+                    <template v-else>{{ segment.text }}</template>
+                  </template></span
+                >
                 <div class="icon-more" v-if="data.weight >= 7">
                   <handle-more
                     icon-size="24px"
@@ -1224,7 +1291,10 @@ const proxyAllowDrop = throttle((arg1, arg2) => {
         </div>
       </template>
       <template v-else-if="mounted">
-        <empty-background :description="t('deDataset.on_the_left')" img-type="select" />
+        <empty-background
+          :description="t('deDataset.on_the_left')"
+          img-type="select-left-resource"
+        />
       </template>
     </div>
     <relationChart ref="relationChartRef"></relationChart>
@@ -1273,9 +1343,66 @@ const proxyAllowDrop = throttle((arg1, arg2) => {
       </div>
     </template>
   </el-dialog>
+  <el-drawer
+    v-if="false"
+    v-model="semanticDetailsVisible"
+    :title="t('datasourceMetadata.fieldSemantics')"
+    size="560px"
+    append-to-body
+    destroy-on-close
+  >
+    <p>{{ semanticDetails?.name }}</p>
+    <el-descriptions :column="1" border style="margin-top: 8px">
+      <el-descriptions-item :label="t('datasourceMetadata.businessName')">{{
+        semanticDetails?.semanticBusinessName || '-'
+      }}</el-descriptions-item>
+      <el-descriptions-item :label="t('datasourceMetadata.description')"
+        ><span class="semantic-detail-text">{{
+          semanticDetails?.semanticDescription || '-'
+        }}</span></el-descriptions-item
+      >
+      <el-descriptions-item :label="t('datasourceMetadata.aliases')">{{
+        semanticDetails?.semanticAliases || '-'
+      }}</el-descriptions-item>
+    </el-descriptions>
+    <h4 style="margin-top: 8px">{{ t('datasourceMetadata.valueReferences') }}</h4>
+    <el-table :data="semanticReferences" style="margin-top: 8px">
+      <el-table-column prop="value" :label="t('datasourceMetadata.referenceValue')" />
+      <el-table-column prop="meaning" :label="t('datasourceMetadata.referenceMeaning')">
+        <template #default="{ row }">{{ row.meaning || '-' }}</template>
+      </el-table-column>
+    </el-table>
+  </el-drawer>
+  <ResourceMoveDialog ref="moveDialog" @moved="getData()" @refresh="getData()" />
 </template>
 
 <style lang="less" scoped>
+:deep(.semantic-preview-cell) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+:deep(.semantic-preview-cell .semantic-empty) {
+  color: var(--ed-text-color-secondary);
+}
+.semantic-detail-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (hover: hover) {
+  :deep(.semantic-details-button) {
+    opacity: 0;
+    pointer-events: none;
+  }
+  :deep(.semantic-preview-cell:hover .semantic-details-button),
+  :deep(.semantic-details-button:focus-visible) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 .dataset-selection-state {
   min-height: 240px;
   display: flex;

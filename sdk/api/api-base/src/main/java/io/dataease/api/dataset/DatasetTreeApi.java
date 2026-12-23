@@ -59,7 +59,7 @@ public interface DatasetTreeApi {
     DatasetNodeDTO create(@RequestBody DatasetGroupInfoDTO dto) throws Exception;
 
     @Operation(summary = "移动数据集")
-    @DePermit({"#p0.id+':manage'", "#p0.pid+':manage'"})
+    @DePermit({"#p0.id+':auth'", "#p0.pid+':manage'"})
     @PostMapping("move")
     DatasetNodeDTO move(@RequestBody DatasetGroupInfoDTO dto) throws Exception;
 

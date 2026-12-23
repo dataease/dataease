@@ -144,7 +144,16 @@ interface UnionField {
   currentField: Field
   parentField: Field
 }
-interface Node {
+interface SemanticSnapshot {
+  semanticBusinessName?: string
+  semanticDescription?: string
+  semanticAliases?: string
+  semanticGrain?: string
+  semanticValueReferences?: string
+  semanticConfirmed?: boolean
+}
+
+interface Node extends SemanticSnapshot {
   tableName: string
   type: NodeType
   datasourceId: string
@@ -160,7 +169,7 @@ interface Node {
   flag?: string
 }
 
-interface Field {
+interface Field extends SemanticSnapshot {
   checked: boolean
   deExtractType: number
   deType: number
@@ -168,9 +177,12 @@ interface Field {
   type: string
   originName: string
   id: string
+  datasetTableId?: string
+  datasourceId?: string
 }
 
 interface DataSource {
+  type?: string
   id: string
   name: string
   children?: DataSource[]

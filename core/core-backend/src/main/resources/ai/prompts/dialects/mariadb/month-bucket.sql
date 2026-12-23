@@ -1,0 +1,1 @@
+{{shared:mysql/month-bucket}}

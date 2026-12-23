@@ -12,7 +12,8 @@ import org.hibernate.annotations.Comment;
 @Setter
 @Entity
 @Table(name = "per_busi_resource", indexes = {
-        @Index(name = "idx_per_busi_resource_org_rt", columnList = "org_id, rt_id")
+        @Index(name = "idx_per_busi_resource_org_rt", columnList = "org_id, rt_id"),
+        @Index(name = "idx_per_res_pid_id", columnList = "pid, id")
 })
 public class PerBusiResource {
     @Id

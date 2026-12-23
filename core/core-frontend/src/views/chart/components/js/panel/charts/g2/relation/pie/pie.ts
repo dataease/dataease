@@ -188,6 +188,9 @@ export class Pie extends G2ChartView {
         ? [{ type: 'exceedAdjust' }]
         : [{ type: CircularLabelOverflow, fullDisplay: labelAttr.fullDisplay }],
       position: isInnerLabel ? 'inside' : labelAttr.fullDisplay ? 'outside' : 'spider',
+      // 单行字高按字号的 1.2 倍向上取整，预留字形差异和碰撞检测间距
+      ...(!isInnerLabel &&
+        !labelAttr.fullDisplay && { labelHeight: Math.ceil(labelAttr.fontSize * 1.2) + 3 }),
       style: {
         fill: labelAttr.color,
         fontSize: labelAttr.fontSize,
@@ -258,7 +261,10 @@ export class Pie extends G2ChartView {
             const titleHtml = TOOLTIP_TITLE_TPL.replace('{title}', head.field)
             tooltipItems.forEach(item => {
               const formatter = formatterMap[item.quotaList[0].id] ?? yAxis[0]
-              const value = valueFormatter(parseFloat(item.value as string), formatter.formatterCfg)
+              const value = valueFormatter(
+                parseFloat(item.value as string),
+                formatter.formatterCfg ?? tooltipAttr.tooltipFormatter
+              )
               // sync with label
               const percent = (Math.round(((item.value as number) / total) * 10000) / 100).toFixed(
                 reserveDecimalCount
@@ -276,7 +282,10 @@ export class Pie extends G2ChartView {
                 const percent = (Math.round((item.value / total) * 10000) / 100).toFixed(
                   reserveDecimalCount
                 )
-                const value = valueFormatter(parseFloat(item.value), formatter.formatterCfg)
+                const value = valueFormatter(
+                  parseFloat(item.value),
+                  formatter.formatterCfg ?? tooltipAttr.tooltipFormatter
+                )
                 const name = isEmpty(formatter.chartShowName)
                   ? formatter.name
                   : formatter.chartShowName

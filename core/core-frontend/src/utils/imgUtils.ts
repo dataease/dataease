@@ -55,7 +55,13 @@ function prePareTemplateBaseData(dvId, callback, context?) {
   }
 }
 
-export async function download2AppTemplate(downloadType, canvasDom, name, attachParams, callBack?) {
+export async function download2AppTemplate(
+  downloadType,
+  canvasDom: HTMLElement,
+  name,
+  attachParams,
+  callBack?
+) {
   try {
     await prepareViewportChartsForExport(canvasDom)
     const localCanvas = getCanvasRuntime(canvasDom)
@@ -116,9 +122,13 @@ export async function download2AppTemplate(downloadType, canvasDom, name, attach
       : await findStaticSource(JSON.parse(canvasStyleResult), JSON.parse(canvasDataResult))
     const dataUrl = await withMapPictures(canvasDom, async () => {
       await waitForResourceImages(canvasDom)
+      const viewport = canvasDom.closest<HTMLElement>('#de-preview-content')
+      const { offsetWidth: width, offsetHeight: height } = canvasDom
+      // 只裁剪模板预览图，保留克隆画布的原始尺寸，避免背景和组件随首屏缩放。
       return domToPng(canvasDom, {
-        width: canvasDom.offsetWidth,
-        height: canvasDom.offsetHeight,
+        width: Math.min(width, viewport?.clientWidth || window.innerWidth),
+        height: Math.min(height, viewport?.clientHeight || window.innerHeight),
+        style: { width: `${width}px`, height: `${height}px` },
         scale: Math.max(1, window.devicePixelRatio || 1)
       })
     })

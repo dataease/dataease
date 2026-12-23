@@ -9,6 +9,9 @@
   --ed-border-color: #d9dcdf !important;
   // 在根节点解析开关关闭色，避免受局部深色边框变量影响。
   --ed-switch-off-color: var(--ed-border-color);
+  // 主题色 hover/active 派生规则：混入 15% 白 / 15% 黑，与自定义主题色计算保持一致。
+  --ed-color-primary-light-3: #5285ff;
+  --ed-color-primary-dark-2: #2b5fd9;
   --ed-color-primary-light-7: #d6e2ff;
   --ed-border-color: #d9dcdf !important;
   --ed-disabled-border-color: #d9dcdf !important;
@@ -450,6 +453,7 @@ body .ed-select__wrapper {
       width: 48px;
       top: 24px;
       right: 24px;
+      z-index: 1;
       padding: 12px;
       border-radius: 50%;
 
@@ -472,23 +476,23 @@ body .ed-select__wrapper {
 }
 
 .color-panel {
-  background: var(--ed-color-primary, #3370ff);
+  background: #3370ff;
 }
 
 .color-dashboard {
-  background: var(--ed-color-primary, #3370ff);
+  background: #3370ff;
 }
 
 .color-screen {
-  background: var(--ed-color-primary, rgba(51, 112, 255, 1));
+  background: #00d6b9;
 }
 
 .color-dataV {
-  background: var(--ed-color-primary, rgba(51, 112, 255, 1));
+  background: #00d6b9;
 }
 
 .color-dataset {
-  background: var(--ed-color-primary, rgba(51, 112, 255, 1));
+  background: #16c0ff;
 }
 
 .color-datasource {
@@ -526,6 +530,16 @@ strong {
   &.ed-message-fade-enter-from,
   &.ed-message-fade-leave-to {
     transform: translate(-50%, -100%);
+  }
+}
+
+.ed-message.sync-task-error-message {
+  max-width: min(600px, calc(100vw - 32px));
+
+  .ed-message__content {
+    min-width: 0;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
   }
 }
 
@@ -1253,12 +1267,8 @@ body:has(.proxy-warn-bar) {
     height: calc(100vh - 170px) !important;
   }
 
-  .plugin-top-area {
-    top: 94px !important;
-  }
-
   .plugin-container {
-    height: calc(100% - 69px) !important;
+    height: calc(100% - 73px) !important;
   }
 
   .watermark-table__content {
@@ -1329,4 +1339,20 @@ body:has(.proxy-warn-bar) {
   align-items: center;
   justify-content: flex-start;
   padding: 0 35px 0 11px;
+}
+
+.resource-tree-highlight {
+  color: var(--ed-color-primary);
+}
+
+.sidebar-scrollbar {
+  height: 100%;
+
+  .ed-scrollbar__wrap {
+    overflow-x: hidden;
+  }
+
+  .ed-scrollbar__bar.is-horizontal {
+    display: none;
+  }
 }

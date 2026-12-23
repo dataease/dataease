@@ -7,6 +7,9 @@ import com.auth0.jwt.interfaces.Verification;
 import io.dataease.api.chart.request.ChartExcelRequest;
 import io.dataease.api.dataset.dto.DataSetExportRequest;
 import io.dataease.api.export.BaseExportApi;
+import io.dataease.api.spreadsheet.SpreadsheetExportService;
+import io.dataease.api.spreadsheet.dto.SpreadsheetExportRequest;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.auth0.jwt.interfaces.DecodedJWT;
 import io.dataease.api.xpack.dataFilling.DataFillingApi;
 import io.dataease.constant.LogOT;
@@ -14,12 +17,17 @@ import io.dataease.constant.LogST;
 import io.dataease.dao.auto.entity.CoreExportTask;
 import io.dataease.dataset.manage.*;
 import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
+import io.dataease.datasource.dao.auto.repository.QrtzSchedulerStateRepository;
+import io.dataease.datasource.manage.DatabaseTimeManage;
+import io.dataease.qrtz.dao.auto.repo.entity.QrtzSchedulerState;
 import io.dataease.exportCenter.dao.auto.entity.CoreExportDownloadTask;
 import io.dataease.exportCenter.util.ExportFileNameUtils;
 import io.dataease.exportCenter.dao.auto.mapper.CoreExportDownloadTaskRepository;
 import io.dataease.exportCenter.dao.auto.mapper.CoreExportTaskRepository;
 import io.dataease.i18n.Translator;
 import io.dataease.license.config.XpackInteract;
+import io.dataease.license.utils.LicenseUtil;
 import io.dataease.log.DeLog;
 import io.dataease.model.ExportTaskDTO;
 import io.dataease.constant.XpackSettingConstants;
@@ -30,7 +38,7 @@ import io.dataease.system.manage.SysParameterManage;
 import io.dataease.utils.*;
 import io.dataease.visualization.dao.auto.entity.CoreStore;
 
-import io.dataease.visualization.server.DataVisualizationServer;
+import io.dataease.visualization.manage.VisualizationPathManage;
 import jakarta.annotation.Resource;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.servlet.http.HttpServletResponse;
@@ -48,39 +56,55 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import java.net.InetAddress;
+import java.io.IOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.sql.Timestamp;
 import java.util.*;
 import java.util.concurrent.Future;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Component
 @Transactional(rollbackFor = Exception.class)
 public class ExportCenterManage implements BaseExportApi {
     @Resource
+    private ObjectMapper objectMapper;
+    @Resource
     private CoreExportTaskRepository coreExportTaskRepository;
     @Resource
     private DatasetGroupManage datasetGroupManage;
     @Resource
-    DataVisualizationServer dataVisualizationServer;
+    private VisualizationPathManage visualizationPathManage;
     @Resource
     private ExportCenterDownLoadManage exportCenterDownLoadManage;
     @Resource
     private SysParameterManage sysParameterManage;
     @Value("${dataease.path.exportData:/opt/dataease3.0/data/exportData/}")
     private String exportData_path;
+    @Resource
+    private ExportNodeIdentity exportNodeIdentity;
     @Autowired
     private CoreExportDownloadTaskRepository coreExportDownloadTaskRepository;
     static private List<String> STATUS = Arrays.asList("SUCCESS", "FAILED", "PENDING", "IN_PROGRESS", "ALL");
-    private Map<String, Future> Running_Task = new HashMap<>();
+    @Resource
+    private ExportTaskExecutionService exportTaskExecutionService;
+    @Resource
+    private QrtzSchedulerStateRepository qrtzSchedulerStateRepository;
+    @Resource
+    private DatabaseTimeManage databaseTimeManage;
+    private boolean isRecoveringOrphanExportTasks = false;
     @Autowired(required = false)
     private DataFillingApi dataFillingApi = null;
+    @Autowired(required = false)
+    private SpreadsheetExportService spreadsheetExportService;
 
     private DataFillingApi getDataFillingApi() {
         return dataFillingApi;
@@ -126,13 +150,21 @@ public class ExportCenterManage implements BaseExportApi {
 
     public void retry(String id) {
         String safeTaskId = validateExportTaskId(id);
-        CoreExportTask exportTask = getCurrentUserExportTask(safeTaskId);
+        CoreExportTask exportTask = coreExportTaskRepository.lockOwnedTask(safeTaskId, V3UserUtil.getUid())
+                .orElseThrow(() -> DEException.getException("任务不存在"));
         if (!exportTask.getExportStatus().equalsIgnoreCase("FAILED")) {
             DEException.throwException("正在导出中!");
         }
         exportTask.setExportStatus("PENDING");
         exportTask.setExportProgress("0");
         exportTask.setExportMachineName(hostName());
+        if (SpreadsheetTaskParameters.TYPE.equals(exportTask.getExportFromType())) {
+            // 即使同一节点立即重试或时钟回拨，也能唯一标识本轮生成。
+            exportTask.setExportTime(Math.max(System.currentTimeMillis(), exportTask.getExportTime() + 1));
+            exportTask.setMsg(null);
+            scheduleSpreadsheetTask(exportTask);
+            return;
+        }
         exportTask.setExportTime(System.currentTimeMillis());
         deleteExportTaskDirectory(resolveExportTaskDirectory(safeTaskId));
         if (exportTask.getExportFromType().equalsIgnoreCase("chart")) {
@@ -170,9 +202,9 @@ public class ExportCenterManage implements BaseExportApi {
         pager.getContent().forEach(exportTask -> {
             if (status.equalsIgnoreCase("ALL") || status.equalsIgnoreCase(exportTask.getExportStatus())) {
                 setExportFromAbsName(exportTask);
-            }
-            if (status.equalsIgnoreCase("ALL") || status.equalsIgnoreCase(exportTask.getExportStatus())) {
-                proxy().setOrg(exportTask);
+                if (exportTask.getExportFrom() != null) {
+                    proxy().setOrg(exportTask);
+                }
             }
         });
         return new PageResult<>(pager.getContent(), pager.getTotalElements(), pageable);
@@ -181,6 +213,7 @@ public class ExportCenterManage implements BaseExportApi {
     private Function<CoreExportTask, ExportTaskDTO> coreExportToDtoConverter = c -> {
         ExportTaskDTO dto = new ExportTaskDTO();
         BeanUtils.copyBean(dto, c);
+        SpreadsheetTaskParameters.describe(c, dto, objectMapper);
         return dto;
     };
 
@@ -209,7 +242,7 @@ public class ExportCenterManage implements BaseExportApi {
 
     private void setExportFromAbsName(ExportTaskDTO exportTaskDTO) {
         if (exportTaskDTO.getExportFromType().equalsIgnoreCase("chart")) {
-            exportTaskDTO.setExportFromName(dataVisualizationServer.getAbsPath(exportTaskDTO.getExportFrom()));
+            exportTaskDTO.setExportFromName(visualizationPathManage.getAbsPath(exportTaskDTO.getExportFrom()));
         }
         if (exportTaskDTO.getExportFromType().equalsIgnoreCase("dataset")) {
             List<String> fullName = new ArrayList<>();
@@ -219,11 +252,28 @@ public class ExportCenterManage implements BaseExportApi {
             exportTaskDTO.setExportFromName(String.join("/", finalFullName));
         }
         if (exportTaskDTO.getExportFromType().equalsIgnoreCase("data_filling")) {
+            if (!LicenseUtil.licenseValid() || getDataFillingApi() == null) {
+                exportTaskDTO.setExportFromName(exportTaskDTO.getFileName());
+                return;
+            }
             List<String> fullName = new ArrayList<>();
-            getDataFillingApi().geFullName(Long.valueOf(exportTaskDTO.getExportFrom()), fullName);
-            Collections.reverse(fullName);
-            List<String> finalFullName = fullName;
-            exportTaskDTO.setExportFromName(String.join("/", finalFullName));
+            if (exportTaskDTO.getExportFrom() != null) {
+                getDataFillingApi().geFullName(exportTaskDTO.getExportFrom(), fullName);
+            }
+            // 表单删除后无法再查询目录，保留导出时的表单名。
+            exportTaskDTO.setExportFromName(fullName.isEmpty()
+                    ? ExportCenterDownLoadManage.savedDataFillingName(exportTaskDTO)
+                    : String.join("/", fullName.reversed()));
+        }
+        if (SpreadsheetTaskParameters.TYPE.equalsIgnoreCase(exportTaskDTO.getExportFromType())) {
+            if (!LicenseUtil.licenseValid() || spreadsheetExportService == null) {
+                return;
+            }
+            // 仅完整路径覆盖任务保存的原名，资源删除或失去读取权限时仍能识别历史记录。
+            List<String> fullName = spreadsheetExportService.getExportPathNames(exportTaskDTO.getExportFrom());
+            if (!fullName.isEmpty()) {
+                exportTaskDTO.setExportFromName(String.join("/", fullName.reversed()));
+            }
         }
         if (exportTaskDTO.getExportFromType().equalsIgnoreCase("log")) {
             exportTaskDTO.setExportFromName("操作日志");
@@ -231,14 +281,65 @@ public class ExportCenterManage implements BaseExportApi {
     }
 
     private String hostName() {
-        String hostname = null;
-        try {
-            InetAddress localMachine = InetAddress.getLocalHost();
-            hostname = localMachine.getHostName();
-        } catch (Exception e) {
+        String instanceId = exportNodeIdentity.currentInstanceId();
+        if ("unknown".equals(instanceId)) {
             DEException.throwException("请设置主机名！");
         }
-        return hostname;
+        return instanceId;
+    }
+
+    @Override
+    public String addSpreadsheetTask(Long resourceId, String resourceName, SpreadsheetExportRequest request) {
+        CoreExportTask task = new CoreExportTask();
+        task.setId(IDUtils.snowID().toString());
+        task.setExportFrom(resourceId);
+        task.setExportFromType(SpreadsheetTaskParameters.TYPE);
+        task.setUserId(V3UserUtil.getUid());
+        task.setFileName(ExportFileNameUtils.excelFileName(request.fileName()));
+        FileUtils.validateUploadFilename(task.getFileName());
+        task.setExportStatus("PENDING");
+        task.setExportProgress("0");
+        task.setExportTime(System.currentTimeMillis());
+        task.setExportMachineName(hostName());
+        saveSpreadsheetSnapshot(task, resourceName, request);
+        coreExportTaskRepository.saveAndFlush(task);
+        scheduleSpreadsheetTask(task);
+        return task.getId();
+    }
+
+    private void saveSpreadsheetSnapshot(CoreExportTask task, String resourceName, SpreadsheetExportRequest request) {
+        try {
+            Path file = SpreadsheetTaskParameters.requestFile(exportData_path, task.getId());
+            Path directory = file.getParent();
+            Files.createDirectories(resolveExportBasePath());
+            // 只接管新建的任务目录。写入失败或事务回滚时清理，重试沿用原文件。
+            Files.createDirectory(directory);
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status == STATUS_ROLLED_BACK) {
+                        deleteExportTaskDirectory(directory);
+                    }
+                }
+            });
+            task.setParams(SpreadsheetTaskParameters.freezeToFile(objectMapper, resourceName, request, file));
+        } catch (IOException e) {
+            LogUtil.error("Failed to save spreadsheet export snapshot {} ({})", task.getId(), e.getClass().getSimpleName());
+            throw DEException.of(ErrorCategory.INTERNAL, "i18n_spreadsheet_export_snapshot_write");
+        }
+    }
+
+    private void scheduleSpreadsheetTask(CoreExportTask task) {
+        // 等任务事务提交后再入队，后台线程才能读取已冻结的参数。
+        var target = resolveExportTaskFileTarget(task.getId());
+        long uid = task.getUserId();
+        long accepted = task.getExportTime();
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                exportCenterDownLoadManage.startSpreadsheetTask(target, uid, accepted);
+            }
+        });
     }
 
     public void addTask(String exportFrom, String exportFromType, ChartExcelRequest request, String busiFlag) {
@@ -325,6 +426,9 @@ public class ExportCenterManage implements BaseExportApi {
     public String generateDownloadUri(String id) {
         String safeTaskId = validateExportTaskId(id);
         CoreExportTask exportTask = getCurrentUserExportTask(safeTaskId);
+        if (SpreadsheetTaskParameters.TYPE.equals(exportTask.getExportFromType()) && !"SUCCESS".equals(exportTask.getExportStatus())) {
+            throw DEException.getException("导出文件尚未生成");
+        }
         long createTime = System.currentTimeMillis();
         CoreExportDownloadTask coreExportDownloadTask = coreExportDownloadTaskRepository.findById(safeTaskId).orElse(null);
         if (coreExportDownloadTask != null) {
@@ -353,13 +457,25 @@ public class ExportCenterManage implements BaseExportApi {
             return;
         }
         String id = validateExportTaskId(exportTask.getId());
-        Iterator<Map.Entry<String, Future>> iterator = Running_Task.entrySet().iterator();
-        while (iterator.hasNext()) {
-            Map.Entry<String, Future> entry = iterator.next();
-            if (entry.getKey().equalsIgnoreCase(id)) {
-                entry.getValue().cancel(true);
-                iterator.remove();
+        ExportTaskExecutionService.CancelResult result = exportTaskExecutionService.cancel(id);
+        if (result == ExportTaskExecutionService.CancelResult.RUNNING_MARKED) {
+            // 运行中：真实 Future 已收到中断，任务退出后再清理文件与记录。
+            exportTask.setExportStatus("IN_PROGRESS");
+            if (SpreadsheetTaskParameters.TYPE.equals(exportTask.getExportFromType())) {
+                exportTask.setCancelFlag(true);
             }
+            coreExportTaskRepository.saveAndFlush(exportTask);
+            return;
+        }
+        String nodeId = exportNodeIdentity.currentInstanceId();
+        if (result == ExportTaskExecutionService.CancelResult.NOT_FOUND
+                && StringUtils.isNotBlank(exportTask.getExportMachineName())
+                && !exportTask.getExportMachineName().equals(nodeId)
+                && "IN_PROGRESS".equalsIgnoreCase(exportTask.getExportStatus())) {
+            // 任务运行在其他节点：置取消标记，由运行节点心跳检测后停止并清理。
+            exportTask.setCancelFlag(true);
+            coreExportTaskRepository.saveAndFlush(exportTask);
+            return;
         }
         deleteExportTaskDirectory(resolveExportTaskDirectory(id));
         coreExportTaskRepository.deleteById(id);
@@ -488,6 +604,55 @@ public class ExportCenterManage implements BaseExportApi {
         }
         coreExportDownloadTaskRepository.deleteById(id);
         return exportTask;
+    }
+
+    public void recoverOrphanExportTasks() {
+        if (isRecoveringOrphanExportTasks) {
+            return;
+        }
+        isRecoveringOrphanExportTasks = true;
+        try {
+            doRecoverOrphanExportTasks();
+        } catch (Exception e) {
+            LogUtil.error(e);
+        } finally {
+            isRecoveringOrphanExportTasks = false;
+        }
+    }
+
+    /**
+     * 参考 DatasourceServer.updateStopJobStatus：用数据库时间 + Quartz 心跳判断存活节点，
+     * 周期性把失联节点上的未完成导出任务恢复为可重试或完成取消。
+     */
+    private void doRecoverOrphanExportTasks() {
+        Timestamp dbNow = databaseTimeManage.getCurrentDatabaseTime();
+        List<String> activeInstances = qrtzSchedulerStateRepository.findAll().stream()
+                .filter(state -> state.getLastCheckinTime() != null && state.getCheckinInterval() != null)
+                .filter(state -> state.getLastCheckinTime() + state.getCheckinInterval() + 1000 > dbNow.getTime())
+                .map(QrtzSchedulerState::getInstanceName)
+                .map(ExportNodeIdentity::normalizeQuartzInstanceName)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
+
+        String currentNodeId = exportNodeIdentity.currentInstanceId();
+        List<CoreExportTask> unfinishedTasks = coreExportTaskRepository.findByExportStatusIn(List.of("PENDING", "IN_PROGRESS"));
+        for (CoreExportTask task : unfinishedTasks) {
+            String owner = task.getExportMachineName();
+            if (StringUtils.isBlank(owner) || owner.equals(currentNodeId)) {
+                continue;
+            }
+            if (activeInstances.contains(ExportNodeIdentity.normalizeQuartzInstanceName(owner))) {
+                continue;
+            }
+            if (Boolean.TRUE.equals(task.getCancelFlag())) {
+                int deleted = coreExportTaskRepository.deleteCancelRequestedIfOwned(task.getId(), owner);
+                if (deleted > 0) {
+                    deleteExportTaskDirectory(resolveExportTaskDirectory(validateExportTaskId(task.getId())));
+                }
+            } else {
+                coreExportTaskRepository.markExportTaskFailedIfOwned(task.getId(), owner, "执行节点失联，任务已标记失败，可重试");
+            }
+        }
     }
 
     @Scheduled(fixedRate = 60 * 60 * 1000)

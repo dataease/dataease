@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, toRefs, PropType, CSSProperties } from 'vue'
 import Chart from '@/views/chart/components/views/index.vue'
+import ChartError from '@/views/chart/components/views/components/ChartError.vue'
 import { isISOMobile } from '@/utils/utils'
 
 const props = defineProps({
@@ -103,7 +104,10 @@ const onPointClick = param => {
 
 <template>
   <div class="bash-shape" :style="autoStyle">
+    <!-- 损坏配置只显示本图错误，不挂载查询和绘制组件，其他图表继续加载 -->
+    <chart-error v-if="view.configError" :err-msg="view.configError" />
     <chart
+      v-else
       :scale="scale"
       :active="active"
       :view="view"

@@ -6,6 +6,7 @@ import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import {
   applyTaskMaintenanceApi,
   getTaskMaintenanceApi,
+  getTaskMaintenanceOverviewApi,
   getTaskMaintenanceStatusApi,
   getTaskMaintenanceDetailsApi,
   readTaskMaintenanceSourceApi,
@@ -66,8 +67,9 @@ const originalSource =
 const detailsVisible = ref('')
 const changesVisible = ref(false)
 const uncertainOperation = ref('')
-const pendingSubmissions = new Map<string, string>()
+const pendingSubmissions = new Map<string, { operationId: string; repair: boolean }>()
 const loading = ref(false)
+const pendingAction = ref<'prepare' | 'check' | 'submit' | ''>('')
 const error = ref('')
 const showError = (cause: unknown) => {
   error.value =
@@ -88,7 +90,14 @@ const preview = ref<ITaskMaintenance>()
 const validationIssues = ref<IMaintenanceFieldIssue[]>([])
 const validationBlockers = ref<string[]>([])
 const confirmation = ref(false)
-const precisionAlignment = ref(false)
+const repairingConfig = ref(false)
+const cleanupRequired = computed(() => context.value?.blockedCode === 'MAPPING_CLEANUP_REQUIRED')
+const repairAvailable = computed(
+  () => cleanupRequired.value || context.value?.blockedCode === 'PRECISION_UNSPECIFIED'
+)
+const repairTitle = computed(() =>
+  t(cleanupRequired.value ? 'sync_maintenance.repair_mappings' : 'sync_maintenance.align_precision')
+)
 const exclusive = ref(false)
 const deleteConfirmed = ref(false)
 const riskConfirmed = ref(false)
@@ -122,7 +131,11 @@ const changes = computed<IFieldAdjustmentChange[]>(() => {
   const result: IFieldAdjustmentChange[] = []
   original.value.forEach(before => {
     const after = form.value?.target.fieldList.find(field => field.id === before.id)
-    if (!after) result.push({ action: 'DELETE', originalTargetName: before.fieldName })
+    if (!after)
+      result.push({
+        action: repairingConfig.value && cleanupRequired.value ? 'REMOVE_MAPPING' : 'DELETE',
+        originalTargetName: before.fieldName
+      })
     else if (signature(before) !== signature(after))
       result.push({
         action: 'UPDATE',
@@ -141,10 +154,13 @@ const hasChanges = computed(() => changes.value.length > 0 || queryChanged.value
 const previewChanges = computed(() =>
   changes.value.map(change => ({
     before: original.value.find(field => field.fieldName === change.originalTargetName),
-    after: change.after
+    after: change.after,
+    mappingOnly: change.action === 'REMOVE_MAPPING'
   }))
 )
-const hasDeletedFields = computed(() => changes.value.some(change => change.action === 'DELETE'))
+const hasDeletedFields = computed(() =>
+  changes.value.some(change => change.action === 'DELETE' || change.action === 'REMOVE_MAPPING')
+)
 const affectsDownstream = computed(() =>
   changes.value.some(
     change =>
@@ -160,7 +176,11 @@ const pendingConfirmations = computed(
     Number(hasDeletedFields.value && !deleteConfirmed.value)
 )
 const confirmationHint = computed(() =>
-  preview.value?.plan.blockers.length
+  pendingAction.value === 'check'
+    ? t('sync_maintenance.checking_changes')
+    : pendingAction.value === 'submit'
+    ? t('sync_maintenance.submitting_changes')
+    : preview.value?.plan.blockers.length
     ? t('sync_maintenance.confirm_blocked', [preview.value.plan.blockers.length])
     : pendingConfirmations.value
     ? t('sync_maintenance.confirm_pending', [pendingConfirmations.value])
@@ -375,19 +395,20 @@ const initializationRetryable = computed(
 const locked = computed(
   () =>
     loading.value ||
+    !context.value?.schemaFingerprint ||
+    confirmation.value ||
     queryEditorVisible.value ||
     !!uncertainOperation.value ||
     submitted.value ||
     ['RUNNING', 'CONNECTION_LOST'].includes(context.value?.initializationStatus) ||
-    (!!context.value?.blockedReason &&
-      !(precisionAlignment.value && context.value.blockedCode === 'PRECISION_UNSPECIFIED'))
+    (!!context.value?.blockedReason && !(repairingConfig.value && repairAvailable.value))
 )
 const queryEditable = computed(
   () =>
     context.value?.sourceMode === 'QUERY' &&
     context.value.sourceQuerySupported &&
     context.value.structureVerified &&
-    !precisionAlignment.value &&
+    !repairingConfig.value &&
     !submitted.value &&
     !uncertainOperation.value &&
     !context.value.executionRecovery &&
@@ -462,7 +483,7 @@ const protectedReason = (row: ITableField) =>
       (original.value.find(field => field.id === row.id)?.fieldName || row.fieldName)
   )?.protectedReason
 const editable = (row: ITableField) =>
-  !locked.value && !precisionAlignment.value && !protectedReason(row)
+  !locked.value && !repairingConfig.value && !protectedReason(row)
 const deletable = (row: ITableField) =>
   editable(row) && context.value.structure?.operations.includes('DELETE')
 
@@ -473,9 +494,7 @@ const ordinaryDraft = computed(() =>
   [...(form.value?.target.fieldList || []), ...removed.value].filter(row => !isProtected(row))
 )
 const protectedFields = computed(() =>
-  (precisionAlignment.value ? form.value?.target.fieldList || [] : original.value).filter(
-    isProtected
-  )
+  (repairingConfig.value ? form.value?.target.fieldList || [] : original.value).filter(isProtected)
 )
 const currentRows = computed(() =>
   ordinaryCurrent.value.slice(
@@ -528,7 +547,8 @@ const optionHint = (row: ITableField, option: 'fieldPk' | 'fieldIndex') =>
     ? t('sync_task.index_type_unsupported')
     : '')
 const rowStatus = (row: ITableField) => {
-  if (pendingDelete(row)) return t('sync_maintenance.deleted')
+  if (pendingDelete(row))
+    return t(cleanupRequired.value ? 'sync_maintenance.remove_mapping' : 'sync_maintenance.deleted')
   if (missingSource(row)) return t('sync_maintenance.source_missing_status')
   const before = original.value.find(field => field.id === row.id)
   if (!before) return t('sync_maintenance.added')
@@ -547,7 +567,7 @@ const issuesFor = (row: ITableField) => {
   )
 }
 const fieldErrors = (row: ITableField) => [
-  ...(missingSource(row) && !pendingDelete(row)
+  ...(missingSource(row) && !pendingDelete(row) && !cleanupRequired.value
     ? [t('sync_maintenance.source_missing_field', [row.fieldSource])]
     : []),
   ...(activeTab.value === 'draft' ? issuesFor(row).map(issue => issue.reason) : [])
@@ -580,7 +600,7 @@ const locateIssue = () => {
  */
 const load = async (id: string, version: number, overview = false) => {
   const polling = pollVersion
-  const response = await getTaskMaintenanceApi(id, overview)
+  const response = await (overview ? getTaskMaintenanceOverviewApi(id) : getTaskMaintenanceApi(id))
   if (!isCurrentView(version) || polling !== pollVersion) return false
   // 读取受阻时只更新门禁，保留同一套编辑基线和草稿
   if (activeTab.value === 'draft' && response.data.blockedReason) {
@@ -683,7 +703,7 @@ const mergeStatus = (state: ITaskMaintenance) => {
 /**
  * 常规进度读取与结果未知时的只读核对共用轮询，关闭窗口仅停止页面查询
  */
-const poll = async () => {
+const poll = async (manual = false) => {
   stopPolling()
   if (!visible.value || !context.value) return
   const version = viewVersion
@@ -695,7 +715,23 @@ const poll = async () => {
     const state = (await getTaskMaintenanceStatusApi(context.value.taskId)).data
     if (!isCurrentPoll()) return
     if (uncertainOperation.value) {
-      if (state.operationId !== uncertainOperation.value) return
+      if (state.operationId !== uncertainOperation.value) {
+        // 纯配置修复与操作记录一起提交，用户手动核对时可以重读基线，不能自动重发
+        if (
+          !manual ||
+          !pendingSubmissions.get(state.taskId)?.repair ||
+          state.processing ||
+          !['READY', 'DONE'].includes(state.state)
+        )
+          return
+        if (!(await load(state.taskId, version)) || !isCurrentPoll()) return
+        if (context.value.processing || !['READY', 'DONE'].includes(context.value.state)) return
+        pendingSubmissions.delete(state.taskId)
+        uncertainOperation.value = ''
+        discardDraft()
+        activeTab.value = 'current'
+        return
+      }
       uncertainOperation.value = ''
       pendingSubmissions.delete(state.taskId)
       confirmation.value = false
@@ -774,9 +810,9 @@ const open = async (id: string, name: string) => {
   originalSource.value = undefined
   detailsVisible.value = ''
   changesVisible.value = false
-  uncertainOperation.value = pendingSubmissions.get(id) || ''
+  uncertainOperation.value = pendingSubmissions.get(id)?.operationId || ''
   confirmation.value = false
-  precisionAlignment.value = false
+  repairingConfig.value = false
   preview.value = undefined
   validationIssues.value = []
   validationBlockers.value = []
@@ -785,8 +821,9 @@ const open = async (id: string, name: string) => {
   context.value = undefined
   error.value = ''
   loading.value = true
+  pendingAction.value = ''
   try {
-    // 复用只读概览参数，仅跳过字段编辑元数据，不会发起全量同步
+    // 概览不读取外部表结构，进入编辑时重新取得完整基线
     if (!(await load(id, version, true)) || !isCurrentView(version)) return
     if (uncertainOperation.value && context.value.operationId === uncertainOperation.value) {
       uncertainOperation.value = ''
@@ -808,11 +845,12 @@ const open = async (id: string, name: string) => {
  */
 const startEditing = async () => {
   if (loading.value || !visible.value || !context.value) return
-  precisionAlignment.value = false
+  repairingConfig.value = false
   const version = viewVersion
   const taskId = context.value.taskId
   stopPolling()
   loading.value = true
+  pendingAction.value = 'prepare'
   error.value = ''
   try {
     if (!(await load(taskId, version)) || !isCurrentView(version)) return
@@ -830,6 +868,7 @@ const startEditing = async () => {
   } finally {
     if (isCurrentView(version)) {
       loading.value = false
+      pendingAction.value = ''
       if (context.value?.state === 'APPLYING' || context.value?.state === 'REINIT_REQUIRED')
         pollTimer = setTimeout(poll, 2000)
     }
@@ -898,36 +937,39 @@ const readSourceQuery = async () => {
   }
 }
 /**
- * 历史缺失精度只生成配置校准草稿，预检查和正式提交仍由服务端核对实际结构与全部字段
+ * 只预览服务端允许的配置修复，清理失效映射和删除物理列使用不同操作
  */
-const startPrecisionAlignment = async () => {
-  if (loading.value || !context.value || context.value.blockedCode !== 'PRECISION_UNSPECIFIED')
-    return
+const startConfigRepair = async () => {
+  if (loading.value || !context.value || !repairAvailable.value) return
   const version = viewVersion
+  const code = context.value.blockedCode
   loading.value = true
   error.value = ''
   try {
     if (!(await load(context.value.taskId, version)) || !isCurrentView(version)) return
-    if (context.value.blockedCode !== 'PRECISION_UNSPECIFIED' || !context.value.sourceFingerprint)
-      return
-    form.value.target.fieldList.forEach(field => {
-      if (normalizeFieldType(field.fieldType) !== 'DECIMAL' || field.fieldSize > 0) return
+    if (context.value.blockedCode !== code || !context.value.sourceFingerprint) return
+    form.value.target.fieldList = form.value.target.fieldList.filter(field => {
       const actual = context.value.structure.columns.find(
         column => column.field.fieldName.toLowerCase() === field.fieldName.toLowerCase()
       )?.field
-      if (actual) {
+      if (cleanupRequired.value && !actual && missingSource(field)) {
+        removed.value.push(field)
+        return false
+      }
+      if (actual && normalizeFieldType(field.fieldType) === 'DECIMAL' && field.fieldSize <= 0) {
         field.fieldSize = actual.fieldSize
         field.fieldPrecision = actual.fieldPrecision
       }
+      return true
     })
-    precisionAlignment.value = true
+    repairingConfig.value = true
     activeTab.value = 'draft'
   } catch (cause) {
     if (isCurrentView(version)) showError(cause)
   } finally {
     if (isCurrentView(version)) loading.value = false
   }
-  if (isCurrentView(version) && precisionAlignment.value) await inspect()
+  if (isCurrentView(version) && repairingConfig.value) await inspect()
 }
 /**
  * 删除仍是本地草稿操作，清除该行旧检查结果，提交时由服务端重新校验整批
@@ -980,10 +1022,11 @@ const request = (operationId: string): ITaskMaintenanceRequest => ({
   sourceFingerprint: context.value.sourceFingerprint,
   sourceQuery: queryChanged.value ? sourceQuery.value : undefined,
   changes: changes.value,
-  alignTargetPrecision: precisionAlignment.value || undefined
+  alignTargetPrecision:
+    (repairingConfig.value && changes.value.some(change => change.action === 'UPDATE')) || undefined
 })
 /**
- * 预检查失败留在编辑页保留全部草稿，通过后才进入执行确认，不在此处修改任务配置
+ * 立即展示本地变更供阅读，检查通过后才开放风险确认，失败仍回到编辑页保留全部草稿
  */
 const inspect = async () => {
   if (!hasChanges.value || locked.value) return
@@ -993,7 +1036,14 @@ const inspect = async () => {
   }
   const version = viewVersion
   loading.value = true
+  pendingAction.value = 'check'
   error.value = ''
+  preview.value = undefined
+  exclusive.value = false
+  deleteConfirmed.value = false
+  riskConfirmed.value = false
+  initializationConfirmed.value = false
+  confirmation.value = true
   try {
     const response = await previewTaskMaintenanceApi(request(generateID()))
     if (!isCurrentView(version)) return
@@ -1011,15 +1061,16 @@ const inspect = async () => {
         protectedExpanded.value = ['protected']
       return
     }
-    exclusive.value = false
-    deleteConfirmed.value = false
-    riskConfirmed.value = false
-    initializationConfirmed.value = false
-    confirmation.value = true
   } catch (cause) {
-    if (isCurrentView(version)) showError(cause)
+    if (isCurrentView(version)) {
+      confirmation.value = false
+      showError(cause)
+    }
   } finally {
-    if (isCurrentView(version)) loading.value = false
+    if (isCurrentView(version)) {
+      loading.value = false
+      pendingAction.value = ''
+    }
   }
 }
 /**
@@ -1030,13 +1081,17 @@ const apply = async () => {
     !preview.value ||
     pendingConfirmations.value ||
     preview.value.plan.blockers.length ||
+    !confirmation.value ||
     loading.value
   )
     return
   const version = viewVersion
   const submittedRequest = request(preview.value.operationId)
+  const repair = repairingConfig.value
   stopPolling()
   loading.value = true
+  pendingAction.value = 'submit'
+  error.value = ''
   try {
     const result = (
       await applyTaskMaintenanceApi({
@@ -1050,7 +1105,8 @@ const apply = async () => {
     ).data
     if (!isCurrentView(version)) return
     mergeStatus(result)
-    precisionAlignment.value = false
+    pendingAction.value = ''
+    repairingConfig.value = false
     queryEditorVisible.value = false
     sourceQuery.value = originalSourceQuery.value
     form.value.target.fieldList = deepCopy(original.value)
@@ -1065,7 +1121,11 @@ const apply = async () => {
   } catch (cause) {
     const uncertain = isRequestError(cause) && (!cause.response || cause.response.status >= 500)
     // 提交已离开页面仍保留原任务的核对编号，不能把请求中断当作允许重新提交
-    if (uncertain) pendingSubmissions.set(submittedRequest.taskId, submittedRequest.operationId)
+    if (uncertain)
+      pendingSubmissions.set(submittedRequest.taskId, {
+        operationId: submittedRequest.operationId,
+        repair
+      })
     if (!isCurrentView(version)) return
     showError(cause)
     if (uncertain) {
@@ -1075,7 +1135,10 @@ const apply = async () => {
       emit('changed')
     }
   } finally {
-    if (isCurrentView(version)) loading.value = false
+    if (isCurrentView(version)) {
+      loading.value = false
+      pendingAction.value = ''
+    }
   }
 }
 /**
@@ -1175,7 +1238,7 @@ const fullSubmitted = (taskId: string) => {
  */
 const discardDraft = () => {
   if (!form.value || submitted.value) return
-  precisionAlignment.value = false
+  repairingConfig.value = false
   queryEditorVisible.value = false
   sourceQuery.value = originalSourceQuery.value
   queryInput.value = sourceQuery.value
@@ -1233,7 +1296,7 @@ const showChanges = async () => {
  */
 const inspectStatus = async () => {
   if (!submitted.value) {
-    await poll()
+    await poll(true)
     return
   }
   const version = viewVersion
@@ -1381,7 +1444,12 @@ defineExpose({ open })
     :show-close="!loading"
     :before-close="close"
   >
-    <div v-loading="loading" class="adjustment-body">
+    <div
+      v-loading="
+        loading && !confirmation && (pendingAction !== 'prepare' || !!context?.executionRecovery)
+      "
+      class="adjustment-body"
+    >
       <div class="task-context">
         <div class="task-heading">
           <strong class="ellipsis" :title="context?.taskName || taskName">{{
@@ -1499,7 +1567,21 @@ defineExpose({ open })
       </el-alert>
       <div class="adjustment-content">
         <el-alert
-          v-if="precisionAlignment"
+          v-if="loading && context && !confirmation"
+          :title="
+            t(
+              pendingAction === 'prepare'
+                ? 'sync_maintenance.preparing_editor'
+                : 'sync_maintenance.refreshing_context'
+            )
+          "
+          type="info"
+          :closable="false"
+          show-icon
+          role="status"
+        />
+        <el-alert
+          v-if="repairingConfig && !cleanupRequired"
           :title="t('sync_maintenance.precision_alignment_help')"
           type="info"
           :closable="false"
@@ -1558,7 +1640,7 @@ defineExpose({ open })
           :closable="false"
           show-icon
         />
-        <div v-if="missingFields.length" class="validation-summary">
+        <div v-if="missingFields.length && !cleanupRequired" class="validation-summary">
           <el-alert
             :title="t('sync_maintenance.source_missing_help')"
             type="warning"
@@ -1709,7 +1791,13 @@ defineExpose({ open })
             </div>
           </div>
           <p v-if="!context?.structureVerified" class="context-label">
-            {{ t('sync_maintenance.unverified') }}
+            {{
+              t(
+                context?.structure
+                  ? 'sync_maintenance.unverified'
+                  : 'sync_maintenance.saved_overview'
+              )
+            }}
           </p>
           <div class="adjustment-actions">
             <span class="table-caption">{{
@@ -1720,7 +1808,7 @@ defineExpose({ open })
               )
             }}</span>
             <el-button
-              v-if="activeTab === 'draft' && !precisionAlignment"
+              v-if="activeTab === 'draft' && !repairingConfig"
               :disabled="locked || !context.structure?.operations.includes('ADD')"
               @click="edit()"
               >{{ t('sync_task.add_field') }}</el-button
@@ -1738,7 +1826,7 @@ defineExpose({ open })
             :deletable="deletable"
             :status="rowStatus"
             :deleted="pendingDelete"
-            :show-actions="activeTab === 'draft' && !precisionAlignment"
+            :show-actions="activeTab === 'draft' && !repairingConfig"
             :compact="true"
             :source-type="sourceType"
             :target-type="targetType"
@@ -1833,7 +1921,7 @@ defineExpose({ open })
           <el-button :disabled="loading" @click="cancelEditing">{{
             t('sync_maintenance.discard_draft')
           }}</el-button>
-          <el-button v-if="!precisionAlignment" :disabled="loading" @click="reloadFields">{{
+          <el-button v-if="!repairingConfig" :disabled="loading" @click="reloadFields">{{
             t('sync_maintenance.reload')
           }}</el-button>
           <el-button type="primary" :disabled="locked || !hasChanges" @click="inspect">{{
@@ -1922,11 +2010,11 @@ defineExpose({ open })
           t('sync_maintenance.back_fields')
         }}</el-button>
         <el-button
-          v-else-if="context?.blockedCode === 'PRECISION_UNSPECIFIED' && !context.executionRecovery"
+          v-else-if="repairAvailable && !context.executionRecovery"
           type="primary"
           :disabled="loading"
-          @click="startPrecisionAlignment"
-          >{{ t('sync_maintenance.align_precision') }}</el-button
+          @click="startConfigRepair"
+          >{{ repairTitle }}</el-button
         >
         <el-button v-else type="primary" :disabled="loading" @click="startEditing">{{
           t('sync_maintenance.start_adjustment')
@@ -1959,17 +2047,34 @@ defineExpose({ open })
         <span class="ellipsis" :title="context?.targetTable">{{ context?.targetTable }}</span>
       </div>
     </template>
-    <div v-if="preview" class="confirmation-body">
+    <div class="confirmation-body">
+      <el-alert
+        v-if="pendingAction === 'check' || pendingAction === 'submit'"
+        :title="confirmationHint"
+        type="info"
+        :closable="false"
+        show-icon
+        role="status"
+      />
       <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
       <el-alert
-        v-for="blocker in preview.plan.blockers"
+        v-for="blocker in preview?.plan.blockers || []"
         :key="blocker"
         :title="blocker"
         type="error"
         :closable="false"
         show-icon
       />
+      <FieldChangeDetails
+        :changes="previewChanges"
+        :mapping-notes="preview?.mappingNotes"
+        :before-source-query="
+          preview?.beforeSourceQuery ?? (queryChanged ? originalSourceQuery : undefined)
+        "
+        :after-source-query="preview?.afterSourceQuery ?? (queryChanged ? sourceQuery : undefined)"
+      />
       <section
+        v-if="preview"
         class="confirmation-impact"
         :class="{
           'requires-attention':
@@ -1978,16 +2083,14 @@ defineExpose({ open })
       >
         <div class="impact-title">
           {{
-            t(
-              precisionAlignment
-                ? 'sync_maintenance.align_precision'
-                : preview.plan.requiresReinitialization
-                ? 'sync_maintenance.confirm_init_title'
-                : 'sync_maintenance.confirm_impact_title'
-            )
+            preview.plan.requiresReinitialization
+              ? t('sync_maintenance.confirm_init_title')
+              : repairingConfig
+              ? repairTitle
+              : t('sync_maintenance.confirm_impact_title')
           }}
         </div>
-        <p v-if="!precisionAlignment">
+        <p v-if="!repairingConfig || preview.plan.requiresReinitialization">
           {{
             t(
               preview.plan.requiresReinitialization
@@ -2000,7 +2103,7 @@ defineExpose({ open })
             )
           }}
         </p>
-        <p v-if="!precisionAlignment">
+        <p v-if="!repairingConfig || preview.plan.requiresReinitialization">
           {{
             t(
               preview.plan.requiresReinitialization
@@ -2010,7 +2113,7 @@ defineExpose({ open })
           }}
         </p>
         <p v-for="warning in preview.plan.warnings" :key="warning">{{ warning }}</p>
-        <details v-if="!precisionAlignment" class="impact-details">
+        <details v-if="!repairingConfig" class="impact-details">
           <summary>{{ t('sync_maintenance.confirm_more_impact') }}</summary>
           <p v-if="affectsDownstream">{{ t('sync_maintenance.downstream_help') }}</p>
           <p>{{ t('sync_maintenance.confirm_execution_flow') }}</p>
@@ -2018,42 +2121,47 @@ defineExpose({ open })
           <p>{{ t('sync_maintenance.collapse_help') }}</p>
         </details>
       </section>
-      <FieldChangeDetails
-        :changes="previewChanges"
-        :mapping-notes="preview.mappingNotes"
-        :before-source-query="preview.beforeSourceQuery"
-        :after-source-query="preview.afterSourceQuery"
-      />
     </div>
     <template #footer>
-      <div v-if="preview" class="confirmation-footer">
-        <div v-if="!preview.plan.blockers.length" class="confirmation-options">
+      <div class="confirmation-footer">
+        <div v-if="preview && !preview.plan.blockers.length" class="confirmation-options">
           <el-checkbox
             v-if="preview.plan.requiresReinitialization"
             v-model="initializationConfirmed"
+            :disabled="loading"
             class="confirmation-option"
             >{{ t('sync_maintenance.confirm_initialization') }}</el-checkbox
           >
           <el-checkbox
             v-if="preview.plan.riskConfirmationRequired"
             v-model="riskConfirmed"
+            :disabled="loading"
             class="confirmation-option"
             >{{
               t(
-                precisionAlignment
+                cleanupRequired
+                  ? 'sync_maintenance.confirm_mapping_repair'
+                  : repairingConfig
                   ? 'sync_maintenance.confirm_precision_alignment'
                   : 'sync_maintenance.confirm_conversion_short'
               )
             }}</el-checkbox
           >
-          <el-checkbox v-model="exclusive" class="confirmation-option">{{
+          <el-checkbox v-model="exclusive" :disabled="loading" class="confirmation-option">{{
             t('sync_maintenance.exclusive')
           }}</el-checkbox>
           <el-checkbox
             v-if="hasDeletedFields"
             v-model="deleteConfirmed"
+            :disabled="loading"
             class="confirmation-option"
-            >{{ t('sync_maintenance.delete_confirm') }}</el-checkbox
+            >{{
+              t(
+                cleanupRequired
+                  ? 'sync_maintenance.confirm_remove_mapping'
+                  : 'sync_maintenance.delete_confirm'
+              )
+            }}</el-checkbox
           >
         </div>
         <div class="confirmation-actions">
@@ -2065,11 +2173,16 @@ defineExpose({ open })
           }}</el-button>
           <el-button
             type="primary"
-            :disabled="loading || !!pendingConfirmations || !!preview.plan.blockers.length"
+            :loading="pendingAction === 'submit'"
+            :disabled="
+              loading || !preview || !!pendingConfirmations || !!preview.plan.blockers.length
+            "
             @click="apply"
             >{{
               t(
-                preview.plan.requiresReinitialization
+                pendingAction === 'submit'
+                  ? 'sync_maintenance.submitting_changes'
+                  : preview?.plan.requiresReinitialization
                   ? 'sync_maintenance.apply_reinit'
                   : 'sync_maintenance.apply'
               )

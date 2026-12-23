@@ -43,7 +43,7 @@ export const interactiveStore = defineStore('interactive', {
     getDatasource(): InnerInteractive {
       return this.data[3]
     },
-    getData(): InteractiveState {
+    getData(): InteractiveState['data'] {
       return this.data
     }
   },
@@ -56,38 +56,27 @@ export const interactiveStore = defineStore('interactive', {
     ) {
       if (!isCurrent()) return
       const flag = busiFlagMap.findIndex(item => item === param.busiFlag)
-      if (!hasMenuAuth(flag) && !window.DataEaseBi && !appStore.getIsIframe) {
-        const tempData: InnerInteractive = {
-          rootManage: false,
-          anyManage: false,
-          treeNodes: [],
-          leafNodeCount: 0,
-          menuAuth: false
-        }
-        this.data[flag] = tempData
-        if (flag === 0) {
-          wsCache.set('panel-weight', {})
-        }
-        if (flag === 1) {
-          wsCache.set('screen-weight', {})
-        }
-        return queryRequest ? tempData : []
-      }
+      const menuAuth = Boolean(hasMenuAuth(flag) || window.DataEaseBi || appStore.getIsIframe)
       let res = resParam
-      if (!resParam) {
+      if (!menuAuth) {
+        res = []
+      } else if (!resParam) {
         const method = apiMap[flag]
         res =
           queryRequest && flag < 2 ? await queryTreeApi(param, queryRequest) : await method(param)
       }
       // 请求返回时会话可能已经变化，树节点和权限权重必须一起拒绝过期写入。
       if (!isCurrent()) return
-      const result = convertInteractive(res)
-      this.data[flag] = result
-      if (flag === 0) {
-        wsCache.set('panel-weight', convertLocalStorage(this.data[flag]))
-      }
-      if (flag === 1) {
-        wsCache.set('screen-weight', convertLocalStorage(this.data[flag]))
+      const result = convertInteractive(res, menuAuth)
+      // 复用弹窗只查询已发布资源，返回的树可能缺少用于判断创建权限的根目录。
+      if (param.resourceTable !== 'snapshot') {
+        this.data[flag] = result
+        if (flag === 0) {
+          wsCache.set('panel-weight', convertLocalStorage(result))
+        }
+        if (flag === 1) {
+          wsCache.set('screen-weight', convertLocalStorage(result))
+        }
       }
       return queryRequest ? result : res
     },
@@ -135,15 +124,17 @@ export const interactiveStore = defineStore('interactive', {
 
 export const interactiveStoreWithOut = () => interactiveStore(store)
 
-const convertInteractive = (list): InnerInteractive => {
+const convertInteractive = (list, menuAuth: boolean): InnerInteractive => {
+  const treeNodes: BusiTreeNode[] = list ?? []
+  const root = treeNodes.find(node => String(node.id) === '0' && !node.leaf)
   const result: InnerInteractive = {
-    rootManage: list[0]['weight'] >= 7,
+    rootManage: (root?.weight ?? 0) >= 7,
     anyManage: false,
-    treeNodes: (list as unknown as BusiTreeNode[]) || [],
+    treeNodes,
     leafNodeCount: 0,
-    menuAuth: true
+    menuAuth
   }
-  const stack = [...list]
+  const stack = [...treeNodes]
   let leafNodeCount = 0
   while (stack.length) {
     const node = stack.pop()

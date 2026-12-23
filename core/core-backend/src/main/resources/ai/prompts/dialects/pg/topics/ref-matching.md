@@ -1,0 +1,21 @@
+# LIKE、SIMILAR TO 与正则匹配
+
+> 按前缀筛选、匹配字面下划线或百分号、比较通配符与正则时读。
+
+{{shared:pg/like}}
+
+ILIKE 用当前区域规则忽略大小写。SIMILAR TO 匹配整个字符串，POSIX `~` 匹配任意子串，`~*` 忽略大小写，`!~` 与 `!~*` 取反。例如 `'Q2-east' LIKE 'Q_-%' AND 'Q2-east' ~ '^Q[0-9]'` 为 true。PostgreSQL 17 的 LIKE、SIMILAR TO 和 POSIX 正则均要求确定性排序规则。
+
+## like / similar to / posix
+
+- `string LIKE pattern [ESCAPE escape-character]
+  string NOT LIKE pattern [ESCAPE escape-character]`
+- `string SIMILAR TO pattern [ESCAPE escape-character]
+  string NOT SIMILAR TO pattern [ESCAPE escape-character]`
+- `substring(string similar pattern escape escape-character)`
+- `substring(string from pattern for escape-character)`
+- `substring(string, pattern, escape-character)`
+- `text ~ text → boolean`
+- `text ~* text → boolean`
+- `text !~ text → boolean`
+- `text !~* text → boolean`

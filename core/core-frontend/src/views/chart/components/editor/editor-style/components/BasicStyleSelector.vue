@@ -573,7 +573,7 @@ onMounted(() => {
       <el-select
         v-model="state.basicStyleForm.meanSymbol"
         :effect="themes"
-        :disabled="!state.basicStyleForm.showMean"
+        :disabled="!chart.customAttr.label.show || !state.basicStyleForm.showMean"
         @change="changeBasicStyle('meanSymbol')"
       >
         <el-option
@@ -594,7 +594,7 @@ onMounted(() => {
         size="small"
         :effect="themes"
         v-model="state.basicStyleForm.showMeanLabel"
-        :disabled="!state.basicStyleForm.showMean"
+        :disabled="!chart.customAttr.label.show || !state.basicStyleForm.showMean"
         @change="changeBasicStyle('showMeanLabel')"
       >
         {{ t('chart.box_plot_show_mean_label') }}

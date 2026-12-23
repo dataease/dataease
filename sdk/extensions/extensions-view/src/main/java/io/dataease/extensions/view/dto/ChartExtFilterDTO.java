@@ -15,10 +15,16 @@ public class ChartExtFilterDTO {
     private String fieldId;
     private String operator;
     private List<String> value;
+    // 日期值来源时区，未传时沿用服务端默认时区
+    private String timeZone;
     private List<Long> viewIds;
     private List<SqlVariableDetails> parameters;
     private DatasetTableFieldDTO datasetTableField;
     private Boolean isTree = false;
+    // Each path uses the same ordered fields as fieldId.
+    private List<List<String>> treePaths;
+    // Paths of different depths from the same selection are alternatives.
+    private String treeFilterGroup;
     private List<DatasetTableFieldDTO> datasetTableFieldList;
     private String dateStyle;
     private String datePattern;

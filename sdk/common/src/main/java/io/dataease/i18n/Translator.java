@@ -18,6 +18,7 @@ import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 
 @Component
@@ -38,7 +39,7 @@ public class Translator {
      * 单Key翻译
      */
     public static String get(String key) {
-        return messageSource.getMessage(key, null, key, LocaleContextHolder.getLocale());
+        return getForLocale(LocaleContextHolder.getLocale(), key);
     }
 
     /**
@@ -49,7 +50,11 @@ public class Translator {
      * @return 替换后的消息
      */
     public static String get(String key, Object... placeholders) {
-        return messageSource.getMessage(key, placeholders, key, LocaleContextHolder.getLocale());
+        return getForLocale(LocaleContextHolder.getLocale(), key, placeholders);
+    }
+
+    public static String getForLocale(Locale locale, String key, Object... placeholders) {
+        return messageSource.getMessage(key, placeholders, key, locale);
     }
 
     private static Object translateRawString(String key, String rawString) {

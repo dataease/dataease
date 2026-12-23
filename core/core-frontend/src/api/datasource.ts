@@ -50,8 +50,11 @@ export const syncApiTable = (data = {}) => request.post({ url: '/datasource/sync
 
 export const syncApiDs = (data = {}) => request.post({ url: '/datasource/syncApiDs', data })
 
-export const listDatasourceTables = async (data = {}): Promise<IResponse> => {
-  return request.post({ url: '/datasource/getTables', data }).then(res => {
+export const listDatasourceTables = async (
+  data = {},
+  handleErrorLocally = false
+): Promise<IResponse> => {
+  return request.post({ url: '/datasource/getTables', data, handleErrorLocally }).then(res => {
     return res
   })
 }
@@ -188,9 +191,52 @@ export const loadRemoteFile = async (data = {}) => {
   return request.post({ url: '/datasource/loadRemoteFile', data })
 }
 
+export const previewAppend = async (data = {}) => {
+  return request.post({ url: '/datasource/append/preview', data })
+}
+
+export const confirmAppend = async (data = {}) => {
+  return request.post({ url: '/datasource/append/confirm', data })
+}
+
+export const validateAppend = async (data = {}) => {
+  return request.post({ url: '/datasource/append/validate', data })
+}
+
+export const validateSourceFile = async (data = {}) => {
+  return request.post({ url: '/datasource/append/validate/source', data })
+}
+
+export const saveAppendRule = async (data = {}) => {
+  return request.post({ url: '/datasource/append/rule/save', data })
+}
+
+export const getAppendRule = (datasourceId: number | string) =>
+  request.get({ url: '/datasource/append/rule/' + datasourceId })
+
+export const appendNotifications = (datasourceId: number | string) =>
+  request.get({ url: '/datasource/append/notifications/' + datasourceId })
+
+export const exportAppendErrors = (batchId: number | string) =>
+  request.get({ url: '/datasource/append/errors/' + batchId, responseType: 'blob' })
+
 export const listSyncRecord = (page: number, limit: number, dsId: number | string) =>
   request.post({ url: '/datasource/listSyncRecord/' + dsId + '/' + page + '/' + limit })
 
 export const getDeEngine = () => request.get({ url: '/engine/getEngine' })
 
+export const getEngineSchema = (data = {}) => request.post({ url: '/engine/getSchema', data })
+
 export const supportSetKey = () => request.get({ url: '/engine/supportSetKey' })
+
+export interface PhysicalTable {
+  tableName: string
+  name?: string
+}
+
+export interface PhysicalField {
+  originName: string
+  name?: string
+  type?: string
+  fieldType?: string
+}

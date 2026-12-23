@@ -40,6 +40,7 @@ public class DeSqlparserUtils {
     private static final String SysParamsSubstitutedParams = "DeSysParams_";
     private static final String PREPARED_BINDING_TOKEN_PREFIX = "DE_BIND_";
     private UserFormVO userEntity;
+    boolean skipIncompletePredicates;
     private static final String SubstitutedSql = " 'DE-BI' = 'DE-BI' ";
     private final List<Map<String, String>> sysParams = new ArrayList<>();
     private final Map<String, TableFieldWithValue> preparedBindings = new LinkedHashMap<>();
@@ -69,6 +70,7 @@ public class DeSqlparserUtils {
             defaultsSqlVariableDetails = JsonUtil.parseList(sqlVariableDetails, listTypeReference);
         }
         List<TableFieldWithValue> tableFieldWithValues = new ArrayList<>();
+        boolean parametersSkipped = false;
         Pattern pattern = Pattern.compile(deVariablePattern);
         Matcher matcher = pattern.matcher(sql);
         StringBuilder sqlBuilder = new StringBuilder();
@@ -78,6 +80,7 @@ public class DeSqlparserUtils {
             String sqlItemWithParam = matcher.group();
             String sqlItem = sqlItemWithParam.substring(10, sqlItemWithParam.length() - 1);
             boolean replaceParam = false;
+            boolean missingParameter = false;
             List<TableFieldWithValue> sqlItemFieldWithValues = new ArrayList<>();
             Pattern p = Pattern.compile(sqlParamsRegex);
             Matcher m = p.matcher(sqlItem);
@@ -125,6 +128,7 @@ public class DeSqlparserUtils {
                     }
                 }
                 if (!replaceParamItem) {
+                    missingParameter = true;
                     replaceParam = false;
                     break;
                 } else {
@@ -139,7 +143,8 @@ public class DeSqlparserUtils {
             m = p.matcher(sqlItem);
             StringBuilder sysItemBuilder = new StringBuilder();
             int sysItemLastIndex = 0;
-            while (m.find()) {
+            // A bound system variable must not re-enable an incomplete assistant preview predicate.
+            while (!(skipIncompletePredicates && missingParameter) && m.find()) {
                 if (m.start() < sysItemLastIndex) {
                     continue;
                 }
@@ -204,6 +209,7 @@ public class DeSqlparserUtils {
                 sqlItem = sysItemBuilder.toString();
             }
             if (!replaceParam) {
+                parametersSkipped = true;
                 sqlBuilder.append(SubstitutedSql);
             } else {
                 sqlBuilder.append(sqlItem);
@@ -239,12 +245,14 @@ public class DeSqlparserUtils {
                     }
                 }
 
-                sql = replaceQuotedIdentifiers(sql, prefix, suffix);
+                sql = SqlparserUtils.replaceQuotedIdentifiers(sql, prefix, suffix);
             }
         } catch (Exception e) {
             LogUtil.error(e);
         }
-        return finalizePreparedSql(sql);
+        var result = finalizePreparedSql(sql);
+        result.setParametersSkipped(parametersSkipped);
+        return result;
     }
 
     private static boolean isParams(String paramId) {
@@ -576,7 +584,7 @@ public class DeSqlparserUtils {
     private List<String> resolvePreparedValues(SqlVariableDetails sqlVariableDetails) {
         if (StringUtils.equals(sqlVariableDetails.getOperator(), "in")) {
             if (sqlVariableDetails.getDeType() == 1) {
-                SimpleDateFormat simpleDateFormat = new SimpleDateFormat(sqlVariableDetails.getType().size() > 1 ? (String) sqlVariableDetails.getType().get(1).replace("DD", "dd").replace("YYYY", "yyyy") : "yyyy");
+                SimpleDateFormat simpleDateFormat = SqlparserUtils.dateParameterFormat(sqlVariableDetails);
                 if (StringUtils.endsWith(sqlVariableDetails.getId(), START_END_SEPARATOR)) {
                     return Collections.singletonList(simpleDateFormat.format(new Date(Long.parseLong((String) sqlVariableDetails.getValue().get(1)))));
                 }
@@ -586,7 +594,7 @@ public class DeSqlparserUtils {
         }
         if (StringUtils.equals(sqlVariableDetails.getOperator(), "between") || StringUtils.equals(sqlVariableDetails.getOperator(), "eq")) {
             if (sqlVariableDetails.getDeType() == 1) {
-                SimpleDateFormat simpleDateFormat = new SimpleDateFormat(sqlVariableDetails.getType().size() > 1 ? (String) sqlVariableDetails.getType().get(1).replace("DD", "dd").replace("YYYY", "yyyy") : "yyyy");
+                SimpleDateFormat simpleDateFormat = SqlparserUtils.dateParameterFormat(sqlVariableDetails);
                 if (StringUtils.endsWith(sqlVariableDetails.getId(), START_END_SEPARATOR)) {
                     return Collections.singletonList(simpleDateFormat.format(new Date(Long.parseLong((String) sqlVariableDetails.getValue().get(1)))));
                 }
@@ -678,18 +686,6 @@ public class DeSqlparserUtils {
     }
 
     private record LiteralSegment(boolean variable, String content) {
-    }
-
-    private String replaceQuotedIdentifiers(String sql, String prefix, String suffix) {
-        Matcher matcher = Pattern.compile("(`.*?`)").matcher(sql);
-        StringBuilder builder = new StringBuilder();
-        while (matcher.find()) {
-            String group = matcher.group();
-            String info = group.substring(1, group.length() - 1);
-            matcher.appendReplacement(builder, Matcher.quoteReplacement(prefix + info + suffix));
-        }
-        matcher.appendTail(builder);
-        return builder.toString();
     }
 
     private PreparedSqlFragment buildPreparedSysSqlFragment(String sysVariableId, boolean inOperator) {

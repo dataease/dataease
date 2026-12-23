@@ -7,6 +7,7 @@ public enum SecretType {
     DATASOURCE_SSH_KEY_PASSWORD("DATASOURCE", "sshKeyPassword"),
     DATASOURCE_REMOTE_PASSWORD("DATASOURCE", "passwd"),
     ENGINE_PASSWORD("ENGINE", "password"),
+    AI_MODEL_API_KEY("AI_MODEL", "apiKey"),
     SYNC_PASSWORD("SYNC", "password");
 
     private final String resourceKind;

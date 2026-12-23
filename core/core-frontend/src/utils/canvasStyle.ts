@@ -147,6 +147,7 @@ export const customAttrTrans = {
   ],
   label: {
     fontSize: '',
+    boxPlotMean: ['fontSize'],
     seriesLabelFormatter: ['fontSize'],
     proportionSeriesFormatter: ['fontSize']
   },
@@ -311,6 +312,7 @@ export const THEME_ATTR_TRANS_MAIN = {
   },
   label: {
     color: 'color',
+    boxPlotMean: ['color'],
     proportionSeriesFormatter: ['color']
   },
   tooltip: ['color'],
@@ -438,6 +440,23 @@ export function componentScalePublic(chartInfo, heightScale, widthScale) {
   return chartInfo
 }
 
+/**
+ * 主题切换和全局标签设置统一更新普通标签、箱线图平均值和分系列标签
+ */
+export function applyLabelTextStyle(
+  label: ChartLabelAttr,
+  style: Partial<Pick<ChartLabelAttr, 'color' | 'fontSize'>>
+) {
+  if (!label) return
+  const update = target => {
+    target.color = style.color
+    target.fontSize = style.fontSize
+  }
+  update(label)
+  if (label.boxPlotMean) update(label.boxPlotMean)
+  if (Array.isArray(label.seriesLabelFormatter)) label.seriesLabelFormatter.forEach(update)
+}
+
 export function adaptCurTheme(customStyle, customAttr) {
   const canvasStyle = dvMainStore.canvasStyleData
   const themeColor = canvasStyle.dashboard.themeColor
@@ -475,18 +494,7 @@ export function adaptCurTheme(customStyle, customAttr) {
   if (chartColor) {
     const labelSetting = chartColor.label
     if (labelSetting) {
-      const label = customAttr.label
-      if (label) {
-        label.color = labelSetting.color
-        label.fontSize = labelSetting.fontSize
-      }
-      const labelFormatter = customAttr.label?.seriesLabelFormatter
-      if (labelFormatter && Array.isArray(labelFormatter)) {
-        labelFormatter.forEach(item => {
-          item.color = labelSetting.color
-          item.fontSize = labelSetting.fontSize
-        })
-      }
+      applyLabelTextStyle(customAttr.label, labelSetting)
     }
     const tooltipSetting = chartColor.tooltip
     if (tooltipSetting) {
@@ -509,7 +517,8 @@ export function adaptCurTheme(customStyle, customAttr) {
 }
 
 export function adaptTitleFontFamily(fontFamily, viewInfo) {
-  if (viewInfo) {
+  // 全局字体不能给损坏配置补出局部样式，正常图表仍继续处理
+  if (viewInfo && !viewInfo.configError) {
     const _fontFamily = defaultTo(CHART_FONT_FAMILY_MAP_TRANS[fontFamily], fontFamily)
     viewInfo.customStyle['text']['fontFamily'] = _fontFamily
     //针对指标卡设置字体
@@ -612,6 +621,7 @@ export function adaptCurThemeCommonStyle(component) {
   if (component.component === 'UserView') {
     // 图表-Begin
     const curViewInfo = dvMainStore.canvasViewInfo[component.id]
+    if (curViewInfo.configError) return
     adaptCurTheme(curViewInfo.customStyle, curViewInfo.customAttr)
     adaptTitleFontFamily(dvMainStore.canvasStyleData.fontFamily, curViewInfo)
     useEmitt().emitter.emit('renderChart-' + component.id, curViewInfo)
@@ -653,6 +663,8 @@ export function adaptCurThemeCommonStyleAll() {
 
 interface CanvasViewInfo {
   type: string
+  // 后端配置错误占位，不参与整体查询组件样式修改
+  configError?: string
   customStyle: {
     component: object
   }
@@ -662,7 +674,7 @@ const colors = ['labelColor', 'borderColor', 'text', 'bgColor']
 const colorsSwitch = ['borderShow', 'textColorShow', 'bgColorShow']
 
 export function adaptCurThemeFilterStyleAllKeyComponent(component) {
-  if (isFilterComponent(component.type)) {
+  if (!component.configError && isFilterComponent(component.type)) {
     const filterStyle = dvMainStore.canvasStyleData.component.filterStyle
     colors.forEach(styleKey => {
       component.customStyle.component[styleKey] = filterStyle[styleKey]
@@ -678,7 +690,7 @@ export function adaptCurThemeFilterStyleAll(styleKey) {
   const componentViewData = Object.values(dvMainStore.canvasViewInfo) as CanvasViewInfo[]
   const filterStyle = dvMainStore.canvasStyleData.component.filterStyle
   componentViewData.forEach(item => {
-    if (isFilterComponent(item.type)) {
+    if (!item.configError && isFilterComponent(item.type)) {
       item.customStyle.component[styleKey] = filterStyle[styleKey]
       const index = colors.indexOf(styleKey)
       if (index !== -1) {

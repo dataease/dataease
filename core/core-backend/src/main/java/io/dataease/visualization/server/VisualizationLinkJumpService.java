@@ -30,16 +30,19 @@ import io.dataease.exception.ErrorCategory;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.license.utils.LicenseUtil;
 import io.dataease.permission.util.V3UserUtil;
+import io.dataease.resource.move.ResourcePermissionRead;
 import io.dataease.utils.BeanUtils;
 import io.dataease.utils.IDUtils;
 import io.dataease.utils.LocalModelUtils;
 import io.dataease.visualization.dao.auto.entity.*;
 import io.dataease.visualization.dao.auto.mapper.*;
+import io.dataease.visualization.manage.VisualizationDraftManage;
 import io.dataease.visualization.manage.VisualizationLinkJumpManage;
 import jakarta.annotation.Resource;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.util.Assert;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -75,12 +78,17 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
     private DatasetTableFieldManage datasetTableFieldManage;
     @Resource
     private VisualizationLinkJumpManage visualizationLinkJumpManage;
+    @Resource
+    private VisualizationDraftManage visualizationDraftManage;
 
     @Resource
     private ObjectProvider<SpreadsheetLinkJumpService> spreadsheetLinkJumpServices;
 
     @Resource
     private ObjectProvider<InteractiveAuthApi> interactiveAuthApis;
+
+    @Resource
+    private ResourcePermissionRead permissionRead;
 
     @Override
     public List<DatasetTableFieldDTO> getTableFieldWithViewId(Long viewId) {
@@ -126,15 +134,14 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
         return visualizationLinkJumpManage.queryWithViewId(dvId, viewId, V3UserUtil.getUid(), LocalModelUtils.isDesktop());
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     @Override
     public void updateJumpSet(VisualizationLinkJumpDTO jumpDTO) {
         Long dvId = jumpDTO.getSourceDvId();
         Long viewId = jumpDTO.getSourceViewId();
-        Assert.notNull(dvId, "dvId cannot be null");
         Assert.notNull(viewId, "viewId cannot be null");
-        // 先校验所有生效的电子表格目标，再替换快照，避免失效映射落库或删除旧配置。
-        Map<Long, List<VisualizationLinkJumpTargetViewInfoVO>> spreadsheetTargets = new LinkedHashMap<>();
+        visualizationDraftManage.lockForAssociation(dvId, jumpDTO.getRevision());
+        List<VisualizationLinkJumpInfoDTO> spreadsheetLinks = new ArrayList<>();
         for (VisualizationLinkJumpInfoDTO info : Optional.ofNullable(jumpDTO.getLinkJumpInfoArray()).orElse(List.of())) {
             if (info == null) {
                 throw invalidJump();
@@ -144,24 +151,20 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
                 if (info.getTargetDvId() == null) {
                     throw invalidJump();
                 }
-                for (var target : Optional.ofNullable(info.getTargetViewInfoList()).orElse(List.of())) {
-                    if (target == null || target.getSourceFieldActiveId() == null) {
-                        throw invalidJump();
-                    }
-                }
-                spreadsheetTargets.computeIfAbsent(info.getTargetDvId(), key -> new ArrayList<>())
-                        .addAll(Optional.ofNullable(info.getTargetViewInfoList()).orElse(List.of()));
+                spreadsheetLinks.add(info);
             }
         }
-        if (!spreadsheetTargets.isEmpty()) {
-            authorizeSpreadsheetJumpSource(dvId, AuthEnum.MANAGE);
-            QSnapshotCoreChartView sourceView = QSnapshotCoreChartView.snapshotCoreChartView;
-            if (queryFactory.selectOne().from(sourceView)
-                    .where(sourceView.id.eq(viewId), sourceView.sceneId.eq(dvId)).fetchFirst() == null) {
-                throw invalidJump();
-            }
-            SpreadsheetLinkJumpService service = requireSpreadsheetLinkJumpService();
-            spreadsheetTargets.forEach(service::validateTargets);
+        if (!spreadsheetLinks.isEmpty()) {
+            permissionRead.consistent(() -> {
+                authorizeSpreadsheetJumpSource(dvId, AuthEnum.MANAGE);
+                QSnapshotCoreChartView sourceView = QSnapshotCoreChartView.snapshotCoreChartView;
+                if (queryFactory.selectOne().from(sourceView)
+                        .where(sourceView.id.eq(viewId), sourceView.sceneId.eq(dvId)).fetchFirst() == null) {
+                    throw invalidJump();
+                }
+                validateSpreadsheetTargets(dvId, viewId, spreadsheetLinks);
+                return null;
+            });
         }
         //清理原有数据
         visualizationLinkJumpManage.deleteJumpTargetViewInfoSnapshot(dvId, viewId);
@@ -190,6 +193,68 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
                 snapshotVisualizationLinkJumpTargetViewInfoRepository.saveAndFlush(insertTargetViewInfoParam);
             });
         });
+    }
+
+    private void validateSpreadsheetTargets(Long dvId, Long viewId, List<VisualizationLinkJumpInfoDTO> links) {
+        SpreadsheetLinkJumpService service = requireSpreadsheetLinkJumpService();
+        Map<Long, List<VisualizationLinkJumpTargetViewInfoVO>> targetsBySpreadsheet = new LinkedHashMap<>();
+        Set<SavedOuterParamBinding> savedBindings = null;
+        for (var info : links) {
+            Long spreadsheetId = info.getTargetDvId();
+            // 即使所有外参都沿用旧绑定，仍须检查目标电子表格的发布状态和读取权限。
+            var targets = targetsBySpreadsheet.computeIfAbsent(spreadsheetId, key -> new ArrayList<>());
+            Map<String, Boolean> unchangedByParam = new HashMap<>();
+            for (var target : Optional.ofNullable(info.getTargetViewInfoList()).orElse(List.of())) {
+                if (target == null) {
+                    throw invalidJump();
+                }
+                if ("outerParams".equals(target.getTargetType())) {
+                    if (savedBindings == null) {
+                        savedBindings = loadSavedOuterParamBindings(dvId, viewId);
+                    }
+                    var binding = new SavedOuterParamBinding(target.getTargetId(), info.getSourceFieldId(),
+                            spreadsheetId, target.getSourceFieldActiveId(), target.getTargetViewId(), target.getTargetFieldId());
+                    boolean unchanged = savedBindings.remove(binding);
+                    // 原样保留历史残留；新增或改动的行不能重复绑定同一个外参。
+                    Boolean previousUnchanged = unchangedByParam.put(target.getTargetViewId(), unchanged);
+                    if (previousUnchanged != null && !(previousUnchanged && unchanged)) {
+                        throw invalidJump();
+                    }
+                    if (unchanged) {
+                        continue;
+                    }
+                }
+                if (target.getSourceFieldActiveId() == null) {
+                    throw invalidJump();
+                }
+                targets.add(target);
+            }
+        }
+        targetsBySpreadsheet.forEach(service::validateTargets);
+    }
+
+    private record SavedOuterParamBinding(Long targetId, Long sourceFieldId, Long spreadsheetId,
+                                         Long sourceConditionId, String parameterId, String targetFieldId) { }
+
+    private Set<SavedOuterParamBinding> loadSavedOuterParamBindings(Long dvId, Long viewId) {
+        var jump = QSnapshotVisualizationLinkJump.snapshotVisualizationLinkJump;
+        var info = QSnapshotVisualizationLinkJumpInfo.snapshotVisualizationLinkJumpInfo;
+        var target = QSnapshotVisualizationLinkJumpTargetViewInfo.snapshotVisualizationLinkJumpTargetViewInfo;
+        var rows = queryFactory.select(target.targetId, info.sourceFieldId, info.targetDvId,
+                        target.sourceFieldActiveId, target.targetViewId, target.targetFieldId)
+                .from(jump)
+                .join(info).on(info.linkJumpId.eq(jump.id))
+                .join(target).on(target.linkJumpInfoId.eq(info.id))
+                .where(jump.sourceDvId.eq(dvId), jump.sourceViewId.eq(viewId),
+                        info.linkType.eq("spreadsheet"), target.targetType.eq("outerParams"))
+                .fetch();
+        Set<SavedOuterParamBinding> bindings = new HashSet<>();
+        for (var row : rows) {
+            bindings.add(new SavedOuterParamBinding(row.get(target.targetId), row.get(info.sourceFieldId),
+                    row.get(info.targetDvId), row.get(target.sourceFieldActiveId), row.get(target.targetViewId),
+                    row.get(target.targetFieldId)));
+        }
+        return bindings;
     }
 
     @DeLinkPermit("#p0.targetDvId")
@@ -408,7 +473,19 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
     }
 
     @Override
+    @Transactional
     public VisualizationLinkJumpBaseResponse updateJumpSetActive(VisualizationLinkJumpBaseRequest request) {
+        Long resourceId = request.getSourceDvId();
+        if (resourceId == null) {
+            resourceId = snapshotCoreChartViewRepository.findById(request.getSourceViewId())
+                    .map(SnapshotCoreChartView::getSceneId)
+                    .orElse(null);
+        }
+        if (resourceId != null) {
+            visualizationDraftManage.lockForAssociation(resourceId, request.getRevision());
+        } else if (request.getRevision() != null) {
+            throw DEException.of(ErrorCategory.NOT_FOUND, "i18n_error_not_found");
+        }
         snapshotCoreChartViewRepository.updateJumpActiveById(request.getSourceViewId(), request.getActiveStatus());
         if (request.getSourceDvId() != null) {
             return queryVisualizationJumpInfo(request.getSourceDvId(), CommonConstants.RESOURCE_TABLE.SNAPSHOT);
@@ -418,7 +495,9 @@ public class VisualizationLinkJumpService implements VisualizationLinkJumpApi {
     }
 
     @Override
+    @Transactional
     public void removeJumpSet(VisualizationLinkJumpDTO jumpDTO) {
+        visualizationDraftManage.lockForAssociation(jumpDTO.getSourceDvId(), jumpDTO.getRevision());
         //清理原有数据
         visualizationLinkJumpManage.deleteJumpTargetViewInfoSnapshot(jumpDTO.getSourceDvId(), jumpDTO.getSourceViewId());
         visualizationLinkJumpManage.deleteJumpInfoSnapshot(jumpDTO.getSourceDvId(), jumpDTO.getSourceViewId());

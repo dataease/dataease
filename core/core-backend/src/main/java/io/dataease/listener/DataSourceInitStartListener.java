@@ -12,8 +12,8 @@ import io.dataease.system.dao.auto.entity.CoreSysSetting;
 import io.dataease.system.manage.SysParameterManage;
 import jakarta.annotation.Resource;
 import org.apache.commons.lang3.StringUtils;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.ApplicationListener;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
@@ -21,8 +21,8 @@ import java.util.List;
 
 
 @Component
-@Order(value = 2)
-public class DataSourceInitStartListener implements ApplicationListener<ApplicationReadyEvent> {
+@Order(value = 3)
+public class DataSourceInitStartListener implements ApplicationRunner {
     @Resource
     private DatasourceSyncManage datasourceSyncManage;
     @Resource
@@ -37,7 +37,7 @@ public class DataSourceInitStartListener implements ApplicationListener<Applicat
     private SysParameterManage sysParameterManage;
 
     @Override
-    public void onApplicationEvent(ApplicationReadyEvent applicationReadyEvent) {
+    public void run(ApplicationArguments args) {
         try {
             engineManage.initSimpleEngine();
         } catch (Exception e) {

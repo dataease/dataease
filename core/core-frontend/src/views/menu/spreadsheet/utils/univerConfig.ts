@@ -48,6 +48,7 @@ import { DataEaseRuntimePlugin } from '../plugins/DataEaseRuntimePlugin'
 import { PREVIEW_MENU_CONFIG } from '../plugins/DataEasePreviewModePlugin/config/preview-menu-config'
 import { RangeSelectPlugin } from '../plugins/RangeSelectPlugin'
 import type { SpreadsheetRuntimeOptions } from '../types/mode'
+import { DEFAULT_SHEET_SIZE } from './sheet-defaults'
 
 import DataValidationZhCN from '@univerjs/data-validation/locale/zh-CN'
 import DesignZhCN from '@univerjs/design/locale/zh-CN'
@@ -145,9 +146,6 @@ export interface UniverInstance {
   univerApi: ReturnType<typeof FUniver.newAPI>
   dispose: () => void
 }
-
-// 新建工作簿的首张表与底部「+」新增的工作表使用相同的行列数。
-const DEFAULT_SHEET_SIZE = { rowCount: 1000, columnCount: 26 }
 
 // 1.x 将函数说明移到公式引擎，需与表格公式的进度文案一并加载。
 // 核心插件与 UI 插件使用独立命名空间，需分别加载官方语言包。
@@ -322,17 +320,19 @@ export function createUniverInstance(
   univer.registerPlugin(UniverVue3AdapterPlugin)
   univer.registerPlugin(DataEasePreviewModePlugin, { mode })
   // 共享运行时服务必须先于具体业务插件注册，确保同一 Univer 内只创建一套实例。
-  univer.registerPlugin(DataEaseRuntimePlugin)
+  univer.registerPlugin(DataEaseRuntimePlugin, options)
   univer.registerPlugin(DataEaseImagePlugin)
   univer.registerPlugin(DataEaseDatasetReplacementPlugin)
+  // 导出实例在首轮取数时使用任务中的条件，无须从预览 URL 再加载外参或联动。
+  const spreadsheetId = options.exportContext ? undefined : options.spreadsheetId
   univer.registerPlugin(DataEaseOuterParamsPlugin, {
     mode,
-    spreadsheetId: options.spreadsheetId,
+    spreadsheetId,
     onReady: options.onReady,
     onError: options.onError
   })
-  univer.registerPlugin(DataEaseLinkJumpPlugin, { mode, spreadsheetId: options.spreadsheetId })
-  univer.registerPlugin(DataEaseFilterPlugin)
+  univer.registerPlugin(DataEaseLinkJumpPlugin, { mode, spreadsheetId })
+  univer.registerPlugin(DataEaseFilterPlugin, options)
   univer.registerPlugin(DataEaseSlashCellPlugin)
   univer.registerPlugin(DataEaseDetailTablePlugin)
   univer.registerPlugin(DataEasePivotTablePlugin)

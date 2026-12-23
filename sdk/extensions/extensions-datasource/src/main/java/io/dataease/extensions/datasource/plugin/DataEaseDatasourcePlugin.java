@@ -5,6 +5,8 @@ import io.dataease.extensions.datasource.dto.DatasourceRequest;
 import io.dataease.extensions.datasource.factory.ProviderFactory;
 import io.dataease.extensions.datasource.provider.Provider;
 import io.dataease.extensions.datasource.utils.SpringContextUtil;
+import io.dataease.extensions.datasource.vo.DatasourceAiDialect;
+import io.dataease.extensions.datasource.vo.DatasourceAiTopicCatalog;
 import io.dataease.extensions.datasource.vo.XpackPluginsDatasourceVO;
 import io.dataease.license.utils.JsonUtil;
 import io.dataease.plugins.template.DataEasePlugin;
@@ -82,6 +84,15 @@ public abstract class DataEaseDatasourcePlugin extends Provider implements DataE
 
     public DataEasePluginVO getPluginMetadata() {
         return DatasourcePluginInfoLoader.load(this);
+    }
+
+    /** Capture optional topics once, when the provider becomes active. */
+    public final DatasourceAiDialect readAiDialect(String registeredType) {
+        return readAiTopicCatalog(registeredType).dialect();
+    }
+
+    public final DatasourceAiTopicCatalog readAiTopicCatalog(String registeredType) {
+        return DatasourcePluginInfoLoader.loadTopics(this, registeredType);
     }
 
     public XpackPluginsDatasourceVO getConfig() {

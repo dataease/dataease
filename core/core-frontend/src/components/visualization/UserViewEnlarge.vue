@@ -127,7 +127,7 @@
           />
         </template>
         <template v-else-if="optType === 'details' && sourceViewType.includes('chart-mix')">
-          <el-tabs class="tab-header" v-model="activeName" @tab-change="handleClick">
+          <el-tabs class="tab-header" v-model="activeName" @tab-change="dataDetailsOpt">
             <el-tab-pane :label="t('chart.drag_block_value_axis_left')" name="left"></el-tab-pane>
             <el-tab-pane :label="t('chart.drag_block_value_axis_right')" name="right"></el-tab-pane>
           </el-tabs>
@@ -152,11 +152,13 @@
 </template>
 
 <script setup lang="ts">
-import type { ChartRuntimeSnapshot } from '@/hooks/web/useChartRuntimeCache'
+import type { DetailSortState } from '@/views/chart/components/js/panel/common/detailSort'
+import type { ChartRuntimeCache, ChartRuntimeSnapshot } from '@/hooks/web/useChartRuntimeCache'
 let sourceRuntime: ChartRuntimeSnapshot | undefined
+let stopWaitingForData: (() => void) | undefined
 import { waitForResourceImages } from '@/utils/resourceImageCache'
 import ComponentWrapper from '@/components/data-visualization/canvas/ComponentWrapper.vue'
-import { computed, h, nextTick, reactive, ref } from 'vue'
+import { computed, h, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { deepCopy, exportPermission, shareAllows } from '@/utils/utils'
 import icon_download_outlined from '@/assets/svg/icon_download_outlined.svg'
@@ -192,7 +194,8 @@ const chartComponentDetails2 = ref(null)
 const { dvInfo, editMode, isIframe, canvasStyleData, publicLinkStatus } = storeToRefs(dvMainStore)
 const exportLoading = ref(false)
 const sourceViewType = ref()
-const activeName = ref('left')
+const activeName = ref<'left' | 'right'>('left')
+let detailSorts: Record<'left' | 'right', DetailSortState> | undefined
 const detailsError = ref(false)
 const DETAIL_CHART_ATTR: DeepPartial<ChartObj> = {
   render: 'antv',
@@ -203,6 +206,7 @@ const DETAIL_CHART_ATTR: DeepPartial<ChartObj> = {
       tablePageMode: 'pull'
     },
     tableHeader: {
+      tableHeaderSort: true,
       tableHeaderBgColor: 'rgba(255,255,255,0.3)',
       tableHeaderFontColor: '#7C7E81'
     },
@@ -307,14 +311,17 @@ const dialogInit = (
   view,
   item,
   opt,
-  params: { scale: number; runtime?: ChartRuntimeSnapshot } = { scale: 0.5 }
+  params: { scale: number; runtime?: ChartRuntimeCache } = { scale: 0.5 }
 ) => {
   if (opt === 'details' && !shareAllows(1)) return
-  sourceRuntime = params.runtime
+  stopWaitingForData?.()
+  const runtime = params.runtime
+  sourceRuntime = runtime?.snapshot()
   view = sourceRuntime?.view || view
   state.scale = params.scale
   sourceViewType.value = view.type
   detailsError.value = false
+  detailSorts = undefined
   optType.value = opt
   dialogShow.value = true
   state.componentSourceType = view.type
@@ -325,6 +332,7 @@ const dialogInit = (
   config.value = deepCopy(item)
   if (opt === 'details') {
     if (!viewInfo.value.type?.includes('table')) {
+      detailSorts = { left: {}, right: {} }
       assign(viewInfo.value, DETAIL_CHART_ATTR)
       viewInfo.value.xAxis.forEach(i => (i.hide = false))
       viewInfo.value.yAxis.forEach(i => (i.hide = false))
@@ -335,7 +343,27 @@ const dialogInit = (
     } else {
       assign(viewInfo.value, DETAIL_TABLE_ATTR)
     }
-    dataDetailsOpt()
+    const viewId = view.id
+    const scoped = !!sourceRuntime
+    const readData = () =>
+      scoped
+        ? runtime.view?.id === viewId
+          ? runtime.data
+          : undefined
+        : dvMainStore.getViewDataDetails(viewId)
+    if (!readData()) {
+      detailsError.value = true
+      stopWaitingForData = watch(readData, data => {
+        if (!data || !dialogShow.value) return
+        stopWaitingForData?.()
+        sourceRuntime = runtime?.snapshot()
+        if (sourceRuntime) viewInfo.value.chartExtRequest = deepCopy(sourceRuntime.request)
+        detailsError.value = false
+        dataDetailsOpt()
+      })
+    } else {
+      dataDetailsOpt()
+    }
   }
   nextTick(() => {
     initWatermark()
@@ -347,29 +375,18 @@ const dataDetailsOpt = () => {
     const viewDataInfo = sourceRuntime
       ? sourceRuntime.data
       : dvMainStore.getViewDataDetails(viewInfo.value.id)
-    if (viewDataInfo) {
-      if (sourceViewType.value.includes('chart-mix')) {
-        chartComponentDetails.value?.renderChartFromDialog(viewInfo.value, viewDataInfo.left)
-        chartComponentDetails2.value?.renderChartFromDialog(viewInfo.value, viewDataInfo.right)
-      } else {
-        chartComponentDetails.value.renderChartFromDialog(viewInfo.value, viewDataInfo)
-      }
-    } else {
+    if (!viewDataInfo) {
       detailsError.value = true
+      return
     }
-  })
-}
-
-const handleClick = tab => {
-  nextTick(() => {
-    const viewDataInfo = sourceRuntime
-      ? sourceRuntime.data
-      : dvMainStore.getViewDataDetails(viewInfo.value.id)
-    if (tab === 'left') {
-      chartComponentDetails.value?.renderChartFromDialog(viewInfo.value, viewDataInfo.left)
-    } else if (tab === 'right') {
-      chartComponentDetails2.value?.renderChartFromDialog(viewInfo.value, viewDataInfo.right)
-    }
+    const mix = sourceViewType.value.includes('chart-mix')
+    const side = mix ? activeName.value : 'left'
+    const component = side === 'left' ? chartComponentDetails : chartComponentDetails2
+    component.value?.renderChartFromDialog(
+      viewInfo.value,
+      mix ? viewDataInfo[side] : viewDataInfo,
+      detailSorts?.[side]
+    )
   })
 }
 
@@ -402,7 +419,8 @@ const downloadViewDetails = (downloadType = 'view') => {
     busiFlag: sourceRuntime?.canvasInfo?.type || dvInfo.value.type
   }
   exportLoading.value = true
-  exportExcelDownload(chart, sourceRuntime?.canvasInfo?.name || dvInfo.value.name, () => {
+  exportExcelDownload(chart, sourceRuntime?.canvasInfo?.name || dvInfo.value.name, res => {
+    if (res === 'error') return
     openMessageLoading(exportData)
   })
   exportLoading.value = false
@@ -485,8 +503,11 @@ const initWatermark = () => {
   activeWatermarkCheckUser('enlarge-inner-content', 'canvas-main', state.scale)
 }
 const handleClose = () => {
+  detailSorts = undefined
+  stopWaitingForData?.()
   G2TooltipCarousel.closeEnlargeDialogDestroy(viewInfo.value.id)
 }
+onBeforeUnmount(() => stopWaitingForData?.())
 defineExpose({
   dialogInit
 })

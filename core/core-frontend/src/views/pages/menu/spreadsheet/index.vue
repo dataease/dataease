@@ -1,4 +1,6 @@
 <script lang="tsx" setup>
+import ResourceMoveDialog from '@/views/common/ResourceMoveDialog.vue'
+import { canOfferMove } from '@/views/common/resourceMove'
 import { presentError } from '@/config/axios/errorPresenter'
 
 import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
@@ -10,9 +12,12 @@ import icon_searchOutline_outlined from '@/assets/svg/icon_search-outline_outlin
 import dvSortAsc from '@/assets/svg/dv-sort-asc.svg'
 import dvSortDesc from '@/assets/svg/dv-sort-desc.svg'
 import dvFolder from '@/assets/svg/dv-folder.svg'
+import dvCopyDark from '@/assets/svg/dv-copy-dark.svg'
+import { SPREADSHEET_EVENTS } from '@/views/menu/spreadsheet/utils/events'
 import icon_add_outlined from '@/assets/svg/icon_add_outlined.svg'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_spreadsheet from '@/assets/svg/icon_spreadsheet.svg'
+import icon_fileExcel_colorful from '@/assets/svg/icon_file-excel_colorful.svg'
 import icon_pc_fullscreen from '@/assets/svg/icon_pc_fullscreen.svg'
 import dvPreviewOuter from '@/assets/svg/dv-preview-outer.svg'
 import dvCancelPublish from '@/assets/svg/icon_undo_outlined.svg'
@@ -34,15 +39,7 @@ import {
   unref
 } from 'vue'
 import ArrowSide from '@/views/common/DeResourceArrow.vue'
-import {
-  ElIcon,
-  ElMessageBox,
-  ElMessage,
-  ElAside,
-  ElScrollbar,
-  ElDialog,
-  ElInput
-} from 'element-plus-secondary'
+import { ElIcon, ElMessageBox, ElMessage, ElAside, ElScrollbar } from 'element-plus-secondary'
 import { HandleMore } from '@/components/handle-more'
 import { Icon } from '@/components/icon-custom'
 import { useMoveLine } from '@/hooks/web/useMoveLine'
@@ -51,8 +48,8 @@ import { useRoute } from 'vue-router_2'
 import type { BusiTreeNode, BusiTreeRequest } from '@/models/tree/TreeNode'
 import {
   deleteResource,
-  move,
   findById,
+  getSpreadsheetConflictVersion,
   updateStatus,
   SpreadsheetPublishStatus
 } from '@/views/menu/spreadsheet/api'
@@ -63,12 +60,24 @@ import { useEmitt } from '@/hooks/web/useEmitt'
 import { useResizeObserver } from '@vueuse/core'
 import { onInitReady } from '@/utils/canvasUtils'
 import treeSort from '@/utils/treeSortUtils'
+import { getHighlightSegments } from '@/utils/utils'
+import { useResourceTreeSearch } from '@/utils/resourceTreeSearch'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { useCache } from '@/hooks/web/useCache'
 import UniverSheet from '@/views/menu/spreadsheet/components/UniverSheet.vue'
+import SpreadsheetExcelExport from '@/views/menu/spreadsheet/components/SpreadsheetExcelExport.vue'
 import PluginRenderIndicator from '@/views/menu/spreadsheet/components/PluginRenderIndicator.vue'
 import SpreadsheetDetailInfo from '@/views/menu/spreadsheet/components/SpreadsheetDetailInfo.vue'
 import SpreadsheetFolderDialog from '@/views/menu/spreadsheet/components/SpreadsheetFolderDialog.vue'
+import SpreadsheetExcelImportDialog from '@/views/menu/spreadsheet/components/SpreadsheetExcelImportDialog.vue'
+import {
+  setEmbeddedImportDraft,
+  stageImportDraft,
+  discardImportDraft,
+  startImportDraftCleanup,
+  type ExcelImportDraft
+} from '@/views/menu/spreadsheet/excel-import/draft'
+import type { ImportedWorkbook } from '@/views/menu/spreadsheet/excel-import/protocol'
 import {
   createDefaultWorkbookData,
   parseSheetData
@@ -88,7 +97,8 @@ const embeddedStore = useEmbedded()
 const { emitter } = useEmitt()
 const localeStore = useLocaleStoreWithOut()
 const rootManage = ref(false)
-const disabledMove = ref(true)
+const anyManage = ref(false)
+const moveDialog = ref<InstanceType<typeof ResourceMoveDialog>>()
 type SpreadsheetTreeNode = BusiTreeNode & {
   status?: SpreadsheetPublishStatus
 }
@@ -104,6 +114,7 @@ const currentLang = computed(() => localeStore.getCurrentLocale.lang)
 
 const originResourceTree = shallowRef([])
 const previewWorkbookData = shallowRef<Partial<IWorkbookData>>(createDefaultWorkbookData())
+const publishedSheetData = shallowRef<string>()
 const previewDataKey = ref(0)
 const previewLoading = ref(false)
 const favorited = ref(false)
@@ -136,6 +147,7 @@ const selectedNodeInfo = reactive({
   updater: '',
   updateTime: undefined as number | undefined,
   createBy: '',
+  version: undefined as number | undefined,
   status: SpreadsheetPublishStatus.Unpublished
 })
 
@@ -193,7 +205,9 @@ const getSpreadsheetTree = () => {
   return treeWithAuth(request)
     .then(res => {
       const nodeData = (res?.treeNodes as unknown as BusiTreeNode[]) || []
-      if (nodeData.length && nodeData[0]['id'] === '0' && nodeData[0]['name'] === 'root') {
+      anyManage.value = res.anyManage
+      rootManage.value = false
+      if (nodeData.length && String(nodeData[0].id) === '0' && nodeData[0].name === 'root') {
         rootManage.value = nodeData[0]['weight'] >= 7
         state.spreadsheetTree = nodeData[0]['children'] || []
         originResourceTree.value = JSON.parse(JSON.stringify(unref(state.spreadsheetTree)))
@@ -255,10 +269,11 @@ const sortTypeTip = computed(() => {
 
 const spreadsheetListTree = ref()
 const spreadsheetFolderDialogRef = ref<InstanceType<typeof SpreadsheetFolderDialog>>()
+const excelImportVisible = ref(false)
+const excelImportFolder = shallowRef<BusiTreeNode>()
 const nickName = ref('')
-
-watch(nickName, (val: string) => {
-  spreadsheetListTree.value.filter(val)
+const { filterNode: filterResourceNode } = useResourceTreeSearch(spreadsheetListTree, nickName, {
+  canView: data => data.weight > 0
 })
 
 const sideTreeStatus = ref(true)
@@ -266,10 +281,8 @@ const changeSideTreeStatus = (val: boolean) => {
   sideTreeStatus.value = val
 }
 
-const filterNode = (value: string, data: BusiTreeNode) => {
-  if (!value) return true
-  return data.name?.toLowerCase().includes(value.toLowerCase())
-}
+const filterNode = (value: string, data: BusiTreeNode, node?: any) =>
+  filterResourceNode(value, data, node)
 
 const mouseenter = () => {
   appStore.setArrowSide(true)
@@ -286,6 +299,11 @@ const cancelPublishMenuItem = {
 }
 
 const menuList = [
+  {
+    label: t('visualization.copy'),
+    svgName: dvCopyDark,
+    command: 'copy'
+  },
   {
     label: t('visualization.move_to'),
     svgName: icon_intoItem_outlined,
@@ -304,20 +322,27 @@ const menuList = [
   }
 ]
 
-const getMenuList = (data?: SpreadsheetTreeNode) => {
+const getMenuList = (data: SpreadsheetTreeNode) => {
   const filteredMenu = menuList.filter(item => {
-    if (disabledMove.value && item.command === 'move') return false
-    if (data?.orgRoot && item.command === 'move') return false
+    if (item.command === 'copy') {
+      // 副本首次保存时可另选目录，有任一可写目录即可复制。
+      return data.leaf && data.weight >= 7 && anyManage.value
+    }
+    if (item.command === 'move') return canOfferMove(data, !appStore.getXpackValid)
     return true
   })
   const status = data ? getSpreadsheetStatus(data) : SpreadsheetPublishStatus.Unpublished
-  const canCancelPublish =
+  const hasPublishedVersion =
     status === SpreadsheetPublishStatus.Published ||
     status === SpreadsheetPublishStatus.SavedUnpublished
-  if (data?.leaf && canCancelPublish) {
+  if (data?.leaf && hasPublishedVersion) {
     return [cancelPublishMenuItem, ...filteredMenu]
   }
-  return filteredMenu
+  // 与仪表板一致，未发布的资源保留复制菜单项并置灰。
+  return filteredMenu.map(item => {
+    if (item.command !== 'copy') return item
+    return { ...item, disabled: true, disabledTip: t('visualization.publish_tips2', [item.label]) }
+  })
 }
 
 const spreadsheetTypeList = computed(() => {
@@ -326,6 +351,11 @@ const spreadsheetTypeList = computed(() => {
       label: t('spreadsheet.new_spreadsheet'),
       svgName: icon_spreadsheet,
       command: 'spreadsheet'
+    },
+    {
+      label: t('spreadsheet.import_excel'),
+      svgName: icon_fileExcel_colorful,
+      command: 'importExcel'
     },
     {
       label: t('spreadsheet.new_folder'),
@@ -379,6 +409,7 @@ useResizeObserver(manageRootRef, () => {
 })
 const loadSpreadsheetPreview = async (id: number, weight?: number) => {
   const currentPreviewRequestVersion = ++previewRequestVersion
+  publishedSheetData.value = undefined
   ++favoriteRequestVersion
   previewLoading.value = true
   favoriteLoading.value = true
@@ -404,10 +435,12 @@ const loadSpreadsheetPreview = async (id: number, weight?: number) => {
       selectedNodeInfo.createTime = data.createTime
       selectedNodeInfo.updater = data.updater || data.updateBy || ''
       selectedNodeInfo.updateTime = data.updateTime
+      selectedNodeInfo.version = data.version
       selectedNodeInfo.status = data.status ?? SpreadsheetPublishStatus.Unpublished
       if (selectedNodeInfo.status === SpreadsheetPublishStatus.Unpublished) {
         favoriteLoading.value = false
       } else {
+        publishedSheetData.value = data.sheetData
         void loadFavoriteStatus(data.id, currentPreviewRequestVersion)
       }
       if (spreadsheetRef.value) {
@@ -431,40 +464,58 @@ const loadSpreadsheetPreview = async (id: number, weight?: number) => {
   }, 300)
 }
 
-const createNewSpreadsheet = (data?: BusiTreeNode) => {
+const createNewSpreadsheet = async (data?: BusiTreeNode, draft?: ExcelImportDraft) => {
   // 嵌入模式在当前容器内切换页面，沿用仪表板的组件切换事件。
   if (isEmbedded.value) {
     embeddedStore.clearState()
+    setEmbeddedImportDraft(draft)
     embeddedStore.setOpt('create')
     embeddedStore.setPid(String(data?.id || 0))
     emitter.emit('changeCurrentComponent', 'SpreadsheetEditor')
     return
   }
   const openType = wsCache.get('open-backend') === '1' ? '_self' : '_blank'
+  const importId = draft ? await stageImportDraft(draft) : undefined
+  if (draft && !importId) {
+    throw new Error(t('spreadsheet.excel_import.applyFailed'))
+  }
   const routeObj = {
     path: '/spreadsheet-editor',
-    query: { opt: 'create', pid: data?.id || 0 }
+    query: { opt: 'create', pid: data?.id || 0, importId }
   }
-  if (openType === '_self') {
-    router.push(routeObj)
-  } else {
-    const routeData = router.resolve(routeObj)
-    window.open(routeData.href, openType)
+  try {
+    if (importId && !excelImportVisible.value) {
+      await discardImportDraft(importId)
+      return
+    }
+    if (openType === '_blank') {
+      const editorWindow = window.open(router.resolve(routeObj).href, openType)
+      if (editorWindow || !draft) return
+    }
+    // 异步转换后浏览器可能拦截新标签页，此时在本页接续同一份导入稿。
+    const failure = await router.push(routeObj)
+    if (failure && importId) throw failure
+  } catch (error) {
+    if (importId) await discardImportDraft(importId)
+    throw error
   }
 }
 
-const handleEdit = (id: number) => {
+const createFromExcel = (workbook: ImportedWorkbook, name: string) =>
+  createNewSpreadsheet(excelImportFolder.value, { name, ...workbook })
+
+const handleEdit = (id: string | number, opt: 'edit' | 'copy' = 'edit') => {
   if (isEmbedded.value) {
     embeddedStore.clearState()
     embeddedStore.setResourceId(String(id))
-    embeddedStore.setOpt('edit')
+    embeddedStore.setOpt(opt)
     emitter.emit('changeCurrentComponent', 'SpreadsheetEditor')
     return
   }
   const openType = wsCache.get('open-backend') === '1' ? '_self' : '_blank'
   const routeObj = {
     path: '/spreadsheet-editor',
-    query: { id, opt: 'edit' }
+    query: opt === 'copy' ? { sourceId: id, opt } : { id, opt }
   }
   if (openType === '_self') {
     router.push(routeObj)
@@ -529,11 +580,13 @@ const resetPreview = async () => {
   selectedNodeInfo.updater = ''
   selectedNodeInfo.updateTime = undefined
   selectedNodeInfo.createBy = ''
+  selectedNodeInfo.version = undefined
   selectedNodeInfo.status = SpreadsheetPublishStatus.Unpublished
   favorited.value = false
   favoriteLoading.value = false
   previewLoading.value = false
   previewWorkbookData.value = createDefaultWorkbookData()
+  publishedSheetData.value = undefined
   spreadsheetListTree.value?.setCurrentKey(null)
 }
 
@@ -584,22 +637,41 @@ const toggleFavorite = async () => {
 }
 
 const operation = async (cmd: string, data: SpreadsheetTreeNode, nodeType: 'folder' | 'sheet') => {
+  if (cmd === 'copy') {
+    handleEdit(data.id, 'copy')
+    return
+  }
+  if (cmd === 'move') {
+    moveDialog.value?.open('spreadsheet', data, originResourceTree.value)
+    return
+  }
   if (cmd === 'cancelPublish') {
     try {
-      await ElMessageBox.confirm(t('commons.prompt'), {
-        tip: t('spreadsheet.cancel_publish_confirm'),
-        confirmButtonText: t('commons.confirm'),
-        cancelButtonText: t('commons.cancel'),
-        type: 'warning',
-        autofocus: false,
-        showClose: false
-      })
-    } catch {
-      return
-    }
-    try {
+      // 权限树不携带工作簿版本，未预览的节点在弹出确认框前读取。
+      const sheet = isSameResource(data.id, selectedNodeInfo.id)
+        ? selectedNodeInfo
+        : await findById(data.id)
+      const expectedVersion = sheet?.version
+      if (expectedVersion == null || sheet.status === SpreadsheetPublishStatus.Unpublished) {
+        ElMessage.warning(t('spreadsheet.operation_version_conflict'))
+        await getSpreadsheetTree()
+        return
+      }
+      try {
+        await ElMessageBox.confirm(t('commons.prompt'), {
+          tip: t('spreadsheet.cancel_publish_confirm'),
+          confirmButtonText: t('commons.confirm'),
+          cancelButtonText: t('commons.cancel'),
+          type: 'warning',
+          autofocus: false,
+          showClose: false
+        })
+      } catch {
+        return
+      }
       const result = await updateStatus({
         id: data.id,
+        expectedVersion,
         status: SpreadsheetPublishStatus.Unpublished
       })
       data.status = result.status
@@ -610,6 +682,10 @@ const operation = async (cmd: string, data: SpreadsheetTreeNode, nodeType: 'fold
       await getSpreadsheetTree()
       ElMessage.success(t('spreadsheet.cancel_publish_success'))
     } catch (error) {
+      if (getSpreadsheetConflictVersion(error) !== undefined) {
+        ElMessage.warning(t('spreadsheet.operation_version_conflict'))
+        return
+      }
       console.error(error)
       presentError(error, t('spreadsheet.cancel_publish_error'))
     }
@@ -649,8 +725,6 @@ const operation = async (cmd: string, data: SpreadsheetTreeNode, nodeType: 'fold
     }
   } else if (cmd === 'rename') {
     spreadsheetFolderDialogRef.value?.rename(data, nodeType)
-  } else if (cmd === 'move') {
-    openMoveDialog(data)
   }
 }
 
@@ -658,59 +732,13 @@ const handleSpreadsheetTree = (cmd: string, data?: BusiTreeNode) => {
   if (cmd === 'spreadsheet') {
     createNewSpreadsheet(data)
   }
+  if (cmd === 'importExcel') {
+    // 顶部入口使用根目录，文件夹入口使用被点击的节点。
+    excelImportFolder.value = data
+    excelImportVisible.value = true
+  }
   if (cmd === 'folder') {
     spreadsheetFolderDialogRef.value?.open(data)
-  }
-}
-
-// Dialog state
-const moveDialogVisible = ref(false)
-const moveForm = reactive({
-  pid: 0,
-  id: 0
-})
-const moveTreeData = shallowRef<BusiTreeNode[]>([])
-const moveTreeRef = ref()
-
-const openMoveDialog = (data: BusiTreeNode) => {
-  moveForm.pid = 0
-  moveForm.id = data.id as number
-  // Get folder tree for move target selection
-  moveTreeData.value = getFolderTree(state.spreadsheetTree)
-  moveDialogVisible.value = true
-}
-
-const getFolderTree = (tree: BusiTreeNode[]): BusiTreeNode[] => {
-  return tree
-    .filter(node => !node.leaf)
-    .map(node => ({
-      ...node,
-      children: node.children ? getFolderTree(node.children) : undefined
-    }))
-}
-
-const submitMoveDialog = async () => {
-  try {
-    await move({
-      id: moveForm.id,
-      pid: moveForm.pid || '0'
-    })
-    ElMessage.success(t('system.update_successful'))
-    moveDialogVisible.value = false
-    getSpreadsheetTree()
-  } catch (e) {
-    console.error(e)
-  }
-}
-
-const moveFilterNode = (value: string, data: BusiTreeNode) => {
-  if (!value) return true
-  return data.name?.toLowerCase().includes(value.toLowerCase())
-}
-
-const handleMoveNodeClick = (data: BusiTreeNode) => {
-  if (!data.leaf) {
-    moveForm.pid = data.id as number
   }
 }
 
@@ -730,6 +758,11 @@ const findSpreadsheetNode = (
     }
   }
   return undefined
+}
+
+const afterSpreadsheetMove = async () => {
+  await resetPreview()
+  await getSpreadsheetTree()
 }
 
 const openRouteSpreadsheet = async () => {
@@ -759,11 +792,21 @@ onBeforeMount(async () => {
   await openRouteSpreadsheet()
 })
 
+const refreshAfterCopy = (event: MessageEvent) => {
+  if (event.origin === window.location.origin && event.data === SPREADSHEET_EVENTS.COPY_SAVED) {
+    void getSpreadsheetTree()
+  }
+}
+
 onMounted(() => {
+  if (!isEmbedded.value) startImportDraftCleanup()
+  window.addEventListener('message', refreshAfterCopy)
   document.addEventListener('fullscreenchange', handleFullscreenChange)
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('message', refreshAfterCopy)
+  excelImportVisible.value = false
   document.removeEventListener('fullscreenchange', handleFullscreenChange)
   clearTimeout(requestId)
   ++previewRequestVersion
@@ -818,21 +861,38 @@ onBeforeUnmount(() => {
                   <Icon name="dv-new-folder"><dvNewFolder class="svg-icon" /></Icon>
                 </el-icon>
               </el-tooltip>
-              <el-tooltip
-                class="box-item"
-                effect="dark"
-                popper-class="new-folder_tip"
-                offset="14"
-                arrow-offset="10"
-                :content="t('spreadsheet.new_spreadsheet')"
-                placement="top"
+              <el-dropdown
+                placement="bottom-start"
+                popper-class="menu-outer-dv_popper"
+                trigger="hover"
+                @command="cmd => handleSpreadsheetTree(cmd)"
               >
-                <el-icon class="custom-icon btn" @click="createNewSpreadsheet()">
+                <el-icon
+                  class="custom-icon btn"
+                  :aria-label="t('spreadsheet.new_spreadsheet')"
+                  @click="createNewSpreadsheet()"
+                >
                   <Icon name="icon_file-add_outlined"
                     ><icon_fileAdd_outlined class="svg-icon"
                   /></Icon>
                 </el-icon>
-              </el-tooltip>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="spreadsheet">
+                      <el-icon class="handle-icon">
+                        <Icon><icon_spreadsheet class="svg-icon" /></Icon>
+                      </el-icon>
+                      {{ t('work_branch.new_empty') }}
+                    </el-dropdown-item>
+                    <el-dropdown-item command="importExcel">
+                      <el-icon class="handle-icon">
+                        <Icon><icon_fileExcel_colorful class="svg-icon" /></Icon>
+                      </el-icon>
+                      {{ t('spreadsheet.import_excel') }}
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
             </div>
           </div>
           <el-input
@@ -920,7 +980,17 @@ onBeforeUnmount(() => {
                   :content="t('common.no_permission_node')"
                   placement="top-start"
                 >
-                  <span :title="node.label" class="label-tooltip ellipsis">{{ node.label }}</span>
+                  <span :title="node.label" class="label-tooltip ellipsis"
+                    ><template
+                      v-for="(segment, index) in getHighlightSegments(node.label, nickName)"
+                      :key="index"
+                    >
+                      <span v-if="segment.highlight" class="resource-tree-highlight">{{
+                        segment.text
+                      }}</span>
+                      <template v-else>{{ segment.text }}</template>
+                    </template></span
+                  >
                 </el-tooltip>
                 <el-tooltip
                   v-else-if="isSpreadsheetUnpublished(data)"
@@ -928,11 +998,29 @@ onBeforeUnmount(() => {
                   :content="t('visualization.publish_tips1')"
                   placement="top-start"
                 >
-                  <span :title="node.label" class="label-tooltip ellipsis">{{ node.label }}</span>
+                  <span :title="node.label" class="label-tooltip ellipsis"
+                    ><template
+                      v-for="(segment, index) in getHighlightSegments(node.label, nickName)"
+                      :key="index"
+                    >
+                      <span v-if="segment.highlight" class="resource-tree-highlight">{{
+                        segment.text
+                      }}</span>
+                      <template v-else>{{ segment.text }}</template>
+                    </template></span
+                  >
                 </el-tooltip>
-                <span v-else :title="node.label" class="label-tooltip ellipsis">{{
-                  node.label
-                }}</span>
+                <span v-else :title="node.label" class="label-tooltip ellipsis"
+                  ><template
+                    v-for="(segment, index) in getHighlightSegments(node.label, nickName)"
+                    :key="index"
+                  >
+                    <span v-if="segment.highlight" class="resource-tree-highlight">{{
+                      segment.text
+                    }}</span>
+                    <template v-else>{{ segment.text }}</template>
+                  </template></span
+                >
                 <div class="icon-more" v-if="data.weight >= 7">
                   <handle-more
                     @handle-command="cmd => handleSpreadsheetTree(cmd, data)"
@@ -1016,6 +1104,15 @@ onBeforeUnmount(() => {
               </el-popover>
             </div>
             <div class="right-btn">
+              <SpreadsheetExcelExport
+                v-if="publishedSheetData && !isPreviewFocus"
+                source="preview"
+                :resource-id="selectedNodeInfo.id"
+                :name="selectedNodeInfo.name"
+                :sheet="spreadsheetRef"
+                :published-data="publishedSheetData"
+                :disabled="previewLoading"
+              />
               <el-button @click="handleFullscreen">
                 <template #icon>
                   <Icon name="icon_pc_fullscreen"><icon_pc_fullscreen class="svg-icon" /></Icon>
@@ -1054,6 +1151,15 @@ onBeforeUnmount(() => {
         </div>
         <div ref="previewShellRef" class="spreadsheet-preview-area" v-loading="previewLoading">
           <div v-if="isPreviewFocus && !isFullscreenPreview" class="preview-mode-actions">
+            <SpreadsheetExcelExport
+              v-if="publishedSheetData"
+              source="preview"
+              :resource-id="selectedNodeInfo.id"
+              :name="selectedNodeInfo.name"
+              :sheet="spreadsheetRef"
+              :published-data="publishedSheetData"
+              :disabled="previewLoading"
+            />
             <el-button @click="handleFullscreen">
               {{ t('visualization.fullscreen_preview') }}
             </el-button>
@@ -1073,46 +1179,27 @@ onBeforeUnmount(() => {
         </div>
       </template>
       <template v-else-if="mounted">
-        <empty-background :description="t('spreadsheet.preview_select_tips')" img-type="select" />
+        <empty-background
+          :description="t('spreadsheet.preview_select_tips')"
+          img-type="select-left-resource"
+        />
       </template>
     </div>
 
     <SpreadsheetFolderDialog ref="spreadsheetFolderDialogRef" @success="getSpreadsheetTree" />
-
-    <!-- Dialog for move -->
-    <el-dialog
-      v-model="moveDialogVisible"
-      :title="t('visualization.move_to')"
-      width="420px"
-      height="204px"
-    >
-      <el-tree
-        ref="moveTreeRef"
-        :data="moveTreeData"
-        :props="defaultProps"
-        node-key="id"
-        highlight-current
-        :filter-node-method="moveFilterNode"
-        @node-click="handleMoveNodeClick"
-      >
-        <template #default="{ data }">
-          <span class="custom-tree-node">
-            <el-icon style="font-size: 18px">
-              <Icon name="dv-folder"><dvFolder class="svg-icon" /></Icon>
-            </el-icon>
-            <span class="label-tooltip">{{ data.name }}</span>
-          </span>
-        </template>
-      </el-tree>
-      <template #footer>
-        <span class="dialog-footer">
-          <el-button @click="moveDialogVisible = false">{{ t('common.cancel') }}</el-button>
-          <el-button type="primary" @click="submitMoveDialog">
-            {{ t('common.sure') }}
-          </el-button>
-        </span>
-      </template>
-    </el-dialog>
+    <SpreadsheetExcelImportDialog
+      v-if="excelImportVisible"
+      v-model="excelImportVisible"
+      mode="create"
+      :target-name="excelImportFolder?.name || t('spreadsheet.root_folder')"
+      :existing-names="[]"
+      :apply="createFromExcel"
+    />
+    <ResourceMoveDialog
+      ref="moveDialog"
+      @moved="afterSpreadsheetMove"
+      @refresh="afterSpreadsheetMove"
+    />
   </div>
 </template>
 
@@ -1225,6 +1312,7 @@ onBeforeUnmount(() => {
         }
 
         .custom-icon {
+          font-size: 20px;
           position: relative;
           &.btn {
             color: var(--ed-color-primary);
@@ -1240,7 +1328,7 @@ onBeforeUnmount(() => {
               position: absolute;
               top: 50%;
               left: 50%;
-              border-radius: 4px;
+              border-radius: 6px;
               transform: translate(-50%, -50%);
             }
           }
@@ -1389,6 +1477,7 @@ onBeforeUnmount(() => {
 }
 
 .custom-tree-node {
+  position: relative;
   width: calc(100% - 30px);
   display: flex;
   align-items: center;
@@ -1401,17 +1490,21 @@ onBeforeUnmount(() => {
   }
 
   .icon-more {
-    margin-left: auto;
-    display: none;
+    // 移出树节点后，关闭动画仍需读取按钮位置；绝对定位也给长名称留出空间。
+    position: absolute;
+    right: 4px;
+    display: inline-flex;
+    visibility: hidden;
   }
 
-  &:hover {
+  &:hover,
+  &:focus-within {
     .label-tooltip {
       width: calc(100% - 78px);
     }
 
     .icon-more {
-      display: inline-flex;
+      visibility: visible;
     }
   }
 }

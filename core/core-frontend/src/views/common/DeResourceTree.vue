@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ResourceMoveDialog from '@/views/common/ResourceMoveDialog.vue'
+import { canOfferMove, type MoveKind } from '@/views/common/resourceMove'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 const treeQuery = useLatestQuery('resource-tree')
 import dvDashboardSpineMobile from '@/assets/svg/dv-dashboard-spine-mobile.svg'
@@ -60,8 +62,9 @@ import DeResourceCreateOptV2 from '@/views/common/DeResourceCreateOptV2.vue'
 import { useCache } from '@/hooks/web/useCache'
 import { findParentIdByChildIdRecursive, onInitReady } from '@/utils/canvasUtils'
 import treeSort from '@/utils/treeSortUtils'
+import { useResourceTreeSearch } from '@/utils/resourceTreeSearch'
 import router from '@/router'
-import { isFreeFolder } from '@/utils/utils'
+import { getHighlightSegments, isFreeFolder } from '@/utils/utils'
 const OpenHandler = defineAsyncComponent(
   () => import('@/views/component/embedded-iframe/OpenHandler.vue')
 )
@@ -97,16 +100,21 @@ const defaultProps = {
 const mounted = ref(false)
 const rootManage = ref(false)
 const anyManage = ref(false)
-const disabledMove = ref(true)
+const moveDialog = ref<InstanceType<typeof ResourceMoveDialog>>()
 const { curCanvasType, showPosition } = toRefs(props)
 const resourceLabel =
   curCanvasType.value === 'dataV' ? t('work_branch.big_data_screen') : t('work_branch.dashboard')
 const newResourceLabel =
   curCanvasType.value === 'dataV' ? t('visualization.new_screen') : t('visualization.new_dashboard')
 const selectedNodeKey = ref(null)
-const filterText = ref(null)
+const filterText = ref('')
 const expandedArray = ref([])
 const resourceListTree = ref()
+const { filterNode: filterResourceNode, applyFilter } = useResourceTreeSearch(
+  resourceListTree,
+  filterText,
+  { canView: data => data.weight > 0 }
+)
 const resourceGroupOpt = ref()
 const resourceCreateOpt = ref()
 const returnMounted = ref(false)
@@ -186,10 +194,7 @@ const { handleDrop, allowDrop, handleDragStart } = treeDraggbleChart(
   curCanvasType.value
 )
 
-const allowDrag = (node: any) => {
-  if (disabledMove.value) return false
-  return !node.data?.orgRoot
-}
+const allowDrag = () => false
 
 const menuListWithCopy = [
   {
@@ -241,12 +246,11 @@ const nodeCollapse = data => {
   }
 }
 
-const filterNode = (value: string, data: BusiTreeNode) => {
+const filterNode = (value: string, data: BusiTreeNode, node?: any) => {
   if (showPosition.value === 'multiplexing' && data.id === dvInfo.value?.id) {
     return false
   }
-  if (!value) return true
-  return data.name?.toLocaleLowerCase().includes(value.toLocaleLowerCase())
+  return filterResourceNode(value, data, node)
 }
 const nodeClick = (data: BusiTreeNode, node) => {
   dvMainStore.setCurComponent({ component: null, index: null })
@@ -364,7 +368,7 @@ const afterTreeInit = (notOpen = false, isCurrent = () => true) => {
   nextTick(() => {
     if (!isCurrent()) return
     resourceListTree.value.setCurrentKey(selectedNodeKey.value)
-    resourceListTree.value.filter(filterText.value)
+    applyFilter(filterText.value)
     if (notOpen) return
     nextTick(() => {
       if (!isCurrent()) return
@@ -378,6 +382,10 @@ const openType = wsCache.get('open-backend') === '1' ? '_self' : '_blank'
 const emit = defineEmits(['nodeClick'])
 
 const operation = (cmd: string, data: BusiTreeNode, nodeType: string) => {
+  if (cmd === 'move') {
+    moveDialog.value?.open(curCanvasType.value as MoveKind, data, state.originResourceTree)
+    return
+  }
   if (cmd === 'delete') {
     let msg = ''
     if (!data.leaf) {
@@ -631,10 +639,6 @@ const proxyAllowDrop = throttle((arg1, arg2) => {
   return false
 }, 300)
 
-watch(filterText, val => {
-  resourceListTree.value.filter(val)
-})
-
 const openHandler = ref(null)
 const initOpenHandler = newWindow => {
   if (openHandler?.value) {
@@ -732,13 +736,23 @@ defineExpose({
       </el-input>
       <el-dropdown @command="handleSortTypeChange" trigger="click">
         <el-icon class="filter-icon-span">
-          <el-tooltip :offset="16" effect="dark" :content="sortTypeTip" placement="top">
-            <Icon v-if="state.curSortType.includes('asc')" name="dv-sort-asc" class="opt-icon"
-              ><dvSortAsc class="svg-icon opt-icon"
-            /></Icon>
+          <el-tooltip
+            v-if="state.curSortType.includes('asc')"
+            :offset="16"
+            effect="dark"
+            :content="sortTypeTip"
+            placement="top"
+          >
+            <Icon name="dv-sort-asc" class="opt-icon"><dvSortAsc class="svg-icon opt-icon" /></Icon>
           </el-tooltip>
-          <el-tooltip :offset="16" effect="dark" :content="sortTypeTip" placement="top">
-            <Icon v-if="state.curSortType.includes('desc')" name="dv-sort-desc" class="opt-icon"
+          <el-tooltip
+            v-if="state.curSortType.includes('desc')"
+            :offset="16"
+            effect="dark"
+            :content="sortTypeTip"
+            placement="top"
+          >
+            <Icon name="dv-sort-desc" class="opt-icon"
               ><dvSortDesc class="svg-icon opt-icon"
             /></Icon>
           </el-tooltip>
@@ -819,7 +833,17 @@ defineExpose({
                 :content="t('common.no_permission_node')"
                 placement="top-start"
               >
-                {{ node.label }}
+                <span>
+                  <template
+                    v-for="(segment, index) in getHighlightSegments(node.label, filterText)"
+                    :key="index"
+                  >
+                    <span v-if="segment.highlight" class="resource-tree-highlight">{{
+                      segment.text
+                    }}</span>
+                    <template v-else>{{ segment.text }}</template>
+                  </template>
+                </span>
               </el-tooltip>
               <el-tooltip
                 v-else
@@ -829,7 +853,17 @@ defineExpose({
                 :disabled="data.extraFlag1"
                 placement="top-start"
               >
-                {{ node.label }}
+                <span>
+                  <template
+                    v-for="(segment, index) in getHighlightSegments(node.label, filterText)"
+                    :key="index"
+                  >
+                    <span v-if="segment.highlight" class="resource-tree-highlight">{{
+                      segment.text
+                    }}</span>
+                    <template v-else>{{ segment.text }}</template>
+                  </template>
+                </span>
               </el-tooltip>
             </span>
             <div class="icon-more" v-if="data.weight >= 7 && showPosition === 'preview'">
@@ -854,7 +888,7 @@ defineExpose({
                 @handle-command="cmd => operation(cmd, data, data.leaf ? 'leaf' : 'folder')"
                 :node="data"
                 :any-manage="anyManage"
-                :disabled-move="disabledMove"
+                :disabled-move="!canOfferMove(data, !appStore.getXpackValid)"
                 :resource-type="curCanvasType"
                 :menu-list="data.leaf ? menuListWithCopy : state.folderMenuList"
               ></dv-handle-more>
@@ -875,6 +909,7 @@ defineExpose({
     </el-scrollbar>
   </div>
   <OpenHandler v-if="appStore.getXpackValid" ref="openHandler" />
+  <ResourceMoveDialog ref="moveDialog" @moved="getTree(true)" @refresh="getTree(true)" />
 </template>
 <style lang="less" scoped>
 .filter-icon-span {

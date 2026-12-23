@@ -23,4 +23,3 @@ spring:
         physical-strategy:  io.dataease.config.DynamicCaseNamingStrategy
       ddl-auto: update
     show-sql: true
-

@@ -1,0 +1,410 @@
+类别	条目	专题或边界	官方依据
+MODEL	CV	ref-model	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CV.html
+MODEL	ITERATION_NUMBER	ref-model	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ITERATION_NUMBER.html
+MODEL	PRESENTNNV	ref-model	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/PRESENTNNV.html
+MODEL	PRESENTV	ref-model	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/PRESENTV.html
+MODEL	PREVIOUS	ref-model	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/PREVIOUS.html
+OLAP	CUBE_TABLE	ref-olap	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CUBE_TABLE.html
+Oracle SQL 函数	ANY_VALUE	ref-oracle-sql	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/any_value.html
+Oracle SQL 函数	BITMAP_BIT_POSITION	ref-oracle-sql	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/BITMAP_BIT_POSITION.html
+Oracle SQL 函数	BITMAP_BUCKET_NUMBER	ref-oracle-sql	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/BITMAP_BUCKET_NUMBER.html
+Oracle SQL 函数	BITMAP_CONSTRUCT_AGG	ref-oracle-sql	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/BITMAP_CONSTRUCT_AGG.html
+Oracle SQL 函数	BITMAP_COUNT	ref-oracle-sql	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/BITMAP_COUNT.html
+Oracle SQL 函数	BITMAP_OR_AGG	ref-oracle-sql	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/BITMAP_OR_AGG.html
+Oracle SQL 函数	CON_ID_TO_CON_NAME	ref-oracle-sql	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/con_id_to_con_name.html
+Oracle SQL 函数	CON_ID_TO_DBID	ref-oracle-sql	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/con_id_to_dbid.html
+Oracle SQL 函数	DATAOBJ_TO_MAT_PARTITION	ref-oracle-sql	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/DATAOBJ_TO_MAT_PARTITION.html
+Oracle SQL 函数	DATAOBJ_TO_PARTITION	ref-oracle-sql	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/DATAOBJ_TO_PARTITION.html
+Oracle SQL 函数	JSON_MERGEPATCH	ref-oracle-sql	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/JSON_MERGEPATCH.html
+Oracle SQL 函数	JSON_SERIALIZE	ref-oracle-sql	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/JSON_SERIALIZE.html
+Oracle SQL 函数	JSON_TRANSFORM	ref-oracle-sql	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/json_transform.html
+Oracle SQL 函数	ROUND_TIES_TO_EVEN (number)	ref-oracle-sql	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ROUND_TIES_TO_EVEN-number.html
+Oracle SQL 函数	TO_UTC_TIMESTAMP_TZ	ref-oracle-sql	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_UTC_TIMESTAMP_TZ.html
+分析函数	CLUSTER_DETAILS	ref-reference-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CLUSTER_DETAILS.html
+分析函数	CLUSTER_DISTANCE	ref-reference-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CLUSTER_DISTANCE.html
+分析函数	CLUSTER_ID	ref-reference-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CLUSTER_ID.html
+分析函数	CLUSTER_PROBABILITY	ref-reference-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CLUSTER_PROBABILITY.html
+分析函数	CLUSTER_SET	ref-reference-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CLUSTER_SET.html
+分析函数	FEATURE_DETAILS	ref-reference-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/FEATURE_DETAILS.html
+分析函数	FEATURE_ID	ref-reference-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/FEATURE_ID.html
+分析函数	FEATURE_SET	ref-reference-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/FEATURE_SET.html
+分析函数	FEATURE_VALUE	ref-reference-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/FEATURE_VALUE.html
+分析函数	FIRST_VALUE	ref-reference-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/FIRST_VALUE.html
+分析函数	LAG	ref-reference-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/LAG.html
+分析函数	LAST_VALUE	ref-reference-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/LAST_VALUE.html
+分析函数	LEAD	ref-reference-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/LEAD.html
+分析函数	NTH_VALUE	ref-reference-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NTH_VALUE.html
+分析函数	NTILE	ref-reference-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NTILE.html
+分析函数	NUMTODSINTERVAL	ref-reference-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NUMTODSINTERVAL.html
+分析函数	NUMTOYMINTERVAL	ref-reference-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NUMTOYMINTERVAL.html
+分析函数	PREDICTION	ref-reference-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/PREDICTION.html
+分析函数	PREDICTION_COST	ref-reference-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/PREDICTION_COST.html
+分析函数	PREDICTION_DETAILS	ref-reference-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/PREDICTION_DETAILS.html
+分析函数	PREDICTION_PROBABILITY	ref-reference-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/PREDICTION_PROBABILITY.html
+分析函数	PREDICTION_SET	ref-reference-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/PREDICTION_SET.html
+分析函数	RATIO_TO_REPORT	ref-reference-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/RATIO_TO_REPORT.html
+分析函数	ROW_NUMBER	ref-reference-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ROW_NUMBER.html
+对象引用	DEREF	ref-reference-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/DEREF.html
+对象引用	MAKE_REF	ref-reference-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/MAKE_REF.html
+对象引用	REF	ref-reference-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/REF.html
+对象引用	REFTOHEX	ref-reference-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/REFTOHEX.html
+对象引用	VALUE	ref-reference-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/VALUE.html
+标量函数	ABS	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ABS.html
+标量函数	ACOS	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ACOS.html
+标量函数	ADD_MONTHS	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ADD_MONTHS.html
+标量函数	ASCII	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ASCII.html
+标量函数	ASCIISTR	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ASCIISTR.html
+标量函数	ASIN	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ASIN.html
+标量函数	ATAN	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ATAN.html
+标量函数	ATAN2	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ATAN2.html
+标量函数	BIN_TO_NUM	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/BIN_TO_NUM.html
+标量函数	BITAND	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/BITAND.html
+标量函数	CARDINALITY	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CARDINALITY.html
+标量函数	CAST	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CAST.html
+标量函数	CEIL	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CEIL.html
+标量函数	CHARTOROWID	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CHARTOROWID.html
+标量函数	CHR	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CHR.html
+标量函数	COALESCE	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/COALESCE.html
+标量函数	COLLATION	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/COLLATION.html
+标量函数	COMPOSE	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/COMPOSE.html
+标量函数	CONCAT	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CONCAT.html
+标量函数	CONVERT	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CONVERT.html
+标量函数	CON_DBID_TO_ID	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CON_DBID_TO_ID.html
+标量函数	CON_GUID_TO_ID	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CON_GUID_TO_ID.html
+标量函数	CON_NAME_TO_ID	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CON_NAME_TO_ID.html
+标量函数	CON_UID_TO_ID	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CON_UID_TO_ID.html
+标量函数	COS	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/COS.html
+标量函数	COSH	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/COSH.html
+标量函数	CURRENT_DATE	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CURRENT_DATE.html
+标量函数	CURRENT_TIMESTAMP	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CURRENT_TIMESTAMP.html
+标量函数	DBTIMEZONE	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/DBTIMEZONE.html
+标量函数	DECODE	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/DECODE.html
+标量函数	DECOMPOSE	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/DECOMPOSE.html
+标量函数	DEPTH	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/DEPTH.html
+标量函数	DUMP	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/DUMP.html
+标量函数	EXISTSNODE	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/EXISTSNODE.html
+标量函数	EXP	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/EXP.html
+标量函数	EXTRACT (XML)	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/EXTRACT-XML.html
+标量函数	EXTRACT (datetime)	ref-reference-0-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/EXTRACT-datetime.html
+标量函数	EXTRACTVALUE	ref-reference-0-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/EXTRACTVALUE.html
+标量函数	FEATURE_COMPARE	ref-reference-0-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/FEATURE_COMPARE.html
+标量函数	FLOOR	ref-reference-0-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/FLOOR.html
+标量函数	FROM_TZ	ref-reference-0-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/FROM_TZ.html
+标量函数	GREATEST	ref-reference-0-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/GREATEST.html
+标量函数	HEXTORAW	ref-reference-0-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/HEXTORAW.html
+标量函数	INITCAP	ref-reference-0-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/INITCAP.html
+标量函数	INSTR	ref-reference-0-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/INSTR.html
+标量函数	JSON_ARRAY	ref-reference-0-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/JSON_ARRAY.html
+标量函数	JSON_DATAGUIDE	ref-reference-0-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/JSON_DATAGUIDE.html
+标量函数	JSON_OBJECT	ref-reference-0-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/JSON_OBJECT.html
+标量函数	JSON_QUERY	ref-reference-0-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/JSON_QUERY.html
+标量函数	JSON_TABLE	ref-reference-0-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/JSON_TABLE.html
+标量函数	JSON_VALUE	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/JSON_VALUE.html
+标量函数	LAST_DAY	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/LAST_DAY.html
+标量函数	LEAST	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/LEAST.html
+标量函数	LENGTH	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/LENGTH.html
+标量函数	LN	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/LN.html
+标量函数	LNNVL	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/LNNVL.html
+标量函数	LOCALTIMESTAMP	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/LOCALTIMESTAMP.html
+标量函数	LOG	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/LOG.html
+标量函数	LOWER	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/LOWER.html
+标量函数	LPAD	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/LPAD.html
+标量函数	LTRIM	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/LTRIM.html
+标量函数	MOD	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/MOD.html
+标量函数	MONTHS_BETWEEN	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/MONTHS_BETWEEN.html
+标量函数	NANVL	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NANVL.html
+标量函数	NCHR	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NCHR.html
+标量函数	NEW_TIME	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NEW_TIME.html
+标量函数	NEXT_DAY	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NEXT_DAY.html
+标量函数	NLSSORT	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NLSSORT.html
+标量函数	NLS_CHARSET_DECL_LEN	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NLS_CHARSET_DECL_LEN.html
+标量函数	NLS_CHARSET_ID	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NLS_CHARSET_ID.html
+标量函数	NLS_CHARSET_NAME	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NLS_CHARSET_NAME.html
+标量函数	NLS_COLLATION_ID	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NLS_COLLATION_ID.html
+标量函数	NLS_COLLATION_NAME	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NLS_COLLATION_NAME.html
+标量函数	NLS_INITCAP	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NLS_INITCAP.html
+标量函数	NLS_LOWER	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NLS_LOWER.html
+标量函数	NLS_UPPER	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NLS_UPPER.html
+标量函数	NULLIF	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NULLIF.html
+标量函数	NVL	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NVL.html
+标量函数	NVL2	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NVL2.html
+标量函数	ORA_DM_PARTITION_NAME	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ORA_DM_PARTITION_NAME.html
+标量函数	ORA_DST_AFFECTED	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ORA_DST_AFFECTED.html
+标量函数	ORA_DST_CONVERT	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ORA_DST_CONVERT.html
+标量函数	ORA_DST_ERROR	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ORA_DST_ERROR.html
+标量函数	ORA_HASH	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ORA_HASH.html
+标量函数	PATH	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/PATH.html
+标量函数	POWER	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/POWER.html
+标量函数	POWERMULTISET	ref-reference-0-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/POWERMULTISET.html
+标量函数	POWERMULTISET_BY_CARDINALITY	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/POWERMULTISET_BY_CARDINALITY.html
+标量函数	PREDICTION_BOUNDS	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/PREDICTION_BOUNDS.html
+标量函数	RAWTOHEX	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/RAWTOHEX.html
+标量函数	RAWTONHEX	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/RAWTONHEX.html
+标量函数	REGEXP_COUNT	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/REGEXP_COUNT.html
+标量函数	REGEXP_INSTR	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/REGEXP_INSTR.html
+标量函数	REGEXP_REPLACE	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/REGEXP_REPLACE.html
+标量函数	REGEXP_SUBSTR	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/REGEXP_SUBSTR.html
+标量函数	REMAINDER	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/REMAINDER.html
+标量函数	REPLACE	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/REPLACE.html
+标量函数	ROUND (date)	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ROUND-date.html
+标量函数	ROUND (number)	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ROUND-number.html
+标量函数	ROWIDTOCHAR	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ROWIDTOCHAR.html
+标量函数	ROWIDTONCHAR	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ROWIDTONCHAR.html
+标量函数	RPAD	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/RPAD.html
+标量函数	RTRIM	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/RTRIM.html
+标量函数	SCN_TO_TIMESTAMP	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SCN_TO_TIMESTAMP.html
+标量函数	SESSIONTIMEZONE	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SESSIONTIMEZONE.html
+标量函数	SET	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SET.html
+标量函数	SIGN	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SIGN.html
+标量函数	SIN	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SIN.html
+标量函数	SINH	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SINH.html
+标量函数	SOUNDEX	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SOUNDEX.html
+标量函数	SQRT	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SQRT.html
+标量函数	STANDARD_HASH	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/STANDARD_HASH.html
+标量函数	SUBSTR	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SUBSTR.html
+标量函数	SYSDATE	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SYSDATE.html
+标量函数	SYSTIMESTAMP	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SYSTIMESTAMP.html
+标量函数	SYS_CONNECT_BY_PATH	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SYS_CONNECT_BY_PATH.html
+标量函数	SYS_CONTEXT	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SYS_CONTEXT.html
+标量函数	SYS_DBURIGEN	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SYS_DBURIGEN.html
+标量函数	SYS_EXTRACT_UTC	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SYS_EXTRACT_UTC.html
+标量函数	SYS_GUID	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SYS_GUID.html
+标量函数	SYS_TYPEID	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SYS_TYPEID.html
+标量函数	SYS_XMLGEN	ref-reference-0-4	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SYS_XMLGEN.html
+标量函数	TAN	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TAN.html
+标量函数	TANH	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TANH.html
+标量函数	TIMESTAMP_TO_SCN	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TIMESTAMP_TO_SCN.html
+标量函数	TO_BINARY_DOUBLE	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_BINARY_DOUBLE.html
+标量函数	TO_BINARY_FLOAT	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_BINARY_FLOAT.html
+范围外	TO_BLOB (bfile)	涉及文件、运维状态、主动报错或管理操作，未作为业务查询专题提供	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_BLOB-bfile.html
+标量函数	TO_BLOB (raw)	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_BLOB-raw.html
+标量函数	TO_CHAR (character)	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_CHAR-character.html
+标量函数	TO_CHAR (datetime)	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_CHAR-datetime.html
+标量函数	TO_CHAR (number)	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_CHAR-number.html
+标量函数	TO_CLOB (character)	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_CLOB-character.html
+标量函数	TO_DATE	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_DATE.html
+标量函数	TO_DSINTERVAL	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_DSINTERVAL.html
+标量函数	TO_LOB	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_LOB.html
+标量函数	TO_MULTI_BYTE	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_MULTI_BYTE.html
+标量函数	TO_NCHAR (character)	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_NCHAR-character.html
+标量函数	TO_NCHAR (datetime)	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_NCHAR-datetime.html
+标量函数	TO_NCHAR (number)	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_NCHAR-number.html
+标量函数	TO_NCLOB	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_NCLOB.html
+标量函数	TO_NUMBER	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_NUMBER.html
+标量函数	TO_SINGLE_BYTE	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_SINGLE_BYTE.html
+标量函数	TO_TIMESTAMP	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_TIMESTAMP.html
+标量函数	TO_TIMESTAMP_TZ	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_TIMESTAMP_TZ.html
+标量函数	TO_YMINTERVAL	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_YMINTERVAL.html
+标量函数	TRANSLATE	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TRANSLATE.html
+标量函数	TREAT	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TREAT.html
+标量函数	TRIM	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TRIM.html
+标量函数	TRUNC (date)	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TRUNC-date.html
+标量函数	TRUNC (number)	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TRUNC-number.html
+标量函数	TZ_OFFSET	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TZ_OFFSET.html
+标量函数	UID	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/UID.html
+标量函数	UNISTR	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/UNISTR.html
+标量函数	UPPER	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/UPPER.html
+标量函数	USER	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/USER.html
+标量函数	USERENV	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/USERENV.html
+标量函数	VALIDATE_CONVERSION	ref-reference-0-5	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/VALIDATE_CONVERSION.html
+标量函数	VSIZE	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/VSIZE.html
+标量函数	WIDTH_BUCKET	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/WIDTH_BUCKET.html
+标量函数	XMLCAST	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/XMLCAST.html
+标量函数	XMLCDATA	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/XMLCDATA.html
+标量函数	XMLCOLATTVAL	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/XMLCOLATTVAL.html
+标量函数	XMLCOMMENT	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/XMLCOMMENT.html
+标量函数	XMLCONCAT	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/XMLCONCAT.html
+标量函数	XMLDIFF	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/XMLDIFF.html
+标量函数	XMLELEMENT	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/XMLELEMENT.html
+标量函数	XMLEXISTS	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/XMLEXISTS.html
+标量函数	XMLFOREST	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/XMLFOREST.html
+标量函数	XMLISVALID	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/XMLISVALID.html
+标量函数	XMLPARSE	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/XMLPARSE.html
+标量函数	XMLPATCH	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/XMLPATCH.html
+标量函数	XMLPI	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/XMLPI.html
+标量函数	XMLQUERY	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/XMLQUERY.html
+标量函数	XMLROOT	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/XMLROOT.html
+标量函数	XMLSEQUENCE	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/XMLSEQUENCE.html
+标量函数	XMLSERIALIZE	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/XMLSERIALIZE.html
+标量函数	XMLTABLE	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/XMLTABLE.html
+标量函数	XMLTRANSFORM	ref-reference-0-6	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/XMLTRANSFORM.html
+聚合函数	APPROX_COUNT	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/APPROX_COUNT.html
+聚合函数	APPROX_COUNT_DISTINCT	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/APPROX_COUNT_DISTINCT.html
+聚合函数	APPROX_COUNT_DISTINCT_AGG	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/APPROX_COUNT_DISTINCT_AGG.html
+聚合函数	APPROX_COUNT_DISTINCT_DETAIL	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/APPROX_COUNT_DISTINCT_DETAIL.html
+聚合函数	APPROX_MEDIAN	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/APPROX_MEDIAN.html
+聚合函数	APPROX_PERCENTILE	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/APPROX_PERCENTILE.html
+聚合函数	APPROX_PERCENTILE_AGG	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/APPROX_PERCENTILE_AGG.html
+聚合函数	APPROX_PERCENTILE_DETAIL	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/APPROX_PERCENTILE_DETAIL.html
+聚合函数	APPROX_RANK	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/APPROX_RANK.html
+聚合函数	APPROX_SUM	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/APPROX_SUM.html
+聚合函数	AVG	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/AVG.html
+聚合函数	COLLECT	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/COLLECT.html
+聚合函数	CORR	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CORR.html
+聚合函数	COUNT	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/COUNT.html
+聚合函数	COVAR_POP	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/COVAR_POP.html
+聚合函数	COVAR_SAMP	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/COVAR_SAMP.html
+聚合函数	CUME_DIST	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CUME_DIST.html
+聚合函数	DENSE_RANK	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/DENSE_RANK.html
+聚合函数	FIRST	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/FIRST.html
+聚合函数	GROUPING	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/GROUPING.html
+聚合函数	GROUPING_ID	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/GROUPING_ID.html
+聚合函数	GROUP_ID	ref-reference-1-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/GROUP_ID.html
+聚合函数	JSON_ARRAYAGG	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/JSON_ARRAYAGG.html
+聚合函数	JSON_OBJECTAGG	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/JSON_OBJECTAGG.html
+聚合函数	LAST	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/LAST.html
+聚合函数	LISTAGG	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/LISTAGG.html
+聚合函数	MAX	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/MAX.html
+聚合函数	MEDIAN	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/MEDIAN.html
+聚合函数	MIN	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/MIN.html
+聚合函数	PERCENTILE_CONT	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/PERCENTILE_CONT.html
+聚合函数	PERCENTILE_DISC	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/PERCENTILE_DISC.html
+聚合函数	PERCENT_RANK	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/PERCENT_RANK.html
+聚合函数	RANK	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/RANK.html
+聚合函数	STATS_BINOMIAL_TEST	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/STATS_BINOMIAL_TEST.html
+聚合函数	STATS_CROSSTAB	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/STATS_CROSSTAB.html
+聚合函数	STATS_F_TEST	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/STATS_F_TEST.html
+聚合函数	STATS_KS_TEST	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/STATS_KS_TEST.html
+聚合函数	STATS_MODE	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/STATS_MODE.html
+聚合函数	STATS_MW_TEST	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/STATS_MW_TEST.html
+聚合函数	STATS_ONE_WAY_ANOVA	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/STATS_ONE_WAY_ANOVA.html
+聚合函数	STATS_WSR_TEST	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/STATS_WSR_TEST.html
+聚合函数	STDDEV	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/STDDEV.html
+聚合函数	STDDEV_POP	ref-reference-1-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/STDDEV_POP.html
+聚合函数	STDDEV_SAMP	ref-reference-1-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/STDDEV_SAMP.html
+聚合函数	SUM	ref-reference-1-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SUM.html
+聚合函数	SYS_OP_ZONE_ID	ref-reference-1-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SYS_OP_ZONE_ID.html
+聚合函数	SYS_XMLAGG	ref-reference-1-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SYS_XMLAGG.html
+聚合函数	TO_APPROX_COUNT_DISTINCT	ref-reference-1-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_APPROX_COUNT_DISTINCT.html
+聚合函数	TO_APPROX_PERCENTILE	ref-reference-1-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_APPROX_PERCENTILE.html
+聚合函数	VARIANCE	ref-reference-1-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/VARIANCE.html
+聚合函数	VAR_POP	ref-reference-1-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/VAR_POP.html
+聚合函数	VAR_SAMP	ref-reference-1-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/VAR_SAMP.html
+聚合函数	XMLAGG	ref-reference-1-3	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/XMLAGG.html
+范围外	BFILENAME	外部资源或管理上下文	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/BFILENAME.html
+范围外	ORA_INVOKING_USER	外部资源或管理上下文	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ORA_INVOKING_USER.html
+范围外	ORA_INVOKING_USERID	外部资源或管理上下文	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ORA_INVOKING_USERID.html
+Oracle Data-Types	ansi_supported_datatypes	grammar-oracle-data-types	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/ansi_supported_datatypes.html
+Oracle Data-Types	any_types	grammar-oracle-data-types	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/any_types.html
+Oracle Data-Types	character_datatypes	grammar-oracle-data-types	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/character_datatypes.html
+Oracle Data-Types	datatypes	grammar-oracle-data-types	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/datatypes.html
+Oracle Data-Types	datetime_datatypes	grammar-oracle-data-types	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/datetime_datatypes.html
+Oracle Data-Types	large_object_datatypes	grammar-oracle-data-types	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/large_object_datatypes.html
+Oracle Data-Types	long_and_raw_datatypes	grammar-oracle-data-types	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/long_and_raw_datatypes.html
+Oracle Data-Types	number_datatypes	grammar-oracle-data-types	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/number_datatypes.html
+Oracle Data-Types	oracle_built_in_datatypes	grammar-oracle-data-types	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/oracle_built_in_datatypes.html
+Oracle Data-Types	oracle_supplied_types	grammar-oracle-data-types	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/oracle_supplied_types.html
+Oracle Data-Types	rowid_datatypes	grammar-oracle-data-types	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/rowid_datatypes.html
+Oracle Data-Types	spatial_types	grammar-oracle-data-types	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/spatial_types.html
+Oracle Data-Types	xml_types	grammar-oracle-data-types	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/xml_types.html
+Oracle SELECT	add_calcs_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/add_calcs_clause.html
+Oracle SELECT	calc_meas_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/calc_meas_clause.html
+Oracle SELECT	cell_assignment	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/cell_assignment.html
+Oracle SELECT	cell_reference_options	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/cell_reference_options.html
+Oracle SELECT	containers_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/containers_clause.html
+Oracle SELECT	cross_outer_apply_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/cross_outer_apply_clause.html
+Oracle SELECT	cycle_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/cycle_clause.html
+Oracle SELECT	expression_list	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/expression_list.html
+Oracle SELECT	filter_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/filter_clause.html
+Oracle SELECT	filter_clauses	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/filter_clauses.html
+Oracle SELECT	flashback_query_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/flashback_query_clause.html
+Oracle SELECT	group_by_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/group_by_clause.html
+Oracle SELECT	grouping_expression_list	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/grouping_expression_list.html
+Oracle SELECT	grouping_sets_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/grouping_sets_clause.html
+Oracle SELECT	hierarchical_query_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/hierarchical_query_clause.html
+Oracle SELECT	hierarchies_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/hierarchies_clause.html
+Oracle SELECT	inline_analytic_view	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/inline_analytic_view.html
+Oracle SELECT	inline_external_table	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/inline_external_table.html
+Oracle SELECT	inline_external_table_properties	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/inline_external_table_properties.html
+Oracle SELECT	inner_cross_join_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/inner_cross_join_clause.html
+Oracle SELECT	join_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/join_clause.html
+Oracle SELECT	main_model	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/main_model.html
+Oracle SELECT	model_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/model_clause.html
+Oracle SELECT	model_column_clauses	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/model_column_clauses.html
+Oracle SELECT	model_iterate_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/model_iterate_clause.html
+Oracle SELECT	model_rules_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/model_rules_clause.html
+Oracle SELECT	modified_external_table	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/modified_external_table.html
+Oracle SELECT	modify_external_table_properties	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/modify_external_table_properties.html
+Oracle SELECT	multi_column_for_loop	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/multi_column_for_loop.html
+Oracle SELECT	order_by_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/order_by_clause.html
+Oracle SELECT	outer_join_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/outer_join_clause.html
+Oracle SELECT	outer_join_type	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/outer_join_type.html
+Oracle SELECT	partition_extension_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/partition_extension_clause.html
+Oracle SELECT	pivot_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/pivot_clause.html
+Oracle SELECT	pivot_for_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/pivot_for_clause.html
+Oracle SELECT	pivot_in_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/pivot_in_clause.html
+Oracle SELECT	query_block	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/query_block.html
+Oracle SELECT	query_partition_clause	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/query_partition_clause.html
+Oracle SELECT	query_table_expression	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/query_table_expression.html
+Oracle SELECT	reference_model	grammar-oracle-select-1	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/reference_model.html
+Oracle SELECT	return_rows_clause	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/return_rows_clause.html
+Oracle SELECT	rollup_cube_clause	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/rollup_cube_clause.html
+Oracle SELECT	row_limiting_clause	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_limiting_clause.html
+Oracle SELECT	row_pattern	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern.html
+Oracle SELECT	row_pattern_aggregate_func	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_aggregate_func.html
+Oracle SELECT	row_pattern_classifier_func	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_classifier_func.html
+Oracle SELECT	row_pattern_clause	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_clause.html
+Oracle SELECT	row_pattern_definition	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_definition.html
+Oracle SELECT	row_pattern_definition_list	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_definition_list.html
+Oracle SELECT	row_pattern_factor	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_factor.html
+Oracle SELECT	row_pattern_match_num_func	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_match_num_func.html
+Oracle SELECT	row_pattern_measure_column	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_measure_column.html
+Oracle SELECT	row_pattern_measures	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_measures.html
+Oracle SELECT	row_pattern_nav_compound	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_nav_compound.html
+Oracle SELECT	row_pattern_nav_logical	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_nav_logical.html
+Oracle SELECT	row_pattern_nav_physical	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_nav_physical.html
+Oracle SELECT	row_pattern_navigation_func	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_navigation_func.html
+Oracle SELECT	row_pattern_order_by	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_order_by.html
+Oracle SELECT	row_pattern_partition_by	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_partition_by.html
+Oracle SELECT	row_pattern_permute	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_permute.html
+Oracle SELECT	row_pattern_primary	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_primary.html
+Oracle SELECT	row_pattern_quantifier	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_quantifier.html
+Oracle SELECT	row_pattern_rec_func	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_rec_func.html
+Oracle SELECT	row_pattern_rows_per_match	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_rows_per_match.html
+Oracle SELECT	row_pattern_skip_to	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_skip_to.html
+Oracle SELECT	row_pattern_subset_clause	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_subset_clause.html
+Oracle SELECT	row_pattern_subset_item	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_subset_item.html
+Oracle SELECT	row_pattern_term	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/row_pattern_term.html
+Oracle SELECT	sample_clause	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/sample_clause.html
+Oracle SELECT	search_clause	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/search_clause.html
+Oracle SELECT	select	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/select.html
+Oracle SELECT	select_list	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/select_list.html
+Oracle SELECT	shards_clause	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/shards_clause.html
+Oracle SELECT	single_column_for_loop	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/single_column_for_loop.html
+Oracle SELECT	subav_clause	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/subav_clause.html
+Oracle SELECT	subav_factoring_clause	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/subav_factoring_clause.html
+Oracle SELECT	subquery	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/subquery.html
+Oracle SELECT	subquery_factoring_clause	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/subquery_factoring_clause.html
+Oracle SELECT	subquery_restriction_clause	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/subquery_restriction_clause.html
+Oracle SELECT	table_collection_expression	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/table_collection_expression.html
+Oracle SELECT	table_reference	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/table_reference.html
+Oracle SELECT	unpivot_clause	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/unpivot_clause.html
+Oracle SELECT	unpivot_in_clause	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/unpivot_in_clause.html
+Oracle SELECT	where_clause	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/where_clause.html
+Oracle SELECT	with_clause	grammar-oracle-select-2	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/img_text/with_clause.html
+补充条目	REGR_SLOPE	statistical-families	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/REGR_-Linear-Regression-Functions.html
+补充条目	REGR_INTERCEPT	statistical-families	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/REGR_-Linear-Regression-Functions.html
+补充条目	REGR_COUNT	statistical-families	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/REGR_-Linear-Regression-Functions.html
+补充条目	REGR_R2	statistical-families	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/REGR_-Linear-Regression-Functions.html
+补充条目	REGR_AVGX	statistical-families	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/REGR_-Linear-Regression-Functions.html
+补充条目	REGR_AVGY	statistical-families	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/REGR_-Linear-Regression-Functions.html
+补充条目	REGR_SXX	statistical-families	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/REGR_-Linear-Regression-Functions.html
+补充条目	REGR_SYY	statistical-families	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/REGR_-Linear-Regression-Functions.html
+补充条目	REGR_SXY	statistical-families	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/REGR_-Linear-Regression-Functions.html
+补充条目	STATS_T_TEST_ONE	statistical-families	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/STATS_T_TEST_.html
+补充条目	STATS_T_TEST_PAIRED	statistical-families	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/STATS_T_TEST_.html
+补充条目	STATS_T_TEST_INDEP	statistical-families	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/STATS_T_TEST_.html
+补充条目	STATS_T_TEST_INDEPU	statistical-families	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/STATS_T_TEST_.html
+补充条目	CORR_S	statistical-families	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CORR_A.html
+补充条目	CORR_K	statistical-families	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CORR_A.html
+补充条目	TRANSLATE USING	statistical-families	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TRANSLATE-USING.html
+补充条目	EMPTY_BLOB / EMPTY_CLOB	statistical-families	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/EMPTY_BLOB-EMPTY_CLOB.html
+补充条目	TO_CLOB (BLOB)	statistical-families	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_CLOB-bfile-blob.html
+补充条目	TO_CHAR (BLOB)	statistical-families	https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/TO_CHAR-bfile-blob.html
+补充条目	DBMS_LOB.GETLENGTH	package-query-functions	https://docs.oracle.com/en/database/oracle/oracle-database/19/arpls/DBMS_LOB.html
+补充条目	DBMS_LOB.SUBSTR	package-query-functions	https://docs.oracle.com/en/database/oracle/oracle-database/19/arpls/DBMS_LOB.html
+补充条目	DBMS_LOB.COMPARE	package-query-functions	https://docs.oracle.com/en/database/oracle/oracle-database/19/arpls/DBMS_LOB.html
+补充条目	UTL_MATCH.EDIT_DISTANCE	package-query-functions	https://docs.oracle.com/en/database/oracle/oracle-database/19/arpls/UTL_MATCH.html
+补充条目	UTL_MATCH.EDIT_DISTANCE_SIMILARITY	package-query-functions	https://docs.oracle.com/en/database/oracle/oracle-database/19/arpls/UTL_MATCH.html
+补充条目	UTL_MATCH.JARO_WINKLER	package-query-functions	https://docs.oracle.com/en/database/oracle/oracle-database/19/arpls/UTL_MATCH.html
+补充条目	UTL_MATCH.JARO_WINKLER_SIMILARITY	package-query-functions	https://docs.oracle.com/en/database/oracle/oracle-database/19/arpls/UTL_MATCH.html

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { presentError } from '@/config/axios/errorPresenter'
 
 import { computed, watch } from 'vue'
@@ -134,6 +135,7 @@ const handleSubmit = async () => {
       <el-alert v-if="error" type="error" :closable="false" :title="error" />
       <el-empty
         v-else-if="!loading && !draft?.mappings.length"
+        :image="emptyStateIcons['no-data']"
         :description="t('spreadsheet.dataset_replacement.no_used_dataset')"
       />
       <template v-else-if="draft">

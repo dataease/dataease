@@ -1,11 +1,13 @@
-import { copyChartField, getFieldByDQ } from '@/api/chart'
+import { getFieldByDQ } from '@/api/chart'
+import type { UniverInstance } from '../../../utils/univerConfig'
+import { copySpreadsheetField } from '../../../api/copy'
 import { useI18n } from '@/hooks/web/useI18n'
-import { guid } from '@/views/visualized/data/dataset/form/util'
 import type { FieldItemData, TablePluginConfig } from '../../../types/plugin'
 import type { DatasetMapping, ReplacementField } from '../types'
 import { getDatasetMapping } from './replacement-lookup'
 
 export const replaceCopiedFields = async (
+  api: UniverInstance['univerApi'],
   config: TablePluginConfig,
   mappings: DatasetMapping[]
 ): Promise<{ fieldOwnerId?: string; fields: Map<string, ReplacementField> }> => {
@@ -20,11 +22,11 @@ export const replaceCopiedFields = async (
 
   const { t } = useI18n()
   // 替换数据集时重建被引用的副本，旧归属留给已保存版本；失败产生的孤立字段暂不回收。
-  const fieldOwnerId = guid()
+  let fieldOwnerId: string | undefined
   const copiedIds = new Set<string>()
   for (const { source, target } of copiedMappings) {
     if (!target) throw new Error(t('spreadsheet.dataset_replacement.incomplete_warning'))
-    await copyChartField(target.id, fieldOwnerId)
+    fieldOwnerId = await copySpreadsheetField(api, target.id, fieldOwnerId)
     const result = await getFieldByDQ(mapping.target.id, fieldOwnerId, {}) as unknown as {
       dimensionList: FieldItemData[]
       quotaList: FieldItemData[]

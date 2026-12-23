@@ -1,0 +1,1269 @@
+source	status	topic_or_reason	identity
+relational-databases/system-dynamic-management-objects/always-on-availability-groups-dynamic-management-views-functions	outside	system-view-or-index	Always On availability groups dynamic management views and functions
+relational-databases/system-dynamic-management-objects/azure-synapse-analytics-dynamic-management-objects	outside	other-version-or-engine	Azure Synapse Analytics dynamic management objects
+relational-databases/system-dynamic-management-objects/change-data-capture-sys-dm-cdc-errors	outside	system-view-or-index	Change Data Capture - sys.dm_cdc_errors
+relational-databases/system-dynamic-management-objects/change-data-capture-sys-dm-cdc-log-scan-sessions	outside	system-view-or-index	Change Data Capture - sys.dm_cdc_log_scan_sessions
+relational-databases/system-dynamic-management-objects/change-tracking-sys-dm-tran-commit-table	outside	system-view-or-index	Change tracking - sys.dm_tran_commit_table
+relational-databases/system-dynamic-management-objects/common-language-runtime-related-dynamic-management-views-transact-sql	outside	system-view-or-index	Common Language Runtime Related Dynamic Management Views (Transact-SQL)
+relational-databases/system-dynamic-management-objects/database-mirroring-sys-dm-db-mirroring-auto-page-repair	outside	system-view-or-index	Database Mirroring - sys.dm_db_mirroring_auto_page_repair
+relational-databases/system-dynamic-management-objects/database-mirroring-sys-dm-db-mirroring-connections	outside	system-view-or-index	sys.dm_db_mirroring_connections (Database mirroring)
+relational-databases/system-dynamic-management-objects/database-related-dynamic-management-views-transact-sql	outside	system-view-or-index	Database related dynamic management views (Transact-SQL)
+relational-databases/system-dynamic-management-objects/execution-related-dynamic-management-views-and-functions-transact-sql	outside	system-view-or-index	Execution Related Dynamic Management Views and Functions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/extended-events-dynamic-management-views	outside	system-view-or-index	Extended Events Dynamic Management Views
+relational-databases/system-dynamic-management-objects/filestream-and-filetable-dynamic-management-views-transact-sql	outside	system-view-or-index	FILESTREAM and FileTable dynamic management views (Transact-SQL)
+relational-databases/system-dynamic-management-objects/full-text-and-semantic-search-dynamic-management-views-functions	outside	system-view-or-index	Full-text and semantic search dynamic management views and functions
+relational-databases/system-dynamic-management-objects/geo-replication-dynamic-management-views-and-functions-azure-sql-database	outside	system-view-or-index	Geo-replication dynamic management views and functions
+relational-databases/system-dynamic-management-objects/i-o-related-dynamic-management-views-and-functions-transact-sql	outside	system-view-or-index	I/O Related Dynamic Management Views and Functions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/index-related-dynamic-management-views-and-functions-transact-sql	outside	system-view-or-index	Index Related Dynamic Management Views and Functions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/linux-related-dynamic-management-views-and-functions-transact-sql	outside	other-version-or-engine	Linux related dynamic management views and functions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/memory-optimized-table-dynamic-management-views-transact-sql	outside	system-view-or-index	In-Memory OLTP System Views (Transact-SQL)
+relational-databases/system-dynamic-management-objects/object-related-dynamic-management-views-and-functions-transact-sql	outside	system-view-or-index	Object Related Dynamic Management Views and Functions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/query-notifications-sys-dm-qn-subscriptions	outside	system-view-or-index	Query Notifications - sys.dm_qn_subscriptions
+relational-databases/system-dynamic-management-objects/replication-related-dynamic-management-views-transact-sql	outside	system-view-or-index	Replication Related Dynamic Management Views (Transact-SQL)
+relational-databases/system-dynamic-management-objects/resource-governor-related-dynamic-management-views-transact-sql	outside	other-version-or-engine	Resource governor related dynamic management views (Transact-SQL)
+relational-databases/system-dynamic-management-objects/security-related-dynamic-management-views-and-functions-transact-sql	outside	system-view-or-index	Security-Related Dynamic Management Views and Functions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/server-related-dynamic-management-views-and-functions-transact-sql	outside	system-view-or-index	Server dynamic management views and functions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/service-broker-related-dynamic-management-views-transact-sql	outside	system-view-or-index	Service Broker related dynamic management views (Transact-SQL)
+relational-databases/system-dynamic-management-objects/spatial-data-sys-dm-db-objects-disabled-on-compatibility-level-change	topic	dm	sys.dm_db_objects_disabled_on_compatibility_level_change ( compatibility_level )
+relational-databases/system-dynamic-management-objects/sql-server-operating-system-related-dynamic-management-views-transact-sql	outside	system-view-or-index	SQL Server Operating System related dynamic management views (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-audit-actions-transact-sql	outside	system-view-or-index	sys.dm_audit_actions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-audit-class-type-map-transact-sql	outside	system-view-or-index	sys.dm_audit_class_type_map (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-broker-activated-tasks-transact-sql	outside	system-view-or-index	sys.dm_broker_activated_tasks (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-broker-connections-transact-sql	outside	system-view-or-index	sys.dm_broker_connections (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-broker-forwarded-messages-transact-sql	outside	system-view-or-index	sys.dm_broker_forwarded_messages (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-broker-queue-monitors-transact-sql	outside	system-view-or-index	sys.dm_broker_queue_monitors (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-change-feed-errors	outside	system-view-or-index	sys.dm_change_feed_errors (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-change-feed-log-scan-sessions	outside	system-view-or-index	sys.dm_change_feed_log_scan_sessions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-clr-appdomains-transact-sql	outside	system-view-or-index	sys.dm_clr_appdomains (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-clr-loaded-assemblies-transact-sql	outside	system-view-or-index	sys.dm_clr_loaded_assemblies (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-clr-properties-transact-sql	outside	system-view-or-index	sys.dm_clr_properties (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-clr-tasks-transact-sql	outside	system-view-or-index	sys.dm_clr_tasks (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-cluster-endpoints	outside	system-view-or-index	sys.dm_cluster_endpoints (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-column-encryption-enclave	outside	system-view-or-index	sys.dm_column_encryption_enclave (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-column-store-object-pool-transact-sql	outside	system-view-or-index	sys.dm_column_store_object_pool (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-continuous-copy-status-azure-sql-database	outside	other-version-or-engine	sys.dm_continuous_copy_status (Azure SQL Database and Azure SQL Managed Instance)
+relational-databases/system-dynamic-management-objects/sys-dm-cryptographic-provider-algorithms-transact-sql	topic	dm	sys.dm_cryptographic_provider_algorithms ( provider_id )
+relational-databases/system-dynamic-management-objects/sys-dm-cryptographic-provider-keys-transact-sql	topic	dm	sys.dm_cryptographic_provider_keys(provider_id)
+relational-databases/system-dynamic-management-objects/sys-dm-cryptographic-provider-properties-transact-sql	outside	system-view-or-index	sys.dm_cryptographic_provider_properties (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-cryptographic-provider-sessions-transact-sql	topic	dm	sys.dm_cryptographic_provider_sessions(session_identifier)
+relational-databases/system-dynamic-management-objects/sys-dm-database-backups-azure-sql-database	outside	other-version-or-engine	sys.dm_database_backups
+relational-databases/system-dynamic-management-objects/sys-dm-database-copies-azure-sql-database	outside	other-version-or-engine	sys.dm_database_copies (Azure SQL Database)
+relational-databases/system-dynamic-management-objects/sys-dm-database-encryption-keys-transact-sql	outside	system-view-or-index	sys.dm_database_encryption_keys (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-database-replica-states-azure-sql-database	outside	other-version-or-engine	sys.dm_database_replica_states (Azure SQL Database)
+relational-databases/system-dynamic-management-objects/sys-dm-db-column-store-row-group-operational-stats-transact-sql	outside	system-view-or-index	sys.dm_db_column_store_row_group_operational_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-column-store-row-group-physical-stats-transact-sql	outside	system-view-or-index	sys.dm_db_column_store_row_group_physical_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-exec-cursors-transact-sql	outside	other-version-or-engine	sys.dm_db_exec_cursors (Azure SQL Database)
+relational-databases/system-dynamic-management-objects/sys-dm-db-external-tables-log-status-transact-sql	outside	other-version-or-engine	sys.dm_db_external_tables_log_status (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-file-space-usage-transact-sql	outside	system-view-or-index	sys.dm_db_file_space_usage (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-fts-index-physical-stats-transact-sql	outside	system-view-or-index	sys.dm_db_fts_index_physical_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-incremental-stats-properties-transact-sql	topic	dm	sys.dm_db_incremental_stats_properties (object_id, stats_id)
+relational-databases/system-dynamic-management-objects/sys-dm-db-index-operational-stats-transact-sql	topic	dm	sys.dm_db_index_operational_stats ( { database_id | NULL | 0 | DEFAULT } , { object_id | NULL | 0 | DEFAULT } , { index_id | 0 | NULL | -1 | DEFAULT } , { partition_number | NULL | 0 | DEFAULT } )
+relational-databases/system-dynamic-management-objects/sys-dm-db-index-physical-stats-transact-sql	topic	dm	sys.dm_db_index_physical_stats ( { database_id | NULL | 0 | DEFAULT } , { object_id | NULL | 0 | DEFAULT } , { index_id | NULL | 0 | -1 | DEFAULT } , { partition_number | NULL | 0 | DEFAULT } , { mode | NULL | DEFAULT } )
+relational-databases/system-dynamic-management-objects/sys-dm-db-index-usage-stats-transact-sql	outside	system-view-or-index	sys.dm_db_index_usage_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-log-info-transact-sql	topic	dm	sys.dm_db_log_info ( database_id )
+relational-databases/system-dynamic-management-objects/sys-dm-db-log-space-usage-transact-sql	outside	system-view-or-index	sys.dm_db_log_space_usage (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-log-stats-transact-sql	topic	dm	sys.dm_db_log_stats ( database_id )
+relational-databases/system-dynamic-management-objects/sys-dm-db-missing-index-columns-transact-sql	topic	dm	sys.dm_db_missing_index_columns(index_handle)
+relational-databases/system-dynamic-management-objects/sys-dm-db-missing-index-details-transact-sql	outside	system-view-or-index	sys.dm_db_missing_index_details (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-missing-index-group-stats-query-transact-sql	outside	system-view-or-index	sys.dm_db_missing_index_group_stats_query (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-missing-index-group-stats-transact-sql	outside	system-view-or-index	sys.dm_db_missing_index_group_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-missing-index-groups-transact-sql	outside	system-view-or-index	sys.dm_db_missing_index_groups (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-objects-impacted-on-version-change-azure-sql-database	outside	other-version-or-engine	sys.dm_db_objects_impacted_on_version_change
+relational-databases/system-dynamic-management-objects/sys-dm-db-page-info-transact-sql	topic	dm	sys.dm_db_page_info ( DatabaseId , FileId , PageId , Mode )
+relational-databases/system-dynamic-management-objects/sys-dm-db-partition-stats-transact-sql	outside	system-view-or-index	sys.dm_db_partition_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-persisted-sku-features-transact-sql	outside	system-view-or-index	sys.dm_db_persisted_sku_features (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-resource-stats-azure-sql-database	outside	other-version-or-engine	sys.dm_db_resource_stats
+relational-databases/system-dynamic-management-objects/sys-dm-db-session-space-usage-transact-sql	outside	system-view-or-index	sys.dm_db_session_space_usage (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-stats-histogram-transact-sql	topic	dm	sys.dm_db_stats_histogram (object_id , stats_id)
+relational-databases/system-dynamic-management-objects/sys-dm-db-stats-properties-transact-sql	topic	dm	sys.dm_db_stats_properties (object_id, stats_id)
+relational-databases/system-dynamic-management-objects/sys-dm-db-task-space-usage-transact-sql	outside	system-view-or-index	sys.dm_db_task_space_usage (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-tuning-recommendations-transact-sql	outside	system-view-or-index	sys.dm_db_tuning_recommendations (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-uncontained-entities-transact-sql	outside	system-view-or-index	sys.dm_db_uncontained_entities (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-vector-indexes-transact-sql	outside	other-version-or-engine	sys.dm_db_vector_indexes (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-wait-stats-azure-sql-database	outside	other-version-or-engine	sys.dm_db_wait_stats
+relational-databases/system-dynamic-management-objects/sys-dm-db-xtp-checkpoint-files-transact-sql	outside	system-view-or-index	sys.dm_db_xtp_checkpoint_files (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-xtp-checkpoint-stats-transact-sql	outside	system-view-or-index	sys.dm_db_xtp_checkpoint_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-xtp-gc-cycle-stats-transact-sql	outside	system-view-or-index	sys.dm_db_xtp_gc_cycle_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-xtp-hash-index-stats-transact-sql	outside	system-view-or-index	sys.dm_db_xtp_hash_index_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-xtp-index-stats-transact-sql	outside	system-view-or-index	sys.dm_db_xtp_index_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-xtp-memory-consumers-transact-sql	outside	system-view-or-index	sys.dm_db_xtp_memory_consumers (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-xtp-nonclustered-index-stats-transact-sql	outside	system-view-or-index	sys.dm_db_xtp_nonclustered_index_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-xtp-object-stats-transact-sql	outside	system-view-or-index	sys.dm_db_xtp_object_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-xtp-table-memory-stats-transact-sql	outside	system-view-or-index	sys.dm_db_xtp_table_memory_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-xtp-transactions-transact-sql	outside	system-view-or-index	sys.dm_db_xtp_transactions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-db-xtp-undeploy-status	outside	other-version-or-engine	sys.dm_db_xtp_undeploy_status (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-elastic-pool-resource-stats-azure-sql-database	outside	other-version-or-engine	sys.dm_elastic_pool_resource_stats (Azure SQL Database)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-background-job-queue-stats-transact-sql	outside	system-view-or-index	sys.dm_exec_background_job_queue_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-background-job-queue-transact-sql	outside	system-view-or-index	sys.dm_exec_background_job_queue (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-cached-plan-dependent-objects-transact-sql	topic	dm	sys.dm_exec_cached_plan_dependent_objects(plan_handle)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-cached-plans-transact-sql	outside	system-view-or-index	sys.dm_exec_cached_plans (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-compute-node-errors-transact-sql	outside	system-view-or-index	sys.dm_exec_compute_node_errors (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-compute-node-status-transact-sql	outside	system-view-or-index	sys.dm_exec_compute_node_status (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-compute-nodes-transact-sql	outside	system-view-or-index	sys.dm_exec_compute_nodes (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-compute-pools	outside	system-view-or-index	sys.dm_exec_compute_pools (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-connections-transact-sql	outside	system-view-or-index	sys.dm_exec_connections (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-cursors-transact-sql	topic	dm	sys.dm_exec_cursors(session_id)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-describe-first-result-set-for-object-transact-sql	topic	dm	sys.dm_exec_describe_first_result_set_for_object ( @object_id , @include_browse_information )
+relational-databases/system-dynamic-management-objects/sys-dm-exec-describe-first-result-set-transact-sql	topic	dm	sys.dm_exec_describe_first_result_set(@tsql , @params , @include_browse_information)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-distributed-request-steps-transact-sql	outside	system-view-or-index	sys.dm_exec_distributed_request_steps (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-distributed-requests-transact-sql	outside	system-view-or-index	sys.dm_exec_distributed_requests (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-distributed-sql-requests-transact-sql	outside	system-view-or-index	sys.dm_exec_distributed_sql_requests (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-dms-services-transact-sql	outside	system-view-or-index	sys.dm_exec_dms_services (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-dms-workers-transact-sql	outside	system-view-or-index	sys.dm_exec_dms_workers (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-external-operations-transact-sql	outside	system-view-or-index	sys.dm_exec_external_operations (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-external-work-transact-sql	outside	system-view-or-index	sys.dm_exec_external_work (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-function-stats-transact-sql	outside	system-view-or-index	sys.dm_exec_function_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-input-buffer-transact-sql	topic	dm	sys.dm_exec_input_buffer ( session_id , request_id )
+relational-databases/system-dynamic-management-objects/sys-dm-exec-plan-attributes-transact-sql	topic	dm	sys.dm_exec_plan_attributes ( plan_handle )
+relational-databases/system-dynamic-management-objects/sys-dm-exec-procedure-stats-transact-sql	outside	system-view-or-index	sys.dm_exec_procedure_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-query-memory-grants-transact-sql	outside	system-view-or-index	sys.dm_exec_query_memory_grants (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-query-optimizer-info-transact-sql	outside	system-view-or-index	sys.dm_exec_query_optimizer_info (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-query-optimizer-memory-gateways	outside	system-view-or-index	sys.dm_exec_query_optimizer_memory_gateways (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-query-parallel-workers-transact-sql	outside	system-view-or-index	sys.dm_exec_query_parallel_workers (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-query-plan-stats-transact-sql	topic	dm	sys.dm_exec_query_plan_stats ( plan_handle )
+relational-databases/system-dynamic-management-objects/sys-dm-exec-query-plan-transact-sql	topic	dm	sys.dm_exec_query_plan(plan_handle)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-query-profiles-transact-sql	outside	system-view-or-index	sys.dm_exec_query_profiles (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-query-resource-semaphores-transact-sql	outside	system-view-or-index	sys.dm_exec_query_resource_semaphores (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-query-statistics-xml-transact-sql	topic	dm	sys.dm_exec_query_statistics_xml(session_id)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-query-stats-transact-sql	outside	system-view-or-index	sys.dm_exec_query_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-requests-transact-sql	outside	system-view-or-index	sys.dm_exec_requests (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-session-wait-stats-transact-sql	outside	system-view-or-index	sys.dm_exec_session_wait_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-sessions-transact-sql	outside	system-view-or-index	sys.dm_exec_sessions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-sql-text-transact-sql	topic	dm	sys.dm_exec_sql_text(sql_handle | plan_handle)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-text-query-plan-transact-sql	topic	dm	sys.dm_exec_text_query_plan ( plan_handle , { statement_start_offset | 0 | DEFAULT } , { statement_end_offset | -1 | DEFAULT } )
+relational-databases/system-dynamic-management-objects/sys-dm-exec-trigger-stats-transact-sql	outside	system-view-or-index	sys.dm_exec_trigger_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-valid-use-hints-transact-sql	outside	system-view-or-index	sys.dm_exec_valid_use_hints (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-exec-xml-handles-transact-sql	topic	dm	sys.dm_exec_xml_handles(session_id)
+relational-databases/system-dynamic-management-objects/sys-dm-external-provider-certificate-info-transact-sql	outside	system-view-or-index	sys.dm_external_provider_certificate_info (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-external-script-execution-stats	outside	system-view-or-index	sys.dm_external_script_execution_stats
+relational-databases/system-dynamic-management-objects/sys-dm-external-script-requests	outside	system-view-or-index	sys.dm_external_script_requests
+relational-databases/system-dynamic-management-objects/sys-dm-filestream-file-io-handles-transact-sql	outside	system-view-or-index	sys.dm_filestream_file_io_handles (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-filestream-file-io-requests-transact-sql	outside	system-view-or-index	sys.dm_filestream_file_io_requests (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-filestream-non-transacted-handles-transact-sql	outside	system-view-or-index	sys.dm_filestream_non_transacted_handles (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-fts-active-catalogs-transact-sql	outside	system-view-or-index	sys.dm_fts_active_catalogs (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-fts-fdhosts-transact-sql	outside	system-view-or-index	sys.dm_fts_fdhosts (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-fts-index-keywords-by-document-transact-sql	topic	dm-sys-dm-fts-index-keywords-by-document	sys.dm_fts_index_keywords_by_document ( DB_ID('database_name') , OBJECT_ID('table_name') )
+relational-databases/system-dynamic-management-objects/sys-dm-fts-index-keywords-by-property-transact-sql	topic	dm-sys-dm-fts-index-keywords-by-document	sys.dm_fts_index_keywords_by_property ( DB_ID('database_name') , OBJECT_ID('table_name') )
+relational-databases/system-dynamic-management-objects/sys-dm-fts-index-keywords-position-by-document-transact-sql	topic	dm-sys-dm-fts-index-keywords-by-document	sys.dm_fts_index_keywords_position_by_document ( DB_ID('database_name') , OBJECT_ID('table_name') )
+relational-databases/system-dynamic-management-objects/sys-dm-fts-index-keywords-transact-sql	topic	dm-sys-dm-fts-index-keywords-by-document	sys.dm_fts_index_keywords ( DB_ID('database_name') , OBJECT_ID('table_name') )
+relational-databases/system-dynamic-management-objects/sys-dm-fts-index-population-transact-sql	outside	system-view-or-index	sys.dm_fts_index_population (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-fts-memory-buffers-transact-sql	outside	system-view-or-index	sys.dm_fts_memory_buffers (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-fts-memory-pools-transact-sql	outside	system-view-or-index	sys.dm_fts_memory_pools (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-fts-outstanding-batches-transact-sql	outside	system-view-or-index	sys.dm_fts_outstanding_batches (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-fts-parser-transact-sql	topic	dm-sys-dm-fts-index-keywords-by-document	sys.dm_fts_parser ( 'query_string' , lcid , stoplist_id , accent_sensitivity )
+relational-databases/system-dynamic-management-objects/sys-dm-fts-population-ranges-transact-sql	outside	system-view-or-index	sys.dm_fts_population_ranges (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-fts-semantic-similarity-population-transact-sql	outside	system-view-or-index	sys.dm_fts_semantic_similarity_population (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-geo-replication-link-status-azure-sql-database	outside	other-version-or-engine	sys.dm_geo_replication_link_status (Azure SQL Database and Azure SQL Managed Instance)
+relational-databases/system-dynamic-management-objects/sys-dm-hadr-ag-threads-transact-sql	outside	system-view-or-index	sys.dm_hadr_ag_threads (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-hadr-auto-page-repair-transact-sql	outside	system-view-or-index	sys.dm_hadr_auto_page_repair (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-hadr-automatic-seeding	outside	system-view-or-index	sys.dm_hadr_automatic_seeding (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-hadr-availability-group-states-transact-sql	outside	system-view-or-index	sys.dm_hadr_availability_group_states (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-hadr-availability-replica-cluster-nodes-transact-sql	outside	system-view-or-index	sys.dm_hadr_availability_replica_cluster_nodes (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-hadr-availability-replica-cluster-states-transact-sql	outside	system-view-or-index	sys.dm_hadr_availability_replica_cluster_states (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-hadr-availability-replica-states-transact-sql	outside	system-view-or-index	sys.dm_hadr_availability_replica_states (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-hadr-cluster-members-transact-sql	outside	system-view-or-index	sys.dm_hadr_cluster_members (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-hadr-cluster-networks-transact-sql	outside	system-view-or-index	sys.dm_hadr_cluster_networks (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-hadr-cluster-transact-sql	outside	system-view-or-index	sys.dm_hadr_cluster (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-hadr-database-replica-cluster-states-transact-sql	outside	system-view-or-index	sys.dm_hadr_database_replica_cluster_states (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-hadr-database-replica-states-transact-sql	outside	system-view-or-index	sys.dm_hadr_database_replica_states (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-hadr-db-threads-transact-sql	outside	system-view-or-index	sys.dm_hadr_db_threads (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-hadr-instance-node-map-transact-sql	outside	system-view-or-index	sys.dm_hadr_instance_node_map (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-hadr-name-id-map-transact-sql	outside	system-view-or-index	sys.dm_hadr_name_id_map (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-hadr-physical-seeding-stats	outside	system-view-or-index	sys.dm_hadr_physical_seeding_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-io-backup-tapes-transact-sql	outside	system-view-or-index	sys.dm_io_backup_tapes (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-io-cluster-shared-drives-transact-sql	outside	system-view-or-index	sys.dm_io_cluster_shared_drives (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-io-cluster-valid-path-names-transact-sql	outside	system-view-or-index	sys.dm_io_cluster_valid_path_names (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-io-pending-io-requests-transact-sql	outside	system-view-or-index	sys.dm_io_pending_io_requests (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-io-virtual-file-stats-transact-sql	topic	dm-sys-dm-fts-index-keywords-by-document	sys.dm_io_virtual_file_stats ( { database_id | NULL } , { file_id | NULL } )
+relational-databases/system-dynamic-management-objects/sys-dm-operation-status-azure-sql-database	outside	other-version-or-engine	sys.dm_operation_status
+relational-databases/system-dynamic-management-objects/sys-dm-os-buffer-descriptors-transact-sql	outside	system-view-or-index	sys.dm_os_buffer_descriptors (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-buffer-pool-extension-configuration-transact-sql	outside	system-view-or-index	sys.dm_os_buffer_pool_extension_configuration (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-child-instances-transact-sql	outside	system-view-or-index	sys.dm_os_child_instances (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-cluster-nodes-transact-sql	outside	system-view-or-index	sys.dm_os_cluster_nodes (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-cluster-properties-transact-sql	outside	system-view-or-index	sys.dm_os_cluster_properties (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-dispatcher-pools-transact-sql	outside	system-view-or-index	sys.dm_os_dispatcher_pools (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-enumerate-fixed-drives	outside	system-view-or-index	sys.dm_os_enumerate_fixed_drives (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-host-info-transact-sql	outside	system-view-or-index	sys.dm_os_host_info (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-hosts-transact-sql	outside	system-view-or-index	sys.dm_os_hosts (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-job-object-transact-sql	outside	other-version-or-engine	sys.dm_os_job_object (Azure SQL Database)
+relational-databases/system-dynamic-management-objects/sys-dm-os-latch-stats-transact-sql	outside	system-view-or-index	sys.dm_os_latch_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-linux-cpu-stats-transact-sql	outside	other-version-or-engine	sys.dm_os_linux_cpu_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-linux-disk-stats-transact-sql	outside	other-version-or-engine	sys.dm_os_linux_disk_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-linux-net-stats-transact-sql	outside	other-version-or-engine	sys.dm_os_linux_net_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-linux-vm-stats-transact-sql	outside	other-version-or-engine	sys.dm_os_linux_vm_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-loaded-modules-transact-sql	outside	system-view-or-index	sys.dm_os_loaded_modules (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-memory-brokers-transact-sql	outside	system-view-or-index	sys.dm_os_memory_brokers (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-memory-cache-clock-hands-transact-sql	outside	system-view-or-index	sys.dm_os_memory_cache_clock_hands (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-memory-cache-counters-transact-sql	outside	system-view-or-index	sys.dm_os_memory_cache_counters (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-memory-cache-entries-transact-sql	outside	system-view-or-index	sys.dm_os_memory_cache_entries (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-memory-cache-hash-tables-transact-sql	outside	system-view-or-index	sys.dm_os_memory_cache_hash_tables (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-memory-clerks-transact-sql	outside	system-view-or-index	sys.dm_os_memory_clerks (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-memory-health-history	outside	other-version-or-engine	sys.dm_os_memory_health_history
+relational-databases/system-dynamic-management-objects/sys-dm-os-memory-nodes-transact-sql	outside	system-view-or-index	sys.dm_os_memory_nodes (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-memory-objects-transact-sql	outside	system-view-or-index	sys.dm_os_memory_objects (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-memory-pools-transact-sql	outside	system-view-or-index	sys.dm_os_memory_pools (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-nodes-transact-sql	outside	system-view-or-index	sys.dm_os_nodes (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-out-of-memory-events	outside	other-version-or-engine	sys.dm_os_out_of_memory_events
+relational-databases/system-dynamic-management-objects/sys-dm-os-performance-counters-transact-sql	outside	system-view-or-index	sys.dm_os_performance_counters (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-process-memory-transact-sql	outside	system-view-or-index	sys.dm_os_process_memory (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-ring-buffers-transact-sql	outside	system-view-or-index	sys.dm_os_ring_buffers (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-schedulers-transact-sql	outside	system-view-or-index	sys.dm_os_schedulers (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-server-diagnostics-log-configurations	outside	system-view-or-index	sys.dm_os_server_diagnostics_log_configurations
+relational-databases/system-dynamic-management-objects/sys-dm-os-spinlock-stats-transact-sql	outside	system-view-or-index	sys.dm_os_spinlock_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-stacks-transact-sql	outside	system-view-or-index	sys.dm_os_stacks (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-sys-info-transact-sql	outside	system-view-or-index	sys.dm_os_sys_info (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-sys-memory-transact-sql	outside	system-view-or-index	sys.dm_os_sys_memory (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-tasks-transact-sql	outside	system-view-or-index	sys.dm_os_tasks (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-threads-transact-sql	outside	system-view-or-index	sys.dm_os_threads (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-virtual-address-dump-transact-sql	outside	system-view-or-index	sys.dm_os_virtual_address_dump (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-volume-stats-transact-sql	topic	dm-sys-dm-fts-index-keywords-by-document	sys.dm_os_volume_stats (database_id , file_id)
+relational-databases/system-dynamic-management-objects/sys-dm-os-wait-stats-transact-sql	outside	system-view-or-index	sys.dm_os_wait_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-waiting-tasks-transact-sql	outside	system-view-or-index	sys.dm_os_waiting_tasks (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-windows-info-transact-sql	outside	system-view-or-index	sys.dm_os_windows_info (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-os-workers-transact-sql	outside	system-view-or-index	sys.dm_os_workers (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-dms-cores-transact-sql	outside	other-version-or-engine	sys.dm_pdw_dms_cores (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-dms-external-work-transact-sql	outside	other-version-or-engine	sys.dm_pdw_dms_external_work (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-dms-workers-transact-sql	outside	other-version-or-engine	sys.dm_pdw_dms_workers (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-errors-transact-sql	outside	other-version-or-engine	sys.dm_pdw_errors (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-exec-connections-transact-sql	outside	other-version-or-engine	sys.dm_pdw_exec_connections (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-exec-requests-transact-sql	outside	other-version-or-engine	sys.dm_pdw_exec_requests (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-exec-sessions-transact-sql	outside	other-version-or-engine	sys.dm_pdw_exec_sessions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-hadoop-operations-transact-sql	outside	other-version-or-engine	sys.dm_pdw_hadoop_operations (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-lock-waits-transact-sql	outside	other-version-or-engine	sys.dm_pdw_lock_waits (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-nodes-database-encryption-keys-transact-sql	outside	other-version-or-engine	sys.dm_pdw_nodes_database_encryption_keys (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-nodes-exec-query-plan-transact-sql	outside	other-version-or-engine	sys.pdw_nodes_dm_exec_query_plan (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-nodes-exec-query-profiles-transact-sql	outside	other-version-or-engine	sys.dm_pdw_nodes_exec_query_profiles (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-nodes-exec-query-statistics-xml-transact-sql	outside	other-version-or-engine	dm_pdw_nodes_exec_query_statistics_xml (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-nodes-exec-sql-text-transact-sql	outside	other-version-or-engine	sys.dm_pdw_nodes_exec_sql_text (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-nodes-exec-text-query-plan-transact-sql	outside	other-version-or-engine	sys.dm_pdw_nodes_exec_text_query_plan (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-nodes-transact-sql	outside	other-version-or-engine	sys.dm_pdw_nodes (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-os-threads-transact-sql	outside	other-version-or-engine	sys.dm_pdw_os_threads (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-request-steps-transact-sql	outside	other-version-or-engine	sys.dm_pdw_request_steps (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-resource-waits-transact-sql	outside	other-version-or-engine	sys.dm_pdw_resource_waits (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-sql-requests-transact-sql	outside	other-version-or-engine	sys.dm_pdw_sql_requests (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-sys-info-transact-sql	outside	other-version-or-engine	sys.dm_pdw_sys_info (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-wait-stats-transact-sql	outside	other-version-or-engine	sys.dm_pdw_wait_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-pdw-waits-transact-sql	outside	other-version-or-engine	sys.dm_pdw_waits (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-repl-articles-transact-sql	outside	system-view-or-index	sys.dm_repl_articles (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-repl-schemas-transact-sql	outside	system-view-or-index	sys.dm_repl_schemas (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-repl-tranhash-transact-sql	outside	system-view-or-index	sys.dm_repl_tranhash (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-repl-traninfo-transact-sql	outside	system-view-or-index	sys.dm_repl_traninfo (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-resource-governor-configuration-transact-sql	outside	system-view-or-index	sys.dm_resource_governor_configuration (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-resource-governor-external-resource-pool-affinity-transact-sql	outside	system-view-or-index	sys.dm_resource_governor_external_resource_pool_affinity (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-resource-governor-external-resource-pools	outside	system-view-or-index	sys.dm_resource_governor_external_resource_pools (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-resource-governor-resource-pool-affinity-transact-sql	outside	system-view-or-index	sys.dm_resource_governor_resource_pool_affinity (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-resource-governor-resource-pool-volumes-transact-sql	outside	system-view-or-index	sys.dm_resource_governor_resource_pool_volumes (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-resource-governor-resource-pools-history-ex-azure-sql-database	outside	other-version-or-engine	sys.dm_resource_governor_resource_pools_history_ex
+relational-databases/system-dynamic-management-objects/sys-dm-resource-governor-resource-pools-transact-sql	outside	system-view-or-index	sys.dm_resource_governor_resource_pools (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-resource-governor-workload-groups-history-ex-azure-sql-database	outside	other-version-or-engine	sys.dm_resource_governor_workload_groups_history_ex
+relational-databases/system-dynamic-management-objects/sys-dm-resource-governor-workload-groups-transact-sql	outside	system-view-or-index	sys.dm_resource_governor_workload_groups (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-server-accelerator-status-transact-sql	outside	system-view-or-index	sys.dm_server_accelerator_status (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-server-audit-status-transact-sql	outside	system-view-or-index	sys.dm_server_audit_status (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-server-external-policy-actions-transact-sql	outside	system-view-or-index	sys.dm_server_external_policy_actions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-server-external-policy-principal-assigned-actions-transact-sql	outside	system-view-or-index	sys.dm_server_external_policy_principal_assigned_actions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-server-external-policy-principals-transact-sql	outside	system-view-or-index	sys.dm_server_external_policy_principals (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-server-external-policy-role-actions-transact-sql	outside	system-view-or-index	sys.dm_server_external_policy_role_actions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-server-external-policy-role-members-transact-sql	outside	system-view-or-index	sys.dm_server_external_policy_role_members (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-server-external-policy-roles-transact-sql	outside	system-view-or-index	sys.dm_server_external_policy_roles (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-server-memory-dumps-transact-sql	outside	system-view-or-index	sys.dm_server_memory_dumps (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-server-registry-transact-sql	outside	system-view-or-index	sys.dm_server_registry (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-server-services-transact-sql	outside	system-view-or-index	sys.dm_server_services (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-server-suspend-status	outside	system-view-or-index	sys.dm_server_suspend_status (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-sql-referenced-entities-transact-sql	topic	dm-sys-dm-fts-index-keywords-by-document	sys.dm_sql_referenced_entities ( ' [ schema_name. ] referencing_entity_name ' , ' <referencing_class> ' ) <referencing_class> ::= { OBJECT | DATABASE_DDL_TRIGGER | SERVER_DDL_TRIGGER }
+relational-databases/system-dynamic-management-objects/sys-dm-sql-referencing-entities-transact-sql	topic	dm-sys-dm-fts-index-keywords-by-document	sys.dm_sql_referencing_entities ( ' schema_name.referenced_entity_name ' , ' <referenced_class> ' ) <referenced_class> ::= { OBJECT | TYPE | XML_SCHEMA_COLLECTION | PARTITION_FUNCTION }
+relational-databases/system-dynamic-management-objects/sys-dm-tcp-listener-states-transact-sql	outside	system-view-or-index	sys.dm_tcp_listener_states (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-tran-aborted-transactions	outside	system-view-or-index	sys.dm_tran_aborted_transactions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-tran-active-snapshot-database-transactions-transact-sql	outside	system-view-or-index	sys.dm_tran_active_snapshot_database_transactions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-tran-active-transactions-transact-sql	outside	system-view-or-index	sys.dm_tran_active_transactions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-tran-current-snapshot-transact-sql	outside	system-view-or-index	sys.dm_tran_current_snapshot (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-tran-current-transaction-transact-sql	outside	system-view-or-index	sys.dm_tran_current_transaction (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-tran-database-transactions-transact-sql	outside	system-view-or-index	sys.dm_tran_database_transactions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-tran-distributed-transaction-stats	outside	system-view-or-index	sys.dm_tran_distributed_transaction_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-tran-locks-transact-sql	outside	system-view-or-index	sys.dm_tran_locks (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-tran-persistent-version-store-stats	outside	system-view-or-index	sys.dm_tran_persistent_version_store_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-tran-session-transactions-transact-sql	outside	system-view-or-index	sys.dm_tran_session_transactions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-tran-top-version-generators-transact-sql	outside	system-view-or-index	sys.dm_tran_top_version_generators (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-tran-transactions-snapshot-transact-sql	outside	system-view-or-index	sys.dm_tran_transactions_snapshot (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-tran-version-store-space-usage	outside	system-view-or-index	sys.dm_tran_version_store_space_usage (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-tran-version-store-transact-sql	outside	system-view-or-index	sys.dm_tran_version_store (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-user-db-resource-governor-azure-sql-database	outside	other-version-or-engine	sys.dm_user_db_resource_governance (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-workload-management-workload-group-stats-transact-sql	outside	other-version-or-engine	sys.dm_workload_management_workload_groups_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-xe-database-session-event-actions-azure-sql-database	outside	other-version-or-engine	sys.dm_xe_database_session_event_actions
+relational-databases/system-dynamic-management-objects/sys-dm-xe-database-session-events-azure-sql-database	outside	other-version-or-engine	sys.dm_xe_database_session_events
+relational-databases/system-dynamic-management-objects/sys-dm-xe-database-session-object-columns-azure-sql-database	outside	other-version-or-engine	sys.dm_xe_database_session_object_columns
+relational-databases/system-dynamic-management-objects/sys-dm-xe-database-session-targets-azure-sql-database	outside	other-version-or-engine	sys.dm_xe_database_session_targets
+relational-databases/system-dynamic-management-objects/sys-dm-xe-database-sessions-azure-sql-database	outside	other-version-or-engine	sys.dm_xe_database_sessions
+relational-databases/system-dynamic-management-objects/sys-dm-xe-map-values-transact-sql	outside	system-view-or-index	sys.dm_xe_map_values (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-xe-object-columns-transact-sql	outside	system-view-or-index	sys.dm_xe_object_columns (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-xe-objects-transact-sql	outside	system-view-or-index	sys.dm_xe_objects (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-xe-packages-transact-sql	outside	system-view-or-index	sys.dm_xe_packages (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-xe-session-event-actions-transact-sql	outside	system-view-or-index	sys.dm_xe_session_event_actions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-xe-session-events-transact-sql	outside	system-view-or-index	sys.dm_xe_session_events (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-xe-session-object-columns-transact-sql	outside	system-view-or-index	sys.dm_xe_session_object_columns (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-xe-session-targets-transact-sql	outside	system-view-or-index	sys.dm_xe_session_targets (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-xe-sessions-transact-sql	outside	system-view-or-index	sys.dm_xe_sessions (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-xtp-gc-queue-stats-transact-sql	outside	system-view-or-index	sys.dm_xtp_gc_queue_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-xtp-gc-stats-transact-sql	outside	system-view-or-index	sys.dm_xtp_gc_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-xtp-system-memory-consumers-transact-sql	outside	system-view-or-index	sys.dm_xtp_system_memory_consumers (Transact-SQL)
+relational-databases/system-dynamic-management-objects/sys-dm-xtp-transaction-stats-transact-sql	outside	system-view-or-index	sys.dm_xtp_transaction_stats (Transact-SQL)
+relational-databases/system-dynamic-management-objects/system-dynamic-management-objects	outside	system-view-or-index	System dynamic management views and functions
+relational-databases/system-dynamic-management-objects/transaction-related-dynamic-management-views-and-functions-transact-sql	outside	system-view-or-index	Transaction Related Dynamic Management Views and Functions (Transact-SQL)
+relational-databases/system-functions/always-on-availability-groups-functions-transact-sql	topic	sys-features	Always On Availability Groups Functions (Transact-SQL)
+relational-databases/system-functions/cdc-fn-cdc-get-all-changes-capture-instance-transact-sql	topic	sys-features	cdc.fn_cdc_get_all_changes_<capture_instance> ( from_lsn , to_lsn , '<row_filter_option>' ) <row_filter_option> ::= { all | all update old }
+relational-databases/system-functions/cdc-fn-cdc-get-net-changes-capture-instance-transact-sql	topic	sys-features	cdc.fn_cdc_get_net_changes_capture_instance ( from_lsn , to_lsn , '<row_filter_option>' ) <row_filter_option> ::= { all | all with mask | all with merge }
+relational-databases/system-functions/change-data-capture-functions-transact-sql	topic	sys-features	Change Data Capture Functions (Transact-SQL)
+relational-databases/system-functions/change-tracking-current-version-transact-sql	topic	sys-features	CHANGE_TRACKING_CURRENT_VERSION ( )
+relational-databases/system-functions/change-tracking-functions-transact-sql	topic	sys-features	Change Tracking Functions (Transact-SQL)
+relational-databases/system-functions/change-tracking-is-column-in-mask-transact-sql	topic	sys-features	CHANGE_TRACKING_IS_COLUMN_IN_MASK ( column_id , change_columns )
+relational-databases/system-functions/change-tracking-min-valid-version-transact-sql	topic	sys-features	CHANGE_TRACKING_MIN_VALID_VERSION ( table_object_id )
+relational-databases/system-functions/changetable-transact-sql	topic	sys-features	CHANGETABLE ( { CHANGES <table_name> , <last_sync_version> | VERSION <table_name> , <primary_key_values> } , [ FORCESEEK ] ) [AS] <table_alias> [ ( <column_alias> [ ,...n ] ) <primary_key_values> ::= ( <column_name> [ , ...n ] ) , ( <value> [ , ...n ] )
+relational-databases/system-functions/containstable-transact-sql	topic	sys-features	CONTAINSTABLE ( table , { column_name | ( column_list ) | * } , ' <contains_search_condition> ' [ , LANGUAGE language_term ] [ , top_n_by_rank ] ) <contains_search_condition> ::= { <simple_term> | <prefix_term> | <generation_term> | <generic_proximity_term> | <custom_proximity_term> | <weighted_term> } | { ( <contains_search_condition> ) { { AND | & } | { AND NOT | &! } | { OR | | } } <contains_search_condition> [ ...n ] } <simple_term> ::= { word | "phrase" } <prefix term> ::= { "word*" | "phrase*" } <generation_term> ::= FORMSOF ( { INFLECTIONAL | THESAURUS } , <simple_term> [ , ...n ] ) <generic_proximity_term> ::= { <simple_term> | <prefix_term> } { { { NEAR | ~ } { <simple_term> | <prefix_term> } } [ ...n ] } <custom_proximity_term> ::= NEAR ( { { <simple_term> | <prefix_term> } [ , ...n ] | ( { <simple_term> | <prefix_term> } [ , ...n ] ) [ , <maximum_distance> [ , <match_order> ] ] } ) <maximum_distance> ::= { integer | MAX } <match_order> ::= { TRUE | FALSE } <weighted_term> ::= ISABOUT ( { { <simple_term> | <prefix_term> | <generation_term> | <proximity_term> } [ WEIGHT ( weight_value ) ] } [ , ...n ] )
+relational-databases/system-functions/data-collector-functions-transact-sql	topic	sys-features	Data Collector Functions (Transact-SQL)
+relational-databases/system-functions/filestream-and-filetable-functions-transact-sql	topic	sys-features	FILESTREAM and FileTable Functions (Transact-SQL)
+relational-databases/system-functions/filetablerootpath-transact-sql	topic	sys-features	FileTableRootPath ( [ '[schema_name.]FileTable_name' ], @option )
+relational-databases/system-functions/fn-has-change-feed-permissions	topic	sys-features	sys.fn_has_change_feed_permissions (@destination_type int);
+relational-databases/system-functions/fn-syscollector-get-execution-details-transact-sql	topic	sys-features	fn_syscollector_get_execution_details ( log_id )
+relational-databases/system-functions/fn-syscollector-get-execution-stats-transact-sql	topic	sys-features	fn_syscollector_get_execution_stats ( log_id )
+relational-databases/system-functions/freetexttable-transact-sql	topic	sys-features	FREETEXTTABLE (table , { column_name | (column_list) | * } , 'freetext_string' [ , LANGUAGE language_term ] [ , top_n_by_rank ] )
+relational-databases/system-functions/full-text-search-and-semantic-search-functions-transact-sql	topic	sys-features	Full-Text Search and semantic search functions (Transact-SQL)
+relational-databases/system-functions/getfilenamespacepath-transact-sql	topic	sys-features	<column-name>.GetFileNamespacePath(is_full_path, @option)
+relational-databases/system-functions/getpathlocator-transact-sql	topic	sys-features	GetPathLocator ( filenamespace_path )
+relational-databases/system-functions/managed-backup-fn-available-backups-transact-sql	topic	sys-features	managed_backup.fn_available_backups ([@database_name = ] 'database name')
+relational-databases/system-functions/managed-backup-fn-backup-db-config-transact-sql	topic	sys-features	managed_backup.fn_backup_db_config ('database_name' | '' | NULL)
+relational-databases/system-functions/managed-backup-fn-backup-instance-config-transact-sql	topic	sys-features	managed_backup.fn_backup_db_config ()
+relational-databases/system-functions/managed-backup-fn-get-current-xevent-settings-transact-sql	topic	sys-features	smart_admin.fn_get_current_xevent_settings ()
+relational-databases/system-functions/managed-backup-fn-get-health-status-transact-sql	topic	sys-features	managed_backup.fn_get_health_status([@begin_time = ] 'time_1' , [ @end_time = ] 'time_2')
+relational-databases/system-functions/managed-backup-fn-get-parameter-transact-sql	topic	sys-features	managed_backup.fn_get_parameter ('parameter_name' | '' | NULL )
+relational-databases/system-functions/managed-backup-fn-is-master-switch-on-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	managed_backup.fn_is_master_switch_on ()
+relational-databases/system-functions/managed-backup-functions-transact-sql	topic	sys-features	Managed Backup Functions (Transact-SQL)
+relational-databases/system-functions/pathname-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	column_name.PathName ( @option [ , use_replica_computer_name ] )
+relational-databases/system-functions/semantickeyphrasetable-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	SEMANTICKEYPHRASETABLE ( table, { column | (column_list) | * } [ , source_key ] )
+relational-databases/system-functions/semanticsimilaritydetailstable-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	SEMANTICSIMILARITYDETAILSTABLE ( table, source_column, source_key, matched_column, matched_key )
+relational-databases/system-functions/semanticsimilaritytable-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	SEMANTICSIMILARITYTABLE ( table , { column | (column_list) | * } , source_key )
+relational-databases/system-functions/snapshots-fn-trace-getdata-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	snapshots.fn_trace_gettable ( trace_info_id, start_time, end_time )
+relational-databases/system-functions/sys-dm-hs-database-log-rate	outside	other-version-or-engine	sys.dm_hs_database_log_rate (Transact-SQL)
+relational-databases/system-functions/sys-dm-hs-database-replicas	outside	other-version-or-engine	sys.dm_hs_database_replicas (Transact-SQL)
+relational-databases/system-functions/sys-fn-all-changes-capture-instance-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	fn_all_changes_<capture_instance> ('start_time' ,'end_time', '<row_filter_option>' ) <capture_instance> ::= The name of the capture instance. <row_filter_option> ::= { all | all update old }
+relational-databases/system-functions/sys-fn-builtin-permissions-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	sys.fn_builtin_permissions ( [ DEFAULT | NULL ] | empty_string | '<securable_class>' } ) <securable_class> ::= APPLICATION ROLE | ASSEMBLY | ASYMMETRIC KEY | AVAILABILITY GROUP | CERTIFICATE | CONTRACT | DATABASE | DATABASE SCOPED CREDENTIAL | ENDPOINT | FULLTEXT CATALOG | FULLTEXT STOPLIST | LOGIN | MESSAGE TYPE | OBJECT | REMOTE SERVICE BINDING | ROLE | ROUTE | SCHEMA | SEARCH PROPERTY LIST | SERVER | SERVER ROLE | SERVICE | SYMMETRIC KEY | TYPE | USER | XML SCHEMA COLLECTION
+relational-databases/system-functions/sys-fn-cdc-decrement-lsn-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	sys.fn_cdc_decrement_lsn ( lsn_value )
+relational-databases/system-functions/sys-fn-cdc-get-column-ordinal-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	sys.fn_cdc_get_column_ordinal ( 'capture_instance','column_name')
+relational-databases/system-functions/sys-fn-cdc-get-max-lsn-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	sys.fn_cdc_get_max_lsn ()
+relational-databases/system-functions/sys-fn-cdc-get-min-lsn-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	sys.fn_cdc_get_min_lsn ( 'capture_instance_name' )
+relational-databases/system-functions/sys-fn-cdc-has-column-changed-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	sys.fn_cdc_has_column_changed ( 'capture_instance','column_name' , update_mask )
+relational-databases/system-functions/sys-fn-cdc-increment-lsn-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	sys.fn_cdc_increment_lsn ( lsn_value )
+relational-databases/system-functions/sys-fn-cdc-is-bit-set-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	sys.fn_cdc_is_bit_set ( position , update_mask )
+relational-databases/system-functions/sys-fn-cdc-map-lsn-to-time-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	sys.fn_cdc_map_lsn_to_time ( lsn_value )
+relational-databases/system-functions/sys-fn-cdc-map-time-to-lsn-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	sys.fn_cdc_map_time_to_lsn ( '<relational_operator>', tracking_time ) <relational_operator> ::= { largest less than | largest less than or equal | smallest greater than | smallest greater than or equal }
+relational-databases/system-functions/sys-fn-check-object-signatures-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	fn_ check_object_signatures ( { '@class' } , { @thumbprint } )
+relational-databases/system-functions/sys-fn-db-backup-file-snapshots-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	sys.fn_db_backup_file_snapshots [ ( database_name ) ]
+relational-databases/system-functions/sys-fn-get-audit-file-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	fn_get_audit_file ( file_pattern , { default | initial_file_name | NULL } , { default | audit_record_offset | NULL } )
+relational-databases/system-functions/sys-fn-get-audit-file-v2-transact-sql	outside	other-version-or-engine	sys.fn_get_audit_file_v2 (Transact-SQL)
+relational-databases/system-functions/sys-fn-get-sql-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	sys.fn_get_sql ( SqlHandle )
+relational-databases/system-functions/sys-fn-hadr-backup-is-preferred-replica-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	sys.fn_hadr_backup_is_preferred_replica ( 'dbname' )
+relational-databases/system-functions/sys-fn-hadr-distributed-ag-database-replica-transact-sql	topic	sys-features-managed-backup-fn-is-master-switch-on	sys.fn_hadr_distributed_ag_database_replica( lag_Id, database_id )
+relational-databases/system-functions/sys-fn-hadr-distributed-ag-replica-transact-sql	topic	sys-features-sys-fn-hadr-distributed-ag-replica	sys.fn_hadr_distributed_ag_replica( lag_Id, replica_id )
+relational-databases/system-functions/sys-fn-hadr-is-primary-replica-transact-sql	topic	sys-features-sys-fn-hadr-distributed-ag-replica	sys.fn_hadr_is_primary_replica ( 'dbname' )
+relational-databases/system-functions/sys-fn-helpcollations-transact-sql	topic	sys-features-sys-fn-hadr-distributed-ag-replica	fn_helpcollations ()
+relational-databases/system-functions/sys-fn-listextendedproperty-transact-sql	topic	sys-features-sys-fn-hadr-distributed-ag-replica	fn_listextendedproperty ( { default | 'property_name' | NULL } , { default | 'level0_object_type' | NULL } , { default | 'level0_object_name' | NULL } , { default | 'level1_object_type' | NULL } , { default | 'level1_object_name' | NULL } , { default | 'level2_object_type' | NULL } , { default | 'level2_object_name' | NULL } )
+relational-databases/system-functions/sys-fn-msxe-read-event-stream-transact-sql	topic	sys-features-sys-fn-hadr-distributed-ag-replica	sys.fn_MSxe_read_event_stream ( source , source_option )
+relational-databases/system-functions/sys-fn-my-permissions-transact-sql	topic	sys-features-sys-fn-hadr-distributed-ag-replica	fn_my_permissions ( securable , 'securable_class' )
+relational-databases/system-functions/sys-fn-net-changes-capture-instance-transact-sql	topic	sys-features-sys-fn-hadr-distributed-ag-replica	fn_net_changes_<capture_instance> ('start_time', 'end_time', '<row_filter_option>' ) <capture_instance> ::= The name of the capture instance. <row_filter_option> ::= { all | all with mask | all with merge }
+relational-databases/system-functions/sys-fn-pagerescracker-transact-sql	topic	sys-features-sys-fn-hadr-distributed-ag-replica	sys.fn_PageResCracker ( page_resource )
+relational-databases/system-functions/sys-fn-servershareddrives-transact-sql	topic	sys-features-sys-fn-hadr-distributed-ag-replica	fn_servershareddrives()
+relational-databases/system-functions/sys-fn-stmt-sql-handle-from-sql-stmt-transact-sql	topic	sys-features-sys-fn-hadr-distributed-ag-replica	sys.fn_stmt_sql_handle_from_sql_stmt ( N'query_sql_text' , [ query_param_type ] ) [ ; ]
+relational-databases/system-functions/sys-fn-trace-geteventinfo-transact-sql	topic	sys-features-sys-fn-hadr-distributed-ag-replica	fn_trace_geteventinfo ( trace_id )
+relational-databases/system-functions/sys-fn-trace-getfilterinfo-transact-sql	topic	sys-features-sys-fn-hadr-distributed-ag-replica	fn_trace_getfilterinfo ( trace_id )
+relational-databases/system-functions/sys-fn-trace-getinfo-transact-sql	topic	sys-features-sys-fn-hadr-distributed-ag-replica	sys.fn_trace_getinfo ( { trace_id | NULL | 0 | DEFAULT } )
+relational-databases/system-functions/sys-fn-trace-gettable-transact-sql	topic	sys-features-sys-fn-hadr-distributed-ag-replica	fn_trace_gettable ( 'filename' , number_files )
+relational-databases/system-functions/sys-fn-translate-permissions-transact-sql	topic	sys-features-sys-fn-hadr-distributed-ag-replica	sys.fn_translate_permissions ( level , perms )
+relational-databases/system-functions/sys-fn-validate-plan-guide-transact-sql	topic	sys-features-sys-fn-hadr-distributed-ag-replica	sys.fn_validate_plan_guide ( plan_guide_id )
+relational-databases/system-functions/sys-fn-virtualfilestats-transact-sql	topic	sys-features-sys-fn-hadr-distributed-ag-replica	fn_virtualfilestats ( { database_id | NULL } , { file_id | NULL } )
+relational-databases/system-functions/sys-fn-virtualservernodes-transact-sql	topic	sys-features-sys-fn-hadr-distributed-ag-replica	fn_virtualservernodes()
+relational-databases/system-functions/sys-fn-xe-file-target-read-file-transact-sql	topic	sys-features-sys-fn-hadr-distributed-ag-replica	sys.fn_xe_file_target_read_file ( path , mdpath , initial_file_name , initial_offset )
+relational-databases/system-functions/system-functions-category-transact-sql	topic	sys-features	System Functions by category for Transact-SQL
+relational-databases/system-functions/system-metadata-functions	topic	sys-features	System Metadata Functions
+relational-databases/system-functions/system-security-functions	topic	sys-features	System Security Functions
+relational-databases/system-functions/system-trace-functions	topic	sys-features	System Trace Functions
+relational-databases/system-functions/with-change-tracking-context-transact-sql	outside	dml	WITH CHANGE_TRACKING_CONTEXT (Transact-SQL)
+t-sql/data-types/binary-and-varbinary-transact-sql	topic	types	binary and varbinary (Transact-SQL)
+t-sql/data-types/bit-transact-sql	topic	types	bit (Transact-SQL)
+t-sql/data-types/char-and-varchar-transact-sql	topic	types	char and varchar (Transact-SQL)
+t-sql/data-types/constants-transact-sql	topic	types	Constants (Transact-SQL)
+t-sql/data-types/cursor-transact-sql	outside	procedural-type	cursor (Transact-SQL)
+t-sql/data-types/data-type-conversion-database-engine	topic	types	Data type conversion (Database Engine)
+t-sql/data-types/data-type-precedence-transact-sql	topic	types	Data type precedence (Transact-SQL)
+t-sql/data-types/data-type-synonyms-transact-sql	topic	types	Data type synonyms (Transact-SQL)
+t-sql/data-types/data-type-synonyms-transact-sql	topic	types	binary varying
+t-sql/data-types/data-type-synonyms-transact-sql	topic	types	char varying
+t-sql/data-types/data-type-synonyms-transact-sql	topic	types	character
+t-sql/data-types/data-type-synonyms-transact-sql	topic	types	character varying
+t-sql/data-types/data-type-synonyms-transact-sql	topic	types	dec
+t-sql/data-types/data-type-synonyms-transact-sql	topic	types	double precision
+t-sql/data-types/data-type-synonyms-transact-sql	topic	types	integer
+t-sql/data-types/data-type-synonyms-transact-sql	topic	types	national char
+t-sql/data-types/data-type-synonyms-transact-sql	topic	types	national char varying
+t-sql/data-types/data-type-synonyms-transact-sql	topic	types	national character
+t-sql/data-types/data-type-synonyms-transact-sql	topic	types	national character varying
+t-sql/data-types/data-type-synonyms-transact-sql	topic	types	national text
+t-sql/data-types/data-types-transact-sql	topic	types	Data types (Transact-SQL)
+t-sql/data-types/data-types-transact-sql	topic	types	bigint
+t-sql/data-types/data-types-transact-sql	topic	types	binary
+t-sql/data-types/data-types-transact-sql	topic	types	bit
+t-sql/data-types/data-types-transact-sql	topic	types	char
+t-sql/data-types/data-types-transact-sql	topic	types	date
+t-sql/data-types/data-types-transact-sql	topic	types	datetime
+t-sql/data-types/data-types-transact-sql	topic	types	datetime2
+t-sql/data-types/data-types-transact-sql	topic	types	datetimeoffset
+t-sql/data-types/data-types-transact-sql	topic	types	decimal
+t-sql/data-types/data-types-transact-sql	topic	types	float
+t-sql/data-types/data-types-transact-sql	topic	types	image
+t-sql/data-types/data-types-transact-sql	topic	types	int
+t-sql/data-types/data-types-transact-sql	topic	types	money
+t-sql/data-types/data-types-transact-sql	topic	types	nchar
+t-sql/data-types/data-types-transact-sql	topic	types	ntext
+t-sql/data-types/data-types-transact-sql	topic	types	numeric
+t-sql/data-types/data-types-transact-sql	topic	types	nvarchar
+t-sql/data-types/data-types-transact-sql	topic	types	real
+t-sql/data-types/data-types-transact-sql	topic	types	rowversion
+t-sql/data-types/data-types-transact-sql	topic	types	smalldatetime
+t-sql/data-types/data-types-transact-sql	topic	types	smallint
+t-sql/data-types/data-types-transact-sql	topic	types	smallmoney
+t-sql/data-types/data-types-transact-sql	topic	types	sql_variant
+t-sql/data-types/data-types-transact-sql	topic	types	text
+t-sql/data-types/data-types-transact-sql	topic	types	time
+t-sql/data-types/data-types-transact-sql	topic	types	timestamp
+t-sql/data-types/data-types-transact-sql	topic	types	tinyint
+t-sql/data-types/data-types-transact-sql	topic	types	uniqueidentifier
+t-sql/data-types/data-types-transact-sql	topic	types	varbinary
+t-sql/data-types/data-types-transact-sql	topic	types	varchar
+t-sql/data-types/data-types-transact-sql	topic	types	xml
+t-sql/data-types/date-and-time-types	topic	types	Date and time types
+t-sql/data-types/date-transact-sql	topic	types	date (Transact-SQL)
+t-sql/data-types/datetime-transact-sql	topic	types	datetime (Transact-SQL)
+t-sql/data-types/datetime2-transact-sql	topic	types	datetime2 (Transact-SQL)
+t-sql/data-types/datetimeoffset-transact-sql	topic	types	datetimeoffset (Transact-SQL)
+t-sql/data-types/decimal-and-numeric-transact-sql	topic	types	decimal and numeric (Transact-SQL)
+t-sql/data-types/float-and-real-transact-sql	topic	types	float and real (Transact-SQL)
+t-sql/data-types/getancestor-database-engine	topic	hierarchy	GetAncestor (Database Engine)
+t-sql/data-types/getdescendant-database-engine	topic	hierarchy	GetDescendant (Database Engine)
+t-sql/data-types/getlevel-database-engine	topic	hierarchy	GetLevel (Database Engine)
+t-sql/data-types/getreparentedvalue-database-engine	topic	hierarchy	GetReparentedValue (Database Engine)
+t-sql/data-types/getroot-database-engine	topic	hierarchy	GetRoot (Database Engine)
+t-sql/data-types/hierarchyid-data-type-method-reference	topic	hierarchy	hierarchyid data type method reference
+t-sql/data-types/int-bigint-smallint-and-tinyint-transact-sql	topic	types	int, bigint, smallint, and tinyint (Transact-SQL)
+t-sql/data-types/isdescendantof-database-engine	topic	hierarchy	IsDescendantOf (Database Engine)
+t-sql/data-types/json-data-type	outside	other-version-or-engine	JSON data type
+t-sql/data-types/money-and-smallmoney-transact-sql	topic	types	money and smallmoney (Transact-SQL)
+t-sql/data-types/nchar-and-nvarchar-transact-sql	topic	types	nchar and nvarchar (Transact-SQL)
+t-sql/data-types/nondeterministic-convert-date-literals	topic	types	Nondeterministic conversion of literal date strings into DATE values
+t-sql/data-types/ntext-text-and-image-transact-sql	topic	types	ntext, text, and image (Transact-SQL)
+t-sql/data-types/numeric-types	topic	types	Numeric types
+t-sql/data-types/parse-database-engine	topic	hierarchy	Parse (Database Engine)
+t-sql/data-types/precision-scale-and-length-transact-sql	topic	types	Precision, scale, and length (Transact-SQL)
+t-sql/data-types/read-database-engine	outside	clr-serialization	Read (Database Engine) by using CSharp
+t-sql/data-types/rowversion-transact-sql	topic	types	rowversion (Transact-SQL)
+t-sql/data-types/smalldatetime-transact-sql	topic	types	smalldatetime (Transact-SQL)
+t-sql/data-types/sql-variant-transact-sql	topic	types	sql_variant (Transact-SQL)
+t-sql/data-types/string-and-binary-types	topic	types	String and binary types
+t-sql/data-types/table-transact-sql	outside	procedural-type	table (Transact-SQL)
+t-sql/data-types/time-transact-sql	topic	types	time (Transact-SQL)
+t-sql/data-types/tostring-database-engine	topic	hierarchy	ToString (Database Engine)
+t-sql/data-types/uniqueidentifier-transact-sql	topic	types	uniqueidentifier (Transact-SQL)
+t-sql/data-types/vector-data-type	outside	other-version-or-engine	Vector data type
+t-sql/data-types/vector-data-type-half-precision-float	outside	other-version-or-engine	Half-precision float support in vector data type
+t-sql/data-types/write-database-engine	outside	clr-serialization	Write (Database Engine)
+t-sql/functions/abs-transact-sql	topic	math	ABS ( numeric_expression )
+t-sql/functions/acos-transact-sql	topic	math	ACOS ( float_expression )
+t-sql/functions/aggregate-functions-transact-sql	topic	aggregates	Aggregate functions (Transact-SQL)
+t-sql/functions/ai-analyze-sentiment-transact-sql	outside	other-version-or-engine	AI_ANALYZE_SENTIMENT (Transact-SQL)
+t-sql/functions/ai-classify-transact-sql	outside	other-version-or-engine	AI_CLASSIFY (Transact-SQL)
+t-sql/functions/ai-extract-transact-sql	outside	other-version-or-engine	AI_EXTRACT (Transact-SQL)
+t-sql/functions/ai-fix-grammar-transact-sql	outside	other-version-or-engine	AI_FIX_GRAMMAR (Transact-SQL)
+t-sql/functions/ai-functions-transact-sql	outside	other-version-or-engine	AI functions (Transact-SQL)
+t-sql/functions/ai-generate-chunks-transact-sql	outside	other-version-or-engine	AI_GENERATE_CHUNKS (Transact-SQL)
+t-sql/functions/ai-generate-embeddings-transact-sql	outside	other-version-or-engine	AI_GENERATE_EMBEDDINGS (Transact-SQL)
+t-sql/functions/ai-generate-response-transact-sql	outside	other-version-or-engine	AI_GENERATE_RESPONSE (Transact-SQL)
+t-sql/functions/ai-summarize-transact-sql	outside	other-version-or-engine	AI_SUMMARIZE (Transact-SQL)
+t-sql/functions/ai-translate-transact-sql	outside	other-version-or-engine	AI_TRANSLATE (Transact-SQL)
+t-sql/functions/analytic-functions-transact-sql	topic	analytics	Analytic functions (Transact-SQL)
+t-sql/functions/any-value-transact-sql	outside	other-version-or-engine	ANY_VALUE (Transact-SQL)
+t-sql/functions/app-name-transact-sql	topic	session	APP_NAME ( )
+t-sql/functions/applock-mode-transact-sql	topic	session	APPLOCK_MODE( 'database_principal' , 'resource_name' , 'lock_owner' )
+t-sql/functions/applock-test-transact-sql	topic	session	APPLOCK_TEST ( 'database_principal' , 'resource_name' , 'lock_mode' , 'lock_owner' )
+t-sql/functions/approx-count-distinct-transact-sql	topic	aggregates	APPROX_COUNT_DISTINCT ( expression )
+t-sql/functions/approx-median-transact-sql	outside	other-version-or-engine	APPROX_MEDIAN (Transact-SQL)
+t-sql/functions/approx-percentile-cont-transact-sql	topic	aggregates	APPROX_PERCENTILE_CONT (numeric_literal) WITHIN GROUP (ORDER BY order_by_expression [ASC|DESC])
+t-sql/functions/approx-percentile-disc-transact-sql	topic	aggregates	APPROX_PERCENTILE_DISC (numeric_literal) WITHIN GROUP (ORDER BY order_by_expression [ASC|DESC])
+t-sql/functions/approx-quantile-transact-sql	outside	other-version-or-engine	APPROX_QUANTILE (Transact-SQL)
+t-sql/functions/ascii-transact-sql	topic	text	ASCII ( character_expression )
+t-sql/functions/asin-transact-sql	topic	math	ASIN ( float_expression )
+t-sql/functions/assemblyproperty-transact-sql	topic	metadata	ASSEMBLYPROPERTY('assembly_name', 'property_name')
+t-sql/functions/asymkey-id-transact-sql	topic	principal	ASYMKEY_ID ( 'Asym_Key_Name' )
+t-sql/functions/asymkeyproperty-transact-sql	topic	principal	ASYMKEYPROPERTY (Key_ID , 'algorithm_desc' | 'string_sid' | 'sid')
+t-sql/functions/atan-transact-sql	topic	math	ATAN ( float_expression )
+t-sql/functions/atn2-transact-sql	topic	math	ATN2 ( float_expression , float_expression )
+t-sql/functions/avg-transact-sql	topic	aggregates	AVG ( [ ALL | DISTINCT ] expression ) [ OVER ( [ partition_by_clause ] order_by_clause ) ]
+t-sql/functions/base64-decode-transact-sql	outside	other-version-or-engine	BASE64_DECODE (Transact-SQL)
+t-sql/functions/base64-encode-transact-sql	outside	other-version-or-engine	BASE64_ENCODE (Transact-SQL)
+t-sql/functions/binary-checksum-transact-sql	topic	aggregates	BINARY_CHECKSUM ( * | expression [ , ...n ] )
+t-sql/functions/bit-count-transact-sql	topic	math	BIT_COUNT ( expression_value )
+t-sql/functions/bit-manipulation-functions-overview	topic	math	Bit manipulation functions
+t-sql/functions/cast-and-convert-transact-sql	topic	conversion	CAST ( expression AS data_type [ ( length ) ] )
+t-sql/functions/cast-and-convert-transact-sql	topic	conversion	CONVERT ( data_type [ ( length ) ] , expression [ , style ] )
+t-sql/functions/cast-and-convert-transact-sql	topic	date	CONVERT(char(7), date_column, 126)
+t-sql/functions/ceiling-transact-sql	topic	math	CEILING ( numeric_expression )
+t-sql/functions/cert-id-transact-sql	topic	principal	CERT_ID ( 'cert_name' )
+t-sql/functions/certencoded-transact-sql	topic	principal	CERTENCODED ( cert_id )
+t-sql/functions/certprivatekey-transact-sql	outside	credential-export	CERTPRIVATEKEY (Transact-SQL)
+t-sql/functions/certproperty-transact-sql	topic	principal	CertProperty ( Cert_ID , '<PropertyName>' ) <PropertyName> ::= Expiry_Date | Start_Date | Issuer_Name | Cert_Serial_Number | Subject | SID | String_SID
+t-sql/functions/char-transact-sql	topic	text	CHAR ( integer_expression )
+t-sql/functions/charindex-transact-sql	topic	text	CHARINDEX ( expressionToFind , expressionToSearch [ , start_location ] )
+t-sql/functions/checksum-agg-transact-sql	topic	aggregates	CHECKSUM_AGG ( [ ALL | DISTINCT ] expression )
+t-sql/functions/checksum-transact-sql	topic	aggregates	CHECKSUM ( * | expression [ ,...n ] )
+t-sql/functions/col-length-transact-sql	topic	metadata	COL_LENGTH ( 'table' , 'column' )
+t-sql/functions/col-name-transact-sql	topic	metadata	COL_NAME ( table_id , column_id )
+t-sql/functions/collation-functions-collationproperty-transact-sql	topic	text	COLLATIONPROPERTY( collation_name , property )
+t-sql/functions/collation-functions-tertiary-weights-transact-sql	topic	text	TERTIARY_WEIGHTS( non_Unicode_character_string_expression )
+t-sql/functions/columnproperty-transact-sql	topic	metadata	COLUMNPROPERTY ( id , column , property )
+t-sql/functions/columns-updated-transact-sql	outside	trigger	COLUMNS_UPDATED (Transact-SQL)
+t-sql/functions/compress-transact-sql	topic	conversion	COMPRESS ( expression )
+t-sql/functions/concat-transact-sql	topic	text	CONCAT ( argument1 , argument2 [ , argumentN ] ... )
+t-sql/functions/concat-ws-transact-sql	topic	text	CONCAT_WS ( separator , argument1 , argument2 [ , argumentN ] ... )
+t-sql/functions/connectionproperty-transact-sql	topic	session	CONNECTIONPROPERTY ( property )
+t-sql/functions/connections-transact-sql	topic	session	@@CONNECTIONS
+t-sql/functions/context-info-transact-sql	topic	session	CONTEXT_INFO()
+t-sql/functions/conversion-functions-transact-sql	topic	conversion	Conversion functions (Transact-SQL)
+t-sql/functions/cos-transact-sql	topic	math	COS ( float_expression )
+t-sql/functions/cot-transact-sql	topic	math	COT ( float_expression )
+t-sql/functions/count-big-transact-sql	topic	aggregates	COUNT_BIG ( { [ ALL ] expression | * } ) OVER ( [ <partition_by_clause> ] )
+t-sql/functions/count-big-transact-sql	topic	aggregates	COUNT_BIG ( { [ [ ALL | DISTINCT ] expression ] | * } )
+t-sql/functions/count-transact-sql	topic	aggregates	COUNT ( { [ ALL ] expression | * } ) OVER ( [ <partition_by_clause> ] )
+t-sql/functions/count-transact-sql	topic	aggregates	COUNT ( { [ [ ALL | DISTINCT ] expression ] | * } )
+t-sql/functions/cpu-busy-transact-sql	topic	session	@@CPU_BUSY
+t-sql/functions/crypt-gen-random-transact-sql	topic	binary	CRYPT_GEN_RANDOM ( length [ , seed ] )
+t-sql/functions/cryptographic-functions-transact-sql	topic	binary	Cryptographic functions (Transact-SQL)
+t-sql/functions/cume-dist-transact-sql	topic	analytics	CUME_DIST( ) OVER ( [ partition_by_clause ] order_by_clause )
+t-sql/functions/current-date-transact-sql	outside	other-version-or-engine	CURRENT_DATE (Transact-SQL)
+t-sql/functions/current-request-id-transact-sql	topic	session	CURRENT_REQUEST_ID()
+t-sql/functions/current-timestamp-transact-sql	topic	calendar	CURRENT_TIMESTAMP
+t-sql/functions/current-timezone-id-transact-sql	topic	calendar	CURRENT_TIMEZONE_ID ( )
+t-sql/functions/current-timezone-transact-sql	topic	calendar	CURRENT_TIMEZONE ( )
+t-sql/functions/current-transaction-id-transact-sql	topic	session	CURRENT_TRANSACTION_ID( )
+t-sql/functions/current-user-transact-sql	topic	principal	CURRENT_USER
+t-sql/functions/cursor-functions-transact-sql	topic	session	Cursor Functions (Transact-SQL)
+t-sql/functions/cursor-rows-transact-sql	topic	session	@@CURSOR_ROWS
+t-sql/functions/cursor-status-transact-sql	topic	session	CURSOR_STATUS ( { 'local' , 'cursor_name' } | { 'global' , 'cursor_name' } | { 'variable' , 'cursor_variable' } )
+t-sql/functions/data-type-functions-transact-sql	topic	conversion	Data Type Functions (Transact-SQL)
+t-sql/functions/database-principal-id-transact-sql	topic	principal	DATABASE_PRINCIPAL_ID ( 'principal_name' )
+t-sql/functions/databasepropertyex-transact-sql	topic	metadata	DATABASEPROPERTYEX ( database , property )
+t-sql/functions/datalength-transact-sql	topic	text	DATALENGTH ( expression )
+t-sql/functions/date-and-time-data-types-and-functions-transact-sql	topic	calendar	Date and time data types and functions (Transact-SQL)
+t-sql/functions/date-bucket-transact-sql	topic	calendar	DATE_BUCKET (datepart , number , date [ , origin ] )
+t-sql/functions/dateadd-transact-sql	topic	calendar	DATEADD ( datepart , number , date )
+t-sql/functions/datediff-big-transact-sql	topic	calendar	DATEDIFF_BIG ( datepart , startdate , enddate )
+t-sql/functions/datediff-transact-sql	topic	calendar	DATEDIFF ( datepart , startdate , enddate )
+t-sql/functions/datefirst-transact-sql	topic	session	@@DATEFIRST
+t-sql/functions/datefromparts-transact-sql	topic	calendar	DATEFROMPARTS ( year, month, day )
+t-sql/functions/datename-transact-sql	topic	calendar	DATENAME ( datepart , date )
+t-sql/functions/datepart-transact-sql	topic	calendar	DATEPART ( datepart , date )
+t-sql/functions/datetime2fromparts-transact-sql	topic	calendar	DATETIME2FROMPARTS ( year, month, day, hour, minute, seconds, fractions, precision )
+t-sql/functions/datetimefromparts-transact-sql	topic	calendar	DATETIMEFROMPARTS ( year , month , day , hour , minute , seconds , milliseconds )
+t-sql/functions/datetimeoffsetfromparts-transact-sql	topic	calendar	DATETIMEOFFSETFROMPARTS ( year, month, day, hour, minute, seconds, fractions, hour_offset, minute_offset, precision )
+t-sql/functions/datetrunc-transact-sql	topic	calendar	DATETRUNC ( datepart , date )
+t-sql/functions/day-transact-sql	topic	calendar	DAY ( date )
+t-sql/functions/db-id-transact-sql	topic	metadata	DB_ID ( [ 'database_name' ] )
+t-sql/functions/db-name-transact-sql	topic	metadata	DB_NAME ( [ database_id ] )
+t-sql/functions/dbts-transact-sql	topic	session	@@DBTS
+t-sql/functions/decompress-transact-sql	topic	conversion	DECOMPRESS ( expression )
+t-sql/functions/decryptbyasymkey-transact-sql	topic	binary	DecryptByAsymKey (Asym_Key_ID , { 'ciphertext' | @ciphertext } [ , 'Asym_Key_Password' ] )
+t-sql/functions/decryptbycert-transact-sql	topic	binary	DecryptByCert ( certificate_ID , { 'ciphertext' | @ciphertext } [ , { 'cert_password' | @cert_password } ] )
+t-sql/functions/decryptbykey-transact-sql	topic	binary	DECRYPTBYKEY ( { 'ciphertext' | @ciphertext } [ , add_authenticator , { authenticator | @authenticator } ] )
+t-sql/functions/decryptbykeyautoasymkey-transact-sql	topic	binary	DECRYPTBYKEYAUTOASYMKEY ( akey_ID , akey_password , { 'ciphertext' | @ciphertext } [ , { add_authenticator | @add_authenticator } [ , { authenticator | @authenticator } ] ] )
+t-sql/functions/decryptbykeyautocert-transact-sql	topic	binary	DECRYPTBYKEYAUTOCERT ( cert_ID , cert_password , { 'ciphertext' | @ciphertext } [ , { add_authenticator | @add_authenticator } [ , { authenticator | @authenticator } ] ] )
+t-sql/functions/decryptbypassphrase-transact-sql	topic	binary	DecryptByPassPhrase ( { 'passphrase' | @passphrase } , { 'ciphertext' | @ciphertext } [ , { add_authenticator | @add_authenticator } , { authenticator | @authenticator } ] )
+t-sql/functions/degrees-transact-sql	topic	math	DEGREES ( numeric_expression )
+t-sql/functions/dense-rank-transact-sql	topic	analytics	DENSE_RANK ( ) OVER ( [ <partition_by_clause> ] < order_by_clause > )
+t-sql/functions/difference-transact-sql	topic	text	DIFFERENCE ( character_expression , character_expression )
+t-sql/functions/edge-id-from-parts-transact-sql	topic	sources	EDGE_ID_FROM_PARTS ( object_id, graph_id )
+t-sql/functions/edit-distance-similarity-transact-sql	outside	other-version-or-engine	EDIT_DISTANCE_SIMILARITY (Transact-SQL)
+t-sql/functions/edit-distance-transact-sql	outside	other-version-or-engine	EDIT_DISTANCE (Transact-SQL)
+t-sql/functions/encryptbyasymkey-transact-sql	topic	binary	EncryptByAsymKey ( Asym_Key_ID , { 'plaintext' | @plaintext } )
+t-sql/functions/encryptbycert-transact-sql	topic	binary	EncryptByCert ( certificate_ID , { 'cleartext' | @cleartext } )
+t-sql/functions/encryptbykey-transact-sql	topic	binary	EncryptByKey ( key_GUID , { 'cleartext' | @cleartext } [, { add_authenticator | @add_authenticator } , { authenticator | @authenticator } ] )
+t-sql/functions/encryptbypassphrase-transact-sql	topic	binary	EncryptByPassPhrase ( { 'passphrase' | @passphrase } , { 'cleartext' | @cleartext } [ , { add_authenticator | @add_authenticator } , { authenticator | @authenticator } ] )
+t-sql/functions/eomonth-transact-sql	topic	calendar	EOMONTH ( start_date [ , month_to_add ] )
+t-sql/functions/error-line-transact-sql	topic	session	ERROR_LINE ( )
+t-sql/functions/error-message-transact-sql	topic	session	ERROR_MESSAGE ( )
+t-sql/functions/error-number-transact-sql	topic	session	ERROR_NUMBER ( )
+t-sql/functions/error-procedure-transact-sql	topic	session	ERROR_PROCEDURE ( )
+t-sql/functions/error-severity-transact-sql	topic	session	ERROR_SEVERITY ( )
+t-sql/functions/error-state-transact-sql	topic	session	ERROR_STATE ( )
+t-sql/functions/error-transact-sql	topic	session	@@ERROR
+t-sql/functions/eventdata-transact-sql	outside	trigger	EVENTDATA (Transact-SQL)
+t-sql/functions/exp-transact-sql	topic	math	EXP ( float_expression )
+t-sql/functions/fetch-status-transact-sql	topic	session	@@FETCH_STATUS
+t-sql/functions/file-id-transact-sql	topic	metadata	FILE_ID ( file_name )
+t-sql/functions/file-idex-transact-sql	topic	metadata	FILE_IDEX ( file_name )
+t-sql/functions/file-name-transact-sql	topic	metadata	FILE_NAME ( file_id )
+t-sql/functions/filegroup-id-transact-sql	topic	metadata	FILEGROUP_ID ( 'filegroup_name' )
+t-sql/functions/filegroup-name-transact-sql	topic	metadata	FILEGROUP_NAME ( filegroup_id )
+t-sql/functions/filegroupproperty-transact-sql	topic	metadata	FILEGROUPPROPERTY ( filegroup_name , property )
+t-sql/functions/fileproperty-transact-sql	topic	metadata	FILEPROPERTY ( file_name , property )
+t-sql/functions/filepropertyex-transact-sql	outside	other-version-or-engine	FILEPROPERTYEX (Transact-SQL)
+t-sql/functions/first-value-transact-sql	topic	analytics	FIRST_VALUE ( [ scalar_expression ] ) [ IGNORE NULLS | RESPECT NULLS ] OVER ( [ partition_by_clause ] order_by_clause [ rows_range_clause ] )
+t-sql/functions/floor-transact-sql	topic	math	FLOOR ( numeric_expression )
+t-sql/functions/format-transact-sql	topic	text	FORMAT( value , format [ , culture ] )
+t-sql/functions/formatmessage-transact-sql	topic	text	FORMATMESSAGE ( { msg_number | ' msg_string ' | @msg_variable} , [ param_value [ ,...n ] ] )
+t-sql/functions/fulltextcatalogproperty-transact-sql	topic	metadata	FULLTEXTCATALOGPROPERTY ('catalog_name' ,'property')
+t-sql/functions/fulltextserviceproperty-transact-sql	topic	metadata	FULLTEXTSERVICEPROPERTY ('property')
+t-sql/functions/functions	topic	compatibility	What are the SQL database functions?
+t-sql/functions/generate-series-transact-sql	topic	sources	GENERATE_SERIES ( start , stop [ , step ] )
+t-sql/functions/get-bit-transact-sql	topic	math	GET_BIT ( expression_value , bit_offset )
+t-sql/functions/get-filestream-transaction-context-transact-sql	outside	stream-handle	GET_FILESTREAM_TRANSACTION_CONTEXT (Transact-SQL)
+t-sql/functions/getansinull-transact-sql	topic	session	GETANSINULL ( [ 'database' ] )
+t-sql/functions/getdate-transact-sql	topic	calendar	GETDATE()
+t-sql/functions/getutcdate-transact-sql	topic	calendar	GETUTCDATE()
+t-sql/functions/graph-functions-transact-sql	topic	sources	Graph functions (Transact-SQL)
+t-sql/functions/graph-id-from-edge-id-transact-sql	topic	sources	GRAPH_ID_FROM_EDGE_ID ( edge_id )
+t-sql/functions/graph-id-from-node-id-transact-sql	topic	sources	GRAPH_ID_FROM_NODE_ID ( node_id )
+t-sql/functions/grouping-id-transact-sql	topic	aggregates	GROUPING_ID ( <column_expression> [ , ...n ] )
+t-sql/functions/grouping-transact-sql	topic	aggregates	GROUPING ( <column_expression> )
+t-sql/functions/has-dbaccess-transact-sql	topic	principal	HAS_DBACCESS ( 'database_name' )
+t-sql/functions/has-perms-by-name-transact-sql	topic	principal	HAS_PERMS_BY_NAME ( securable , securable_class , permission [ , sub-securable ] [ , sub-securable_class ] )
+t-sql/functions/hashbytes-transact-sql	topic	binary	HASHBYTES ( '<algorithm>', { @input | 'input' } ) <algorithm>::= MD2 | MD4 | MD5 | SHA | SHA1 | SHA2_256 | SHA2_512
+t-sql/functions/host-id-transact-sql	topic	session	HOST_ID ()
+t-sql/functions/host-name-transact-sql	topic	session	HOST_NAME ()
+t-sql/functions/ident-current-transact-sql	topic	metadata	IDENT_CURRENT( 'table_or_view' )
+t-sql/functions/ident-incr-transact-sql	topic	metadata	IDENT_INCR ( 'table_or_view' )
+t-sql/functions/ident-seed-transact-sql	topic	metadata	IDENT_SEED ( 'table_or_view' )
+t-sql/functions/identity-function-transact-sql	outside	select-into	IDENTITY (Function) (Transact-SQL)
+t-sql/functions/identity-transact-sql	topic	session	@@IDENTITY
+t-sql/functions/idle-transact-sql	topic	session	@@IDLE
+t-sql/functions/index-col-transact-sql	topic	metadata	INDEX_COL ( '[ database_name . [ schema_name ] .| schema_name ] table_or_view_name', index_id , key_id )
+t-sql/functions/indexkey-property-transact-sql	topic	metadata	INDEXKEY_PROPERTY ( object_ID ,index_ID ,key_ID ,property )
+t-sql/functions/indexproperty-transact-sql	topic	metadata	INDEXPROPERTY ( object_ID , index_or_statistics_name , property )
+t-sql/functions/io-busy-transact-sql	topic	session	@@IO_BUSY
+t-sql/functions/is-member-transact-sql	topic	principal	IS_MEMBER ( { 'group' | 'role' } )
+t-sql/functions/is-objectsigned-transact-sql	topic	principal	IS_OBJECTSIGNED ( 'OBJECT', @object_id, @class, @thumbprint )
+t-sql/functions/is-rolemember-transact-sql	topic	principal	IS_ROLEMEMBER ( 'role' [ , 'database_principal' ] )
+t-sql/functions/is-srvrolemember-transact-sql	topic	principal	IS_SRVROLEMEMBER ( 'role' [ , 'login' ] )
+t-sql/functions/isdate-transact-sql	topic	calendar	ISDATE ( expression )
+t-sql/functions/isjson-transact-sql	topic	documents	ISJSON ( expression [, json_type_constraint] )
+t-sql/functions/isnull-transact-sql	topic	conversion	ISNULL ( check_expression , replacement_value )
+t-sql/functions/isnumeric-transact-sql	topic	conversion	ISNUMERIC ( expression )
+t-sql/functions/jaro-winkler-distance-transact-sql	outside	other-version-or-engine	JARO_WINKLER_DISTANCE (Transact-SQL)
+t-sql/functions/jaro-winkler-similarity-transact-sql	outside	other-version-or-engine	JARO_WINKLER_SIMILARITY (Transact-SQL)
+t-sql/functions/json-array-transact-sql	topic	documents	JSON_ARRAY([value [, ...]] [NULL ON NULL | ABSENT ON NULL])
+t-sql/functions/json-arrayagg-transact-sql	outside	other-version-or-engine	JSON_ARRAYAGG (Transact-SQL)
+t-sql/functions/json-contains-transact-sql	outside	other-version-or-engine	JSON_CONTAINS (Transact-SQL)
+t-sql/functions/json-functions-transact-sql	topic	documents	JSON functions (Transact-SQL)
+t-sql/functions/json-modify-transact-sql	topic	documents	JSON_MODIFY ( expression , path , newValue )
+t-sql/functions/json-object-transact-sql	topic	documents	JSON_OBJECT([key : value [, ...]] [NULL ON NULL | ABSENT ON NULL])
+t-sql/functions/json-objectagg-transact-sql	outside	other-version-or-engine	JSON_OBJECTAGG (Transact-SQL)
+t-sql/functions/json-path-exists-transact-sql	topic	documents	JSON_PATH_EXISTS( value_expression , sql_json_path )
+t-sql/functions/json-query-transact-sql	topic	documents	JSON_QUERY(expression [, path])
+t-sql/functions/json-value-transact-sql	topic	documents	JSON_VALUE ( expression , path )
+t-sql/functions/key-guid-transact-sql	topic	principal	Key_GUID( 'Key_Name' )
+t-sql/functions/key-id-transact-sql	topic	principal	Key_ID ( 'Key_Name' )
+t-sql/functions/key-name-transact-sql	topic	principal	KEY_NAME ( ciphertext | key_guid )
+t-sql/functions/lag-transact-sql	topic	analytics	LAG (scalar_expression [ , offset ] [ , default ] ) [ IGNORE NULLS | RESPECT NULLS ] OVER ( [ partition_by_clause ] order_by_clause )
+t-sql/functions/langid-transact-sql	topic	session	@@LANGID
+t-sql/functions/language-transact-sql	topic	session	@@LANGUAGE
+t-sql/functions/last-value-transact-sql	topic	analytics	LAST_VALUE ( [ scalar_expression ] ) [ IGNORE NULLS | RESPECT NULLS ] OVER ( [ partition_by_clause ] order_by_clause [ rows_range_clause ] )
+t-sql/functions/lead-transact-sql	topic	analytics	LEAD ( scalar_expression [ , offset ] [ , default ] ) [ IGNORE NULLS | RESPECT NULLS ] OVER ( [ partition_by_clause ] order_by_clause )
+t-sql/functions/left-shift-transact-sql	topic	math	LEFT_SHIFT ( expression_value , shift_amount ) expression_value << shift_amount
+t-sql/functions/left-transact-sql	topic	text	LEFT ( character_expression , integer_expression )
+t-sql/functions/len-transact-sql	topic	text	LEN ( string_expression )
+t-sql/functions/lock-timeout-transact-sql	topic	session	@@LOCK_TIMEOUT
+t-sql/functions/log-transact-sql	topic	math	LOG ( float_expression )
+t-sql/functions/log-transact-sql	topic	math	LOG ( float_expression [, base ] )
+t-sql/functions/log10-transact-sql	topic	math	LOG10 ( float_expression )
+t-sql/functions/logical-functions-choose-transact-sql	topic	conversion	CHOOSE ( index , val_1 , val_2 [ , val_n ] )
+t-sql/functions/logical-functions-greatest-transact-sql	topic	conversion	GREATEST ( expression1 [ , ...expressionN ] )
+t-sql/functions/logical-functions-iif-transact-sql	topic	conversion	IIF( boolean_expression, true_value, false_value )
+t-sql/functions/logical-functions-least-transact-sql	topic	conversion	LEAST ( expression1 [ , ...expressionN ] )
+t-sql/functions/loginproperty-transact-sql	topic	principal	LOGINPROPERTY ( 'login_name' , 'property_name' )
+t-sql/functions/lower-transact-sql	topic	text	LOWER ( character_expression )
+t-sql/functions/ltrim-transact-sql	topic	text	LTRIM(character_expression [, characters])
+t-sql/functions/mathematical-functions-transact-sql	topic	math	Mathematical functions (Transact-SQL)
+t-sql/functions/max-connections-transact-sql	topic	session	@@MAX_CONNECTIONS
+t-sql/functions/max-precision-transact-sql	topic	session	@@MAX_PRECISION
+t-sql/functions/max-transact-sql	topic	aggregates	MAX ( [ ALL ] expression) OVER ( [ <partition_by_clause> ] [ <order_by_clause> ] )
+t-sql/functions/max-transact-sql	topic	aggregates	MAX ( [ ALL | DISTINCT ] expression )
+t-sql/functions/median-transact-sql	outside	other-version-or-engine	MEDIAN (Transact-SQL)
+t-sql/functions/metadata-functions-transact-sql	topic	metadata	Metadata functions (Transact-SQL)
+t-sql/functions/min-active-rowversion-transact-sql	topic	metadata	MIN_ACTIVE_ROWVERSION ( )
+t-sql/functions/min-transact-sql	topic	aggregates	MIN ( [ ALL ] expression ) OVER ( [ <partition_by_clause> ] [ <order_by_clause> ] )
+t-sql/functions/min-transact-sql	topic	aggregates	MIN ( [ ALL | DISTINCT ] expression )
+t-sql/functions/month-transact-sql	topic	calendar	MONTH ( date )
+t-sql/functions/month-transact-sql	topic	date	MONTH(date_column)
+t-sql/functions/nchar-transact-sql	topic	text	NCHAR ( integer_expression )
+t-sql/functions/nestlevel-transact-sql	topic	session-nestlevel	@@NESTLEVEL
+t-sql/functions/newid-transact-sql	topic	session-nestlevel	NEWID ( )
+t-sql/functions/newsequentialid-transact-sql	outside	default-constraint	NEWSEQUENTIALID (Transact-SQL)
+t-sql/functions/next-value-for-transact-sql	outside	advances-sequence	NEXT VALUE FOR (Transact-SQL)
+t-sql/functions/node-id-from-parts-transact-sql	topic	sources	NODE_ID_FROM_PARTS ( object_id, graph_id )
+t-sql/functions/ntile-transact-sql	topic	analytics	NTILE (integer_expression) OVER ( [ <partition_by_clause> ] <order_by_clause> )
+t-sql/functions/object-definition-transact-sql	topic	metadata	OBJECT_DEFINITION ( object_id )
+t-sql/functions/object-id-from-edge-id-transact-sql	topic	sources	OBJECT_ID_FROM_EDGE_ID ( edge_id )
+t-sql/functions/object-id-from-node-id-transact-sql	topic	sources	OBJECT_ID_FROM_NODE_ID ( node_id )
+t-sql/functions/object-id-transact-sql	topic	metadata	OBJECT_ID ( ' [ database_name . [ schema_name ] . | schema_name . ] object_name' [ , 'object_type' ] )
+t-sql/functions/object-name-transact-sql	topic	metadata	OBJECT_NAME ( object_id [, database_id ] )
+t-sql/functions/object-schema-name-transact-sql	topic	metadata	OBJECT_SCHEMA_NAME ( object_id [, database_id ] )
+t-sql/functions/objectproperty-transact-sql	topic	metadata	OBJECTPROPERTY ( ID , property )
+t-sql/functions/objectpropertyex-transact-sql	topic	metadata	OBJECTPROPERTYEX ( id , property )
+t-sql/functions/odbc-scalar-functions-transact-sql	topic	odbc	BIT_LENGTH
+t-sql/functions/odbc-scalar-functions-transact-sql	topic	odbc	CONCAT
+t-sql/functions/odbc-scalar-functions-transact-sql	topic	odbc	CURDATE
+t-sql/functions/odbc-scalar-functions-transact-sql	topic	odbc	CURRENT_DATE
+t-sql/functions/odbc-scalar-functions-transact-sql	topic	odbc	CURRENT_TIME
+t-sql/functions/odbc-scalar-functions-transact-sql	topic	odbc	CURTIME
+t-sql/functions/odbc-scalar-functions-transact-sql	topic	odbc	DAYNAME
+t-sql/functions/odbc-scalar-functions-transact-sql	topic	odbc	DAYOFMONTH
+t-sql/functions/odbc-scalar-functions-transact-sql	topic	odbc	DAYOFWEEK
+t-sql/functions/odbc-scalar-functions-transact-sql	topic	odbc	HOUR
+t-sql/functions/odbc-scalar-functions-transact-sql	topic	odbc	MINUTE
+t-sql/functions/odbc-scalar-functions-transact-sql	topic	odbc	MONTHNAME
+t-sql/functions/odbc-scalar-functions-transact-sql	topic	odbc	OCTET_LENGTH
+t-sql/functions/odbc-scalar-functions-transact-sql	topic	odbc	ODBC Scalar Functions (Transact-SQL)
+t-sql/functions/odbc-scalar-functions-transact-sql	topic	odbc	QUARTER
+t-sql/functions/odbc-scalar-functions-transact-sql	topic	odbc	SECOND
+t-sql/functions/odbc-scalar-functions-transact-sql	topic	odbc	TRUNCATE
+t-sql/functions/odbc-scalar-functions-transact-sql	topic	odbc	WEEK
+t-sql/functions/opendatasource-transact-sql	topic	external-rowsets	OPENDATASOURCE(provider, init_string)
+t-sql/functions/openjson-transact-sql	topic	documents	OPENJSON( jsonExpression [ , path ] ) [ <with_clause> ] <with_clause> ::= WITH ( { colName type [ column_path ] [ AS JSON ] } [ ,...n ] )
+t-sql/functions/openquery-transact-sql	topic	external-rowsets	OPENQUERY(linked_server, query)
+t-sql/functions/openrowset-bulk-transact-sql	topic	external-rowsets	OPENROWSET(BULK file, bulk_options)
+t-sql/functions/openrowset-transact-sql	topic	external-rowsets	OPENROWSET(provider, connection, object_or_query)
+t-sql/functions/openxml-transact-sql	topic	sources	OPENXML ( idoc int [ in ] , rowpattern nvarchar [ in ] , [ flags byte [ in ] ] ) [ WITH ( SchemaDeclaration | TableName ) ]
+t-sql/functions/options-transact-sql	topic	session-nestlevel	@@OPTIONS
+t-sql/functions/original-db-name-transact-sql	topic	session-nestlevel	ORIGINAL_DB_NAME ()
+t-sql/functions/original-login-transact-sql	topic	principal	ORIGINAL_LOGIN( )
+t-sql/functions/pack-received-transact-sql	topic	session-nestlevel	@@PACK_RECEIVED
+t-sql/functions/pack-sent-transact-sql	topic	session-nestlevel	@@PACK_SENT
+t-sql/functions/packet-errors-transact-sql	topic	session-nestlevel	@@PACKET_ERRORS
+t-sql/functions/parse-transact-sql	topic	conversion	PARSE ( string_value AS data_type [ USING culture ] )
+t-sql/functions/parsename-transact-sql	topic	metadata-parsename	PARSENAME ('object_name' , object_piece )
+t-sql/functions/partition-transact-sql	topic	metadata-parsename	[ database_name. ] $PARTITION.partition_function_name(expression)
+t-sql/functions/patindex-transact-sql	topic	text	PATINDEX ( '%pattern%' , expression )
+t-sql/functions/percent-rank-transact-sql	topic	analytics	PERCENT_RANK( ) OVER ( [ partition_by_clause ] order_by_clause )
+t-sql/functions/percentile-cont-transact-sql	topic	analytics	PERCENTILE_CONT(numeric_literal) WITHIN GROUP (ORDER BY expr [ASC | DESC]) OVER ([PARTITION BY expr_list])
+t-sql/functions/percentile-disc-transact-sql	topic	analytics	PERCENTILE_DISC ( numeric_literal ) WITHIN GROUP ( ORDER BY order_by_expression [ ASC | DESC ] ) OVER ( [ <partition_by_clause> ] )
+t-sql/functions/permissions-transact-sql	topic	principal	PERMISSIONS ( [ objectid [ , 'column' ] ] )
+t-sql/functions/pi-transact-sql	topic	math	PI ( )
+t-sql/functions/power-transact-sql	topic	math	POWER ( float_expression , y )
+t-sql/functions/procid-transact-sql	topic	session-nestlevel	@@PROCID
+t-sql/functions/product-aggregate-transact-sql	outside	other-version-or-engine	PRODUCT (Transact-SQL)
+t-sql/functions/pwdcompare-transact-sql	outside	credential-admin	PWDCOMPARE (Transact-SQL)
+t-sql/functions/pwdencrypt-transact-sql	outside	credential-admin	PWDENCRYPT (Transact-SQL)
+t-sql/functions/quantile-transact-sql	outside	other-version-or-engine	QUANTILE (Transact-SQL)
+t-sql/functions/quotename-transact-sql	topic	metadata-parsename	QUOTENAME ( 'character_string' [ , 'quote_character' ] )
+t-sql/functions/radians-transact-sql	topic	math	RADIANS ( numeric_expression )
+t-sql/functions/rand-transact-sql	topic	math	RAND ( [ seed ] )
+t-sql/functions/rank-transact-sql	topic	analytics	RANK ( ) OVER ( [ partition_by_clause ] order_by_clause )
+t-sql/functions/ranking-functions-transact-sql	topic	analytics	Ranking Functions (Transact-SQL)
+t-sql/functions/regexp-count-transact-sql	outside	other-version-or-engine	REGEXP_COUNT (Transact-SQL)
+t-sql/functions/regexp-instr-transact-sql	outside	other-version-or-engine	REGEXP_INSTR (Transact-SQL)
+t-sql/functions/regexp-like-transact-sql	outside	other-version-or-engine	REGEXP_LIKE (Transact-SQL)
+t-sql/functions/regexp-matches-transact-sql	outside	other-version-or-engine	REGEXP_MATCHES (Transact-SQL)
+t-sql/functions/regexp-replace-transact-sql	outside	other-version-or-engine	REGEXP_REPLACE (Transact-SQL)
+t-sql/functions/regexp-split-to-table-transact-sql	outside	other-version-or-engine	REGEXP_SPLIT_TO_TABLE
+t-sql/functions/regexp-substr-transact-sql	outside	other-version-or-engine	REGEXP_SUBSTR (Transact-SQL)
+t-sql/functions/remserver-transact-sql	topic	session-nestlevel	@@REMSERVER
+t-sql/functions/replace-transact-sql	topic	text	REPLACE ( string_expression , string_pattern , string_replacement )
+t-sql/functions/replicate-transact-sql	topic	text	REPLICATE ( string_expression , integer_expression )
+t-sql/functions/replication-functions-publishingservername	topic	session-nestlevel	PUBLISHINGSERVERNAME()
+t-sql/functions/reverse-transact-sql	topic	text	REVERSE ( string_expression )
+t-sql/functions/right-shift-transact-sql	topic	math	RIGHT_SHIFT ( expression_value , shift_amount ) expression_value >> shift_amount
+t-sql/functions/right-transact-sql	topic	text	RIGHT ( character_expression , integer_expression )
+t-sql/functions/round-transact-sql	topic	math	ROUND ( numeric_expression , length [ , function ] )
+t-sql/functions/row-number-transact-sql	topic	analytics	ROW_NUMBER ( ) OVER ( [ PARTITION BY value_expression , ... [ n ] ] order_by_clause )
+t-sql/functions/rowcount-big-transact-sql	topic	session-nestlevel	ROWCOUNT_BIG ( )
+t-sql/functions/rowcount-transact-sql	topic	session-nestlevel	@@ROWCOUNT
+t-sql/functions/rtrim-transact-sql	topic	text	RTRIM(character_expression [, characters])
+t-sql/functions/schema-id-transact-sql	topic	metadata-parsename	SCHEMA_ID ( [ schema_name ] )
+t-sql/functions/schema-name-transact-sql	topic	metadata-parsename	SCHEMA_NAME ( [ schema_id ] )
+t-sql/functions/scope-identity-transact-sql	topic	session-nestlevel	SCOPE_IDENTITY()
+t-sql/functions/security-functions-transact-sql	topic	principal	Security Functions (Transact-SQL)
+t-sql/functions/servername-transact-sql	topic	session-nestlevel	@@SERVERNAME
+t-sql/functions/serverproperty-transact-sql	topic	session-nestlevel	SERVERPROPERTY ( 'propertyname' )
+t-sql/functions/servicename-transact-sql	topic	session-nestlevel	@@SERVICENAME
+t-sql/functions/session-context-transact-sql	topic	session-nestlevel	SESSION_CONTEXT(N'key')
+t-sql/functions/session-id-transact-sql	outside	other-version-or-engine	SESSION_ID (Transact-SQL)
+t-sql/functions/session-user-transact-sql	topic	principal	SESSION_USER
+t-sql/functions/sessionproperty-transact-sql	topic	session-nestlevel	SESSIONPROPERTY (option)
+t-sql/functions/set-bit-transact-sql	topic	math	SET_BIT(expression_value, bit_offset [, bit_value])
+t-sql/functions/sign-transact-sql	topic	math	SIGN ( numeric_expression )
+t-sql/functions/signbyasymkey-transact-sql	topic	binary	SignByAsymKey( Asym_Key_ID , @plaintext [ , 'password' ] )
+t-sql/functions/signbycert-transact-sql	topic	binary	SignByCert ( certificate_ID , @cleartext [ , 'password' ] )
+t-sql/functions/sin-transact-sql	topic	math	SIN ( float_expression )
+t-sql/functions/smalldatetimefromparts-transact-sql	topic	calendar	SMALLDATETIMEFROMPARTS ( year, month, day, hour, minute )
+t-sql/functions/soundex-transact-sql	topic	text	SOUNDEX ( character_expression )
+t-sql/functions/space-transact-sql	topic	text	SPACE ( integer_expression )
+t-sql/functions/spid-transact-sql	topic	session-nestlevel	@@SPID
+t-sql/functions/sql-variant-property-transact-sql	topic	conversion	SQL_VARIANT_PROPERTY ( expression , property )
+t-sql/functions/sqrt-transact-sql	topic	math	SQRT ( float_expression )
+t-sql/functions/square-transact-sql	topic	math	SQUARE ( float_expression )
+t-sql/functions/stats-date-transact-sql	topic	metadata-parsename	STATS_DATE ( object_id , stats_id )
+t-sql/functions/stdev-transact-sql	topic	aggregates	STDEV ( [ ALL | DISTINCT ] expression )
+t-sql/functions/stdev-transact-sql	topic	aggregates	STDEV ([ ALL ] expression) OVER ( [ partition_by_clause ] order_by_clause)
+t-sql/functions/stdevp-transact-sql	topic	aggregates	STDEVP ( [ ALL | DISTINCT ] expression )
+t-sql/functions/stdevp-transact-sql	topic	aggregates	STDEVP ([ ALL ] expression) OVER ( [ partition_by_clause ] order_by_clause)
+t-sql/functions/str-transact-sql	topic	text	STR ( float_expression [ , length [ , decimal ] ] )
+t-sql/functions/string-agg-transact-sql	topic	aggregates	STRING_AGG ( expression , separator ) [ <order_clause> ] <order_clause> ::= WITHIN GROUP ( ORDER BY <order_by_expression_list> [ ASC | DESC ] )
+t-sql/functions/string-escape-transact-sql	topic	text	STRING_ESCAPE( text , type )
+t-sql/functions/string-split-transact-sql	topic	text	STRING_SPLIT ( string , separator [ , enable_ordinal ] )
+t-sql/functions/stuff-transact-sql	topic	text	STUFF ( character_expression , start , length , replace_with_expression )
+t-sql/functions/substring-transact-sql	topic	text	SUBSTRING ( expression , start , length )
+t-sql/functions/sum-transact-sql	topic	aggregates	SUM ( [ ALL ] expression) OVER ( [ partition_by_clause ] [ order_by_clause ] )
+t-sql/functions/sum-transact-sql	topic	aggregates	SUM ( [ ALL | DISTINCT ] expression )
+t-sql/functions/suser-id-transact-sql	topic	principal	SUSER_ID ( [ 'login' ] )
+t-sql/functions/suser-name-transact-sql	topic	principal	SUSER_NAME ( [ server_user_id ] )
+t-sql/functions/suser-sid-transact-sql	topic	principal	SUSER_SID ( [ 'login' ] [ , Param2 ] )
+t-sql/functions/suser-sname-transact-sql	topic	principal	SUSER_SNAME ( [ server_user_sid ] )
+t-sql/functions/switchoffset-transact-sql	topic	calendar	SWITCHOFFSET ( datetimeoffset_expression , timezoneoffset_expression )
+t-sql/functions/symkeyproperty-transact-sql	topic	principal	SYMKEYPROPERTY ( Key_ID , 'algorithm_desc' | 'string_sid' | 'sid' )
+t-sql/functions/sysdatetime-transact-sql	topic	calendar	SYSDATETIME ( )
+t-sql/functions/sysdatetimeoffset-transact-sql	topic	calendar	SYSDATETIMEOFFSET ( )
+t-sql/functions/system-functions-transact-sql	topic	session	System Functions (Transact-SQL)
+t-sql/functions/system-statistical-functions-transact-sql	topic	session	System Statistical Functions (Transact-SQL)
+t-sql/functions/system-user-transact-sql	topic	principal	SYSTEM_USER
+t-sql/functions/sysutcdatetime-transact-sql	topic	calendar	SYSUTCDATETIME ( )
+t-sql/functions/tan-transact-sql	topic	math	TAN ( float_expression )
+t-sql/functions/text-and-image-functions-textptr-transact-sql	topic	metadata-parsename	TEXTPTR ( column )
+t-sql/functions/text-and-image-functions-textvalid-transact-sql	topic	metadata-parsename	TEXTVALID ( 'table.column' ,text_ ptr )
+t-sql/functions/textsize-transact-sql	topic	session-nestlevel	@@TEXTSIZE
+t-sql/functions/timefromparts-transact-sql	topic	calendar-timefromparts	TIMEFROMPARTS ( hour, minute, seconds, fractions, precision )
+t-sql/functions/timeticks-transact-sql	topic	session-nestlevel	@@TIMETICKS
+t-sql/functions/todatetimeoffset-transact-sql	topic	calendar-timefromparts	TODATETIMEOFFSET ( datetime_expression , timezoneoffset_expression )
+t-sql/functions/total-errors-transact-sql	topic	session-nestlevel	@@TOTAL_ERRORS
+t-sql/functions/total-read-transact-sql	topic	session-nestlevel	@@TOTAL_READ
+t-sql/functions/total-write-transact-sql	topic	session-nestlevel	@@TOTAL_WRITE
+t-sql/functions/trancount-transact-sql	topic	session-nestlevel	@@TRANCOUNT
+t-sql/functions/translate-transact-sql	topic	text	TRANSLATE ( inputString, characters, translations )
+t-sql/functions/trigger-functions-transact-sql	outside	trigger	Trigger Functions (Transact-SQL)
+t-sql/functions/trigger-nestlevel-transact-sql	outside	trigger	TRIGGER_NESTLEVEL (Transact-SQL)
+t-sql/functions/trim-transact-sql	topic	text-trim	TRIM ( [ LEADING | TRAILING | BOTH ] [characters FROM ] string )
+t-sql/functions/trim-transact-sql	topic	text-trim	TRIM ( [ characters FROM ] string )
+t-sql/functions/try-cast-transact-sql	topic	conversion	TRY_CAST ( expression AS data_type [ ( length ) ] )
+t-sql/functions/try-convert-transact-sql	topic	conversion	TRY_CONVERT ( data_type [ ( length ) ] , expression [ , style ] )
+t-sql/functions/try-parse-transact-sql	topic	conversion	TRY_PARSE ( string_value AS data_type [ USING culture ] )
+t-sql/functions/type-id-transact-sql	topic	metadata-parsename	TYPE_ID ( [ schema_name ] type_name )
+t-sql/functions/type-name-transact-sql	topic	metadata-parsename	TYPE_NAME ( type_id )
+t-sql/functions/typeproperty-transact-sql	topic	metadata-parsename	TYPEPROPERTY (type , property)
+t-sql/functions/unicode-transact-sql	topic	text-trim	UNICODE ( 'ncharacter_expression' )
+t-sql/functions/unistr-transact-sql	outside	other-version-or-engine	UNISTR (Transact-SQL)
+t-sql/functions/update-trigger-functions-transact-sql	outside	trigger	UPDATE - Trigger Functions (Transact-SQL)
+t-sql/functions/upper-transact-sql	topic	text-trim	UPPER ( character_expression )
+t-sql/functions/user-id-transact-sql	topic	principal	USER_ID ( [ 'user' ] )
+t-sql/functions/user-name-transact-sql	topic	principal	USER_NAME ( [ ID ] )
+t-sql/functions/user-transact-sql	topic	principal	USER
+t-sql/functions/var-transact-sql	topic	aggregates	VAR ( [ ALL | DISTINCT ] expression )
+t-sql/functions/var-transact-sql	topic	aggregates	VAR ([ ALL ] expression) OVER ( [ partition_by_clause ] order_by_clause)
+t-sql/functions/varp-transact-sql	topic	aggregates	VARP ( [ ALL | DISTINCT ] expression )
+t-sql/functions/varp-transact-sql	topic	aggregates	VARP ([ ALL ] expression) OVER ( [ partition_by_clause ] order_by_clause)
+t-sql/functions/vector-distance-transact-sql	outside	other-version-or-engine	VECTOR_DISTANCE (Transact-SQL)
+t-sql/functions/vector-functions-transact-sql	outside	other-version-or-engine	Vector functions
+t-sql/functions/vector-norm-transact-sql	outside	other-version-or-engine	VECTOR_NORM (Transact-SQL)
+t-sql/functions/vector-normalize-transact-sql	outside	other-version-or-engine	VECTOR_NORMALIZE (Transact-SQL)
+t-sql/functions/vector-search-transact-sql	outside	other-version-or-engine	VECTOR_SEARCH (Transact-SQL)
+t-sql/functions/vectorproperty-transact-sql	outside	other-version-or-engine	VECTORPROPERTY (Transact-SQL)
+t-sql/functions/verifysignedbyasymkey-transact-sql	topic	binary	VerifySignedByAsymKey( Asym_Key_ID , clear_text , signature )
+t-sql/functions/verifysignedbycert-transact-sql	topic	binary	VerifySignedByCert( Cert_ID , signed_data , signature )
+t-sql/functions/version-transact-sql-configuration-functions	topic	session-nestlevel	@@VERSION
+t-sql/functions/version-transact-sql-metadata-functions	outside	other-version-or-engine	Version - Transact-SQL Metadata functions
+t-sql/functions/xact-state-transact-sql	topic	session-nestlevel	XACT_STATE()
+t-sql/functions/year-transact-sql	topic	calendar-timefromparts	YEAR ( date )
+t-sql/language-elements/add-equals-transact-sql	outside	batch-or-state	+= (Addition assignment) (Transact-SQL)
+t-sql/language-elements/add-transact-sql	topic	predicates	expression + expression
+t-sql/language-elements/all-transact-sql	topic	predicates	scalar_expression { = | <> | != | > | >= | !> | < | <= | !< } ALL ( subquery )
+t-sql/language-elements/and-transact-sql	topic	predicates	boolean_expression AND boolean_expression
+t-sql/language-elements/any-transact-sql	topic	predicates	ANY (Transact-SQL)
+t-sql/language-elements/arithmetic-operators-transact-sql	topic	predicates	Arithmetic operators (Transact-SQL)
+t-sql/language-elements/assignment-operator-transact-sql	outside	batch-or-state	= (Assignment Operator) (Transact-SQL)
+t-sql/language-elements/begin-distributed-transaction-transact-sql	outside	batch-or-state	BEGIN DISTRIBUTED TRANSACTION (Transact-SQL)
+t-sql/language-elements/begin-end-transact-sql	outside	batch-or-state	BEGIN...END (Transact-SQL)
+t-sql/language-elements/begin-transaction-transact-sql	outside	batch-or-state	BEGIN TRANSACTION (Transact-SQL)
+t-sql/language-elements/between-transact-sql	topic	predicates	test_expression [ NOT ] BETWEEN begin_expression AND end_expression
+t-sql/language-elements/bitwise-and-equals-transact-sql	outside	batch-or-state	&= (Bitwise AND assignment) (Transact-SQL)
+t-sql/language-elements/bitwise-and-transact-sql	topic	predicates	expression & expression
+t-sql/language-elements/bitwise-exclusive-or-equals-transact-sql	outside	batch-or-state	^= (Bitwise exclusive OR assignment) (Transact-SQL)
+t-sql/language-elements/bitwise-exclusive-or-transact-sql	topic	predicates	expression ^ expression
+t-sql/language-elements/bitwise-not-transact-sql	topic	predicates	~ expression
+t-sql/language-elements/bitwise-operators-transact-sql	topic	predicates	Bitwise operators (Transact-SQL)
+t-sql/language-elements/bitwise-or-equals-transact-sql	outside	batch-or-state	|= (Bitwise OR assignment) (Transact-SQL)
+t-sql/language-elements/bitwise-or-transact-sql	topic	predicates	expression | expression
+t-sql/language-elements/break-transact-sql	outside	batch-or-state	BREAK (Transact-SQL)
+t-sql/language-elements/case-transact-sql	topic	predicates	CASE input_expression WHEN when_expression THEN result_expression [ ...n ] [ ELSE else_result_expression ] END CASE WHEN Boolean_expression THEN result_expression [ ...n ] [ ELSE else_result_expression ] END
+t-sql/language-elements/checkpoint-transact-sql	outside	batch-or-state	CHECKPOINT (Transact-SQL)
+t-sql/language-elements/close-transact-sql	outside	batch-or-state	CLOSE (Transact-SQL)
+t-sql/language-elements/coalesce-transact-sql	topic	predicates	COALESCE ( expression [ , ...n ] )
+t-sql/language-elements/comment-transact-sql	topic	identifiers	-- (Comment) (Transact-SQL)
+t-sql/language-elements/commit-transaction-transact-sql	outside	batch-or-state	COMMIT TRANSACTION (Transact-SQL)
+t-sql/language-elements/commit-work-transact-sql	outside	batch-or-state	COMMIT WORK (Transact-SQL)
+t-sql/language-elements/comparison-operators-transact-sql	topic	predicates	Comparison Operators (Transact-SQL)
+t-sql/language-elements/compound-assignment-pipes-transact-sql	outside	other-version-or-engine	||= (Compound assignment) (Transact-SQL)
+t-sql/language-elements/compound-operators-transact-sql	outside	batch-or-state	Compound operators (Transact-SQL)
+t-sql/language-elements/control-of-flow	outside	batch-or-state	Control-of-Flow
+t-sql/language-elements/cursors-transact-sql	outside	batch-or-state	Cursors (Transact-SQL)
+t-sql/language-elements/deallocate-transact-sql	outside	batch-or-state	DEALLOCATE (Transact-SQL)
+t-sql/language-elements/declare-cursor-transact-sql	outside	batch-or-state	DECLARE CURSOR (Transact-SQL)
+t-sql/language-elements/declare-local-variable-transact-sql	outside	batch-or-state	DECLARE @local_variable (Transact-SQL)
+t-sql/language-elements/divide-equals-transact-sql	outside	batch-or-state	/= (Division assignment) (Transact-SQL)
+t-sql/language-elements/divide-transact-sql	topic	predicates	dividend / divisor
+t-sql/language-elements/else-if-else-transact-sql	outside	batch-or-state	ELSE (IF...ELSE) (Transact-SQL)
+t-sql/language-elements/end-begin-end-transact-sql	outside	batch-or-state	END (BEGIN...END) (Transact-SQL)
+t-sql/language-elements/equals-transact-sql	topic	predicates	expression = expression
+t-sql/language-elements/execute-transact-sql	outside	batch-or-state	EXECUTE (Transact-SQL)
+t-sql/language-elements/exists-transact-sql	topic	predicates	EXISTS ( subquery )
+t-sql/language-elements/expressions-transact-sql	topic	predicates	Expressions (Transact-SQL)
+t-sql/language-elements/fetch-transact-sql	outside	batch-or-state	FETCH (Transact-SQL)
+t-sql/language-elements/goto-transact-sql	outside	batch-or-state	GOTO (Transact-SQL)
+t-sql/language-elements/greater-than-or-equal-to-transact-sql	topic	predicates	expression >= expression
+t-sql/language-elements/greater-than-transact-sql	topic	predicates	expression > expression
+t-sql/language-elements/if-else-transact-sql	outside	batch-or-state	IF...ELSE (Transact-SQL)
+t-sql/language-elements/in-transact-sql	topic	predicates	test_expression [ NOT ] IN ( subquery | expression [ ,...n ] )
+t-sql/language-elements/kill-query-notification-subscription-transact-sql	outside	batch-or-state	KILL QUERY NOTIFICATION SUBSCRIPTION (Transact-SQL)
+t-sql/language-elements/kill-stats-job-transact-sql	outside	batch-or-state	KILL STATS JOB (Transact-SQL)
+t-sql/language-elements/kill-transact-sql	outside	batch-or-state	KILL (Transact-SQL)
+t-sql/language-elements/language-elements-transact-sql	topic	identifiers	Language Elements (Transact-SQL)
+t-sql/language-elements/less-than-or-equal-to-transact-sql	topic	predicates	expression <= expression
+t-sql/language-elements/less-than-transact-sql	topic	predicates	expression < expression
+t-sql/language-elements/like-transact-sql	topic	predicates	match_expression [ NOT ] LIKE pattern
+t-sql/language-elements/like-transact-sql	topic	predicates	match_expression [ NOT ] LIKE pattern [ ESCAPE escape_character ]
+t-sql/language-elements/logical-operators-transact-sql	topic	predicates	Logical operators (Transact-SQL)
+t-sql/language-elements/modulo-equals-transact-sql	outside	batch-or-state	%= (Modulus assignment) (Transact-SQL)
+t-sql/language-elements/modulo-transact-sql	topic	predicates	dividend % divisor
+t-sql/language-elements/multiply-equals-transact-sql	outside	batch-or-state	= (Multiplication assignment) (Transact-SQL)
+t-sql/language-elements/multiply-transact-sql	topic	predicates	expression * expression
+t-sql/language-elements/not-equal-to-transact-sql-exclamation	topic	predicates	Not equal to (Transact-SQL) - exclamation
+t-sql/language-elements/not-equal-to-transact-sql-traditional	topic	predicates	expression <> expression
+t-sql/language-elements/not-greater-than-transact-sql	topic	predicates	expression !> expression
+t-sql/language-elements/not-less-than-transact-sql	topic	predicates	expression !< expression
+t-sql/language-elements/not-transact-sql	topic	predicates	[ NOT ] boolean_expression
+t-sql/language-elements/null-and-unknown-transact-sql	topic	predicates	NULL and UNKNOWN (Transact-SQL)
+t-sql/language-elements/nullif-transact-sql	topic	predicates	NULLIF ( expression , expression )
+t-sql/language-elements/open-transact-sql	outside	batch-or-state	OPEN (Transact-SQL)
+t-sql/language-elements/operator-precedence-transact-sql	topic	predicates	Operator precedence (Transact-SQL)
+t-sql/language-elements/operators-transact-sql	topic	predicates	Operators (Transact-SQL)
+t-sql/language-elements/or-transact-sql	topic	predicates	boolean_expression OR boolean_expression
+t-sql/language-elements/percent-character-wildcard-character-s-to-match-transact-sql	topic	predicates	Percent character (wildcard - characters to match) (Transact-SQL)
+t-sql/language-elements/print-transact-sql	outside	batch-or-state	PRINT (Transact-SQL)
+t-sql/language-elements/raiserror-transact-sql	outside	batch-or-state	RAISERROR (Transact-SQL)
+t-sql/language-elements/reconfigure-transact-sql	outside	batch-or-state	RECONFIGURE (Transact-SQL)
+t-sql/language-elements/relational-operators-transact-sql	topic	sources	Relational operators (Transact-SQL)
+t-sql/language-elements/reserved-keywords-transact-sql	topic	identifiers	QUOTED_IDENTIFIER
+t-sql/language-elements/reserved-keywords-transact-sql	topic	identifiers	Reserved Keywords (Transact-SQL)
+t-sql/language-elements/reserved-keywords-transact-sql	topic	identifiers	Unicode string literal
+t-sql/language-elements/reserved-keywords-transact-sql	topic	identifiers	[name containing ]] character]
+t-sql/language-elements/return-transact-sql	outside	batch-or-state	RETURN (Transact-SQL)
+t-sql/language-elements/rollback-transaction-transact-sql	outside	batch-or-state	ROLLBACK TRANSACTION (Transact-SQL)
+t-sql/language-elements/rollback-work-transact-sql	outside	batch-or-state	ROLLBACK WORK (Transact-SQL)
+t-sql/language-elements/save-transaction-transact-sql	outside	batch-or-state	SAVE TRANSACTION (Transact-SQL)
+t-sql/language-elements/scope-resolution-operator-transact-sql	topic	predicates	:: (Scope Resolution) (Transact-SQL)
+t-sql/language-elements/select-local-variable-transact-sql	outside	batch-or-state	SELECT @local_variable (Transact-SQL)
+t-sql/language-elements/set-local-variable-transact-sql	outside	batch-or-state	SET @local_variable (Transact-SQL)
+t-sql/language-elements/set-operators-except-and-intersect-transact-sql	topic	grouping	{ <query_specification> | ( <query_expression> ) } { EXCEPT | INTERSECT } { <query_specification> | ( <query_expression> ) }
+t-sql/language-elements/set-operators-union-transact-sql	topic	grouping	UNION [ALL]
+t-sql/language-elements/set-operators-union-transact-sql	topic	grouping	{ <query_specification> | ( <query_expression> ) } { UNION [ ALL ] { <query_specification> | ( <query_expression> ) } [ ...n ] }
+t-sql/language-elements/shutdown-transact-sql	outside	batch-or-state	SHUTDOWN (Transact-SQL)
+t-sql/language-elements/slash-star-comment-transact-sql	topic	identifiers	/* text_of_comment */
+t-sql/language-elements/some-any-transact-sql	topic	predicates	scalar_expression { = | <> | != | > | >= | !> | < | <= | !< } { SOME | ANY } ( subquery )
+t-sql/language-elements/sql-server-utilities-statements-backslash	outside	batch-or-state	Backslash (Line Continuation) (Transact-SQL)
+t-sql/language-elements/sql-server-utilities-statements-go	outside	batch-or-state	SQL Server Utilities Statements - GO
+t-sql/language-elements/string-comparison-assignment	topic	predicates	expression = expression
+t-sql/language-elements/string-concatenation-equal-transact-sql	outside	batch-or-state	+= (String concatenation assignment) (Transact-SQL)
+t-sql/language-elements/string-concatenation-pipes-transact-sql	outside	other-version-or-engine	|| (String concatenation) (Transact-SQL)
+t-sql/language-elements/string-concatenation-transact-sql	topic	predicates	expression + expression
+t-sql/language-elements/string-operators-transact-sql	topic	predicates	String operators (Transact-SQL)
+t-sql/language-elements/subtract-equals-transact-sql	outside	batch-or-state	-= (Subtraction assignment) (Transact-SQL)
+t-sql/language-elements/subtract-transact-sql	topic	predicates	expression - expression
+t-sql/language-elements/throw-transact-sql	outside	batch-or-state	THROW (Transact-SQL)
+t-sql/language-elements/transact-sql-syntax-conventions-transact-sql	topic	identifiers	Transact-SQL syntax conventions (Transact-SQL)
+t-sql/language-elements/transaction-isolation-levels	outside	batch-or-state	Transaction isolation levels
+t-sql/language-elements/transactions-sql-data-warehouse	outside	other-version-or-engine	Transactions (Azure Synapse Analytics)
+t-sql/language-elements/transactions-transact-sql	outside	batch-or-state	Transactions (Transact-SQL)
+t-sql/language-elements/try-catch-transact-sql	outside	batch-or-state	TRY...CATCH (Transact-SQL)
+t-sql/language-elements/unary-operators-negative	topic	predicates	- numeric_expression
+t-sql/language-elements/unary-operators-positive	topic	predicates	+ numeric_expression
+t-sql/language-elements/use-transact-sql	outside	batch-or-state	USE (Transact-SQL)
+t-sql/language-elements/variables-transact-sql	outside	batch-or-state	Variables (Transact-SQL)
+t-sql/language-elements/waitfor-transact-sql	outside	batch-or-state	WAITFOR (Transact-SQL)
+t-sql/language-elements/while-transact-sql	outside	batch-or-state	WHILE (Transact-SQL)
+t-sql/language-elements/wildcard-character-s-not-to-match-transact-sql	topic	predicates	\[^\] (Wildcard - characters not to match) (Transact-SQL)
+t-sql/language-elements/wildcard-character-s-to-match-transact-sql	topic	predicates	\[\] (wildcard - characters to match) (Transact-SQL)
+t-sql/language-elements/wildcard-match-one-character-transact-sql	topic	predicates	_ (Wildcard - match one character) (Transact-SQL)
+t-sql/queries/aliasing-azure-sql-data-warehouse-parallel-data-warehouse	outside	other-version-or-engine	Aliasing (Azure Synapse Analytics)
+t-sql/queries/at-time-zone-transact-sql	topic	calendar	AT TIME ZONE (Transact-SQL)
+t-sql/queries/contains-transact-sql	topic	graph-time	CONTAINS (Transact-SQL)
+t-sql/queries/explain-transact-sql	outside	other-version-or-engine	EXPLAIN (Transact-SQL)
+t-sql/queries/freetext-transact-sql	topic	graph-time	FREETEXT (Transact-SQL)
+t-sql/queries/from-select-transact-sql	outside	other-version-or-engine	FROM - SELECT (Transact-SQL)
+t-sql/queries/from-transact-sql	topic	graph-time	FOR SYSTEM_TIME AS OF / FROM ... TO / BETWEEN / CONTAINED IN / ALL
+t-sql/queries/from-transact-sql	topic	graph-time	TABLESAMPLE SYSTEM
+t-sql/queries/from-transact-sql	topic	query	CROSS APPLY / OUTER APPLY
+t-sql/queries/from-transact-sql	topic	query	FROM clause plus JOIN, APPLY, PIVOT (Transact-SQL)
+t-sql/queries/from-transact-sql	topic	query	INNER / CROSS / LEFT / RIGHT / FULL JOIN
+t-sql/queries/from-transact-sql	topic	query	derived table / correlated subquery
+t-sql/queries/from-transact-sql	topic	query	table alias / column alias
+t-sql/queries/from-using-pivot-and-unpivot	topic	grouping	FROM - Using PIVOT and UNPIVOT
+t-sql/queries/from-using-pivot-and-unpivot	topic	grouping	PIVOT
+t-sql/queries/from-using-pivot-and-unpivot	topic	grouping	UNPIVOT
+t-sql/queries/hints-transact-sql	topic	hints	Hints (Transact-SQL)
+t-sql/queries/hints-transact-sql-join	topic	hints	Join hints (Transact-SQL)
+t-sql/queries/hints-transact-sql-query	topic	hints	Query hints (Transact-SQL)
+t-sql/queries/hints-transact-sql-table	topic	hints	Table hints (Transact-SQL)
+t-sql/queries/is-distinct-from-transact-sql	topic	predicates	IS [NOT] DISTINCT FROM (Transact-SQL)
+t-sql/queries/is-null-transact-sql	topic	predicates	IS [NOT] NULL (Transact-SQL)
+t-sql/queries/match-sql-graph	topic	graph-time	LAST_NODE
+t-sql/queries/match-sql-graph	topic	graph-time	MATCH
+t-sql/queries/match-sql-graph	topic	graph-time	MATCH (Transact-SQL)
+t-sql/queries/match-sql-graph	topic	graph-time	SHORTEST_PATH
+t-sql/queries/match-sql-graph	topic	graph-time	WITHIN GROUP (GRAPH PATH)
+t-sql/queries/nested-common-table-expression	outside	other-version-or-engine	Nested Common Table Expression (CTE) in Fabric data warehousing (Transact-SQL)
+t-sql/queries/option-clause-transact-sql	topic	hints	OPTION clause (Transact-SQL)
+t-sql/queries/output-clause-transact-sql	outside	dml	OUTPUT clause (Transact-SQL)
+t-sql/queries/predicates	topic	predicates	Predicates
+t-sql/queries/predict-transact-sql	topic	graph-time	PREDICT (Transact-SQL)
+t-sql/queries/queries	topic	query	Queries
+t-sql/queries/readtext-transact-sql	outside	legacy-text-handle	READTEXT (Transact-SQL)
+t-sql/queries/recursive-common-table-expression-transact-sql	topic	query	Recursive queries using common table expressions (Transact-SQL)
+t-sql/queries/search-condition-transact-sql	topic	predicates	Search condition (Transact-SQL)
+t-sql/queries/select-clause-transact-sql	topic	query	SELECT clause (Transact-SQL)
+t-sql/queries/select-examples-transact-sql	topic	query	SELECT examples (Transact-SQL)
+t-sql/queries/select-for-clause-transact-sql	topic	json-xml	FOR JSON AUTO / PATH
+t-sql/queries/select-for-clause-transact-sql	topic	json-xml	FOR XML RAW / AUTO / EXPLICIT / PATH
+t-sql/queries/select-for-clause-transact-sql	topic	json-xml	ROOT / ELEMENTS / TYPE / XMLSCHEMA
+t-sql/queries/select-for-clause-transact-sql	topic	json-xml	SELECT - FOR clause (Transact-SQL)
+t-sql/queries/select-for-clause-transact-sql	topic	query	FOR BROWSE
+t-sql/queries/select-group-by-transact-sql	topic	grouping	() grand total
+t-sql/queries/select-group-by-transact-sql	topic	grouping	CUBE
+t-sql/queries/select-group-by-transact-sql	topic	grouping	GROUP BY
+t-sql/queries/select-group-by-transact-sql	topic	grouping	GROUPING SETS
+t-sql/queries/select-group-by-transact-sql	topic	grouping	ROLLUP
+t-sql/queries/select-group-by-transact-sql	topic	grouping	SELECT - GROUP BY clause (Transact-SQL)
+t-sql/queries/select-having-transact-sql	topic	grouping	SELECT - HAVING clause (Transact-SQL)
+t-sql/queries/select-into-clause-transact-sql	outside	dml	SELECT - INTO clause (Transact-SQL)
+t-sql/queries/select-order-by-clause-transact-sql	topic	pagination	ASC / DESC / COLLATE
+t-sql/queries/select-order-by-clause-transact-sql	topic	pagination	FETCH FIRST / NEXT n ROWS ONLY
+t-sql/queries/select-order-by-clause-transact-sql	topic	pagination	OFFSET n ROWS
+t-sql/queries/select-order-by-clause-transact-sql	topic	pagination	SELECT - ORDER BY clause (Transact-SQL)
+t-sql/queries/select-over-clause-transact-sql	topic	windows	CURRENT ROW
+t-sql/queries/select-over-clause-transact-sql	topic	windows	ORDER BY
+t-sql/queries/select-over-clause-transact-sql	topic	windows	PARTITION BY
+t-sql/queries/select-over-clause-transact-sql	topic	windows	RANGE
+t-sql/queries/select-over-clause-transact-sql	topic	windows	ROWS
+t-sql/queries/select-over-clause-transact-sql	topic	windows	SELECT - OVER clause (Transact-SQL)
+t-sql/queries/select-over-clause-transact-sql	topic	windows	UNBOUNDED PRECEDING / FOLLOWING
+t-sql/queries/select-qualify-clause-transact-sql	outside	other-version-or-engine	SELECT - QUALIFY clause (Transact-SQL)
+t-sql/queries/select-transact-sql	topic	query	SELECT (Transact-SQL)
+t-sql/queries/select-window-transact-sql	topic	windows	SELECT - WINDOW clause (Transact-SQL)
+t-sql/queries/subqueries-azure-sql-data-warehouse-parallel-data-warehouse	outside	other-version-or-engine	Subqueries
+t-sql/queries/table-value-constructor-transact-sql	topic	query	Table Value Constructor (Transact-SQL)
+t-sql/queries/top-transact-sql	topic	pagination	TOP (Transact-SQL)
+t-sql/queries/top-transact-sql	topic	pagination	TOP (expression) [PERCENT] [WITH TIES]
+t-sql/queries/update-transact-sql	outside	dml	UPDATE (Transact-SQL)
+t-sql/queries/updatetext-transact-sql	outside	dml	UPDATETEXT (Transact-SQL)
+t-sql/queries/where-transact-sql	topic	query	WHERE (Transact-SQL)
+t-sql/queries/with-common-table-expression-transact-sql	topic	query	WITH common_table_expression (Transact-SQL)
+t-sql/queries/writetext-transact-sql	outside	dml	WRITETEXT (Transact-SQL)
+t-sql/spatial-geography/asbinaryzm-geography-data-type	topic	geography	spatial_value.AsBinaryZM()
+t-sql/spatial-geography/asgml-geography-data-type	topic	geography	spatial_value.AsGml ( )
+t-sql/spatial-geography/astextzm-geography-data-type	topic	geography	spatial_value.AsTextZM ()
+t-sql/spatial-geography/bufferwithcurves-geography-data-type	topic	geography	spatial_value.BufferWithCurves ( distance )
+t-sql/spatial-geography/bufferwithtolerance-geography-data-type	topic	geography	spatial_value.BufferWithTolerance ( distance, tolerance, relative )
+t-sql/spatial-geography/collectionaggregate-geography-data-type	topic	geography	geography::CollectionAggregate ( geography_operand )
+t-sql/spatial-geography/convexhullaggregate-geography-data-type	topic	geography	geography::ConvexHullAggregate ( geography_operand )
+t-sql/spatial-geography/curvetolinewithtolerance-geography-data-type	topic	geography	spatial_value.CurveToLineWithTolerance( tolerance, relative )
+t-sql/spatial-geography/envelopeaggregate-geography-data-type	topic	geography	geography::EnvelopeAggregate ( geography_operand )
+t-sql/spatial-geography/envelopeangle-geography-data-type	topic	geography	spatial_value.EnvelopeAngle( )
+t-sql/spatial-geography/envelopecenter-geography-data-type	topic	geography	spatial_value.EnvelopeCenter( )
+t-sql/spatial-geography/extended-methods-on-geography-instances	topic	geography	Extended methods on geography instances
+t-sql/spatial-geography/extended-static-geography-methods	topic	geography	Extended Static Geography Methods
+t-sql/spatial-geography/filter-geography-data-type	topic	geography	spatial_value.Filter ( other_geography )
+t-sql/spatial-geography/geomfromgml-geography-data-type	topic	geography	geography::GeomFromGml ( GML_input, SRID )
+t-sql/spatial-geography/hasm-geography-data-type	topic	geography	spatial_value.HasM
+t-sql/spatial-geography/hasz-geography-data-type	topic	geography	spatial_value.HasZ
+t-sql/spatial-geography/instanceof-geography-data-type	topic	geography	spatial_value.InstanceOf ( 'geography_type')
+t-sql/spatial-geography/isnull-geography-data-type	topic	geography	spatial_value.IsNull
+t-sql/spatial-geography/isvaliddetailed-geography-data-type	topic	geography	spatial_value.IsValidDetailed()
+t-sql/spatial-geography/lat-geography-data-type	topic	geography	spatial_value.Lat
+t-sql/spatial-geography/long-geography-data-type	topic	geography	spatial_value.Long
+t-sql/spatial-geography/m-geography-data-type	topic	geography	spatial_value.M
+t-sql/spatial-geography/makevalid-geography-data-type	topic	geography	spatial_value.MakeValid ()
+t-sql/spatial-geography/mindbcompatibilitylevel-geography-data-type	topic	geography	spatial_value. MinDbCompatibilityLevel ( )
+t-sql/spatial-geography/null-geography-data-type	topic	geography	geography::Null
+t-sql/spatial-geography/numrings-geography-data-type	topic	geography	spatial_value.NumRings ()
+t-sql/spatial-geography/ogc-methods-on-geography-instances	topic	geography	OGC methods on geography instances
+t-sql/spatial-geography/ogc-static-geography-methods	topic	geography	OGC Static Geography Methods
+t-sql/spatial-geography/parse-geography-data-type	topic	geography	geography::Parse ( 'geography_tagged_text' )
+t-sql/spatial-geography/point-geography-data-type	topic	geography	geography::Point ( Lat, Long, SRID )
+t-sql/spatial-geography/reduce-geography-data-type	topic	geography	spatial_value.Reduce ( tolerance )
+t-sql/spatial-geography/reorientobject-geography-data-type	topic	geography	spatial_value.ReorientObject (geography)
+t-sql/spatial-geography/ringn-geography-data-type	topic	geography	spatial_value.RingN (expression )
+t-sql/spatial-geography/shortestlineto-geography-data-type	topic	geography	spatial_value.ShortestLineTo ( geography_other )
+t-sql/spatial-geography/spatial-types-geography-transact-sql	topic	geography	Spatial types - geography
+t-sql/spatial-geography/starea-geography-data-type	topic	geography	spatial_value.STArea ( )
+t-sql/spatial-geography/stasbinary-geography-data-type	topic	geography	spatial_value.STAsBinary ( )
+t-sql/spatial-geography/stastext-geography-data-type	topic	geography	spatial_value.STAsText ( )
+t-sql/spatial-geography/static-aggregate-geography-methods	topic	geography	Static Aggregate Geography Methods
+t-sql/spatial-geography/stbuffer-geography-data-type	topic	geography	spatial_value.STBuffer ( distance )
+t-sql/spatial-geography/stcontains-geography-data-type	topic	geography	spatial_value.STContains ( other_geography )
+t-sql/spatial-geography/stconvexhull-geography-data-type	topic	geography	spatial_value.STConvexHull ( )
+t-sql/spatial-geography/stcurven-geography-data-type	topic	geography	spatial_value.STCurveN( n )
+t-sql/spatial-geography/stcurvetoline-geography-data-type	topic	geography	spatial_value.STCurveToLine()
+t-sql/spatial-geography/stdifference-geography-data-type	topic	geography-stdifference	spatial_value.STDifference ( other_geography )
+t-sql/spatial-geography/stdimension-geography-data-type	topic	geography-stdifference	spatial_value.STDimension ( )
+t-sql/spatial-geography/stdisjoint-geography-data-type	topic	geography-stdifference	spatial_value.STDisjoint ( other_geography )
+t-sql/spatial-geography/stdistance-geography-data-type	topic	geography-stdifference	spatial_value.STDistance ( other_geography )
+t-sql/spatial-geography/stendpoint-geography-data-type	topic	geography-stdifference	spatial_value.STEndPoint ( )
+t-sql/spatial-geography/stequals-geography-data-type	topic	geography-stdifference	spatial_value.STEquals ( other_geography )
+t-sql/spatial-geography/stgeomcollfromtext-geography-data-type	topic	geography-stdifference	geography::STGeomCollFromText ( 'geometrycollection_tagged_text' , SRID )
+t-sql/spatial-geography/stgeomcollfromwkb-geography-data-type	topic	geography-stdifference	geography::STGeomCollFromWKB ( 'WKB_geometrycollection' , SRID )
+t-sql/spatial-geography/stgeometryn-geography-data-type	topic	geography-stdifference	spatial_value.STGeometryN ( expression )
+t-sql/spatial-geography/stgeometrytype-geography-data-type	topic	geography-stdifference	spatial_value.STGeometryType ( )
+t-sql/spatial-geography/stgeomfromtext-geography-data-type	topic	geography-stdifference	geography::STGeomFromText ( 'geography_tagged_text' , SRID )
+t-sql/spatial-geography/stgeomfromwkb-geography-data-type	topic	geography-stdifference	geography::STGeomFromWKB ( 'WKB_geography' , SRID )
+t-sql/spatial-geography/stintersection-geography-data-type	topic	geography-stdifference	spatial_value.STIntersection ( other_geography )
+t-sql/spatial-geography/stintersects-geography-data-type	topic	geography-stdifference	spatial_value.STIntersects ( other_geography )
+t-sql/spatial-geography/stisclosed-geography-data-type	topic	geography-stdifference	spatial_value.STIsClosed ( )
+t-sql/spatial-geography/stisempty-geography-data-type	topic	geography-stdifference	spatial_value.STIsEmpty ( )
+t-sql/spatial-geography/stisvalid-geography-data-type	topic	geography-stdifference	spatial_value.STIsValid ( )
+t-sql/spatial-geography/stlength-geography-data-type	topic	geography-stdifference	spatial_value.STLength ( )
+t-sql/spatial-geography/stlinefromtext-geography-data-type	topic	geography-stdifference	geography::STLineFromText ( 'linestring_tagged_text' , SRID )
+t-sql/spatial-geography/stlinefromwkb-geography-data-type	topic	geography-stdifference	geography::STLineFromWKB ( 'WKB_linestring' , SRID )
+t-sql/spatial-geography/stmlinefromtext-geography-data-type	topic	geography-stdifference	geography::STMLineFromText ( 'multilinestring_tagged_text' , SRID )
+t-sql/spatial-geography/stmlinefromwkb-geography-data-type	topic	geography-stdifference	geography::STMLineFromWKB ( 'WKB_multilinestring' , SRID )
+t-sql/spatial-geography/stmpointfromtext-geography-data-type	topic	geography-stdifference	geography::STMPointFromText ( 'multipoint_tagged_text', SRID )
+t-sql/spatial-geography/stmpointfromwkb-geography-data-type	topic	geography-stdifference	geography::STMPointFromWKB ( 'WKB_multipoint' , SRID )
+t-sql/spatial-geography/stmpolyfromtext-geography-data-type	topic	geography-stdifference	geography::STMPolyFromText ( 'multipolygon_tagged_text' , SRID )
+t-sql/spatial-geography/stmpolyfromwkb-geography-data-type	topic	geography-stdifference	geography::STMPolyFromWKB ( 'WKB_multipolygon' , SRID )
+t-sql/spatial-geography/stnumcurves-geography-data-type	topic	geography-stdifference	spatial_value.STNumCurves()
+t-sql/spatial-geography/stnumgeometries-geography-data-type	topic	geography-stdifference	spatial_value.STNumGeometries ( )
+t-sql/spatial-geography/stnumpoints-geography-data-type	topic	geography-stdifference	spatial_value.STNumPoints ( )
+t-sql/spatial-geography/stoverlaps-geography-data-type	topic	geography-stdifference	spatial_value.STOverlaps ( other_geography )
+t-sql/spatial-geography/stpointfromtext-geography-data-type	topic	geography-stdifference	geography::STPointFromText ( 'point_tagged_text' , SRID )
+t-sql/spatial-geography/stpointfromwkb-geography-data-type	topic	geography-stdifference	geography::STPointFromWKB ( 'WKB_point' , SRID )
+t-sql/spatial-geography/stpointn-geography-data-type	topic	geography-stdifference	spatial_value.STPointN ( expression )
+t-sql/spatial-geography/stpolyfromtext-geography-data-type	topic	geography-stdifference	geography::STPolyFromText ( 'polygon_tagged_text' , SRID )
+t-sql/spatial-geography/stpolyfromwkb-geography-data-type	topic	geography-stdifference	geography::STPolyFromWKB ( 'WKB_polygon' , SRID )
+t-sql/spatial-geography/stsrid-geography-data-type	topic	geography-stdifference	spatial_value.STSrid
+t-sql/spatial-geography/ststartpoint-geography-data-type	topic	geography-ststartpoint	spatial_value.STStartPoint ( )
+t-sql/spatial-geography/stsymdifference-geography-data-type	topic	geography-ststartpoint	spatial_value.STSymDifference ( other_geography )
+t-sql/spatial-geography/stunion-geography-data-type	topic	geography-ststartpoint	spatial_value.STUnion ( other_geography )
+t-sql/spatial-geography/stwithin-geography-data-type	topic	geography-ststartpoint	spatial_value.STWithin ( other_geography )
+t-sql/spatial-geography/tostring-geography-data-type	topic	geography-ststartpoint	spatial_value.ToString ()
+t-sql/spatial-geography/unionaggregate-geography-data-type	topic	geography-ststartpoint	geography::UnionAggregate ( geography_operand )
+t-sql/spatial-geography/z-geography-data-type	topic	geography-ststartpoint	spatial_value.Z
+t-sql/spatial-geometry/asbinaryzm-geometry-datatype	topic	geometry	spatial_value.AsBinaryZM()
+t-sql/spatial-geometry/asgml-geometry-data-type	topic	geometry	spatial_value.AsGml ( )
+t-sql/spatial-geometry/astextzm-geometry-data-type	topic	geometry	spatial_value.AsTextZM ()
+t-sql/spatial-geometry/bufferwithcurves-geometry-data-type	topic	geometry	spatial_value.BufferWithCurves ( distance )
+t-sql/spatial-geometry/bufferwithtolerance-geometry-data-type	topic	geometry	spatial_value.BufferWithTolerance ( distance, tolerance, relative )
+t-sql/spatial-geometry/collectionaggregate-geometry-data-type	topic	geometry	geometry::CollectionAggregate ( geometry_operand )
+t-sql/spatial-geometry/convexhullaggregate-geometry-data-type	topic	geometry	geometry::ConvexHullAggregate ( geometry_operand )
+t-sql/spatial-geometry/curvetolinewithtolerance-geometry-data-type	topic	geometry	spatial_value.CurveToLineWithTolerance ( tolerance, relative )
+t-sql/spatial-geometry/envelopeaggregate-geometry-data-type	topic	geometry	geometry::EnvelopeAggregate ( geometry_operand )
+t-sql/spatial-geometry/extended-methods-on-geometry-instances	topic	geometry	Extended methods on geometry instances
+t-sql/spatial-geometry/extended-static-geometry-methods	topic	geometry	Extended Static Geometry Methods
+t-sql/spatial-geometry/filter-geometry-data-type	topic	geometry	spatial_value.Filter ( other_geometry )
+t-sql/spatial-geometry/geomfromgml-geometry-data-type	topic	geometry	geometry::GeomFromGml ( GML_input, SRID )
+t-sql/spatial-geometry/hasm-geometry-datatype	topic	geometry	spatial_value.HasM
+t-sql/spatial-geometry/hasz-geometry-datatype	topic	geometry	spatial_value.HasZ
+t-sql/spatial-geometry/instanceof-geometry-data-type	topic	geometry	spatial_value.InstanceOf (geometry_type )
+t-sql/spatial-geometry/isnull-geometry-data-type	topic	geometry	spatial_value.IsNull
+t-sql/spatial-geometry/isvaliddetailed-geometry-datatype	topic	geometry	spatial_value.IsValidDetailed()
+t-sql/spatial-geometry/m-geometry-data-type	topic	geometry	spatial_value.M
+t-sql/spatial-geometry/makevalid-geometry-data-type	topic	geometry	spatial_value.MakeValid ()
+t-sql/spatial-geometry/mindbcompatibilitylevel-geometry-data-type	topic	geometry	spatial_value.MinDbCompatibilityLevel ( )
+t-sql/spatial-geometry/null-geometry-data-type	topic	geometry	geometry::Null
+t-sql/spatial-geometry/ogc-methods-on-geometry-instances	topic	geometry	OGC methods on geometry instances
+t-sql/spatial-geometry/ogc-static-geometry-methods	topic	geometry	OGC Static Geometry Methods
+t-sql/spatial-geometry/parse-geometry-data-type	topic	geometry	geometry::Parse ( 'geometry_tagged_text' )
+t-sql/spatial-geometry/point-geometry-data-type	topic	geometry	geometry::Point ( X, Y, SRID )
+t-sql/spatial-geometry/reduce-geometry-data-type	topic	geometry	spatial_value.Reduce ( tolerance )
+t-sql/spatial-geometry/shortestlineto-geometry-data-type	topic	geometry	spatial_value.ShortestLineTo ( geometry_other )
+t-sql/spatial-geometry/spatial-types-geometry-transact-sql	topic	geometry	Spatial types - geometry (Transact-SQL)
+t-sql/spatial-geometry/starea-geometry-data-type	topic	geometry	spatial_value.STArea ( )
+t-sql/spatial-geometry/stasbinary-geometry-data-type	topic	geometry	spatial_value.STAsBinary ( )
+t-sql/spatial-geometry/stastext-geometry-data-type	topic	geometry	spatial_value.STAsText ( )
+t-sql/spatial-geometry/static-aggregate-geometry-methods	topic	geometry	Static Aggregate Geometry Methods
+t-sql/spatial-geometry/stboundary-geometry-data-type	topic	geometry	spatial_value.STBoundary ( )
+t-sql/spatial-geometry/stbuffer-geometry-data-type	topic	geometry	spatial_value.STBuffer ( distance )
+t-sql/spatial-geometry/stcentroid-geometry-data-type	topic	geometry	spatial_value.STCentroid ( )
+t-sql/spatial-geometry/stcontains-geometry-data-type	topic	geometry	spatial_value.STContains ( other_geometry )
+t-sql/spatial-geometry/stconvexhull-geometry-data-type	topic	geometry	spatial_value.STConvexHull ( )
+t-sql/spatial-geometry/stcrosses-geometry-data-type	topic	geometry	spatial_value.STCrosses ( other_geometry )
+t-sql/spatial-geometry/stcurven-geometry-data-type	topic	geometry	spatial_value.STCurveN ( curve_index )
+t-sql/spatial-geometry/stcurvetoline-geometry-data-type	topic	geometry	spatial_value.STCurveToLine ( )
+t-sql/spatial-geometry/stdifference-geometry-data-type	topic	geometry	spatial_value.STDifference ( other_geometry )
+t-sql/spatial-geometry/stdimension-geometry-data-type	topic	geometry	spatial_value.STDimension ( )
+t-sql/spatial-geometry/stdisjoint-geometry-data-type	topic	geometry	spatial_value.STDisjoint ( other_geometry )
+t-sql/spatial-geometry/stdistance-geometry-data-type	topic	geometry-stdistance	spatial_value.STDistance ( other_geometry )
+t-sql/spatial-geometry/stendpoint-geometry-data-type	topic	geometry-stdistance	spatial_value.STEndPoint ( )
+t-sql/spatial-geometry/stenvelope-geometry-data-type	topic	geometry-stdistance	spatial_value.STEnvelope ( )
+t-sql/spatial-geometry/stequals-geometry-data-type	topic	geometry-stdistance	spatial_value.STEquals ( other_geometry )
+t-sql/spatial-geometry/stexteriorring-geometry-data-type	topic	geometry-stdistance	spatial_value.STExteriorRing ( )
+t-sql/spatial-geometry/stgeomcollfromtext-geometry-data-type	topic	geometry-stdistance	geometry::STGeomCollFromText ( 'geometrycollection_tagged_text' , SRID )
+t-sql/spatial-geometry/stgeomcollfromwkb-geometry-data-type	topic	geometry-stdistance	geometry::STGeomCollFromWKB ( 'WKB_geometrycollection' , SRID )
+t-sql/spatial-geometry/stgeometryn-geometry-data-type	topic	geometry-stdistance	spatial_value.STGeometryN ( expression )
+t-sql/spatial-geometry/stgeometrytype-geometry-data-type	topic	geometry-stdistance	spatial_value.STGeometryType ( )
+t-sql/spatial-geometry/stgeomfromtext-geometry-data-type	topic	geometry-stdistance	geometry::STGeomFromText ( 'geometry_tagged_text' , SRID )
+t-sql/spatial-geometry/stgeomfromwkb-geometry-data-type	topic	geometry-stdistance	geometry::STGeomFromWKB ( 'WKB_geometry' , SRID )
+t-sql/spatial-geometry/stinteriorringn-geometry-data-type	topic	geometry-stdistance	spatial_value.STInteriorRingN ( expression )
+t-sql/spatial-geometry/stintersection-geometry-data-type	topic	geometry-stdistance	spatial_value.STIntersection ( other_geometry )
+t-sql/spatial-geometry/stintersects-geometry-data-type	topic	geometry-stdistance	spatial_value.STIntersects ( other_geometry )
+t-sql/spatial-geometry/stisclosed-geometry-data-type	topic	geometry-stdistance	spatial_value.STIsClosed ( )
+t-sql/spatial-geometry/stisempty-geometry-data-type	topic	geometry-stdistance	spatial_value.STIsEmpty ( )
+t-sql/spatial-geometry/stisring-geometry-data-type	topic	geometry-stdistance	spatial_value.STIsRing ( )
+t-sql/spatial-geometry/stissimple-geometry-data-type	topic	geometry-stdistance	spatial_value.STIsSimple ( )
+t-sql/spatial-geometry/stisvalid-geometry-data-type	topic	geometry-stdistance	spatial_value.STIsValid ( )
+t-sql/spatial-geometry/stlength-geometry-data-type	topic	geometry-stdistance	spatial_value.STLength ( )
+t-sql/spatial-geometry/stlinefromtext-geometry-data-type	topic	geometry-stdistance	geometry::STLineFromText ( 'linestring_tagged_text' , SRID )
+t-sql/spatial-geometry/stlinefromwkb-geometry-data-type	topic	geometry-stdistance	geometry::STLineFromWKB ( 'WKB_linestring' , SRID )
+t-sql/spatial-geometry/stmlinefromtext-geometry-data-type	topic	geometry-stdistance	geometry::STMLineFromText ( 'multilinestring_tagged_text' , SRID )
+t-sql/spatial-geometry/stmlinefromwkb-geometry-data-type	topic	geometry-stdistance	geometry::STMLineFromWKB ( 'WKB_multilinestring' , SRID )
+t-sql/spatial-geometry/stmpointfromtext-geometry-data-type	topic	geometry-stdistance	geometry::STMPointFromText ( 'multipoint_tagged_text', SRID )
+t-sql/spatial-geometry/stmpointfromwkb-geometry-data-type	topic	geometry-stdistance	geometry::STMPointFromWKB ( 'WKB_multipoint' , SRID )
+t-sql/spatial-geometry/stmpolyfromtext-geometry-data-type	topic	geometry-stdistance	geometry::STMPolyFromText ( 'multipolygon_tagged_text' , SRID )
+t-sql/spatial-geometry/stmpolyfromwkb-geometry-data-type	topic	geometry-stdistance	geometry::STMPolyFromWKB ( 'WKB_multipolygon' , SRID )
+t-sql/spatial-geometry/stnumcurves-geometry-data-type	topic	geometry-stdistance	spatial_value.STNumCurves()
+t-sql/spatial-geometry/stnumgeometries-geometry-data-type	topic	geometry-stdistance	spatial_value.STNumGeometries ( )
+t-sql/spatial-geometry/stnuminteriorring-geometry-data-type	topic	geometry-stdistance	spatial_value.STNumInteriorRing ( )
+t-sql/spatial-geometry/stnumpoints-geometry-data-type	topic	geometry-stdistance	spatial_value.STNumPoints ( )
+t-sql/spatial-geometry/stoverlaps-geometry-data-type	topic	geometry-stdistance	spatial_value.STOverlaps ( other_geometry )
+t-sql/spatial-geometry/stpointfromtext-geometry-data-type	topic	geometry-stdistance	geometry::STPointFromText ( 'point_tagged_text' , SRID )
+t-sql/spatial-geometry/stpointfromwkb-geometry-data-type	topic	geometry-stdistance	geometry::STPointFromWKB ( 'WKB_point' , SRID )
+t-sql/spatial-geometry/stpointn-geometry-data-type	topic	geometry-stdistance	spatial_value.STPointN ( expression )
+t-sql/spatial-geometry/stpointonsurface-geometry-data-type	topic	geometry-stpointonsurface	spatial_value.STPointOnSurface ( )
+t-sql/spatial-geometry/stpolyfromtext-geometry-data-type	topic	geometry-stpointonsurface	geometry::STPolyFromText ( 'polygon_tagged_text' , SRID )
+t-sql/spatial-geometry/stpolyfromwkb-geometry-data-type	topic	geometry-stpointonsurface	geometry::STPolyFromWKB ( 'WKB_polygon' , SRID )
+t-sql/spatial-geometry/strelate-geometry-data-type	topic	geometry-stpointonsurface	spatial_value.STRelate ( other_geometry, intersection_pattern_matrix )
+t-sql/spatial-geometry/stsrid-geometry-data-type	topic	geometry-stpointonsurface	spatial_value.STSrid
+t-sql/spatial-geometry/ststartpoint-geometry-data-type	topic	geometry-stpointonsurface	spatial_value.STStartPoint ( )
+t-sql/spatial-geometry/stsymdifference-geometry-data-type	topic	geometry-stpointonsurface	spatial_value.STSymDifference ( other_geometry )
+t-sql/spatial-geometry/sttouches-geometry-data-type	topic	geometry-stpointonsurface	spatial_value.STTouches ( other_geometry )
+t-sql/spatial-geometry/stunion-geometry-data-type	topic	geometry-stpointonsurface	spatial_value.STUnion ( other_geometry )
+t-sql/spatial-geometry/stwithin-geometry-data-type	topic	geometry-stpointonsurface	spatial_value.STWithin ( other_geometry )
+t-sql/spatial-geometry/stx-geometry-data-type	topic	geometry-stpointonsurface	spatial_value.STX
+t-sql/spatial-geometry/sty-geometry-data-type	topic	geometry-stpointonsurface	spatial_value.STY
+t-sql/spatial-geometry/tostring-geometry-data-type	topic	geometry-stpointonsurface	spatial_value.ToString ()
+t-sql/spatial-geometry/unionaggregate-geometry-data-type	topic	geometry-stpointonsurface	geometry::UnionAggregate ( geometry_operand )
+t-sql/spatial-geometry/z-geometry-data-type	topic	geometry-stpointonsurface	spatial_value.Z
+t-sql/xml/binding-relational-data-inside-xml-data	topic	json-xml	Binding Relational Data Inside XML Data
+t-sql/xml/delete-xml-dml	outside	dml	delete (XML DML)
+t-sql/xml/exist-method-xml-data-type	topic	json-xml	exist (XQuery)
+t-sql/xml/guidelines-for-using-xml-data-type-methods	topic	json-xml	Guidelines for using xml data type methods
+t-sql/xml/insert-xml-dml	outside	dml	insert (XML DML)
+t-sql/xml/modify-method-xml-data-type	outside	dml	modify() Method (xml Data Type)
+t-sql/xml/nodes-method-xml-data-type	topic	json-xml	nodes (XQuery) as Table(Column)
+t-sql/xml/query-method-xml-data-type	topic	json-xml	query ('XQuery')
+t-sql/xml/replace-value-of-xml-dml	outside	dml	replace value of (XML DML)
+t-sql/xml/value-method-xml-data-type	topic	json-xml	value ( XQuery , SQLType )
+t-sql/xml/with-xmlnamespaces	topic	json-xml	<XML default namespace declaration item> ::= DEFAULT <xml_namespace_uri>
+t-sql/xml/with-xmlnamespaces	topic	json-xml	<xml_namespace_prefix> ::= <identifier>
+t-sql/xml/with-xmlnamespaces	topic	json-xml	WITH XMLNAMESPACES ( <XML namespace declaration item> [ { , <XML namespace declaration item> }...] ) <XML namespace declaration item> ::= <xml_namespace_uri> AS <xml_namespace_prefix> | <XML default namespace declaration item> <xml_namespace_uri> ::= <character string literal>
+t-sql/xml/xml-data-modification-language-xml-dml	outside	dml	XML Data Modification Language (XML DML)
+t-sql/xml/xml-data-type-methods	topic	json-xml	xml Data Type Methods
+t-sql/xml/xml-schema-namespace	topic	json-xml	xml_schema_namespace( Relational_schema , XML_schema_collection_name , [ Namespace ] )
+t-sql/xml/xml-transact-sql	topic	json-xml	xml [ ( [ CONTENT | DOCUMENT ] xml_schema_collection ) ]

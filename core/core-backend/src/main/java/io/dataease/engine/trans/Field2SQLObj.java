@@ -16,6 +16,7 @@ import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.*;
+import java.util.regex.Pattern;
 
 import static io.dataease.constant.SQLConstants.FIELD_DOT_FIX;
 
@@ -24,10 +25,22 @@ import static io.dataease.constant.SQLConstants.FIELD_DOT_FIX;
  */
 public class Field2SQLObj {
 
+    // 仅计算字段校验按完整函数名识别聚合，避免将 BIT_COUNT 当作 COUNT。
+    private static final Pattern PREVIEW_AGGREGATE = Pattern.compile(
+            "\\b(?:" + String.join("|", FunctionConstant.AGG_FUNC) + ")\\s*\\(", Pattern.CASE_INSENSITIVE);
+
     public static void field2sqlObj(SQLMeta meta, List<DatasetTableFieldDTO> fields, List<DatasetTableFieldDTO> originFields, boolean isCross, Map<Long, DatasourceSchemaDTO> dsMap, List<CalParam> fieldParam, List<CalParam> chartParam, PluginManageApi pluginManage, boolean forSqlbot) {
+        field2sqlObj(meta, fields, originFields, isCross, dsMap, fieldParam, chartParam, pluginManage, forSqlbot, null);
+    }
+
+    /** Returns whether this projection replaced the requested field's expanded aggregate with a placeholder. */
+    public static boolean field2sqlObj(SQLMeta meta, List<DatasetTableFieldDTO> fields, List<DatasetTableFieldDTO> originFields,
+                                       boolean isCross, Map<Long, DatasourceSchemaDTO> dsMap, List<CalParam> fieldParam,
+                                       List<CalParam> chartParam, PluginManageApi pluginManage, boolean forSqlbot, Long previewFieldId) {
+        boolean aggregatePlaceholder = false;
         SQLObj tableObj = meta.getTable();
         if (ObjectUtils.isEmpty(tableObj)) {
-            return;
+            return false;
         }
         Map<String, String> paramMap = Utils.mergeParam(fieldParam, chartParam);
         List<SQLObj> xFields = new ArrayList<>();
@@ -54,11 +67,10 @@ public class Field2SQLObj {
                         originField = calcFieldExp;
                     }
                     // 此处是数据集预览，获取数据库原始字段枚举值等操作使用，如果遇到聚合函数则将originField设置为null
-                    for (String func : FunctionConstant.AGG_FUNC) {
-                        if (Utils.matchFunction(func, calcFieldExp)) {
-                            originField = null;
-                            break;
-                        }
+                    boolean target = previewFieldId != null && previewFieldId.equals(x.getId());
+                    if (containsAggregate(calcFieldExp, target)) {
+                        if (target) aggregatePlaceholder = true;
+                        originField = null;
                     }
                 } else if (ObjectUtils.isNotEmpty(x.getExtField()) && Objects.equals(x.getExtField(), ExtFieldConstant.EXT_COPY)) {
                     if (StringUtils.equalsIgnoreCase(dsType, "es")) {
@@ -94,11 +106,20 @@ public class Field2SQLObj {
                     fieldAlias = String.format(FIELD_DOT_FIX, fieldAlias);
                 }
                 // 处理横轴字段
-                xFields.add(getXFields(x, originField, fieldAlias, isCross));
+                xFields.add(getXFields(x, originField, fieldAlias, isCross, dsType));
             }
         }
         meta.setXFields(xFields);
         meta.setXFieldsDialect(fieldsDialect);
+        return aggregatePlaceholder;
+    }
+
+    private static boolean containsAggregate(String expression, boolean previewTarget) {
+        if (previewTarget) return PREVIEW_AGGREGATE.matcher(expression).find();
+        for (String func : FunctionConstant.AGG_FUNC) {
+            if (Utils.matchFunction(func, expression)) return true;
+        }
+        return false;
     }
 
     public static void field2sqlObj(SQLMeta meta, List<DatasetTableFieldDTO> fields, List<DatasetTableFieldDTO> originFields, boolean isCross, Map<Long, DatasourceSchemaDTO> dsMap, List<CalParam> fieldParam, List<CalParam> chartParam, PluginManageApi pluginManage) {
@@ -106,6 +127,10 @@ public class Field2SQLObj {
     }
 
     public static SQLObj getXFields(DatasetTableFieldDTO f, String originField, String fieldAlias, boolean isCross) {
+        return getXFields(f, originField, fieldAlias, isCross, null);
+    }
+
+    private static SQLObj getXFields(DatasetTableFieldDTO f, String originField, String fieldAlias, boolean isCross, String dsType) {
         String fieldName = "";
         if (originField != null) {
             // 处理横轴字段
@@ -123,6 +148,8 @@ public class Field2SQLObj {
                     }
                     fieldName = originField;
                 }
+            } else if (EsNumericField.applies(f, isCross, dsType)) {
+                fieldName = EsNumericField.expression(f, originField);
             } else if (Objects.equals(f.getDeExtractType(), DeTypeConstants.DE_STRING)) {
                 if (Objects.equals(f.getDeType(), DeTypeConstants.DE_INT)) {
                     fieldName = skipNumericCast(f.getType()) ? originField : String.format(SQLConstants.CAST, originField, SQLConstants.DEFAULT_INT_FORMAT);

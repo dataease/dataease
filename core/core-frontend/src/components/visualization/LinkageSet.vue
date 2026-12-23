@@ -172,9 +172,11 @@
               style="height: 100%"
               class="custom-position"
             >
-              <Icon name="dv-empty"
-                ><dvEmpty style="width: 125px; height: 125px" class="svg-icon"
-              /></Icon>
+              <img
+                :src="emptyStateIcons['select-left-resource']"
+                style="width: 125px; height: 125px"
+                alt=""
+              />
               <span style="margin-top: 8px; font-size: 14px">
                 {{ t('visualization.indicator_linkage') }}</span
               >
@@ -279,9 +281,11 @@
               </el-row>
             </el-row>
             <el-row v-else style="height: 100%" class="custom-position">
-              <Icon name="dv-empty"
-                ><dvEmpty style="width: 125px; height: 125px" class="svg-icon"
-              /></Icon>
+              <img
+                :src="emptyStateIcons['select-left-resource']"
+                style="width: 125px; height: 125px"
+                alt=""
+              />
               <span style="margin-top: 8px; font-size: 14px">
                 {{ t('visualization.select_linkage_tips') }}</span
               >
@@ -306,13 +310,14 @@ import { iconChartMap } from '@/components/icon-group/chart-list'
 import datasetOutline from '@/assets/svg/dataset-outline.svg'
 import dvLinkTarget from '@/assets/svg/dv-link-target.svg'
 import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
-import dvEmpty from '@/assets/svg/dv-empty.svg'
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { queryVisualizationJumpInfo } from '@/api/visualization/linkJump'
 import { reactive, ref, nextTick, watch, computed } from 'vue'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { storeToRefs } from 'pinia'
 import { ElMessage } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
+import { useEmitt } from '@/hooks/web/useEmitt'
 import { fieldType } from '@/utils/attr'
 import {
   getPanelAllLinkageInfo,
@@ -559,30 +564,40 @@ const saveLinkageSetting = () => {
     return
   }
 
+  const canvas = dvInfo.value
+  const sourceComponent = curComponent.value
+  const linkageActive = customLinkageActive.value.linkageActive
   const request = {
-    dvId: dvInfo.value.id,
+    dvId: canvas.id,
     sourceViewId: state.viewId,
     linkageInfo: curLinkageTargetViewsInfo.value
   }
+  const isCurrent = () => dvInfo.value === canvas && canvas.id === request.dvId
   loading.value = true
   saveLinkage(request)
     .then(() => {
-      curComponent.value.actionSelection.linkageActive = customLinkageActive.value.linkageActive
+      if (!isCurrent()) return
+      dvMainStore.clearViewLinkage(request.sourceViewId)
+      useEmitt().emitter.emit('clearPanelLinkage', { viewId: request.sourceViewId })
+      if (sourceComponent?.id === request.sourceViewId) {
+        sourceComponent.actionSelection.linkageActive = linkageActive
+      }
       snapshotStore.recordSnapshotCache('saveLinkageSetting')
       ElMessage.success('保存成功')
       // 刷新联动信息
-      getPanelAllLinkageInfo(dvInfo.value.id).then(rsp => {
-        dvMainStore.setNowPanelTrackInfo(rsp.data)
+      getPanelAllLinkageInfo(request.dvId).then(rsp => {
+        if (isCurrent()) dvMainStore.setNowPanelTrackInfo(rsp.data)
       })
       cancelLinkageSetting()
       // 刷新跳转信息
-      queryVisualizationJumpInfo(dvInfo.value.id).then(rsp => {
+      queryVisualizationJumpInfo(request.dvId).then(rsp => {
+        if (!isCurrent()) return
         dvMainStore.setNowPanelJumpInfo(rsp.data)
         cancel()
       })
-      loading.value = false
     })
-    .catch(() => {
+    .catch(() => undefined)
+    .finally(() => {
       loading.value = false
     })
 }

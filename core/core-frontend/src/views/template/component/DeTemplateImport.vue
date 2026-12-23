@@ -85,11 +85,12 @@
 <script lang="ts" setup>
 import { Plus, Upload } from '@element-plus/icons-vue'
 import { save, nameCheck, findOne, categoryTemplateNameCheck } from '@/api/template'
-import { computed, reactive, ref } from 'vue'
+import { computed, h, reactive, ref, type PropType } from 'vue'
 import { imgUrlTrans } from '@/utils/imgUtils'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
 import { MAX_MATERIAL_PACKAGE_BYTES } from '@/api/material'
+import { presentError } from '@/config/axios/errorPresenter'
 const emits = defineEmits(['closeEditTemplateDialog', 'refresh', 'addCategoryInfo'])
 const { t } = useI18n()
 const filesRef = ref(null)
@@ -101,7 +102,7 @@ const props = defineProps({
     required: true
   },
   templateCategories: {
-    type: Array,
+    type: Array as PropType<{ id: string; name: string }[]>,
     required: true
   },
   optType: {
@@ -250,64 +251,62 @@ const getRefreshPInfo = () => {
   }
 }
 
-const importTemplate = () => {
+const showImportResult = (overwrite: boolean, warnings?: string[]) => {
+  const title = overwrite ? t('template_manage.cover_success') : t('template_manage.import_success')
+  if (!warnings?.length) {
+    ElMessage.success(title)
+    return
+  }
+
+  ElMessageBox.alert(
+    h('div', [
+      h('p', t('template_manage.skipped_images')),
+      h(
+        'ul',
+        { class: 'template-import-warnings' },
+        warnings.map(warning => h('li', String(warning)))
+      )
+    ]),
+    title,
+    { type: 'warning', confirmButtonText: t('common.sure') }
+  ).catch(() => undefined)
+}
+
+const importTemplate = async () => {
   const nameCheckRequest = {
     pid: state.templateInfo.pid,
     name: state.templateInfo.name,
     categories: state.templateInfo.categories,
     optType: props.optType
   }
-  categoryTemplateNameCheck(nameCheckRequest)
-    .then(response => {
-      if (response.data.indexOf('exist') > -1) {
-        ElMessageBox.confirm(t('template_manage.hint'), {
-          tip: t('template_manage.cover_exists_hint'),
-          confirmButtonType: 'danger',
-          type: 'warning',
-          autofocus: false,
-          showClose: false
-        })
-          .then(() => {
-            save(state.templateInfo)
-              .then(() => {
-                ElMessage.success(t('template_manage.cover_success'))
-                emits('refresh', getRefreshPInfo())
-                emits('closeEditTemplateDialog')
-              })
-              .finally(() => {
-                loading.value = false
-              })
-          })
-          .catch(() => {
-            loading.value = false
-          })
-      } else {
-        // 全局名称校验
-        nameCheck(nameCheckRequest)
-          .then(response => {
-            if (response.data.indexOf('exist') > -1) {
-              ElMessage.warning(t('template_manage.exists_name_hint'))
-              loading.value = false
-            } else {
-              save(state.templateInfo)
-                .then(() => {
-                  ElMessage.success(t('template_manage.import_success'))
-                  emits('refresh', getRefreshPInfo())
-                  emits('closeEditTemplateDialog')
-                })
-                .finally(() => {
-                  loading.value = false
-                })
-            }
-          })
-          .catch(() => {
-            loading.value = false
-          })
+  try {
+    const categoryCheck = await categoryTemplateNameCheck(nameCheckRequest)
+    const overwrite = categoryCheck.data.includes('exist')
+    if (overwrite) {
+      await ElMessageBox.confirm(t('template_manage.hint'), {
+        tip: t('template_manage.cover_exists_hint'),
+        confirmButtonType: 'danger',
+        type: 'warning',
+        autofocus: false,
+        showClose: false
+      })
+    } else {
+      const globalCheck = await nameCheck(nameCheckRequest)
+      if (globalCheck.data.includes('exist')) {
+        ElMessage.warning(t('template_manage.exists_name_hint'))
+        return
       }
-    })
-    .catch(() => {
-      loading.value = false
-    })
+    }
+
+    const response = await save(state.templateInfo)
+    showImportResult(overwrite, response.data?.importWarnings)
+    emits('refresh', getRefreshPInfo())
+    emits('closeEditTemplateDialog')
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') presentError(error)
+  } finally {
+    loading.value = false
+  }
 }
 
 const handleFileChange = e => {
@@ -389,6 +388,16 @@ if (props.templateId) {
 </style>
 
 <style lang="less">
+.template-import-warnings {
+  max-height: 40vh;
+  padding-left: 20px;
+  margin: 8px 0 0;
+  overflow-y: auto;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+  list-style: disc;
+}
+
 .flex-template {
   width: 100%;
   display: flex;

@@ -2,11 +2,9 @@ package io.dataease.config;
 
 import io.dataease.api.template.request.TemplateManageRequest;
 import io.dataease.api.visualization.request.DataVisualizationBaseRequest;
-import io.dataease.exception.DEException;
-import io.dataease.i18n.Translator;
-import io.dataease.result.ResultCode;
 import io.dataease.utils.MaterialDocuments;
 import io.dataease.utils.MaterialReferences;
+import io.dataease.visualization.manage.ImageImportValidation;
 import io.dataease.visualization.manage.ImportedImageManage;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
@@ -25,10 +23,13 @@ import java.util.Set;
 public class MaterialImportAspect {
     private final ImportedImageManage importedImages;
     private final TransactionTemplate transactions;
+    private final TransactionTemplate canvasTransactions;
 
     public MaterialImportAspect(ImportedImageManage importedImages, PlatformTransactionManager manager) {
         this.importedImages = importedImages;
         this.transactions = new TransactionTemplate(manager);
+        this.canvasTransactions = new TransactionTemplate(manager);
+        this.canvasTransactions.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
     @Around("execution(* io.dataease.visualization.server.DataVisualizationServer.saveCanvas(..)) || "
@@ -58,7 +59,7 @@ public class MaterialImportAspect {
         Set<String> images = importedImages.imageReferences(style, components);
         Object[] result = new Object[1];
         Throwable[] error = new Throwable[1];
-        transactions.executeWithoutResult(status -> {
+        (method.equals("saveCanvas") ? canvasTransactions : transactions).executeWithoutResult(status -> {
             // The preview can be edited before saving. Restore only the images still in use.
             Map<String, String> mapping = importedImages.restore(bundle, images);
             if (argument instanceof DataVisualizationBaseRequest request) {
@@ -73,9 +74,13 @@ public class MaterialImportAspect {
                 validateComplete(request.getCanvasStyleData(), request.getComponentData(), request.getDynamicData());
             } else {
                 var request = (TemplateManageRequest) argument;
-                request.setTemplateStyle(MaterialDocuments.remap(request.getTemplateStyle(), mapping));
-                request.setTemplateData(MaterialDocuments.remap(request.getTemplateData(), mapping));
-                request.setDynamicData(MaterialDocuments.remap(request.getDynamicData(), mapping));
+                try {
+                    request.setTemplateStyle(MaterialDocuments.remap(request.getTemplateStyle(), mapping));
+                    request.setTemplateData(MaterialDocuments.remap(request.getTemplateData(), mapping));
+                    request.setDynamicData(MaterialDocuments.remap(request.getDynamicData(), mapping));
+                } catch (IllegalArgumentException e) {
+                    throw ImageImportValidation.invalid("i18n_import_bundle_references");
+                }
                 validateComplete(request.getTemplateStyle(), request.getTemplateData(), request.getDynamicData());
             }
             try { result[0] = point.proceed(); }
@@ -91,7 +96,7 @@ public class MaterialImportAspect {
         try {
             MaterialReferences.collect(documents);
         } catch (IllegalArgumentException e) {
-            throw new DEException(ResultCode.PARAM_IS_INVALID.code(), Translator.get("i18n_static_resource_invalid"));
+            throw ImageImportValidation.invalid("i18n_import_bundle_references");
         }
     }
 }

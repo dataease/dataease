@@ -66,31 +66,31 @@ public class SqlServerEngineProvider extends EngineProvider {
                         rowValues.add("null");
                     }
                 } else {
-                    String escaped = strings[i].replace("\\", "\\\\").replace("'", "\\'");
                     Integer deExtractType = tableField.getDeExtractType();
                     if (Integer.valueOf(0).equals(deExtractType)) {
-                        rowValues.add("N'" + escaped + "'");
+                        rowValues.add(quoteUnicodeTextLiteral(strings[i]));
                     } else if (Integer.valueOf(1).equals(deExtractType)) {
-                        rowValues.add("'" + escaped + "'");
+                        rowValues.add(quoteTextLiteral(strings[i]));
                     } else {
-                        rowValues.add(escaped);
+                        rowValues.add(numericLiteral(strings[i], tableField));
                     }
                 }
             }
             values.append("(").append(String.join(",", rowValues)).append("),");
         }
         String insetSql = insertSql + values.substring(0, values.length() - 1);
-        if (dsType.contains(DatasourceConfiguration.DatasourceType.API.name())) {
+        if (dsType.contains(DatasourceConfiguration.DatasourceType.API.name())
+                || dsType.contains(DatasourceConfiguration.DatasourceType.Excel.name())) {
             List<TableField> keys = tableFields.stream().filter(tableField -> tableField.isPrimaryKey() && tableField.isChecked()).toList();
             List<TableField> notKeys = tableFields.stream().filter(tableField -> tableField.isChecked() && !tableField.isPrimaryKey()).toList();
             if (CollectionUtils.isNotEmpty(keys) && extractType.equals(DatasourceServer.UpdateType.add_scope)) {
                 String keyColumns = keys.stream().map(f -> bracketIdentifier(f.getName())).collect(Collectors.joining(","));
                 insetSql = insetSql + " ON CONFLICT (" + keyColumns + ") DO UPDATE SET ";
-                List<String> updateColumes = new ArrayList<>();
+                List<String> updateColumns = new ArrayList<>();
                 for (TableField notKey : notKeys) {
-                    updateColumes.add(bracketIdentifier(notKey.getName()) + " = EXCLUDED." + bracketIdentifier(notKey.getName()));
+                    updateColumns.add(bracketIdentifier(notKey.getName()) + " = EXCLUDED." + bracketIdentifier(notKey.getName()));
                 }
-                insetSql = insetSql + updateColumes.stream().collect(Collectors.joining(","));
+                insetSql = insetSql + updateColumns.stream().collect(Collectors.joining(","));
             }
         }
 
@@ -122,6 +122,25 @@ public class SqlServerEngineProvider extends EngineProvider {
                 + ", " + table + ", 'OBJECT'; EXEC sp_rename " + oldTable + ", " + tmpTable + ", 'OBJECT'";
         String dropTableSql = "DROP TABLE " + tmpTable;
         return replaceTableSql + ";" + dropTableSql;
+    }
+
+    @Override
+    public List<TableSwitchStep> switchSteps(String name, CoreDeEngine engine) {
+        String table = bracketIdentifier(name);
+        String tmpTable = bracketIdentifier(TableUtils.tmpName(name));
+        String oldTable = bracketIdentifier(name + "_tmp");
+        return List.of(
+                new TableSwitchStep("EXEC sp_rename " + table + ", " + oldTable + ", 'OBJECT'",
+                        "EXEC sp_rename " + oldTable + ", " + table + ", 'OBJECT'"),
+                new TableSwitchStep("EXEC sp_rename " + tmpTable + ", " + table + ", 'OBJECT'",
+                        "EXEC sp_rename " + table + ", " + tmpTable + ", 'OBJECT'"),
+                new TableSwitchStep("EXEC sp_rename " + oldTable + ", " + tmpTable + ", 'OBJECT'",
+                        "EXEC sp_rename " + tmpTable + ", " + oldTable + ", 'OBJECT'"));
+    }
+
+    @Override
+    public boolean transactionalDdl() {
+        return true;
     }
 
     @Override

@@ -10,7 +10,7 @@ import { useEmitt } from '@/hooks/web/useEmitt'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import { useEmbedded } from '@/store/modules/embedded'
-import { copyChartField, deleteChartField } from '@/api/chart'
+import { deleteSpreadsheetField } from '../../api/copy'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_more_vertical_outlined from '@/assets/svg/icon_more-vertical_outlined.svg'
 import icon_sheet_datareference_outlined from '@/assets/svg/icon_sheet-datareference_outlined.svg'
@@ -52,6 +52,11 @@ const hasDataset = computed(() =>
 const selectedDataset = ref('')
 const lastLoadedDatasetKey = ref('')
 const fieldActionLoading = ref(false)
+const fieldActions = inject<Ref<number>>('spreadsheetFieldActions')
+const setFieldActionLoading = (loading: boolean) => {
+  fieldActionLoading.value = loading
+  if (fieldActions) fieldActions.value += loading ? 1 : -1
+}
 
 // 搜索关键字
 const searchKeyword = ref('')
@@ -234,8 +239,12 @@ const canCopyField = (field: FieldItemData): boolean => {
 }
 
 const canDeleteField = (field: FieldItemData): boolean => {
-  // 列表已按当前归属加载，和仪表板一样用 chartId 识别副本，兼容旧接口的数字 ID。
-  return Boolean(field.chartId) && field.id !== 'count' && String(field.id) !== '-1'
+  return (
+    Boolean(field.chartId) &&
+    String(field.chartId) === String(pluginConfig?.value?.fieldOwnerId) &&
+    field.id !== 'count' &&
+    String(field.id) !== '-1'
+  )
 }
 
 const copyField = async (field: FieldItemData) => {
@@ -247,13 +256,12 @@ const copyField = async (field: FieldItemData) => {
   if (lastLoadedDatasetKey.value !== datasetKey) return
   const api = univerApi?.value
   const runtime = pluginRuntimeRegistry.get(config.type)
-  if (!api || !runtime?.ensureFieldOwnerId) return
-  const fieldOwnerId = runtime.ensureFieldOwnerId({ univerApi: api, config })
-  if (!fieldOwnerId) return
+  if (!api || !runtime?.copyField) return
 
-  fieldActionLoading.value = true
+  setFieldActionLoading(true)
   try {
-    await copyChartField(field.id, fieldOwnerId)
+    const fieldOwnerId = await runtime.copyField({ univerApi: api, config, fieldId: field.id })
+    if (!fieldOwnerId) return
     const current = pluginConfig?.value
     if (
       current?.id === config.id &&
@@ -264,9 +272,9 @@ const copyField = async (field: FieldItemData) => {
       await syncDatasetFieldsFromPluginConfig()
     }
   } catch {
-    // 请求失败由统一拦截器提示，保留已分配的归属标识供重试使用。
+    // 请求失败由统一拦截器提示。
   } finally {
-    fieldActionLoading.value = false
+    setFieldActionLoading(false)
   }
 }
 
@@ -275,10 +283,11 @@ const deleteField = async (field: FieldItemData) => {
   if (fieldActionLoading.value || !config?.data.datasetId || !canDeleteField(field)) return
 
   const datasetKey = `${config.id}:${config.data.datasetId}:${config.fieldOwnerId}`
-  if (lastLoadedDatasetKey.value !== datasetKey) return
-  fieldActionLoading.value = true
+  const api = univerApi?.value
+  if (lastLoadedDatasetKey.value !== datasetKey || !api) return
+  setFieldActionLoading(true)
   try {
-    await deleteChartField(field.id)
+    await deleteSpreadsheetField(api, field.id)
     const current = pluginConfig?.value
     const currentKey = `${current?.id}:${current?.data.datasetId}:${current?.fieldOwnerId}`
     if (currentKey === datasetKey) {
@@ -288,7 +297,7 @@ const deleteField = async (field: FieldItemData) => {
   } catch {
     // 删除失败由统一拦截器提示，字段列表保持原样以便重试。
   } finally {
-    fieldActionLoading.value = false
+    setFieldActionLoading(false)
   }
 }
 

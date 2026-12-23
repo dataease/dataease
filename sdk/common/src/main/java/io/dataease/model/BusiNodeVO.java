@@ -20,6 +20,12 @@ public class BusiNodeVO implements TreeResultModel<BusiNodeVO>, Serializable {
     @JsonSerialize(using = ToStringSerializer.class)
     @Schema(description = "ID")
     private Long id;
+    @JsonSerialize(using = ToStringSerializer.class)
+    @Schema(description = "所属组织ID")
+    private Long orgId;
+    @JsonSerialize(using = ToStringSerializer.class)
+    @Schema(description = "实际父目录ID")
+    private Long pid;
     @Schema(description = "名称")
     private String name;
     @Schema(description = "是否叶子")

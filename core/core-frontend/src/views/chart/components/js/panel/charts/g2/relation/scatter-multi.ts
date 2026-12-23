@@ -113,6 +113,16 @@ const formatLabelValue = (value: unknown, formatter?: Record<string, any>) => {
  * 多维散点图
  */
 export class MultiScatter extends G2ChartView {
+  // 多维散点图展示原始数据点，不开放汇总菜单及基于汇总值的快速计算
+  summary = false
+  quickCalc = false
+  /**
+   * 各指标轴均不接收内置记录数；xAxis 另声明可接收日期维度，避免限制其他候选轴
+   */
+  quotaFilter: AxisFieldFilter = { excludeIds: ['-1'], errorMessage: 'chart.axis_count_invalid' }
+  // 原始数据点的字段标签不显示汇总后缀
+  showSummary = false
+
   properties: EditorProperty[] = [
     'background-overall-component',
     'border-style',
@@ -191,23 +201,31 @@ export class MultiScatter extends G2ChartView {
       allowEmpty: false
     },
     xAxis: {
+      fieldFilter: {
+        alternatives: [{ type: 'q' }, { type: 'd', deTypes: [1] }],
+        excludeIds: ['-1'],
+        errorMessage: 'chart.error_d_not_time_2_q'
+      },
       name: `${t('chart.x_axis')} / ${t('chart.time_dimension_or_quota')}`,
       limit: 1,
       allowEmpty: false
     },
     yAxis: {
+      fieldFilter: this.quotaFilter,
       ...this['axisConfig'].yAxis,
       name: `${t('chart.y_axis')} / ${t('chart.quota')}`,
       limit: 1,
       allowEmpty: false
     },
     yAxisExt: {
+      fieldFilter: this.quotaFilter,
       name: `${t('chart.lightness')} / ${t('chart.quota')}`,
       type: 'q',
       limit: 1,
       allowEmpty: true
     },
     extBubble: {
+      fieldFilter: this.quotaFilter,
       name: `${t('chart.radar_size')} / ${t('chart.quota')}`,
       type: 'q',
       limit: 1,
@@ -571,7 +589,10 @@ export class MultiScatter extends G2ChartView {
               result.push({
                 color: markerColor,
                 name: getFieldName(chart.yAxis[0]),
-                value: valueFormatter(head.y ?? head.value, formatter.formatterCfg)
+                value: valueFormatter(
+                  head.y ?? head.value,
+                  formatter.formatterCfg ?? tooltipAttr.tooltipFormatter
+                )
               })
             }
             if (chart.extBubble?.[0]) {
@@ -580,7 +601,10 @@ export class MultiScatter extends G2ChartView {
               result.push({
                 color: markerColor,
                 name: getFieldName(chart.extBubble[0]),
-                value: valueFormatter(head.popSize, formatter.formatterCfg)
+                value: valueFormatter(
+                  head.popSize,
+                  formatter.formatterCfg ?? tooltipAttr.tooltipFormatter
+                )
               })
             }
             if (chart.yAxisExt?.[0]) {
@@ -589,7 +613,10 @@ export class MultiScatter extends G2ChartView {
               result.push({
                 color: markerColor,
                 name: getFieldName(chart.yAxisExt[0]),
-                value: valueFormatter(head.lightness, formatter.formatterCfg)
+                value: valueFormatter(
+                  head.lightness,
+                  formatter.formatterCfg ?? tooltipAttr.tooltipFormatter
+                )
               })
             }
             head.dynamicTooltipValue?.forEach(item => {

@@ -1,6 +1,8 @@
 import type { LabelTransformComponent } from '@antv/g2/esm/runtime'
 
-/** Post-layout text fitting; leave sector data and connector origins unchanged. */
+/**
+ * 排布后适配标签文字，保留扇区数据与引导线起点
+ */
 export const CircularLabelOverflow: LabelTransformComponent<{ fullDisplay?: boolean }> =
   ({ fullDisplay = false } = {}) =>
   (labels, { layout }) => {
@@ -11,6 +13,18 @@ export const CircularLabelOverflow: LabelTransformComponent<{ fullDisplay?: bool
       layout.y + layout.height - (layout.marginBottom || 0) - (layout.paddingBottom || 0)
     const candidates = labels
       .map(label => {
+        // G2 复用标签时会恢复 connector，但可能保留上一轮的透明度
+        if (Number(label.style.opacity) === 0 && label.style.connector === true) {
+          label.style.opacity = 1
+        }
+        if (Number(label.style.opacity) === 0) {
+          label.style.visibility = 'hidden'
+          label.style.connectorVisibility = 'hidden'
+          label.children.forEach(child => {
+            child.style.visibility = 'hidden'
+          })
+          return null
+        }
         const text = label.querySelector('text')
         if (!text) return null
         const original = String(label.style.text ?? '')
@@ -44,12 +58,18 @@ export const CircularLabelOverflow: LabelTransformComponent<{ fullDisplay?: bool
           const b = text.getBounds()
           const dx = Math.max(left, Math.min(b.min[0], right - (b.max[0] - b.min[0]))) - b.min[0]
           const dy = Math.max(top, Math.min(b.min[1], bottom - (b.max[1] - b.min[1]))) - b.min[1]
-          // Keep the sector-side bend in world coordinates when the text moves.
+          // 文字移动时调整折点，避免折点越过文字侧端点造成反折
           const points = label.style.connectorPoints
           if (Array.isArray(points) && points.length) {
-            label.style.connectorPoints = points.map((point, index) =>
+            const adjusted = points.map((point, index) =>
               index === 0 ? [point[0] - dx, point[1] - dy] : [...point]
             )
+            if (adjusted.length > 1) {
+              adjusted[0][0] = isRight
+                ? Math.min(adjusted[0][0], adjusted[1][0])
+                : Math.max(adjusted[0][0], adjusted[1][0])
+            }
+            label.style.connectorPoints = adjusted
           }
           label.style.x = Number(label.style.x) + dx
           label.style.y = Number(label.style.y) + dy
@@ -76,7 +96,13 @@ export const CircularLabelOverflow: LabelTransformComponent<{ fullDisplay?: bool
     candidates.forEach(candidate => {
       const bounds = candidate.text.getBounds()
       const hidden = !fullDisplay && accepted.some(other => overlaps(bounds, other))
-      candidate.label.style.visibility = hidden ? 'hidden' : 'visible'
+      const visibility = hidden ? 'hidden' : 'visible'
+      // Canvas 子图元不继承父级显隐，重绘时也必须能恢复引导线和背景
+      candidate.label.style.visibility = visibility
+      candidate.label.style.connectorVisibility = visibility
+      candidate.label.children.forEach(child => {
+        child.style.visibility = visibility
+      })
       if (!hidden) accepted.push(bounds)
     })
     return labels

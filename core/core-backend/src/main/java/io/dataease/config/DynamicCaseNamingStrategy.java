@@ -1,10 +1,13 @@
 package io.dataease.config;
 
+import java.util.Locale;
+
 import org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy;
 import org.hibernate.boot.model.naming.Identifier;
 import org.hibernate.dialect.Dialect;
 import org.hibernate.dialect.DmDialect;
 import org.hibernate.dialect.OracleDialect;
+import org.hibernate.dialect.SQLServerDialect;
 import org.hibernate.engine.jdbc.env.spi.JdbcEnvironment;
 
 import java.nio.charset.StandardCharsets;
@@ -49,7 +52,7 @@ public class DynamicCaseNamingStrategy extends CamelCaseToUnderscoresNamingStrat
 
     private static boolean isOracleKeyword(String word) {
         if (word == null) return false;
-        return ORACLE_KEYWORDS.contains(word.toUpperCase());
+        return ORACLE_KEYWORDS.contains(word.toUpperCase(Locale.ROOT));
     }
 
     /**
@@ -92,8 +95,11 @@ public class DynamicCaseNamingStrategy extends CamelCaseToUnderscoresNamingStrat
         if (currentTableName.get().startsWith("QRTZ_")) {
             identifier = Identifier.toIdentifier(name.getText().toUpperCase());
         }
-        // Oracle及兼容数据库(达梦等)特殊处理
         Dialect dialect = context.getDialect();
+        if (dialect instanceof SQLServerDialect && "checkpoint".equalsIgnoreCase(identifier.getText())) {
+            identifier = Identifier.toIdentifier(identifier.getText(), true);
+        }
+        // Oracle及兼容数据库(达梦等)特殊处理
         if (dialect instanceof OracleDialect || dialect instanceof DmDialect) {
             if ("uid".equalsIgnoreCase(identifier.getText())) {
                 identifier = Identifier.toIdentifier("uid", true);

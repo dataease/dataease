@@ -108,12 +108,11 @@ public class WhereTree2Str {
         if (ObjectUtils.isNotEmpty(field.getExtField()) && Objects.equals(field.getExtField(), ExtFieldConstant.EXT_CALC)) {
             // 解析origin name中有关联的字段生成sql表达式
             String calcFieldExp = Utils.calcFieldRegex(field, tableObj, originFields, isCross, dsMap, paramMap, pluginManage);
-            // 给计算字段处加一个占位符，后续SQL方言转换后再替换
-            originName = String.format(SqlPlaceholderConstants.CALC_FIELD_PLACEHOLDER, field.getId());
-            fieldsDialect.put(originName, calcFieldExp);
-            if (isCross) {
-                originName = calcFieldExp;
-            }
+            // 方言转换会移除占位符外的括号，须在替换值中保留整条公式的分组。
+            String grouped = "(" + calcFieldExp + ")";
+            String placeholder = String.format(SqlPlaceholderConstants.CALC_FIELD_PLACEHOLDER, field.getId());
+            fieldsDialect.put(placeholder, grouped);
+            originName = isCross ? grouped : placeholder;
         } else if (ObjectUtils.isNotEmpty(field.getExtField()) && Objects.equals(field.getExtField(), ExtFieldConstant.EXT_COPY)) {
             if (StringUtils.equalsIgnoreCase(dsType, "es")) {
                 originName = String.format(SQLConstants.FIELD_NAME, tableObj.getTableAlias(), field.getOriginName());
@@ -161,6 +160,9 @@ public class WhereTree2Str {
                     whereName = originName;
                 }
             }
+        } else if (EsNumericField.applies(field, isCross, dsType) && EsNumericField.hasExactIntegerMapping(field)) {
+            // Compare the exact source integer even if its display type is floating-point.
+            whereName = originName;
         } else if (field.getDeType() == 2 || field.getDeType() == 3) {
             if (field.getDeExtractType() == 0 || field.getDeExtractType() == 5) {
                 whereName = String.format(SQLConstants.CAST, originName, SQLConstants.DEFAULT_FLOAT_FORMAT);

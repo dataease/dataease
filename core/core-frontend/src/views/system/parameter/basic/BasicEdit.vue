@@ -313,6 +313,7 @@ defineExpose({
             item.pkey === 'autoCreateUser' ||
             item.pkey === 'pwdStrategy' ||
             item.pkey === 'dip' ||
+            item.pkey === 'allowSelfModifyPwd' ||
             item.pkey === 'shareDisable' ||
             item.pkey === 'sharePeRequire' ||
             item.pkey === 'ignoreSslVerify' ||
@@ -446,6 +447,18 @@ defineExpose({
             :placeholder="t('common.inputText')"
             controls-position="right"
             type="number"
+          />
+        </div>
+        <div v-else-if="item.pkey === 'localLoginScope'">
+          <el-radio-group v-model="state.form[item.pkey]">
+            <el-radio label="all">{{ t('setting_basic.localLoginAll') }}</el-radio>
+            <el-radio label="admin">{{ t('setting_basic.localLoginAdmin') }}</el-radio>
+          </el-radio-group>
+          <el-alert
+            v-if="state.form[item.pkey] === 'admin'"
+            :closable="false"
+            type="warning"
+            :title="t('setting_basic.localLoginScopeTip')"
           />
         </div>
         <div v-else-if="item.pkey === 'defaultLogin'">

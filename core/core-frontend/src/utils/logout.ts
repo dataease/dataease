@@ -1,5 +1,6 @@
 import { useUserStoreWithOut } from '@/store/modules/user'
 import router from '@/router'
+import { loginPath } from '@/utils/loginRedirect'
 import { usePermissionStoreWithOut } from '@/store/modules/permission'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { useCache } from '@/hooks/web/useCache'
@@ -9,7 +10,7 @@ const permissionStore = usePermissionStoreWithOut()
 const userStore = useUserStoreWithOut()
 const interactiveStore = interactiveStoreWithOut()
 
-export const logoutHandler = (justClean?: boolean, save_platform_status = false) => {
+export const clearLoginSession = () => {
   // 清除 Vue Router 中动态添加的路由
   permissionStore.getAddRouters.forEach(route => {
     route.name && router.removeRoute(route.name)
@@ -21,6 +22,10 @@ export const logoutHandler = (justClean?: boolean, save_platform_status = false)
   interactiveStore.clear()
   interactiveStore.$reset()
   removeCache()
+}
+
+export const logoutHandler = (justClean?: boolean, save_platform_status = false) => {
+  clearLoginSession()
   let queryRedirectPath = '/workbranch/index'
   // 如果redirect参数中有值
   if (router.currentRoute.value.fullPath) {
@@ -56,7 +61,7 @@ export const logoutHandler = (justClean?: boolean, save_platform_status = false)
   if (wsCache.get('custom_auth_logout_url')) {
     window.location.href = wsCache.get('custom_auth_logout_url')
   }
-  router.push(justClean ? queryRedirectPath : `/login?redirect=${queryRedirectPath}`)
+  router.push(justClean ? queryRedirectPath : loginPath(queryRedirectPath))
 }
 
 const removeCache = () => {

@@ -1,5 +1,12 @@
 import { hasErrorContract } from '@/config/axios/error'
+import { canvasRestoredChannel, checkCanvasRevision } from '@/api/visualization/canvasRevision'
 import { saveWithConflict } from '@/utils/canvasSaveConflict'
+import { captureCanvasSave, failCanvasEditSession } from '@/utils/canvasEditSession'
+import {
+  clearCanvasLinkageFilters,
+  clearCanvasViewLinkageFilters,
+  forEachCanvasComponent
+} from '@/utils/canvasComponentTree'
 import { normalizeCanvasWatermark } from '@/utils/canvasWatermark'
 import { registerMaterialPreviews, clearMaterialPreviews } from '@/utils/resourceImages'
 import { cloneDeep } from 'lodash-es'
@@ -23,8 +30,10 @@ import {
   dvNameCheck,
   findById,
   findCopyResource,
+  recoverToPublished,
   saveCanvas,
-  updateCanvas
+  updateCanvas,
+  updatePublishStatus
 } from '@/api/visualization/dataVisualization'
 import { storeToRefs } from 'pinia'
 import { getPanelAllLinkageInfo } from '@/api/visualization/linkage'
@@ -35,6 +44,8 @@ import {
 } from '@/views/chart/components/editor/util/chart'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import { deepCopy, nameTrim } from '@/utils/utils'
+import { mergeReportFilterWithLive } from '@/utils/CanvasInfoTransUtils'
+import { normalizeQueryPropValue } from '@/custom-component/v-query/normalize-query-prop-value'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { guid } from '@/views/visualized/data/dataset/form/util'
 import { ShorthandMode } from '@/components/visualization/component-background/Types'
@@ -352,7 +363,7 @@ export function historyItemAdaptor(
   if (componentItem.component === 'VQuery') {
     componentItem['freeze'] = componentItem['freeze'] || false // 冻结字段适配
   }
-  // 定时报告过滤组件适配 如果当前是定时报告默认切有设置对应的过滤组件默认值，则替换过滤组件
+  // 定时报告沿用任务筛选值，图表/字段关联以当前画布为准。
   if (
     componentItem.component === 'VQuery' &&
     attachInfo?.source === 'report' &&
@@ -361,7 +372,10 @@ export function historyItemAdaptor(
   ) {
     componentItem.propValue?.forEach((filterItem, index) => {
       if (reportFilterInfo[filterItem.id]) {
-        componentItem.propValue[index] = JSON.parse(reportFilterInfo[filterItem.id].filterInfo)
+        componentItem.propValue[index] = mergeReportFilterWithLive(
+          filterItem,
+          reportFilterInfo[filterItem.id].filterInfo
+        )
       }
     })
   }
@@ -462,6 +476,9 @@ export function historyAdaptor(
   attachInfo,
   canvasVersion
 ) {
+  // 旧版画布可能将运行时联动写入组件或图表请求，进入查询前统一清除。
+  clearCanvasLinkageFilters(canvasDataResult)
+  clearCanvasViewLinkageFilters(canvasInfo?.canvasViewInfo)
   // 防止出现主画布canvasId 不一致情况
   if (attachInfo?.resourceTable === 'snapshot') {
     canvasDataResult.forEach(componentItem => {
@@ -626,6 +643,7 @@ export function initCanvasDataPrepare(dvId, params, callBack) {
   return method(dvId, busiFlagCustom, attachInfo, params.queryRequest)
     .then(res => {
       if (params.queryRequest && !params.queryRequest.isCurrent()) return
+      if (params.isCurrent && !params.isCurrent()) return
       const canvasInfo = res.data
       const watermarkInfo = normalizeCanvasWatermark(canvasInfo.watermarkInfo)
 
@@ -652,6 +670,7 @@ export function initCanvasDataPrepare(dvId, params, callBack) {
       const canvasDataResult = JSON.parse(canvasInfo.componentData)
       const canvasStyleResult = JSON.parse(canvasInfo.canvasStyleData)
       const canvasViewInfoPreview = canvasInfo.canvasViewInfo
+      normalizeQueryPropValue(canvasDataResult)
       historyAdaptor(canvasStyleResult, canvasDataResult, canvasInfo, attachInfo, canvasVersion)
       const curPreviewGap =
         dvInfo.type === 'dashboard' && canvasStyleResult['dashboard'].gap === 'yes'
@@ -678,34 +697,44 @@ export async function initCanvasData(dvId, params, callBack) {
   const loading = initCanvasDataPrepare(
     dvId,
     params,
-    function ({ canvasDataResult, canvasStyleResult, dvInfo, canvasViewInfoPreview }) {
+    async function ({ canvasDataResult, canvasStyleResult, dvInfo, canvasViewInfoPreview }) {
       if (!params.onlyPreview) {
         dvMainStore.setComponentData(canvasDataResult)
         dvMainStore.setCanvasStyle(canvasStyleResult)
         dvMainStore.updateCurDvInfo(dvInfo)
         dvMainStore.setCanvasViewInfo(canvasViewInfoPreview)
+        if (params.awaitRelations) {
+          dvMainStore.setNowPanelTrackInfo({})
+          dvMainStore.setNowPanelJumpInfoInner({})
+        }
         // 刷新联动信息
-        getPanelAllLinkageInfo(
+        const linkage = getPanelAllLinkageInfo(
           dvInfo.id,
           params.resourceTable,
           params.queryRequest?.fork('linkage')
         )
           .then(rsp => {
             if (params.queryRequest && !params.queryRequest.isCurrent()) return
+            if (params.isCurrent && !params.isCurrent()) return
             dvMainStore.setNowPanelTrackInfo(rsp.data)
           })
           .catch(() => undefined)
         // 刷新跳转信息
-        queryVisualizationJumpInfo(
+        const jump = queryVisualizationJumpInfo(
           dvInfo.id,
           params.resourceTable,
           params.queryRequest?.fork('jump')
         )
           .then(rsp => {
             if (params.queryRequest && !params.queryRequest.isCurrent()) return
+            if (params.isCurrent && !params.isCurrent()) return
             dvMainStore.setNowPanelJumpInfo(rsp.data)
           })
           .catch(() => undefined)
+        if (params.awaitRelations) {
+          await Promise.all([linkage, jump])
+          if (params.queryRequest && !params.queryRequest.isCurrent()) return
+        }
       }
       return callBack({ canvasDataResult, canvasStyleResult, dvInfo, canvasViewInfoPreview })
     }
@@ -739,7 +768,12 @@ export async function backCanvasData(dvId, mobileViewInfo, busiFlag, callBack) {
         }
       })
       Object.keys(canvasViewInfoPreview).forEach(key => {
-        if (canvasViewInfo.value[key] && canvasViewInfoPreview[key]) {
+        if (
+          canvasViewInfo.value[key] &&
+          canvasViewInfoPreview[key] &&
+          !canvasViewInfo.value[key].configError &&
+          !canvasViewInfoPreview[key].configError
+        ) {
           const { customAttrMobile, customStyleMobile } = canvasViewInfoPreview[key]
           // 此处作为还原移动设计使用
           canvasViewInfo.value[key]['customStyleMobile'] = customStyleMobile
@@ -792,8 +826,8 @@ export function initCanvasDataMobile(dvId, params, callBack) {
         ele.style = mStyle || style
         ele.events = mEvents || events
         ele.commonBackground = mCommonBackground || commonBackground
-        if (ele.component === 'VQuery') {
-          ele.propValue?.forEach(queryItem => {
+        if (ele.component === 'VQuery' && Array.isArray(ele.propValue)) {
+          ele.propValue.forEach(queryItem => {
             queryItem.placeholder = queryItem.mPlaceholder || queryItem.placeholder
             queryItem.queryConditionWidth =
               queryItem.mQueryConditionWidth || queryItem.queryConditionWidth
@@ -815,6 +849,7 @@ export function initCanvasDataMobile(dvId, params, callBack) {
       if (!!canvasViewInfoPreview) {
         Object.keys(canvasViewInfoPreview).forEach(key => {
           const viewInfo = canvasViewInfoPreview[key]
+          if (viewInfo.configError) return
           const { customAttrMobile, customStyleMobile } = viewInfo
           viewInfo['customAttr'] = customAttrMobile || viewInfo['customAttr']
           viewInfo['customStyle'] = customStyleMobile || viewInfo['customStyle']
@@ -854,6 +889,11 @@ export function initCanvasDataMobile(dvId, params, callBack) {
 }
 
 export function checkCanvasChangePre(callBack) {
+  const save = captureCanvasSave(dvMainStore, () => curDvInfo.value)
+  if (!save) return
+  const complete = () => {
+    if (save.isCurrent()) callBack()
+  }
   // do pre
   const isUpdate = curDvInfo.value.id && curDvInfo.value.optType !== 'copy'
   // 桌面版为单人模式不需要检查
@@ -864,9 +904,10 @@ export function checkCanvasChangePre(callBack) {
         ? t('work_branch.dashboard')
         : t('work_branch.big_data_screen')) + t('visualization.save_conflict_tips')
     checkCanvasChange(params).then(rsp => {
+      if (!save.isCurrent()) return
       if (hasErrorContract(rsp)) {
         // New servers check under a lock at save time. Old servers keep their original precheck.
-        callBack()
+        complete()
         return
       }
       if (rsp && rsp.data === 'Repeat') {
@@ -876,57 +917,107 @@ export function checkCanvasChangePre(callBack) {
           autofocus: false,
           showClose: false
         }).then(() => {
-          callBack()
+          complete()
         })
       } else {
-        callBack()
+        complete()
       }
     })
   } else {
-    callBack()
+    complete()
   }
 }
 
-export async function canvasSave(callBack) {
-  await canvasSaveWithParams(null, callBack)
+interface CanvasRevision {
+  id: string | number
+  contentId?: string | null
+}
+
+interface CanvasPublishTarget extends CanvasRevision {
+  name: string
+  type: string
+  mobileLayout: boolean
+  activeViewIds: (string | number)[]
+}
+
+const isCurrentCanvasRevision = ({ id, contentId }: CanvasRevision) =>
+  String(curDvInfo.value.id) === String(id) &&
+  (curDvInfo.value.contentId ?? null) === (contentId ?? null)
+
+const getCanvasPublishTarget = (
+  { id, contentId, name, type, mobileLayout }: Omit<CanvasPublishTarget, 'activeViewIds'>,
+  components: typeof componentData.value
+): CanvasPublishTarget => {
+  const activeViewIds: CanvasPublishTarget['activeViewIds'] = []
+  findAllViewsId(components, activeViewIds)
+  return { id, contentId, name, type, mobileLayout, activeViewIds }
+}
+
+export async function changeCanvasPublishStatus(
+  status: 0 | 1,
+  target = getCanvasPublishTarget(curDvInfo.value, componentData.value)
+) {
+  const { contentId, ...data } = target
+  await updatePublishStatus({ ...data, status, ...checkCanvasRevision(contentId) })
+  if (isCurrentCanvasRevision(target)) {
+    dvMainStore.updateDvInfoCall(status)
+    ElMessage.success(
+      t(status ? 'visualization.published_success' : 'visualization.cancel_publish_tips')
+    )
+  }
+}
+
+export async function recoverPublishedCanvas() {
+  const { id, type, name, pid, contentId } = curDvInfo.value
+  const revision = { id, contentId }
+  await recoverToPublished({ id, type, name, ...checkCanvasRevision(contentId) })
+  if (typeof BroadcastChannel !== 'undefined') {
+    const channel = new BroadcastChannel(canvasRestoredChannel)
+    channel.postMessage(String(id))
+    channel.close()
+  }
+  if (!isCurrentCanvasRevision(revision)) return
+  await snapshotStore.clearCanvasDraft(id)
+  if (isCurrentCanvasRevision(revision)) {
+    dvMainStore.restorePanelTrackInfo({})
+    return { id, pid }
+  }
+}
+
+export async function canvasSave(
+  callBack: (target: CanvasPublishTarget, isCurrent: () => boolean) => unknown
+) {
+  return canvasSaveWithParams(null, callBack)
 }
 
 export async function canvasSaveWithParams(params, callBack) {
+  // 会话快照在保存入口捕获；切走或文档被替换后不再回写当前编辑器。
+  const save = captureCanvasSave(dvMainStore, () => curDvInfo.value)
+  if (!save) return
   const savingDvInfo = curDvInfo.value
   const sourceResourceId = savingDvInfo.id
+  nameTrim(savingDvInfo, t('components.length_1_64_characters'))
   dvMainStore.removeGroupArea()
   const componentDataToSave = cloneDeep(componentData.value)
-  componentDataToSave.forEach(item => {
-    if (item.component === 'UserView') {
-      item.linkageFilters = []
-    } else if (item.component === 'Group') {
-      item.propValue?.forEach(groupItem => {
-        groupItem.linkageFilters = []
-      })
-    } else if (item.component === 'DeTabs') {
-      item.propValue?.forEach(tabItem => {
-        tabItem.componentData?.forEach(tabComponent => {
-          tabComponent.linkageFilters = []
-        })
-      })
-    }
-  })
+  const canvasViewInfoToSave = cloneDeep(canvasViewInfo.value)
+  const invalidatedLinkageViewIds = { ...dvMainStore.invalidatedLinkageViewIds }
+  clearCanvasLinkageFilters(componentDataToSave)
+  clearCanvasViewLinkageFilters(canvasViewInfoToSave)
   const newContentId = guid()
   const canvasInfo = {
     canvasStyleData: JSON.stringify(canvasStyleData.value),
     componentData: JSON.stringify(componentDataToSave),
-    canvasViewInfo: canvasViewInfo.value,
-    appData: appData.value,
-    ...curDvInfo.value,
+    canvasViewInfo: canvasViewInfoToSave,
+    appData: cloneDeep(appData.value),
+    ...cloneDeep(savingDvInfo),
     checkVersion: wsCache.get('x-de-execute-version'),
     contentId: newContentId,
-    checkHistory: !isDesktop(),
-    expectedContentId: curDvInfo.value.contentId ?? null,
+    ...checkCanvasRevision(savingDvInfo.contentId),
     watermarkInfo: null
   }
 
   let dsNameCheck = 'success'
-  if (appData.value) {
+  if (canvasInfo.appData) {
     await appCanvasNameCheck({
       datasetFolderPid: canvasInfo.datasetFolderPid,
       datasetFolderName: canvasInfo.datasetFolderName
@@ -934,22 +1025,22 @@ export async function canvasSaveWithParams(params, callBack) {
       dsNameCheck = rsp.data
     })
   }
+  if (!save.isCurrent()) return
   if (dsNameCheck === 'repeat') {
     ElMessage.error('数据集分组名称已存在')
     return
   }
-  nameTrim(curDvInfo.value, t('components.length_1_64_characters'))
-  const method =
-    curDvInfo.value.id && curDvInfo.value.optType !== 'copy' ? updateCanvas : saveCanvas
+  const method = sourceResourceId && canvasInfo.optType !== 'copy' ? updateCanvas : saveCanvas
   if (method === updateCanvas) {
     await dvNameCheck({
       opt: 'edit',
       nodeType: 'leaf',
-      name: curDvInfo.value.name,
-      type: curDvInfo.value.type,
-      id: curDvInfo.value.id
+      name: canvasInfo.name,
+      type: canvasInfo.type,
+      id: sourceResourceId
     })
   }
+  if (!save.isCurrent()) return
   return saveWithConflict(canvasInfo, method, () =>
     ElMessageBox.confirm(
       (curDvInfo.value.type === 'dashboard'
@@ -972,6 +1063,8 @@ export async function canvasSaveWithParams(params, callBack) {
     ) {
       await snapshotStore.clearCanvasDraft(res.data)
     }
+    // 写请求已发出时允许完成；切换会话后不再更新当前文档或执行页面回调。
+    if (!save.isCurrent()) return res
     if (
       curDvInfo.value !== savingDvInfo ||
       String(curDvInfo.value.id) !== String(sourceResourceId)
@@ -980,28 +1073,45 @@ export async function canvasSaveWithParams(params, callBack) {
     }
     if (method === updateCanvas) {
       // saveCanvas 为初次保存 状态为0 updateCanvas为二次保存状态为2 当存在传入状态时，则修改对应的传入状态
-      const status = params?.status ? params?.status : res.data?.status
+      const status = params?.status ? params.status : res.data?.status
       dvMainStore.updateDvInfoCall(status, null, newContentId)
     } else {
       dvMainStore.updateDvInfoCall(0, res.data, newContentId)
     }
+    dvMainStore.confirmLinkageChanges(invalidatedLinkageViewIds)
+    save.saved(curDvInfo.value.id)
     if (canvasInfo.materialBundle) {
       delete curDvInfo.value.materialBundle
-      await new Promise<void>(resolve =>
-        initCanvasData(
+      try {
+        await initCanvasData(
           curDvInfo.value.id,
           {
             busiFlag: curDvInfo.value.type,
-            resourceTable: 'snapshot'
+            resourceTable: 'snapshot',
+            awaitLoad: true,
+            isCurrent: save.isCurrent
           },
-          resolve
+          () => undefined
         )
-      )
+      } catch (error) {
+        if (save.isCurrent()) {
+          dvMainStore.setAppDataInfo(null)
+          dvMainStore.setDataPrepareState(false)
+          failCanvasEditSession(dvMainStore)
+          ElMessage.error(t('visualization.saved_reload_failed'))
+        }
+        throw error
+      }
+      if (!save.isCurrent()) return res
       clearMaterialPreviews()
       snapshotStore.resetSnapshot()
     }
     snapshotStore.resetStyleChangeTimes()
-    await callBack(res)
+    const savedId = method === updateCanvas ? sourceResourceId : res.data
+    return callBack(
+      getCanvasPublishTarget({ ...canvasInfo, id: savedId }, componentDataToSave),
+      save.isCurrent
+    )
   })
 }
 
@@ -1245,19 +1355,9 @@ export function canvasChangeAdaptor(component, matrixBase, usePointShadow = fals
 }
 
 export function findAllViewsId(componentData, idArray) {
-  componentData.forEach(item => {
-    if (item.component === 'UserView' && item.innerType != 'VQuery') {
+  forEachCanvasComponent(componentData, item => {
+    if (item.component === 'UserView' && item.innerType !== 'VQuery' && item.id != null) {
       idArray.push(item.id)
-    } else if (item.component === 'Group') {
-      item.propValue?.forEach(groupItem => {
-        idArray.push(groupItem.id)
-      })
-    } else if (item.component === 'DeTabs') {
-      item.propValue?.forEach(tabItem => {
-        tabItem.componentData?.forEach(tabComponent => {
-          idArray.push(tabComponent.id)
-        })
-      })
     }
   })
 }
@@ -1318,10 +1418,13 @@ export function findParentIdByChildIdRecursive(tree, targetChildId) {
   return null // 没有找到匹配的子节点
 }
 
-export async function decompressionPre(params, callBack) {
+export async function decompressionPre(params, callBack, isCurrent = () => true) {
   const response = await decompression(params)
+  if (!isCurrent()) return
   const deTemplateDataTemp = response.data
   const sourceComponentData = JSON.parse(deTemplateDataTemp['componentData'])
+  const canvasViewInfo = deTemplateDataTemp['canvasViewInfo']
+  clearCanvasViewLinkageFilters(canvasViewInfo)
   const appData = deTemplateDataTemp['appData']
   const sourceCanvasStyle = JSON.parse(deTemplateDataTemp['canvasStyleData'])
   sourceComponentData.forEach(componentItem => {
@@ -1341,7 +1444,7 @@ export async function decompressionPre(params, callBack) {
   const deTemplateData = {
     canvasStyleData: sourceCanvasStyle,
     componentData: sourceComponentData,
-    canvasViewInfo: deTemplateDataTemp['canvasViewInfo'],
+    canvasViewInfo,
     appData: appData,
     materialBundle: deTemplateDataTemp.materialBundle,
     materialSourceTemplateId: deTemplateDataTemp.materialSourceTemplateId,
@@ -1350,6 +1453,7 @@ export async function decompressionPre(params, callBack) {
       dvType: deTemplateDataTemp.type
     }
   }
+  normalizeQueryPropValue(deTemplateData.componentData)
   historyAdaptor(
     deTemplateData.canvasStyleData,
     deTemplateData.componentData,
@@ -1461,6 +1565,7 @@ export function onInitReady(params, eventName = 'canvas_init_ready') {
 export function mobileViewStyleSwitch(component) {
   if (component) {
     const viewInfo = canvasViewInfo.value[component.id]
+    if (viewInfo.configError) return
     viewInfo.customStyle = component.customStyle
     viewInfo.customAttr = component.customAttr
     viewInfo.title = component.title
@@ -1470,6 +1575,8 @@ export function mobileViewStyleSwitch(component) {
 
 export function syncViewTitle(element) {
   if (element && canvasViewInfo.value[element.id]) {
+    // 图层名称可以修改，但错误占位没有可同步的图表或查询组件配置
+    if (canvasViewInfo.value[element.id].configError) return
     if (['UserView'].includes(element.component)) {
       canvasViewInfo.value[element.id].title = element.name
     } else if (['VQuery'].includes(element.component)) {

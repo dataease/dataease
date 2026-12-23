@@ -1,0 +1,1051 @@
+catalog	entry	signature_or_arity	topic_ids	source
+manual	&	&	predicates	https://dev.mysql.com/doc/refman/8.0/en/bit-functions.html#operator_bitwise-and
+manual	>	>	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#operator_greater-than
+manual	>>	>>	predicates	https://dev.mysql.com/doc/refman/8.0/en/bit-functions.html#operator_right-shift
+manual	>=	>=	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#operator_greater-than-or-equal
+manual	<	<	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#operator_less-than
+manual	<>	<>, !=	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#operator_not-equal
+manual	!=	<>, !=	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#operator_not-equal
+manual	<<	<<	predicates	https://dev.mysql.com/doc/refman/8.0/en/bit-functions.html#operator_left-shift
+manual	<=	<=	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#operator_less-than-or-equal
+manual	<=>	<=>	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#operator_equal-to
+manual	%	N % M, N MOD M	predicates	https://dev.mysql.com/doc/refman/8.0/en/arithmetic-functions.html#operator_mod
+manual	MOD	N % M, N MOD M	predicates	https://dev.mysql.com/doc/refman/8.0/en/arithmetic-functions.html#operator_mod
+manual	*	*	predicates	https://dev.mysql.com/doc/refman/8.0/en/arithmetic-functions.html#operator_times
+manual	+	+	predicates	https://dev.mysql.com/doc/refman/8.0/en/arithmetic-functions.html#operator_plus
+manual	-	-	predicates	https://dev.mysql.com/doc/refman/8.0/en/arithmetic-functions.html#operator_minus
+manual	-	-	predicates	https://dev.mysql.com/doc/refman/8.0/en/arithmetic-functions.html#operator_unary-minus
+manual	->	column->path	json-search	https://dev.mysql.com/doc/refman/8.0/en/json-search-functions.html#operator_json-column-path
+manual	->>	column->>path	json-search	https://dev.mysql.com/doc/refman/8.0/en/json-search-functions.html#operator_json-inline-path
+manual	/	/	predicates	https://dev.mysql.com/doc/refman/8.0/en/arithmetic-functions.html#operator_divide
+manual	:=	:=	compatibility operational-scope predicates	https://dev.mysql.com/doc/refman/8.0/en/assignment-operators.html#operator_assign-value
+manual	=	=	compatibility operational-scope predicates	https://dev.mysql.com/doc/refman/8.0/en/assignment-operators.html#operator_assign-equal
+manual	=	=	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#operator_equal
+manual	^	^	predicates	https://dev.mysql.com/doc/refman/8.0/en/bit-functions.html#operator_bitwise-xor
+manual	ABS()	ABS(X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_abs
+manual	ACOS()	ACOS(X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_acos
+manual	ADDDATE()	ADDDATE(date,INTERVAL expr unit), ADDDATE(date,days)	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_adddate
+manual	ADDTIME()	ADDTIME(expr1,expr2)	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_addtime
+manual	AES_DECRYPT()	AES_DECRYPT(crypt_str,key_str[,init_vector][,kdf_name][,salt][,info | iterations])	binary-xml	https://dev.mysql.com/doc/refman/8.0/en/encryption-functions.html#function_aes-decrypt
+manual	AES_ENCRYPT()	AES_ENCRYPT(str,key_str[,init_vector][,kdf_name][,salt][,info | iterations])	binary-xml	https://dev.mysql.com/doc/refman/8.0/en/encryption-functions.html#function_aes-encrypt
+manual	AND	AND, &&	predicates	https://dev.mysql.com/doc/refman/8.0/en/logical-operators.html#operator_and
+manual	&&	AND, &&	predicates	https://dev.mysql.com/doc/refman/8.0/en/logical-operators.html#operator_and
+manual	ANY_VALUE()	ANY_VALUE(arg)	aggregate	https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html#function_any-value
+manual	ASCII()	ASCII(str)	text-encoding	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_ascii
+manual	ASIN()	ASIN(X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_asin
+manual	asynchronous_connection_failover_add_managed()	asynchronous_connection_failover_add_managed()	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/replication-functions-async-failover.html#function_asynchronous-connection-failover-add-managed
+manual	asynchronous_connection_failover_add_source()	asynchronous_connection_failover_add_source()	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/replication-functions-async-failover.html#function_asynchronous-connection-failover-add-source
+manual	asynchronous_connection_failover_delete_managed()	asynchronous_connection_failover_delete_managed()	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/replication-functions-async-failover.html#function_asynchronous-connection-failover-delete-managed
+manual	asynchronous_connection_failover_delete_source()	asynchronous_connection_failover_delete_source()	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/replication-functions-async-failover.html#function_asynchronous-connection-failover-delete-source
+manual	asynchronous_connection_failover_reset()	asynchronous_connection_failover_reset()	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/replication-functions-async-failover.html#function_asynchronous-connection-failover-reset
+manual	ATAN()	ATAN(X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_atan
+manual	ATAN2()	ATAN(Y,X), ATAN2(Y,X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_atan2
+manual	ATAN()	ATAN(Y,X), ATAN2(Y,X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_atan2
+manual	AVG()	AVG([DISTINCT] expr) [over_clause]	aggregate	https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html#function_avg
+manual	BENCHMARK()	BENCHMARK(count,expr)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/information-functions.html#function_benchmark
+manual	BETWEEN ... AND ...	expr BETWEEN min AND max	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#operator_between
+manual	BIN()	BIN(N)	text-encoding	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_bin
+manual	BIN_TO_UUID()	BIN_TO_UUID(binary_uuid), BIN_TO_UUID(binary_uuid, swap_flag)	identity-network	https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html#function_bin-to-uuid
+manual	BINARY	BINARY expr	types-literals	https://dev.mysql.com/doc/refman/8.0/en/cast-functions.html#operator_binary
+manual	BIT_AND()	BIT_AND(expr) [over_clause]	aggregate	https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html#function_bit-and
+manual	BIT_COUNT()	BIT_COUNT(N)	predicates	https://dev.mysql.com/doc/refman/8.0/en/bit-functions.html#function_bit-count
+manual	BIT_LENGTH()	BIT_LENGTH(str)	string-length	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_bit-length
+manual	BIT_OR()	BIT_OR(expr) [over_clause]	aggregate	https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html#function_bit-or
+manual	BIT_XOR()	BIT_XOR(expr) [over_clause]	aggregate	https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html#function_bit-xor
+manual	CAN_ACCESS_COLUMN()	CAN_ACCESS_COLUMN(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_can-access-column
+manual	CAN_ACCESS_DATABASE()	CAN_ACCESS_DATABASE(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_can-access-database
+manual	CAN_ACCESS_TABLE()	CAN_ACCESS_TABLE(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_can-access-table
+manual	CAN_ACCESS_USER()	CAN_ACCESS_USER(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_can-access-user
+manual	CAN_ACCESS_VIEW()	CAN_ACCESS_VIEW(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_can-access-view
+manual	CASE	CASE value WHEN compare_value THEN result [WHEN compare_value THEN result ...] [ELSE result] END | CASE WHEN condition THEN result [WHEN condition THEN result ...] [ELSE result] END	predicates	https://dev.mysql.com/doc/refman/8.0/en/flow-control-functions.html#operator_case
+manual	CAST()	CAST(expr AS type [ARRAY])	types-literals	https://dev.mysql.com/doc/refman/8.0/en/cast-functions.html#function_cast
+manual	CEIL()	CEIL(X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_ceil
+manual	CEILING()	CEILING(X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_ceiling
+manual	CHAR()	CHAR(N,... [USING charset_name])	text-encoding	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_char
+manual	CHAR_LENGTH()	CHAR_LENGTH(str)	string-length	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_char-length
+manual	CHARACTER_LENGTH()	CHARACTER_LENGTH(str)	string-length	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_character-length
+manual	CHARSET()	CHARSET(str)	types-literals	https://dev.mysql.com/doc/refman/8.0/en/information-functions.html#function_charset
+manual	COALESCE()	COALESCE(value,...)	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#function_coalesce
+manual	COERCIBILITY()	COERCIBILITY(str)	types-literals	https://dev.mysql.com/doc/refman/8.0/en/information-functions.html#function_coercibility
+manual	COLLATION()	COLLATION(str)	types-literals	https://dev.mysql.com/doc/refman/8.0/en/information-functions.html#function_collation
+manual	COMPRESS()	COMPRESS(string_to_compress)	binary-xml	https://dev.mysql.com/doc/refman/8.0/en/encryption-functions.html#function_compress
+manual	CONCAT()	CONCAT(str1,str2,...)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_concat
+manual	CONCAT_WS()	CONCAT_WS(separator,str1,str2,...)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_concat-ws
+manual	CONNECTION_ID()	CONNECTION_ID()	identity-network	https://dev.mysql.com/doc/refman/8.0/en/information-functions.html#function_connection-id
+manual	CONV()	CONV(N,from_base,to_base)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_conv
+manual	CONVERT()	CONVERT(expr USING transcoding_name)	types-literals	https://dev.mysql.com/doc/refman/8.0/en/cast-functions.html#function_convert
+manual	CONVERT_TZ()	CONVERT_TZ(dt,from_tz,to_tz)	calendar	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_convert-tz
+manual	COS()	COS(X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_cos
+manual	COT()	COT(X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_cot
+manual	COUNT()	COUNT(expr) [over_clause]	aggregate	https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html#function_count
+manual	COUNT(DISTINCT)	COUNT(DISTINCT expr,[expr...])	aggregate	https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html#function_count-distinct
+manual	CRC32()	CRC32(expr)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_crc32
+manual	CUME_DIST()	CUME_DIST() over_clause	window	https://dev.mysql.com/doc/refman/8.0/en/window-function-descriptions.html#function_cume-dist
+manual	CURDATE()	CURDATE()	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_curdate
+manual	CURRENT_DATE()	CURRENT_DATE, CURRENT_DATE()	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_current-date
+manual	CURRENT_DATE	CURRENT_DATE, CURRENT_DATE()	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_current-date
+manual	CURRENT_ROLE()	CURRENT_ROLE()	identity-network	https://dev.mysql.com/doc/refman/8.0/en/information-functions.html#function_current-role
+manual	CURRENT_TIME()	CURRENT_TIME, CURRENT_TIME([fsp])	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_current-time
+manual	CURRENT_TIME	CURRENT_TIME, CURRENT_TIME([fsp])	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_current-time
+manual	CURRENT_TIMESTAMP()	CURRENT_TIMESTAMP, CURRENT_TIMESTAMP([fsp])	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_current-timestamp
+manual	CURRENT_TIMESTAMP	CURRENT_TIMESTAMP, CURRENT_TIMESTAMP([fsp])	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_current-timestamp
+manual	CURRENT_USER()	CURRENT_USER, CURRENT_USER()	identity-network	https://dev.mysql.com/doc/refman/8.0/en/information-functions.html#function_current-user
+manual	CURRENT_USER	CURRENT_USER, CURRENT_USER()	identity-network	https://dev.mysql.com/doc/refman/8.0/en/information-functions.html#function_current-user
+manual	CURTIME()	CURTIME([fsp])	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_curtime
+manual	DATABASE()	DATABASE()	identity-network	https://dev.mysql.com/doc/refman/8.0/en/information-functions.html#function_database
+manual	DATE()	DATE(expr)	calendar datetime-arithmetic date	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_date
+manual	DATE_ADD()	DATE_ADD(date,INTERVAL expr unit), DATE_SUB(date,INTERVAL expr unit)	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_date-add
+manual	DATE_FORMAT()	DATE_FORMAT(date,format)	calendar	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_date-format
+manual	DATE_SUB()	DATE_SUB(date,INTERVAL expr unit)	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_date-sub
+manual	DATEDIFF()	DATEDIFF(expr1,expr2)	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_datediff
+manual	DAY()	DAY(date)	calendar datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_day
+manual	DAYNAME()	DAYNAME(date)	calendar	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_dayname
+manual	DAYOFMONTH()	DAYOFMONTH(date)	calendar	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_dayofmonth
+manual	DAYOFWEEK()	DAYOFWEEK(date)	calendar	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_dayofweek
+manual	DAYOFYEAR()	DAYOFYEAR(date)	calendar	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_dayofyear
+manual	DEFAULT()	DEFAULT(col_name)	identity-network	https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html#function_default
+manual	DEGREES()	DEGREES(X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_degrees
+manual	DENSE_RANK()	DENSE_RANK() over_clause	window	https://dev.mysql.com/doc/refman/8.0/en/window-function-descriptions.html#function_dense-rank
+manual	DIV	DIV	predicates	https://dev.mysql.com/doc/refman/8.0/en/arithmetic-functions.html#operator_div
+manual	ELT()	ELT(N,str1,str2,str3,...)	text-encoding	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_elt
+manual	EXISTS()	EXISTS(query)	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#operator_exists
+manual	EXP()	EXP(X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_exp
+manual	EXPORT_SET()	EXPORT_SET(bits,on,off[,separator[,number_of_bits]])	text-encoding	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_export-set
+manual	EXTRACT()	EXTRACT(unit FROM date)	calendar	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_extract
+manual	ExtractValue()	ExtractValue(xml_frag, xpath_expr)	binary-xml	https://dev.mysql.com/doc/refman/8.0/en/xml-functions.html#function_extractvalue
+manual	FIELD()	FIELD(str,str1,str2,str3,...)	text-encoding	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_field
+manual	FIND_IN_SET()	FIND_IN_SET(str,strlist)	text-encoding	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_find-in-set
+manual	FIRST_VALUE()	FIRST_VALUE(expr) [null_treatment] over_clause	window	https://dev.mysql.com/doc/refman/8.0/en/window-function-descriptions.html#function_first-value
+manual	FLOOR()	FLOOR(X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_floor
+manual	FORMAT()	FORMAT(X,D[,locale])	text-encoding	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_format
+manual	FORMAT_BYTES()	FORMAT_BYTES(count)	identity-network	https://dev.mysql.com/doc/refman/8.0/en/performance-schema-functions.html#function_format-bytes
+manual	FORMAT_PICO_TIME()	FORMAT_PICO_TIME(time_val)	identity-network	https://dev.mysql.com/doc/refman/8.0/en/performance-schema-functions.html#function_format-pico-time
+manual	FOUND_ROWS()	FOUND_ROWS()	identity-network	https://dev.mysql.com/doc/refman/8.0/en/information-functions.html#function_found-rows
+manual	FROM_BASE64()	FROM_BASE64(str)	text-encoding	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_from-base64
+manual	FROM_DAYS()	FROM_DAYS(N)	calendar	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_from-days
+manual	FROM_UNIXTIME()	FROM_UNIXTIME(unix_timestamp[,format])	calendar date	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_from-unixtime
+manual	GeomCollection()	GeomCollection(g [, g] ...)	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-mysql-specific-functions.html#function_geomcollection
+manual	GeometryCollection()	GeometryCollection(g [, g] ...)	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-mysql-specific-functions.html#function_geometrycollection
+manual	GET_DD_COLUMN_PRIVILEGES()	GET_DD_COLUMN_PRIVILEGES(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_get-dd-column-privileges
+manual	GET_DD_CREATE_OPTIONS()	GET_DD_CREATE_OPTIONS(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_get-dd-create-options
+manual	GET_DD_INDEX_SUB_PART_LENGTH()	GET_DD_INDEX_SUB_PART_LENGTH(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_get-dd-index-sub-part-length
+manual	GET_FORMAT()	GET_FORMAT({DATE|TIME|DATETIME}, {'EUR'|'USA'|'JIS'|'ISO'|'INTERNAL'})	calendar	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_get-format
+manual	GET_LOCK()	GET_LOCK(str,timeout)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/locking-functions.html#function_get-lock
+manual	GREATEST()	GREATEST(value1,value2,...)	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#function_greatest
+manual	GROUP_CONCAT()	GROUP_CONCAT(expr)	aggregate	https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html#function_group-concat
+manual	group_replication_disable_member_action()	group_replication_disable_member_action()	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/group-replication-functions-for-member-actions.html#function_group-replication-disable-member-action
+manual	group_replication_enable_member_action()	group_replication_enable_member_action()	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/group-replication-functions-for-member-actions.html#function_group-replication-enable-member-action
+manual	group_replication_get_communication_protocol()	group_replication_get_communication_protocol()	identity-network	https://dev.mysql.com/doc/refman/8.0/en/group-replication-functions-for-communication-protocol.html#function_group-replication-get-communication-protocol
+manual	group_replication_get_write_concurrency()	group_replication_get_write_concurrency()	identity-network	https://dev.mysql.com/doc/refman/8.0/en/group-replication-functions-for-maximum-consensus.html#function_group-replication-get-write-concurrency
+manual	group_replication_reset_member_actions()	group_replication_reset_member_actions()	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/group-replication-functions-for-member-actions.html#function_group-replication-reset-member-actions
+manual	group_replication_set_as_primary()	group_replication_set_as_primary()	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/group-replication-functions-for-new-primary.html#function_group-replication-set-as-primary
+manual	group_replication_set_communication_protocol()	group_replication_set_communication_protocol()	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/group-replication-functions-for-communication-protocol.html#function_group-replication-set-communication-protocol
+manual	group_replication_set_write_concurrency()	group_replication_set_write_concurrency()	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/group-replication-functions-for-maximum-consensus.html#function_group-replication-set-write-concurrency
+manual	group_replication_switch_to_multi_primary_mode()	group_replication_switch_to_multi_primary_mode()	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/group-replication-functions-for-mode.html#function_group-replication-switch-to-multi-primary-mode
+manual	group_replication_switch_to_single_primary_mode()	group_replication_switch_to_single_primary_mode()	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/group-replication-functions-for-mode.html#function_group-replication-switch-to-single-primary-mode
+manual	GROUPING()	GROUPING(expr [, expr] ...)	aggregate	https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html#function_grouping
+manual	GTID_SUBSET()	GTID_SUBSET(set1,set2)	identity-network	https://dev.mysql.com/doc/refman/8.0/en/gtid-functions.html#function_gtid-subset
+manual	GTID_SUBTRACT()	GTID_SUBTRACT(set1,set2)	identity-network	https://dev.mysql.com/doc/refman/8.0/en/gtid-functions.html#function_gtid-subtract
+manual	HEX()	HEX(str), HEX(N)	text-encoding	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_hex
+manual	HOUR()	HOUR(time)	calendar datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_hour
+manual	ICU_VERSION()	ICU_VERSION()	identity-network	https://dev.mysql.com/doc/refman/8.0/en/information-functions.html#function_icu-version
+manual	IF()	IF(expr1,expr2,expr3)	predicates	https://dev.mysql.com/doc/refman/8.0/en/flow-control-functions.html#function_if
+manual	IFNULL()	IFNULL(expr1,expr2)	predicates	https://dev.mysql.com/doc/refman/8.0/en/flow-control-functions.html#function_ifnull
+manual	IN()	expr IN (value,...)	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#operator_in
+manual	INET_ATON()	INET_ATON(expr)	identity-network	https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html#function_inet-aton
+manual	INET_NTOA()	INET_NTOA(expr)	identity-network	https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html#function_inet-ntoa
+manual	INET6_ATON()	INET6_ATON(expr)	identity-network	https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html#function_inet6-aton
+manual	INET6_NTOA()	INET6_NTOA(expr)	identity-network	https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html#function_inet6-ntoa
+manual	INSERT()	INSERT(str,pos,len,newstr)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_insert
+manual	INSTR()	INSTR(str,substr)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_instr
+manual	INTERNAL_AUTO_INCREMENT()	INTERNAL_AUTO_INCREMENT(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_internal-auto-increment
+manual	INTERNAL_AVG_ROW_LENGTH()	INTERNAL_AVG_ROW_LENGTH(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_internal-avg-row-length
+manual	INTERNAL_CHECK_TIME()	INTERNAL_CHECK_TIME(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_internal-check-time
+manual	INTERNAL_CHECKSUM()	INTERNAL_CHECKSUM(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_internal-checksum
+manual	INTERNAL_DATA_FREE()	INTERNAL_DATA_FREE(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_internal-data-free
+manual	INTERNAL_DATA_LENGTH()	INTERNAL_DATA_LENGTH(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_internal-data-length
+manual	INTERNAL_DD_CHAR_LENGTH()	INTERNAL_DD_CHAR_LENGTH(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_internal-dd-char-length
+manual	INTERNAL_GET_COMMENT_OR_ERROR()	INTERNAL_GET_COMMENT_OR_ERROR(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_internal-get-comment-or-error
+manual	INTERNAL_GET_ENABLED_ROLE_JSON()	INTERNAL_GET_ENABLED_ROLE_JSON(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_internal-get-enabled-role-json
+manual	INTERNAL_GET_HOSTNAME()	INTERNAL_GET_HOSTNAME(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_internal-get-hostname
+manual	INTERNAL_GET_USERNAME()	INTERNAL_GET_USERNAME(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_internal-get-username
+manual	INTERNAL_GET_VIEW_WARNING_OR_ERROR()	INTERNAL_GET_VIEW_WARNING_OR_ERROR(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_internal-get-view-warning-or-error
+manual	INTERNAL_INDEX_COLUMN_CARDINALITY()	INTERNAL_INDEX_COLUMN_CARDINALITY(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_internal-index-column-cardinality
+manual	INTERNAL_INDEX_LENGTH()	INTERNAL_INDEX_LENGTH(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_internal-index-length
+manual	INTERNAL_IS_ENABLED_ROLE()	INTERNAL_IS_ENABLED_ROLE(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_internal-is-enabled-role
+manual	INTERNAL_IS_MANDATORY_ROLE()	INTERNAL_IS_MANDATORY_ROLE(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_internal-is-mandatory-role
+manual	INTERNAL_KEYS_DISABLED()	INTERNAL_KEYS_DISABLED(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_internal-keys-disabled
+manual	INTERNAL_MAX_DATA_LENGTH()	INTERNAL_MAX_DATA_LENGTH(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_internal-max-data-length
+manual	INTERNAL_TABLE_ROWS()	INTERNAL_TABLE_ROWS(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_internal-table-rows
+manual	INTERNAL_UPDATE_TIME()	INTERNAL_UPDATE_TIME(ARGS)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/internal-functions.html#function_internal-update-time
+manual	INTERVAL()	INTERVAL(N,N1,N2,N3,...)	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#function_interval
+manual	IS	IS boolean_value	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#operator_is
+manual	IS_FREE_LOCK()	IS_FREE_LOCK(str)	identity-network	https://dev.mysql.com/doc/refman/8.0/en/locking-functions.html#function_is-free-lock
+manual	IS_IPV4()	IS_IPV4(expr)	identity-network	https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html#function_is-ipv4
+manual	IS_IPV4_COMPAT()	IS_IPV4_COMPAT(expr)	identity-network	https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html#function_is-ipv4-compat
+manual	IS_IPV4_MAPPED()	IS_IPV4_MAPPED(expr)	identity-network	https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html#function_is-ipv4-mapped
+manual	IS_IPV6()	IS_IPV6(expr)	identity-network	https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html#function_is-ipv6
+manual	IS NOT	IS NOT boolean_value	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#operator_is-not
+manual	IS NOT NULL	IS NOT NULL	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#operator_is-not-null
+manual	IS NULL	IS NULL	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#operator_is-null
+manual	IS_USED_LOCK()	IS_USED_LOCK(str)	identity-network	https://dev.mysql.com/doc/refman/8.0/en/locking-functions.html#function_is-used-lock
+manual	IS_UUID()	IS_UUID(string_uuid)	identity-network	https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html#function_is-uuid
+manual	ISNULL()	ISNULL(expr)	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#function_isnull
+manual	JSON_ARRAY()	JSON_ARRAY([val[, val] ...])	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-creation-functions.html#function_json-array
+manual	JSON_ARRAY_APPEND()	JSON_ARRAY_APPEND(json_doc, path, val[, path, val] ...)	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-modification-functions.html#function_json-array-append
+manual	JSON_ARRAY_INSERT()	JSON_ARRAY_INSERT(json_doc, path, val[, path, val] ...)	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-modification-functions.html#function_json-array-insert
+manual	JSON_ARRAYAGG()	JSON_ARRAYAGG(col_or_expr) [over_clause]	aggregate	https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html#function_json-arrayagg
+manual	JSON_CONTAINS()	JSON_CONTAINS(target, candidate[, path])	json-search	https://dev.mysql.com/doc/refman/8.0/en/json-search-functions.html#function_json-contains
+manual	JSON_CONTAINS_PATH()	JSON_CONTAINS_PATH(json_doc, one_or_all, path[, path] ...)	json-search	https://dev.mysql.com/doc/refman/8.0/en/json-search-functions.html#function_json-contains-path
+manual	JSON_DEPTH()	JSON_DEPTH(json_doc)	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-attribute-functions.html#function_json-depth
+manual	JSON_EXTRACT()	JSON_EXTRACT(json_doc, path[, path] ...)	json-search	https://dev.mysql.com/doc/refman/8.0/en/json-search-functions.html#function_json-extract
+manual	JSON_INSERT()	JSON_INSERT(json_doc, path, val[, path, val] ...)	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-modification-functions.html#function_json-insert
+manual	JSON_KEYS()	JSON_KEYS(json_doc[, path])	json-search	https://dev.mysql.com/doc/refman/8.0/en/json-search-functions.html#function_json-keys
+manual	JSON_LENGTH()	JSON_LENGTH(json_doc[, path])	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-attribute-functions.html#function_json-length
+manual	JSON_MERGE()	JSON_MERGE(json_doc, json_doc[, json_doc] ...)	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-modification-functions.html#function_json-merge
+manual	JSON_MERGE_PATCH()	JSON_MERGE_PATCH(json_doc, json_doc[, json_doc] ...)	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-modification-functions.html#function_json-merge-patch
+manual	JSON_MERGE_PRESERVE()	JSON_MERGE_PRESERVE(json_doc, json_doc[, json_doc] ...)	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-modification-functions.html#function_json-merge-preserve
+manual	JSON_OBJECT()	JSON_OBJECT([key, val[, key, val] ...])	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-creation-functions.html#function_json-object
+manual	JSON_OBJECTAGG()	JSON_OBJECTAGG(key, value) [over_clause]	aggregate	https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html#function_json-objectagg
+manual	JSON_OVERLAPS()	JSON_OVERLAPS(json_doc1, json_doc2)	json-search	https://dev.mysql.com/doc/refman/8.0/en/json-search-functions.html#function_json-overlaps
+manual	JSON_PRETTY()	JSON_PRETTY(json_val)	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-utility-functions.html#function_json-pretty
+manual	JSON_QUOTE()	JSON_QUOTE(string)	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-creation-functions.html#function_json-quote
+manual	JSON_REMOVE()	JSON_REMOVE(json_doc, path[, path] ...)	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-modification-functions.html#function_json-remove
+manual	JSON_REPLACE()	JSON_REPLACE(json_doc, path, val[, path, val] ...)	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-modification-functions.html#function_json-replace
+manual	JSON_SCHEMA_VALID()	JSON_SCHEMA_VALID(schema,document)	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-validation-functions.html#function_json-schema-valid
+manual	JSON_SCHEMA_VALIDATION_REPORT()	JSON_SCHEMA_VALIDATION_REPORT(schema,document)	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-validation-functions.html#function_json-schema-validation-report
+manual	JSON_SEARCH()	JSON_SEARCH(json_doc, one_or_all, search_str[, escape_char[, path] ...])	json-search	https://dev.mysql.com/doc/refman/8.0/en/json-search-functions.html#function_json-search
+manual	JSON_SET()	JSON_SET(json_doc, path, val[, path, val] ...)	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-modification-functions.html#function_json-set
+manual	JSON_STORAGE_FREE()	JSON_STORAGE_FREE(json_val)	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-utility-functions.html#function_json-storage-free
+manual	JSON_STORAGE_SIZE()	JSON_STORAGE_SIZE(json_val)	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-utility-functions.html#function_json-storage-size
+manual	JSON_TABLE()	JSON_TABLE(expr, path COLUMNS (column_list) [AS] alias)	json-search	https://dev.mysql.com/doc/refman/8.0/en/json-table-functions.html#function_json-table
+manual	JSON_TYPE()	JSON_TYPE(json_val)	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-attribute-functions.html#function_json-type
+manual	JSON_UNQUOTE()	JSON_UNQUOTE(json_val)	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-modification-functions.html#function_json-unquote
+manual	JSON_VALID()	JSON_VALID(val)	json-documents	https://dev.mysql.com/doc/refman/8.0/en/json-attribute-functions.html#function_json-valid
+manual	JSON_VALUE()	JSON_VALUE(json_doc, path)	json-search	https://dev.mysql.com/doc/refman/8.0/en/json-search-functions.html#function_json-value
+manual	LAG()	LAG(expr [, N[, default]]) [null_treatment] over_clause	window	https://dev.mysql.com/doc/refman/8.0/en/window-function-descriptions.html#function_lag
+manual	LAST_DAY	LAST_DAY(date)	calendar	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_last-day
+manual	LAST_INSERT_ID()	LAST_INSERT_ID(), LAST_INSERT_ID(expr)	identity-network operational-scope	https://dev.mysql.com/doc/refman/8.0/en/information-functions.html#function_last-insert-id
+manual	LAST_VALUE()	LAST_VALUE(expr) [null_treatment] over_clause	window	https://dev.mysql.com/doc/refman/8.0/en/window-function-descriptions.html#function_last-value
+manual	LCASE()	LCASE(str)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_lcase
+manual	LEAD()	LEAD(expr [, N[, default]]) [null_treatment] over_clause	window	https://dev.mysql.com/doc/refman/8.0/en/window-function-descriptions.html#function_lead
+manual	LEAST()	LEAST(value1,value2,...)	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#function_least
+manual	LEFT()	LEFT(str,len)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_left
+manual	LENGTH()	LENGTH(str)	string-length	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_length
+manual	LIKE	expr LIKE pat [ESCAPE 'escape_char']	text-search	https://dev.mysql.com/doc/refman/8.0/en/string-comparison-functions.html#operator_like
+manual	LineString()	LineString(pt [, pt] ...)	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-mysql-specific-functions.html#function_linestring
+manual	LN()	LN(X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_ln
+manual	LOAD_FILE()	LOAD_FILE(file_name)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_load-file
+manual	LOCALTIME()	LOCALTIME, LOCALTIME([fsp])	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_localtime
+manual	LOCALTIME	LOCALTIME, LOCALTIME([fsp])	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_localtime
+manual	LOCALTIMESTAMP	LOCALTIMESTAMP, LOCALTIMESTAMP([fsp])	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_localtimestamp
+manual	LOCALTIMESTAMP()	LOCALTIMESTAMP, LOCALTIMESTAMP([fsp])	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_localtimestamp
+manual	LOCATE()	LOCATE(substr,str), LOCATE(substr,str,pos)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_locate
+manual	LOG()	LOG(X), LOG(B,X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_log
+manual	LOG10()	LOG10(X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_log10
+manual	LOG2()	LOG2(X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_log2
+manual	LOWER()	LOWER(str)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_lower
+manual	LPAD()	LPAD(str,len,padstr)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_lpad
+manual	LTRIM()	LTRIM(str)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_ltrim
+manual	MAKE_SET()	MAKE_SET(bits,str1,str2,...)	text-encoding	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_make-set
+manual	MAKEDATE()	MAKEDATE(year,dayofyear)	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_makedate
+manual	MAKETIME()	MAKETIME(hour,minute,second)	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_maketime
+manual	MASTER_POS_WAIT()	MASTER_POS_WAIT(log_name,log_pos[,timeout][,channel])	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/replication-functions-synchronization.html#function_master-pos-wait
+manual	MATCH()	MATCH (col1,col2,...) AGAINST (expr [search_modifier])	text-search	https://dev.mysql.com/doc/refman/8.0/en/fulltext-search.html#function_match
+manual	MAX()	MAX([DISTINCT] expr) [over_clause]	aggregate	https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html#function_max
+manual	MBRContains()	MBRContains(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-mbr.html#function_mbrcontains
+manual	MBRCoveredBy()	MBRCoveredBy(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-mbr.html#function_mbrcoveredby
+manual	MBRCovers()	MBRCovers(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-mbr.html#function_mbrcovers
+manual	MBRDisjoint()	MBRDisjoint(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-mbr.html#function_mbrdisjoint
+manual	MBREquals()	MBREquals(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-mbr.html#function_mbrequals
+manual	MBRIntersects()	MBRIntersects(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-mbr.html#function_mbrintersects
+manual	MBROverlaps()	MBROverlaps(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-mbr.html#function_mbroverlaps
+manual	MBRTouches()	MBRTouches(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-mbr.html#function_mbrtouches
+manual	MBRWithin()	MBRWithin(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-mbr.html#function_mbrwithin
+manual	MD5()	MD5(str)	binary-xml	https://dev.mysql.com/doc/refman/8.0/en/encryption-functions.html#function_md5
+manual	MEMBER OF()	value MEMBER OF(json_array)	json-search	https://dev.mysql.com/doc/refman/8.0/en/json-search-functions.html#operator_member-of
+manual	MICROSECOND()	MICROSECOND(expr)	calendar datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_microsecond
+manual	MID()	MID(str,pos), MID(str FROM pos), MID(str,pos,len), MID(str FROM pos FOR len)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_mid
+manual	MIN()	MIN([DISTINCT] expr) [over_clause]	aggregate	https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html#function_min
+manual	MINUTE()	MINUTE(time)	calendar datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_minute
+manual	MOD()	MOD(N,M), N % M, N MOD M	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_mod
+manual	MONTH()	MONTH(date)	calendar datetime-arithmetic date	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_month
+manual	MONTHNAME()	MONTHNAME(date)	calendar	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_monthname
+manual	MultiLineString()	MultiLineString(ls [, ls] ...)	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-mysql-specific-functions.html#function_multilinestring
+manual	MultiPoint()	MultiPoint(pt [, pt2] ...)	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-mysql-specific-functions.html#function_multipoint
+manual	MultiPolygon()	MultiPolygon(poly [, poly] ...)	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-mysql-specific-functions.html#function_multipolygon
+manual	NAME_CONST()	NAME_CONST(name,value)	identity-network	https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html#function_name-const
+manual	NOT	NOT, !	predicates	https://dev.mysql.com/doc/refman/8.0/en/logical-operators.html#operator_not
+manual	!	NOT, !	predicates	https://dev.mysql.com/doc/refman/8.0/en/logical-operators.html#operator_not
+manual	NOT BETWEEN ... AND ...	expr NOT BETWEEN min AND max	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#operator_not-between
+manual	NOT EXISTS()	NOT EXISTS(query)	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#operator_not-exists
+manual	NOT IN()	expr NOT IN (value,...)	predicates	https://dev.mysql.com/doc/refman/8.0/en/comparison-operators.html#operator_not-in
+manual	NOT LIKE	expr NOT LIKE pat [ESCAPE 'escape_char']	text-search	https://dev.mysql.com/doc/refman/8.0/en/string-comparison-functions.html#operator_not-like
+manual	NOT REGEXP	expr NOT REGEXP pat, expr NOT RLIKE pat	text-search	https://dev.mysql.com/doc/refman/8.0/en/regexp.html#operator_not-regexp
+manual	NOW()	NOW([fsp])	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_now
+manual	NTH_VALUE()	NTH_VALUE(expr, N) [from_first_last] [null_treatment] over_clause	window	https://dev.mysql.com/doc/refman/8.0/en/window-function-descriptions.html#function_nth-value
+manual	NTILE()	NTILE(N) over_clause	window	https://dev.mysql.com/doc/refman/8.0/en/window-function-descriptions.html#function_ntile
+manual	NULLIF()	NULLIF(expr1,expr2)	predicates	https://dev.mysql.com/doc/refman/8.0/en/flow-control-functions.html#function_nullif
+manual	OCT()	OCT(N)	text-encoding	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_oct
+manual	OCTET_LENGTH()	OCTET_LENGTH(str)	string-length	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_octet-length
+manual	OR	OR, ||	predicates	https://dev.mysql.com/doc/refman/8.0/en/logical-operators.html#operator_or
+manual	||	OR, ||	predicates	https://dev.mysql.com/doc/refman/8.0/en/logical-operators.html#operator_or
+manual	ORD()	ORD(str)	text-encoding	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_ord
+manual	PERCENT_RANK()	PERCENT_RANK() over_clause	window	https://dev.mysql.com/doc/refman/8.0/en/window-function-descriptions.html#function_percent-rank
+manual	PERIOD_ADD()	PERIOD_ADD(P,N)	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_period-add
+manual	PERIOD_DIFF()	PERIOD_DIFF(P1,P2)	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_period-diff
+manual	PI()	PI()	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_pi
+manual	Point()	Point(x, y)	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-mysql-specific-functions.html#function_point
+manual	Polygon()	Polygon(ls [, ls] ...)	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-mysql-specific-functions.html#function_polygon
+manual	POSITION()	POSITION(substr IN str)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_position
+manual	POW()	POW(X,Y)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_pow
+manual	POWER()	POWER(X,Y)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_power
+manual	PS_CURRENT_THREAD_ID()	PS_CURRENT_THREAD_ID()	identity-network	https://dev.mysql.com/doc/refman/8.0/en/performance-schema-functions.html#function_ps-current-thread-id
+manual	PS_THREAD_ID()	PS_THREAD_ID(connection_id)	identity-network	https://dev.mysql.com/doc/refman/8.0/en/performance-schema-functions.html#function_ps-thread-id
+manual	QUARTER()	QUARTER(date)	calendar datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_quarter
+manual	QUOTE()	QUOTE(str)	text-encoding	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_quote
+manual	RADIANS()	RADIANS(X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_radians
+manual	RAND()	RAND([N])	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_rand
+manual	RANDOM_BYTES()	RANDOM_BYTES(len)	binary-xml	https://dev.mysql.com/doc/refman/8.0/en/encryption-functions.html#function_random-bytes
+manual	RANK()	RANK() over_clause	window	https://dev.mysql.com/doc/refman/8.0/en/window-function-descriptions.html#function_rank
+manual	REGEXP	expr REGEXP pat, expr RLIKE pat	text-search	https://dev.mysql.com/doc/refman/8.0/en/regexp.html#operator_regexp
+manual	REGEXP_INSTR()	REGEXP_INSTR(expr, pat[, pos[, occurrence[, return_option[, match_type]]]])	text-search	https://dev.mysql.com/doc/refman/8.0/en/regexp.html#function_regexp-instr
+manual	REGEXP_LIKE()	REGEXP_LIKE(expr, pat[, match_type])	text-search	https://dev.mysql.com/doc/refman/8.0/en/regexp.html#function_regexp-like
+manual	REGEXP_REPLACE()	REGEXP_REPLACE(expr, pat, repl[, pos[, occurrence[, match_type]]])	text-search	https://dev.mysql.com/doc/refman/8.0/en/regexp.html#function_regexp-replace
+manual	REGEXP_SUBSTR()	REGEXP_SUBSTR(expr, pat[, pos[, occurrence[, match_type]]])	text-search	https://dev.mysql.com/doc/refman/8.0/en/regexp.html#function_regexp-substr
+manual	RELEASE_ALL_LOCKS()	RELEASE_ALL_LOCKS()	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/locking-functions.html#function_release-all-locks
+manual	RELEASE_LOCK()	RELEASE_LOCK(str)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/locking-functions.html#function_release-lock
+manual	REPEAT()	REPEAT(str,count)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_repeat
+manual	REPLACE()	REPLACE(str,from_str,to_str)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_replace
+manual	REVERSE()	REVERSE(str)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_reverse
+manual	RIGHT()	RIGHT(str,len)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_right
+manual	RLIKE	expr REGEXP pat, expr RLIKE pat	text-search	https://dev.mysql.com/doc/refman/8.0/en/regexp.html#operator_regexp
+manual	ROLES_GRAPHML()	ROLES_GRAPHML()	identity-network	https://dev.mysql.com/doc/refman/8.0/en/information-functions.html#function_roles-graphml
+manual	ROUND()	ROUND(X), ROUND(X,D)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_round
+manual	ROW_COUNT()	ROW_COUNT()	identity-network	https://dev.mysql.com/doc/refman/8.0/en/information-functions.html#function_row-count
+manual	ROW_NUMBER()	ROW_NUMBER() over_clause	window	https://dev.mysql.com/doc/refman/8.0/en/window-function-descriptions.html#function_row-number
+manual	RPAD()	RPAD(str,len,padstr)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_rpad
+manual	RTRIM()	RTRIM(str)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_rtrim
+manual	SCHEMA()	SCHEMA()	identity-network	https://dev.mysql.com/doc/refman/8.0/en/information-functions.html#function_schema
+manual	SEC_TO_TIME()	SEC_TO_TIME(seconds)	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_sec-to-time
+manual	SECOND()	SECOND(time)	calendar datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_second
+manual	SESSION_USER()	SESSION_USER()	identity-network	https://dev.mysql.com/doc/refman/8.0/en/information-functions.html#function_session-user
+manual	SHA1()	SHA1(str), SHA(str)	binary-xml	https://dev.mysql.com/doc/refman/8.0/en/encryption-functions.html#function_sha1
+manual	SHA()	SHA1(str), SHA(str)	binary-xml	https://dev.mysql.com/doc/refman/8.0/en/encryption-functions.html#function_sha1
+manual	SHA2()	SHA2(str, hash_length)	binary-xml	https://dev.mysql.com/doc/refman/8.0/en/encryption-functions.html#function_sha2
+manual	SIGN()	SIGN(X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_sign
+manual	SIN()	SIN(X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_sin
+manual	SLEEP()	SLEEP(duration)	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html#function_sleep
+manual	SOUNDEX()	SOUNDEX(str)	text-search	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_soundex
+manual	SOUNDS LIKE	expr1 SOUNDS LIKE expr2	text-search	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#operator_sounds-like
+manual	SOURCE_POS_WAIT()	SOURCE_POS_WAIT(log_name,log_pos[,timeout][,channel])	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/replication-functions-synchronization.html#function_source-pos-wait
+manual	SPACE()	SPACE(N)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_space
+manual	SQRT()	SQRT(X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_sqrt
+manual	ST_Area()	ST_Area({poly|mpoly})	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-polygon-property-functions.html#function_st-area
+manual	ST_AsBinary()	ST_AsBinary(g [, options]), ST_AsWKB(g [, options])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-format-conversion-functions.html#function_st-asbinary
+manual	ST_AsWKB()	ST_AsBinary(g [, options]), ST_AsWKB(g [, options])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-format-conversion-functions.html#function_st-asbinary
+manual	ST_AsGeoJSON()	ST_AsGeoJSON(g [, max_dec_digits [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/spatial-geojson-functions.html#function_st-asgeojson
+manual	ST_AsText()	ST_AsText(g [, options]), ST_AsWKT(g [, options])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-format-conversion-functions.html#function_st-astext
+manual	ST_AsWKT()	ST_AsText(g [, options]), ST_AsWKT(g [, options])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-format-conversion-functions.html#function_st-astext
+manual	ST_Buffer()	ST_Buffer(g, d [, strategy1 [, strategy2 [, strategy3]]])	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-operator-functions.html#function_st-buffer
+manual	ST_Buffer_Strategy()	ST_Buffer_Strategy(strategy [, points_per_circle])	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-operator-functions.html#function_st-buffer-strategy
+manual	ST_Centroid()	ST_Centroid({poly|mpoly})	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-polygon-property-functions.html#function_st-centroid
+manual	ST_Collect()	ST_Collect([DISTINCT] g) [over_clause]	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-aggregate-functions.html#function_st-collect
+manual	ST_Contains()	ST_Contains(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-object-shapes.html#function_st-contains
+manual	ST_ConvexHull()	ST_ConvexHull(g)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-operator-functions.html#function_st-convexhull
+manual	ST_Crosses()	ST_Crosses(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-object-shapes.html#function_st-crosses
+manual	ST_Difference()	ST_Difference(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-operator-functions.html#function_st-difference
+manual	ST_Dimension()	ST_Dimension(g)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-general-property-functions.html#function_st-dimension
+manual	ST_Disjoint()	ST_Disjoint(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-object-shapes.html#function_st-disjoint
+manual	ST_Distance()	ST_Distance(g1, g2 [, unit])	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-object-shapes.html#function_st-distance
+manual	ST_Distance_Sphere()	ST_Distance_Sphere(g1, g2 [, radius])	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-convenience-functions.html#function_st-distance-sphere
+manual	ST_EndPoint()	ST_EndPoint(ls)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-linestring-property-functions.html#function_st-endpoint
+manual	ST_Envelope()	ST_Envelope(g)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-general-property-functions.html#function_st-envelope
+manual	ST_Equals()	ST_Equals(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-object-shapes.html#function_st-equals
+manual	ST_ExteriorRing()	ST_ExteriorRing(poly)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-polygon-property-functions.html#function_st-exteriorring
+manual	ST_FrechetDistance()	ST_FrechetDistance(g1, g2 [, unit])	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-object-shapes.html#function_st-frechetdistance
+manual	ST_GeoHash()	ST_GeoHash(longitude, latitude, max_length), ST_GeoHash(point, max_length)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/spatial-geohash-functions.html#function_st-geohash
+manual	ST_GeomCollFromText()	ST_GeomCollFromText(wkt [, srid [, options]]), ST_GeometryCollectionFromText(wkt [, srid [, options]]), ST_GeomCollFromTxt(wkt [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkt-functions.html#function_st-geomcollfromtext
+manual	ST_GeometryCollectionFromText()	ST_GeomCollFromText(wkt [, srid [, options]]), ST_GeometryCollectionFromText(wkt [, srid [, options]]), ST_GeomCollFromTxt(wkt [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkt-functions.html#function_st-geomcollfromtext
+manual	ST_GeomCollFromTxt()	ST_GeomCollFromText(wkt [, srid [, options]]), ST_GeometryCollectionFromText(wkt [, srid [, options]]), ST_GeomCollFromTxt(wkt [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkt-functions.html#function_st-geomcollfromtext
+manual	ST_GeomCollFromWKB()	ST_GeomCollFromWKB(wkb [, srid [, options]]), ST_GeometryCollectionFromWKB(wkb [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkb-functions.html#function_st-geomcollfromwkb
+manual	ST_GeometryCollectionFromWKB()	ST_GeomCollFromWKB(wkb [, srid [, options]]), ST_GeometryCollectionFromWKB(wkb [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkb-functions.html#function_st-geomcollfromwkb
+manual	ST_GeometryN()	ST_GeometryN(gc, N)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-geometrycollection-property-functions.html#function_st-geometryn
+manual	ST_GeometryType()	ST_GeometryType(g)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-general-property-functions.html#function_st-geometrytype
+manual	ST_GeomFromGeoJSON()	ST_GeomFromGeoJSON(str [, options [, srid]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/spatial-geojson-functions.html#function_st-geomfromgeojson
+manual	ST_GeomFromText()	ST_GeomFromText(wkt [, srid [, options]]), ST_GeometryFromText(wkt [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkt-functions.html#function_st-geomfromtext
+manual	ST_GeometryFromText()	ST_GeomFromText(wkt [, srid [, options]]), ST_GeometryFromText(wkt [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkt-functions.html#function_st-geomfromtext
+manual	ST_GeomFromWKB()	ST_GeomFromWKB(wkb [, srid [, options]]), ST_GeometryFromWKB(wkb [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkb-functions.html#function_st-geomfromwkb
+manual	ST_GeometryFromWKB()	ST_GeomFromWKB(wkb [, srid [, options]]), ST_GeometryFromWKB(wkb [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkb-functions.html#function_st-geomfromwkb
+manual	ST_HausdorffDistance()	ST_HausdorffDistance(g1, g2 [, unit])	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-object-shapes.html#function_st-hausdorffdistance
+manual	ST_InteriorRingN()	ST_InteriorRingN(poly, N)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-polygon-property-functions.html#function_st-interiorringn
+manual	ST_Intersection()	ST_Intersection(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-operator-functions.html#function_st-intersection
+manual	ST_Intersects()	ST_Intersects(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-object-shapes.html#function_st-intersects
+manual	ST_IsClosed()	ST_IsClosed(ls)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-linestring-property-functions.html#function_st-isclosed
+manual	ST_IsEmpty()	ST_IsEmpty(g)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-general-property-functions.html#function_st-isempty
+manual	ST_IsSimple()	ST_IsSimple(g)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-general-property-functions.html#function_st-issimple
+manual	ST_IsValid()	ST_IsValid(g)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/spatial-convenience-functions.html#function_st-isvalid
+manual	ST_LatFromGeoHash()	ST_LatFromGeoHash(geohash_str)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/spatial-geohash-functions.html#function_st-latfromgeohash
+manual	ST_Latitude()	ST_Latitude(p [, new_latitude_val])	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-point-property-functions.html#function_st-latitude
+manual	ST_Length()	ST_Length(ls [, unit])	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-linestring-property-functions.html#function_st-length
+manual	ST_LineFromText()	ST_LineFromText(wkt [, srid [, options]]), ST_LineStringFromText(wkt [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkt-functions.html#function_st-linefromtext
+manual	ST_LineStringFromText()	ST_LineFromText(wkt [, srid [, options]]), ST_LineStringFromText(wkt [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkt-functions.html#function_st-linefromtext
+manual	ST_LineFromWKB()	ST_LineFromWKB(wkb [, srid [, options]]), ST_LineStringFromWKB(wkb [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkb-functions.html#function_st-linefromwkb
+manual	ST_LineStringFromWKB()	ST_LineFromWKB(wkb [, srid [, options]]), ST_LineStringFromWKB(wkb [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkb-functions.html#function_st-linefromwkb
+manual	ST_LineInterpolatePoint()	ST_LineInterpolatePoint(ls, fractional_distance)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-operator-functions.html#function_st-lineinterpolatepoint
+manual	ST_LineInterpolatePoints()	ST_LineInterpolatePoints(ls, fractional_distance)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-operator-functions.html#function_st-lineinterpolatepoints
+manual	ST_LongFromGeoHash()	ST_LongFromGeoHash(geohash_str)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/spatial-geohash-functions.html#function_st-longfromgeohash
+manual	ST_Longitude()	ST_Longitude(p [, new_longitude_val])	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-point-property-functions.html#function_st-longitude
+manual	ST_MakeEnvelope()	ST_MakeEnvelope(pt1, pt2)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/spatial-convenience-functions.html#function_st-makeenvelope
+manual	ST_MLineFromText()	ST_MLineFromText(wkt [, srid [, options]]), ST_MultiLineStringFromText(wkt [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkt-functions.html#function_st-mlinefromtext
+manual	ST_MultiLineStringFromText()	ST_MLineFromText(wkt [, srid [, options]]), ST_MultiLineStringFromText(wkt [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkt-functions.html#function_st-mlinefromtext
+manual	ST_MLineFromWKB()	ST_MLineFromWKB(wkb [, srid [, options]]), ST_MultiLineStringFromWKB(wkb [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkb-functions.html#function_st-mlinefromwkb
+manual	ST_MultiLineStringFromWKB()	ST_MLineFromWKB(wkb [, srid [, options]]), ST_MultiLineStringFromWKB(wkb [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkb-functions.html#function_st-mlinefromwkb
+manual	ST_MPointFromText()	ST_MPointFromText(wkt [, srid [, options]]), ST_MultiPointFromText(wkt [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkt-functions.html#function_st-mpointfromtext
+manual	ST_MultiPointFromText()	ST_MPointFromText(wkt [, srid [, options]]), ST_MultiPointFromText(wkt [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkt-functions.html#function_st-mpointfromtext
+manual	ST_MPointFromWKB()	ST_MPointFromWKB(wkb [, srid [, options]]), ST_MultiPointFromWKB(wkb [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkb-functions.html#function_st-mpointfromwkb
+manual	ST_MultiPointFromWKB()	ST_MPointFromWKB(wkb [, srid [, options]]), ST_MultiPointFromWKB(wkb [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkb-functions.html#function_st-mpointfromwkb
+manual	ST_MPolyFromText()	ST_MPolyFromText(wkt [, srid [, options]]), ST_MultiPolygonFromText(wkt [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkt-functions.html#function_st-mpolyfromtext
+manual	ST_MultiPolygonFromText()	ST_MPolyFromText(wkt [, srid [, options]]), ST_MultiPolygonFromText(wkt [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkt-functions.html#function_st-mpolyfromtext
+manual	ST_MPolyFromWKB()	ST_MPolyFromWKB(wkb [, srid [, options]]), ST_MultiPolygonFromWKB(wkb [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkb-functions.html#function_st-mpolyfromwkb
+manual	ST_MultiPolygonFromWKB()	ST_MPolyFromWKB(wkb [, srid [, options]]), ST_MultiPolygonFromWKB(wkb [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkb-functions.html#function_st-mpolyfromwkb
+manual	ST_NumGeometries()	ST_NumGeometries(gc)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-geometrycollection-property-functions.html#function_st-numgeometries
+manual	ST_NumInteriorRing()	ST_NumInteriorRing(poly), ST_NumInteriorRings(poly)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-polygon-property-functions.html#function_st-numinteriorrings
+manual	ST_NumInteriorRings()	ST_NumInteriorRing(poly), ST_NumInteriorRings(poly)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-polygon-property-functions.html#function_st-numinteriorrings
+manual	ST_NumPoints()	ST_NumPoints(ls)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-linestring-property-functions.html#function_st-numpoints
+manual	ST_Overlaps()	ST_Overlaps(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-object-shapes.html#function_st-overlaps
+manual	ST_PointAtDistance()	ST_PointAtDistance(ls, distance)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-operator-functions.html#function_st-pointatdistance
+manual	ST_PointFromGeoHash()	ST_PointFromGeoHash(geohash_str, srid)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/spatial-geohash-functions.html#function_st-pointfromgeohash
+manual	ST_PointFromText()	ST_PointFromText(wkt [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkt-functions.html#function_st-pointfromtext
+manual	ST_PointFromWKB()	ST_PointFromWKB(wkb [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkb-functions.html#function_st-pointfromwkb
+manual	ST_PointN()	ST_PointN(ls, N)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-linestring-property-functions.html#function_st-pointn
+manual	ST_PolyFromText()	ST_PolyFromText(wkt [, srid [, options]]), ST_PolygonFromText(wkt [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkt-functions.html#function_st-polyfromtext
+manual	ST_PolygonFromText()	ST_PolyFromText(wkt [, srid [, options]]), ST_PolygonFromText(wkt [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkt-functions.html#function_st-polyfromtext
+manual	ST_PolyFromWKB()	ST_PolyFromWKB(wkb [, srid [, options]]), ST_PolygonFromWKB(wkb [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkb-functions.html#function_st-polyfromwkb
+manual	ST_PolygonFromWKB()	ST_PolyFromWKB(wkb [, srid [, options]]), ST_PolygonFromWKB(wkb [, srid [, options]])	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-wkb-functions.html#function_st-polyfromwkb
+manual	ST_Simplify()	ST_Simplify(g, max_distance)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/spatial-convenience-functions.html#function_st-simplify
+manual	ST_SRID()	ST_SRID(g [, srid])	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-general-property-functions.html#function_st-srid
+manual	ST_StartPoint()	ST_StartPoint(ls)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-linestring-property-functions.html#function_st-startpoint
+manual	ST_SwapXY()	ST_SwapXY(g)	spatial-format	https://dev.mysql.com/doc/refman/8.0/en/gis-format-conversion-functions.html#function_st-swapxy
+manual	ST_SymDifference()	ST_SymDifference(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-operator-functions.html#function_st-symdifference
+manual	ST_Touches()	ST_Touches(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-object-shapes.html#function_st-touches
+manual	ST_Transform()	ST_Transform(g, target_srid)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-operator-functions.html#function_st-transform
+manual	ST_Union()	ST_Union(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-operator-functions.html#function_st-union
+manual	ST_Validate()	ST_Validate(g)	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/spatial-convenience-functions.html#function_st-validate
+manual	ST_Within()	ST_Within(g1, g2)	spatial-analysis	https://dev.mysql.com/doc/refman/8.0/en/spatial-relation-functions-object-shapes.html#function_st-within
+manual	ST_X()	ST_X(p [, new_x_val])	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-point-property-functions.html#function_st-x
+manual	ST_Y()	ST_Y(p [, new_y_val])	spatial-measure	https://dev.mysql.com/doc/refman/8.0/en/gis-point-property-functions.html#function_st-y
+manual	STATEMENT_DIGEST()	STATEMENT_DIGEST(statement)	binary-xml	https://dev.mysql.com/doc/refman/8.0/en/encryption-functions.html#function_statement-digest
+manual	STATEMENT_DIGEST_TEXT()	STATEMENT_DIGEST_TEXT(statement)	binary-xml	https://dev.mysql.com/doc/refman/8.0/en/encryption-functions.html#function_statement-digest-text
+manual	STD()	STD(expr) [over_clause]	aggregate	https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html#function_std
+manual	STDDEV()	STDDEV(expr) [over_clause]	aggregate	https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html#function_stddev
+manual	STDDEV_POP()	STDDEV_POP(expr) [over_clause]	aggregate	https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html#function_stddev-pop
+manual	STDDEV_SAMP()	STDDEV_SAMP(expr) [over_clause]	aggregate	https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html#function_stddev-samp
+manual	STR_TO_DATE()	STR_TO_DATE(str,format)	calendar	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_str-to-date
+manual	STRCMP()	STRCMP(expr1,expr2)	text-search	https://dev.mysql.com/doc/refman/8.0/en/string-comparison-functions.html#function_strcmp
+manual	SUBDATE()	SUBDATE(date,INTERVAL expr unit), SUBDATE(expr,days)	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_subdate
+manual	SUBSTR()	SUBSTR(str,pos), SUBSTR(str FROM pos), SUBSTR(str,pos,len), SUBSTR(str FROM pos FOR len)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_substr
+manual	SUBSTRING()	SUBSTRING(str,pos), SUBSTRING(str FROM pos), SUBSTRING(str,pos,len), SUBSTRING(str FROM pos FOR len)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_substring
+manual	SUBSTRING_INDEX()	SUBSTRING_INDEX(str,delim,count)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_substring-index
+manual	SUBTIME()	SUBTIME(expr1,expr2)	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_subtime
+manual	SUM()	SUM([DISTINCT] expr) [over_clause]	aggregate	https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html#function_sum
+manual	SYSDATE()	SYSDATE([fsp])	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_sysdate
+manual	SYSTEM_USER()	SYSTEM_USER()	identity-network	https://dev.mysql.com/doc/refman/8.0/en/information-functions.html#function_system-user
+manual	TAN()	TAN(X)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_tan
+manual	TIME()	TIME(expr)	calendar datetime-arithmetic date	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_time
+manual	TIME_FORMAT()	TIME_FORMAT(time,format)	calendar	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_time-format
+manual	TIME_TO_SEC()	TIME_TO_SEC(time)	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_time-to-sec
+manual	TIMEDIFF()	TIMEDIFF(expr1,expr2)	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_timediff
+manual	TIMESTAMP()	TIMESTAMP(expr), TIMESTAMP(expr1,expr2)	calendar datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_timestamp
+manual	TIMESTAMPADD()	TIMESTAMPADD(unit,interval,datetime_expr)	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_timestampadd
+manual	TIMESTAMPDIFF()	TIMESTAMPDIFF(unit,datetime_expr1,datetime_expr2)	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_timestampdiff
+manual	TO_BASE64()	TO_BASE64(str)	text-encoding	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_to-base64
+manual	TO_DAYS()	TO_DAYS(date)	calendar	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_to-days
+manual	TO_SECONDS()	TO_SECONDS(expr)	calendar	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_to-seconds
+manual	TRIM()	TRIM([{BOTH | LEADING | TRAILING} [remstr] FROM] str), TRIM([remstr FROM] str)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_trim
+manual	TRUNCATE()	TRUNCATE(X,D)	numeric	https://dev.mysql.com/doc/refman/8.0/en/mathematical-functions.html#function_truncate
+manual	UCASE()	UCASE(str)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_ucase
+manual	UNCOMPRESS()	UNCOMPRESS(string_to_uncompress)	binary-xml	https://dev.mysql.com/doc/refman/8.0/en/encryption-functions.html#function_uncompress
+manual	UNCOMPRESSED_LENGTH()	UNCOMPRESSED_LENGTH(compressed_string)	binary-xml	https://dev.mysql.com/doc/refman/8.0/en/encryption-functions.html#function_uncompressed-length
+manual	UNHEX()	UNHEX(str)	text-encoding	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_unhex
+manual	UNIX_TIMESTAMP()	UNIX_TIMESTAMP([date])	calendar	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_unix-timestamp
+manual	UpdateXML()	UpdateXML(xml_target, xpath_expr, new_xml)	binary-xml	https://dev.mysql.com/doc/refman/8.0/en/xml-functions.html#function_updatexml
+manual	UPPER()	UPPER(str)	text-transform	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_upper
+manual	USER()	USER()	identity-network	https://dev.mysql.com/doc/refman/8.0/en/information-functions.html#function_user
+manual	UTC_DATE()	UTC_DATE, UTC_DATE()	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_utc-date
+manual	UTC_TIME()	UTC_TIME, UTC_TIME([fsp])	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_utc-time
+manual	UTC_TIMESTAMP()	UTC_TIMESTAMP, UTC_TIMESTAMP([fsp])	datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_utc-timestamp
+manual	UUID()	UUID()	identity-network	https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html#function_uuid
+manual	UUID_SHORT()	UUID_SHORT()	identity-network	https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html#function_uuid-short
+manual	UUID_TO_BIN()	UUID_TO_BIN(string_uuid), UUID_TO_BIN(string_uuid, swap_flag)	identity-network	https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html#function_uuid-to-bin
+manual	VALIDATE_PASSWORD_STRENGTH()	VALIDATE_PASSWORD_STRENGTH(str)	binary-xml	https://dev.mysql.com/doc/refman/8.0/en/encryption-functions.html#function_validate-password-strength
+manual	VALUES()	VALUES(col_name)	operational-scope sets-subqueries	https://dev.mysql.com/doc/refman/8.0/en/miscellaneous-functions.html#function_values
+manual	VAR_POP()	VAR_POP(expr) [over_clause]	aggregate	https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html#function_var-pop
+manual	VAR_SAMP()	VAR_SAMP(expr) [over_clause]	aggregate	https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html#function_var-samp
+manual	VARIANCE()	VARIANCE(expr) [over_clause]	aggregate	https://dev.mysql.com/doc/refman/8.0/en/aggregate-functions.html#function_variance
+manual	VERSION()	VERSION()	identity-network	https://dev.mysql.com/doc/refman/8.0/en/information-functions.html#function_version
+manual	WAIT_FOR_EXECUTED_GTID_SET()	WAIT_FOR_EXECUTED_GTID_SET(gtid_set[, timeout])	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/gtid-functions.html#function_wait-for-executed-gtid-set
+manual	WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS()	WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS(gtid_set[, timeout][,channel])	operational-scope	https://dev.mysql.com/doc/refman/8.0/en/gtid-functions.html#function_wait-until-sql-thread-after-gtids
+manual	WEEK()	WEEK(date[,mode])	calendar datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_week
+manual	WEEKDAY()	WEEKDAY(date)	calendar	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_weekday
+manual	WEEKOFYEAR()	WEEKOFYEAR(date)	calendar	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_weekofyear
+manual	WEIGHT_STRING()	WEIGHT_STRING(str [AS {CHAR|BINARY}(N)] [flags])	text-encoding	https://dev.mysql.com/doc/refman/8.0/en/string-functions.html#function_weight-string
+manual	XOR	XOR	predicates	https://dev.mysql.com/doc/refman/8.0/en/logical-operators.html#operator_xor
+manual	YEAR()	YEAR(date)	calendar datetime-arithmetic	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_year
+manual	YEARWEEK()	YEARWEEK(date), YEARWEEK(date,mode)	calendar	https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_yearweek
+manual	|	|	predicates	https://dev.mysql.com/doc/refman/8.0/en/bit-functions.html#operator_bitwise-or
+manual	~	~	predicates	https://dev.mysql.com/doc/refman/8.0/en/bit-functions.html#operator_bitwise-invert
+native	ABS	1..1	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1373
+native	ACOS	1..1	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1374
+native	ADDTIME	2..2	datetime-arithmetic	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1375
+native	AES_DECRYPT	2..6	binary-xml	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1376
+native	AES_ENCRYPT	2..6	binary-xml	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1377
+native	ANY_VALUE	1..1	aggregate	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1378
+native	ASIN	1..1	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1379
+native	ATAN	1..2	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1380
+native	ATAN2	1..2	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1381
+native	BENCHMARK	2..2	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1382
+native	BIN	1..1	text-encoding	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1383
+native	BIN_TO_UUID	1..2	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1384
+native	BIT_COUNT	1..1	predicates	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1385
+native	BIT_LENGTH	1..1	string-length	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1386
+native	CEIL	1..1	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1387
+native	CEILING	1..1	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1388
+native	CHARACTER_LENGTH	1..1	string-length	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1389
+native	CHAR_LENGTH	1..1	string-length binary-xml	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1390
+native	COERCIBILITY	1..1	types-literals	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1391
+native	COMPRESS	1..1	binary-xml	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1392
+native	CONCAT	1..MAX_ARGLIST_SIZE	text-transform	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1393
+native	CONCAT_WS	2..MAX_ARGLIST_SIZE	text-transform	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1394
+native	CONNECTION_ID	0..0	sys-schema identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1395
+native	CONV	3..3	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1396
+native	CONVERT_TZ	3..3	calendar	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1397
+native	COS	1..1	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1398
+native	COT	1..1	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1399
+native	CRC32	1..1	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1400
+native	CURRENT_ROLE	0..0	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1401
+native	DATEDIFF	2..2	datetime-arithmetic	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1402
+native	DATE_FORMAT	2..2	calendar	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1403
+native	DAYNAME	1..1	calendar	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1404
+native	DAYOFMONTH	1..1	calendar	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1405
+native	DAYOFWEEK	1..1	calendar	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1406
+native	DAYOFYEAR	1..1	calendar	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1407
+native	DEGREES	1..1	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1408
+native	ELT	2..MAX_ARGLIST_SIZE	text-encoding	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1409
+native	EXP	1..1	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1410
+native	EXPORT_SET	3..5	text-encoding	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1411
+native	EXTRACTVALUE	2..2	binary-xml	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1412
+native	FIELD	2..MAX_ARGLIST_SIZE	text-encoding	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1413
+native	FIND_IN_SET	2..2	text-encoding	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1414
+native	FLOOR	1..1	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1415
+native	FORMAT_BYTES	1..1	sys-schema identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1416
+native	FORMAT_PICO_TIME	1..1	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1417
+native	FOUND_ROWS	0..0	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1418
+native	FROM_BASE64	1..1	text-encoding	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1419
+native	FROM_DAYS	1..1	calendar	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1420
+native	FROM_UNIXTIME	1..2	calendar date	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1421
+native	GET_LOCK	2..2	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1422
+native	GREATEST	2..MAX_ARGLIST_SIZE	predicates	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1423
+native	GTID_SUBTRACT	2..2	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1424
+native	GTID_SUBSET	2..2	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1425
+native	HEX	1..1	component-diagnostics text-encoding	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1426
+native	IFNULL	2..2	predicates	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1427
+native	INET_ATON	1..1	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1428
+native	INET_NTOA	1..1	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1429
+native	INET6_ATON	1..1	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1430
+native	INET6_NTOA	1..1	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1431
+native	IS_IPV4	1..1	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1432
+native	IS_IPV6	1..1	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1433
+native	IS_IPV4_COMPAT	1..1	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1434
+native	IS_IPV4_MAPPED	1..1	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1435
+native	IS_UUID	1..1	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1436
+native	INSTR	2..2	text-transform	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1437
+native	ISNULL	1..1	predicates	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1438
+native	JSON_VALID	1..1	json-documents	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1439
+native	JSON_CONTAINS	2..3	json-search	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1440
+native	JSON_CONTAINS_PATH	3..MAX_ARGLIST_SIZE	json-search	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1441
+native	JSON_LENGTH	1..2	json-documents	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1443
+native	JSON_DEPTH	1..1	json-documents	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1444
+native	JSON_PRETTY	1..1	json-documents	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1445
+native	JSON_TYPE	1..1	json-documents	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1446
+native	JSON_KEYS	1..2	json-search	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1447
+native	JSON_EXTRACT	2..MAX_ARGLIST_SIZE	json-search	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1448
+native	JSON_ARRAY_APPEND	3..MAX_ARGLIST_SIZE odd	json-documents	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1449
+native	JSON_INSERT	3..MAX_ARGLIST_SIZE odd	json-documents	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1451
+native	JSON_ARRAY_INSERT	3..MAX_ARGLIST_SIZE odd	json-documents	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1452
+native	JSON_OBJECT	0..MAX_ARGLIST_SIZE even	json-documents	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1454
+native	JSON_OVERLAPS	2..2	json-search	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1456
+native	JSON_SEARCH	3..MAX_ARGLIST_SIZE	json-search	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1457
+native	JSON_SET	3..MAX_ARGLIST_SIZE odd	json-documents	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1458
+native	JSON_REPLACE	3..MAX_ARGLIST_SIZE odd	json-documents	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1459
+native	JSON_ARRAY	0..MAX_ARGLIST_SIZE	json-documents json-search	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1460
+native	JSON_REMOVE	2..MAX_ARGLIST_SIZE	json-documents	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1462
+native	JSON_MERGE	2..MAX_ARGLIST_SIZE	json-documents	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1464
+native	JSON_MERGE_PATCH	2..MAX_ARGLIST_SIZE	json-documents	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1466
+native	JSON_MERGE_PRESERVE	2..MAX_ARGLIST_SIZE	json-documents	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1468
+native	JSON_QUOTE	1..1	json-documents	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1470
+native	JSON_SCHEMA_VALID	2..2	json-documents	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1471
+native	JSON_SCHEMA_VALIDATION_REPORT	2..2	json-documents	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1472
+native	JSON_STORAGE_FREE	1..1	json-documents	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1474
+native	JSON_STORAGE_SIZE	1..1	json-documents	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1475
+native	JSON_UNQUOTE	1..1	json-documents json-search	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1476
+native	IS_FREE_LOCK	1..1	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1477
+native	IS_USED_LOCK	1..1	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1478
+native	LAST_DAY	1..1	calendar	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1479
+native	LAST_INSERT_ID	0..1	identity-network operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1480
+native	LCASE	1..1	text-transform	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1481
+native	LEAST	2..MAX_ARGLIST_SIZE	predicates	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1482
+native	LENGTH	1..1	string-length binary-xml	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1483
+native	LIKE_RANGE_MIN	2..2	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1485
+native	LIKE_RANGE_MAX	2..2	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1486
+native	LN	1..1	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1488
+native	LOAD_FILE	1..1	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1489
+native	LOCATE	2..3	text-transform	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1490
+native	LOG	1..2	numeric component-diagnostics	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1491
+native	LOG10	1..1	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1492
+native	LOG2	1..1	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1493
+native	LOWER	1..1	text-transform	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1494
+native	LPAD	3..3	text-transform	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1495
+native	LTRIM	1..1	text-transform	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1496
+native	MAKEDATE	2..2	datetime-arithmetic	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1497
+native	MAKETIME	3..3	datetime-arithmetic	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1498
+native	MAKE_SET	2..MAX_ARGLIST_SIZE	text-encoding	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1499
+native	MASTER_POS_WAIT	2..4	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1500
+native	MBRCONTAINS	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1501
+native	MBRCOVEREDBY	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1502
+native	MBRCOVERS	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1503
+native	MBRDISJOINT	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1504
+native	MBREQUALS	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1505
+native	MBRINTERSECTS	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1506
+native	MBROVERLAPS	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1507
+native	MBRTOUCHES	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1508
+native	MBRWITHIN	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1509
+native	MD5	1..1	binary-xml	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1510
+native	MONTHNAME	1..1	calendar	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1511
+native	NAME_CONST	2..2	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1512
+native	NULLIF	2..2	predicates	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1513
+native	OCT	1..1	text-encoding	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1514
+native	OCTET_LENGTH	1..1	string-length	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1515
+native	ORD	1..1	text-encoding	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1516
+native	PERIOD_ADD	2..2	datetime-arithmetic	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1517
+native	PERIOD_DIFF	2..2	datetime-arithmetic	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1518
+native	PI	0..0	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1519
+native	POW	2..2	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1520
+native	POWER	2..2	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1521
+native	PS_CURRENT_THREAD_ID	0..0	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1522
+native	PS_THREAD_ID	1..1	sys-schema identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1523
+native	QUOTE	1..1	text-encoding	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1524
+native	RADIANS	1..1	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1525
+native	RAND	0..1	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1526
+native	RANDOM_BYTES	1..1	binary-xml	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1527
+native	REGEXP_INSTR	2..6	text-search	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1528
+native	REGEXP_LIKE	2..3	text-search	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1529
+native	REGEXP_REPLACE	3..6	text-search	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1530
+native	REGEXP_SUBSTR	2..5	text-search	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1531
+native	RELEASE_ALL_LOCKS	0..0	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1532
+native	RELEASE_LOCK	1..1	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1533
+native	REVERSE	1..1	text-transform	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1534
+native	ROLES_GRAPHML	0..0	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1535
+native	ROUND	1..2	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1536
+native	RPAD	3..3	text-transform	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1537
+native	RTRIM	1..1	text-transform	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1538
+native	SEC_TO_TIME	1..1	datetime-arithmetic	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1539
+native	SHA	1..1	binary-xml	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1540
+native	SHA1	1..1	binary-xml	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1541
+native	SHA2	2..2	binary-xml	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1542
+native	SIGN	1..1	numeric component-diagnostics	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1543
+native	SIN	1..1	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1544
+native	SLEEP	1..1	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1545
+native	SOUNDEX	1..1	text-search	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1546
+native	SOURCE_POS_WAIT	2..4	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1547
+native	SPACE	1..1	text-transform	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1548
+native	STATEMENT_DIGEST	1..1	binary-xml	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1549
+native	STATEMENT_DIGEST_TEXT	1..1	binary-xml	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1550
+native	WAIT_FOR_EXECUTED_GTID_SET	1..2	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1551
+native	WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS	1..3	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1553
+native	SQRT	1..1	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1555
+native	STRCMP	2..2	text-search	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1556
+native	STR_TO_DATE	2..2	calendar	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1557
+native	ST_AREA	1..1	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1558
+native	ST_ASBINARY	1..2	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1559
+native	ST_ASGEOJSON	1..3	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1560
+native	ST_ASTEXT	1..2	spatial-format spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1561
+native	ST_ASWKB	1..2	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1562
+native	ST_ASWKT	1..2	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1563
+native	ST_BUFFER	2..5	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1564
+native	ST_BUFFER_STRATEGY	1..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1565
+native	ST_CENTROID	1..1	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1566
+native	ST_CONTAINS	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1567
+native	ST_CONVEXHULL	1..1	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1568
+native	ST_CROSSES	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1569
+native	ST_DIFFERENCE	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1570
+native	ST_DIMENSION	1..1	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1571
+native	ST_DISJOINT	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1572
+native	ST_DISTANCE	2..3	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1573
+native	ST_DISTANCE_SPHERE	2..3	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1574
+native	ST_ENDPOINT	None..None	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1575
+native	ST_ENVELOPE	1..1	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1576
+native	ST_EQUALS	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1577
+native	ST_EXTERIORRING	None..None	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1578
+native	ST_FRECHETDISTANCE	2..3	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1579
+native	ST_GEOHASH	2..3	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1580
+native	ST_GEOMCOLLFROMTEXT	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1581
+native	ST_GEOMCOLLFROMTXT	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1582
+native	ST_GEOMCOLLFROMWKB	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1583
+native	ST_GEOMETRYCOLLECTIONFROMTEXT	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1584
+native	ST_GEOMETRYCOLLECTIONFROMWKB	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1586
+native	ST_GEOMETRYFROMTEXT	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1588
+native	ST_GEOMETRYFROMWKB	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1589
+native	ST_GEOMETRYN	None..None	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1590
+native	ST_GEOMETRYTYPE	1..1	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1591
+native	ST_GEOMFROMGEOJSON	1..3	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1592
+native	ST_GEOMFROMTEXT	None..None	spatial-format spatial-measure spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1593
+native	ST_GEOMFROMWKB	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1594
+native	ST_HAUSDORFFDISTANCE	2..3	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1595
+native	ST_INTERIORRINGN	None..None	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1597
+native	ST_INTERSECTS	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1598
+native	ST_INTERSECTION	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1599
+native	ST_ISCLOSED	1..1	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1600
+native	ST_ISEMPTY	1..1	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1601
+native	ST_ISSIMPLE	1..1	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1602
+native	ST_ISVALID	1..1	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1603
+native	ST_LATFROMGEOHASH	1..1	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1604
+native	ST_LATITUDE	1..2	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1605
+native	ST_LENGTH	1..2	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1606
+native	ST_LINEFROMTEXT	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1607
+native	ST_LINEFROMWKB	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1608
+native	ST_LINEINTERPOLATEPOINT	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1609
+native	ST_LINEINTERPOLATEPOINTS	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1610
+native	ST_LINESTRINGFROMTEXT	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1611
+native	ST_LINESTRINGFROMWKB	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1612
+native	ST_LONGFROMGEOHASH	1..1	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1613
+native	ST_LONGITUDE	1..2	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1614
+native	ST_MAKEENVELOPE	2..2	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1615
+native	ST_MLINEFROMTEXT	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1616
+native	ST_MLINEFROMWKB	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1617
+native	ST_MPOINTFROMTEXT	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1618
+native	ST_MPOINTFROMWKB	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1619
+native	ST_MPOLYFROMTEXT	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1620
+native	ST_MPOLYFROMWKB	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1621
+native	ST_MULTILINESTRINGFROMTEXT	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1622
+native	ST_MULTILINESTRINGFROMWKB	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1624
+native	ST_MULTIPOINTFROMTEXT	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1626
+native	ST_MULTIPOINTFROMWKB	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1627
+native	ST_MULTIPOLYGONFROMTEXT	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1628
+native	ST_MULTIPOLYGONFROMWKB	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1629
+native	ST_NUMGEOMETRIES	1..1	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1630
+native	ST_NUMINTERIORRING	1..1	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1631
+native	ST_NUMINTERIORRINGS	1..1	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1632
+native	ST_NUMPOINTS	1..1	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1633
+native	ST_OVERLAPS	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1634
+native	ST_POINTATDISTANCE	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1635
+native	ST_POINTFROMGEOHASH	2..2	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1636
+native	ST_POINTFROMTEXT	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1637
+native	ST_POINTFROMWKB	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1638
+native	ST_POINTN	None..None	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1639
+native	ST_POLYFROMTEXT	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1640
+native	ST_POLYFROMWKB	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1641
+native	ST_POLYGONFROMTEXT	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1642
+native	ST_POLYGONFROMWKB	None..None	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1643
+native	ST_SIMPLIFY	2..2	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1644
+native	ST_SRID	1..2	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1645
+native	ST_STARTPOINT	None..None	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1646
+native	ST_SYMDIFFERENCE	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1647
+native	ST_SWAPXY	1..1	spatial-format	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1648
+native	ST_TOUCHES	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1649
+native	ST_TRANSFORM	2..2	spatial-measure spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1650
+native	ST_UNION	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1651
+native	ST_VALIDATE	1..1	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1652
+native	ST_WITHIN	2..2	spatial-analysis	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1653
+native	ST_X	1..2	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1654
+native	ST_Y	1..2	spatial-measure	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1655
+native	SUBSTRING_INDEX	3..3	text-transform	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1656
+native	SUBTIME	2..2	datetime-arithmetic	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1657
+native	TAN	1..1	numeric	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1658
+native	TIMEDIFF	2..2	datetime-arithmetic	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1659
+native	TIME_FORMAT	2..2	calendar	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1660
+native	TIME_TO_SEC	1..1	datetime-arithmetic	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1661
+native	TO_BASE64	1..1	text-encoding	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1662
+native	TO_DAYS	1..1	calendar	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1663
+native	TO_SECONDS	1..1	calendar	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1664
+native	UCASE	1..1	text-transform	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1665
+native	UNCOMPRESS	1..1	binary-xml	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1666
+native	UNCOMPRESSED_LENGTH	1..1	binary-xml	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1667
+native	UNHEX	1..1	text-encoding	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1668
+native	UNIX_TIMESTAMP	0..1	calendar	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1669
+native	UPDATEXML	3..3	binary-xml	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1670
+native	UPPER	1..1	text-transform	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1671
+native	UUID	0..0	identity-network component-masking	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1672
+native	UUID_SHORT	0..0	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1673
+native	UUID_TO_BIN	1..2	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1674
+native	VALIDATE_PASSWORD_STRENGTH	1..1	binary-xml	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1675
+native	VERSION	0..0	component-diagnostics identity-network compatibility	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1677
+native	WEEKDAY	1..1	calendar	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1678
+native	WEEKOFYEAR	1..1	calendar	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1679
+native	YEARWEEK	1..2	calendar	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1680
+native	GET_DD_COLUMN_PRIVILEGES	3..3	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1681
+native	GET_DD_INDEX_SUB_PART_LENGTH	5..5	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1683
+native	GET_DD_CREATE_OPTIONS	3..3	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1685
+native	GET_DD_SCHEMA_OPTIONS	1..1	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1687
+native	GET_DD_TABLESPACE_PRIVATE_DATA	2..2	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1689
+native	GET_DD_INDEX_PRIVATE_DATA	2..2	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1691
+native	INTERNAL_DD_CHAR_LENGTH	4..4	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1693
+native	CAN_ACCESS_DATABASE	1..1	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1695
+native	CAN_ACCESS_TABLE	2..2	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1696
+native	CAN_ACCESS_COLUMN	3..3	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1697
+native	CAN_ACCESS_VIEW	4..4	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1698
+native	CAN_ACCESS_TRIGGER	2..2	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1699
+native	CAN_ACCESS_ROUTINE	5..5	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1700
+native	CAN_ACCESS_EVENT	1..1	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1702
+native	CAN_ACCESS_USER	2..2	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1703
+native	ICU_VERSION	0..0	identity-network	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1704
+native	CAN_ACCESS_RESOURCE_GROUP	1..1	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1705
+native	CONVERT_CPU_ID_MASK	1..1	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1707
+native	IS_VISIBLE_DD_OBJECT	1..3	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1708
+native	INTERNAL_TABLE_ROWS	8..9	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1710
+native	INTERNAL_AVG_ROW_LENGTH	8..9	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1712
+native	INTERNAL_DATA_LENGTH	8..9	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1714
+native	INTERNAL_MAX_DATA_LENGTH	8..9	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1716
+native	INTERNAL_INDEX_LENGTH	8..9	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1718
+native	INTERNAL_DATA_FREE	8..9	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1720
+native	INTERNAL_AUTO_INCREMENT	9..10	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1722
+native	INTERNAL_CHECKSUM	8..9	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1724
+native	INTERNAL_UPDATE_TIME	8..9	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1726
+native	INTERNAL_CHECK_TIME	8..9	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1728
+native	INTERNAL_KEYS_DISABLED	1..1	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1730
+native	INTERNAL_INDEX_COLUMN_CARDINALITY	11..11	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1732
+native	INTERNAL_GET_COMMENT_OR_ERROR	5..5	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1734
+native	INTERNAL_GET_VIEW_WARNING_OR_ERROR	4..4	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1736
+native	INTERNAL_GET_PARTITION_NODEGROUP	1..1	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1738
+native	INTERNAL_TABLESPACE_ID	4..4	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1740
+native	INTERNAL_TABLESPACE_TYPE	4..4	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1742
+native	INTERNAL_TABLESPACE_LOGFILE_GROUP_NAME	4..4	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1744
+native	INTERNAL_TABLESPACE_LOGFILE_GROUP_NUMBER	4..4	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1746
+native	INTERNAL_TABLESPACE_FREE_EXTENTS	4..4	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1748
+native	INTERNAL_TABLESPACE_TOTAL_EXTENTS	4..4	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1750
+native	INTERNAL_TABLESPACE_EXTENT_SIZE	4..4	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1752
+native	INTERNAL_TABLESPACE_INITIAL_SIZE	4..4	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1754
+native	INTERNAL_TABLESPACE_MAXIMUM_SIZE	4..4	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1756
+native	INTERNAL_TABLESPACE_AUTOEXTEND_SIZE	4..4	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1758
+native	INTERNAL_TABLESPACE_VERSION	4..4	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1760
+native	INTERNAL_TABLESPACE_ROW_FORMAT	4..4	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1762
+native	INTERNAL_TABLESPACE_DATA_FREE	4..4	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1764
+native	INTERNAL_TABLESPACE_STATUS	4..4	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1766
+native	INTERNAL_TABLESPACE_EXTRA	4..4	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1768
+native	GET_DD_PROPERTY_KEY_VALUE	2..2	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1770
+native	REMOVE_DD_PROPERTY_KEY	2..2	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1772
+native	CONVERT_INTERVAL_TO_USER_INTERVAL	2..2	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1774
+native	INTERNAL_GET_DD_COLUMN_EXTRA	8..8	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1776
+native	INTERNAL_GET_USERNAME	0..1	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1778
+native	INTERNAL_GET_HOSTNAME	0..1	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1780
+native	INTERNAL_GET_ENABLED_ROLE_JSON	0..0	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1782
+native	INTERNAL_GET_MANDATORY_ROLES_JSON	0..0	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1784
+native	INTERNAL_IS_MANDATORY_ROLE	2..2	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1786
+native	INTERNAL_IS_ENABLED_ROLE	2..2	operational-scope	https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/item_create.cc#L1788
+loadable	asymmetric_decrypt		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	asymmetric_derive		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	asymmetric_encrypt		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	asymmetric_sign		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	asymmetric_verify		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	asynchronous_connection_failover_add_managed		operational-scope	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	asynchronous_connection_failover_add_source		operational-scope	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	asynchronous_connection_failover_delete_managed		operational-scope	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	asynchronous_connection_failover_delete_source		operational-scope	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	audit_api_message_emit_udf		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	audit_log_encryption_password_get		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	audit_log_encryption_password_set		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	audit_log_filter_flush		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	audit_log_filter_remove_filter		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	audit_log_filter_remove_user		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	audit_log_filter_set_filter		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	audit_log_filter_set_user		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	audit_log_read		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	audit_log_read_bookmark		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	audit_log_rotate		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	create_asymmetric_priv_key		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	create_asymmetric_pub_key		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	create_dh_parameters		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	create_digest		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	firewall_group_delist		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	firewall_group_enlist		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	flush_rewrite_rules		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	gen_blacklist		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	gen_blocklist		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	gen_dictionary		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	gen_dictionary_drop		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	gen_dictionary_load		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	gen_range		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	gen_rnd_canada_sin		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	gen_rnd_email		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	gen_rnd_iban		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	gen_rnd_pan		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	gen_rnd_ssn		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	gen_rnd_uk_nin		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	gen_rnd_us_phone		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	gen_rnd_uuid		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	group_replication_disable_member_action		operational-scope	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	group_replication_enable_member_action		operational-scope	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	group_replication_get_communication_protocol		identity-network	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	group_replication_get_write_concurrency		identity-network	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	group_replication_reset_member_actions		operational-scope	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	group_replication_set_as_primary		operational-scope	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	group_replication_set_communication_protocol		operational-scope	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	group_replication_set_write_concurrency		operational-scope	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	group_replication_switch_to_multi_primary_mode		operational-scope	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	group_replication_switch_to_single_primary_mode		operational-scope	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	keyring_aws_rotate_cmk		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	keyring_aws_rotate_keys		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	keyring_hashicorp_update_config		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	keyring_key_fetch		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	keyring_key_generate		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	keyring_key_length_fetch		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	keyring_key_remove		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	keyring_key_store		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	keyring_key_type_fetch		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	load_rewrite_rules		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	mask_canada_sin		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	mask_iban		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	mask_inner		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	mask_outer		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	mask_pan		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	mask_pan_relaxed		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	mask_ssn		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	mask_uk_nin		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	mask_uuid		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	masking_dictionary_remove		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	masking_dictionary_term_add		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	masking_dictionary_term_remove		component-masking	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	mysql_firewall_flush_status		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	mysql_query_attribute_string		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	normalize_statement		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	read_firewall_group_allowlist		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	read_firewall_groups		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	read_firewall_users		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	read_firewall_whitelist		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	service_get_read_locks		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	service_get_write_locks		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	service_release_locks		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	set_firewall_group_mode		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	set_firewall_mode		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	version_tokens_delete		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	version_tokens_edit		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	version_tokens_lock_exclusive		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	version_tokens_lock_shared		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	version_tokens_set		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	version_tokens_show		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+loadable	version_tokens_unlock		component-diagnostics	https://dev.mysql.com/doc/refman/8.0/en/loadable-function-reference.html
+sys	sys.extract_schema_from_file_name		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.extract_table_from_file_name		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.format_bytes		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.format_path		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.format_statement		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.format_time		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.list_add		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.list_drop		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.ps_is_account_enabled		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.ps_is_consumer_enabled		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.ps_is_instrument_default_enabled		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.ps_is_instrument_default_timed		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.ps_is_thread_instrumented		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.ps_thread_account		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.ps_thread_id		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.ps_thread_stack		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.ps_thread_trx_info		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.quote_identifier		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.sys_get_config		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.version_major		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.version_minor		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+sys	sys.version_patch		sys-schema	https://dev.mysql.com/doc/refman/8.0/en/sys-schema-functions.html
+query/type	SELECT		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	ALL		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	DISTINCT		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	DISTINCTROW		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	FROM		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	PARTITION		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	JOIN		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	LEFT JOIN		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	RIGHT JOIN		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	CROSS JOIN		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	NATURAL JOIN		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	USING		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	ON		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	STRAIGHT_JOIN		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	LATERAL		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	WHERE		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	GROUP BY		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	WITH ROLLUP		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	HAVING		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	ORDER BY		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	USE INDEX		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	FORCE INDEX		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	IGNORE INDEX		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	HIGH_PRIORITY		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	SQL_SMALL_RESULT		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	SQL_BIG_RESULT		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	SQL_BUFFER_RESULT		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	SQL_NO_CACHE		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	SQL_CALC_FOUND_ROWS		query-blocks	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	UNION		sets-subqueries	https://dev.mysql.com/doc/refman/8.0/en/query-expression-syntax.html
+query/type	INTERSECT		sets-subqueries	https://dev.mysql.com/doc/refman/8.0/en/query-expression-syntax.html
+query/type	EXCEPT		sets-subqueries	https://dev.mysql.com/doc/refman/8.0/en/query-expression-syntax.html
+query/type	DISTINCT		sets-subqueries	https://dev.mysql.com/doc/refman/8.0/en/query-expression-syntax.html
+query/type	ALL		sets-subqueries	https://dev.mysql.com/doc/refman/8.0/en/query-expression-syntax.html
+query/type	WITH		sets-subqueries	https://dev.mysql.com/doc/refman/8.0/en/query-expression-syntax.html
+query/type	WITH RECURSIVE		sets-subqueries	https://dev.mysql.com/doc/refman/8.0/en/query-expression-syntax.html
+query/type	VALUES		sets-subqueries	https://dev.mysql.com/doc/refman/8.0/en/query-expression-syntax.html
+query/type	TABLE		sets-subqueries	https://dev.mysql.com/doc/refman/8.0/en/query-expression-syntax.html
+query/type	EXISTS		sets-subqueries	https://dev.mysql.com/doc/refman/8.0/en/query-expression-syntax.html
+query/type	IN		sets-subqueries	https://dev.mysql.com/doc/refman/8.0/en/query-expression-syntax.html
+query/type	ANY		sets-subqueries	https://dev.mysql.com/doc/refman/8.0/en/query-expression-syntax.html
+query/type	SOME		sets-subqueries	https://dev.mysql.com/doc/refman/8.0/en/query-expression-syntax.html
+query/type	ALL quantified comparison		sets-subqueries	https://dev.mysql.com/doc/refman/8.0/en/query-expression-syntax.html
+query/type	scalar subquery		sets-subqueries	https://dev.mysql.com/doc/refman/8.0/en/query-expression-syntax.html
+query/type	row subquery		sets-subqueries	https://dev.mysql.com/doc/refman/8.0/en/query-expression-syntax.html
+query/type	correlated subquery		sets-subqueries	https://dev.mysql.com/doc/refman/8.0/en/query-expression-syntax.html
+query/type	parenthesized query		sets-subqueries	https://dev.mysql.com/doc/refman/8.0/en/query-expression-syntax.html
+query/type	ORDER BY		pagination	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	LIMIT		pagination	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	OFFSET		pagination	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	FOR UPDATE		compatibility	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	FOR SHARE		compatibility	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	LOCK IN SHARE MODE		compatibility	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	INTO OUTFILE		compatibility	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	INTO DUMPFILE		compatibility	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	SELECT INTO variables		compatibility	https://dev.mysql.com/doc/refman/8.0/en/select.html
+query/type	WINDOW		window	https://dev.mysql.com/doc/refman/8.0/en/window-functions.html
+query/type	OVER		window	https://dev.mysql.com/doc/refman/8.0/en/window-functions.html
+query/type	PARTITION BY		window	https://dev.mysql.com/doc/refman/8.0/en/window-functions.html
+query/type	ORDER BY		window	https://dev.mysql.com/doc/refman/8.0/en/window-functions.html
+query/type	ROWS		window	https://dev.mysql.com/doc/refman/8.0/en/window-functions.html
+query/type	RANGE		window	https://dev.mysql.com/doc/refman/8.0/en/window-functions.html
+query/type	UNBOUNDED PRECEDING		window	https://dev.mysql.com/doc/refman/8.0/en/window-functions.html
+query/type	UNBOUNDED FOLLOWING		window	https://dev.mysql.com/doc/refman/8.0/en/window-functions.html
+query/type	CURRENT ROW		window	https://dev.mysql.com/doc/refman/8.0/en/window-functions.html
+query/type	TINYINT		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	SMALLINT		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	MEDIUMINT		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	INT		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	BIGINT		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	DECIMAL		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	FLOAT		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	DOUBLE		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	BIT		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	DATE		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	TIME		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	TIMESTAMP		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	DATETIME		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	YEAR		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	CHAR		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	VARCHAR		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	BINARY		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	VARBINARY		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	TEXT		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	BLOB		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	ENUM		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	SET		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	JSON		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	GEOMETRY		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	NULL		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	CAST		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	CONVERT		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html
+query/type	COLLATE		types-literals	https://dev.mysql.com/doc/refman/8.0/en/data-types.html

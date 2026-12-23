@@ -81,7 +81,7 @@ export class Line extends G2ChartView {
     'legend-selector': [...LINE_EDITOR_PROPERTY_INNER['legend-selector'], 'legendSort']
   }
   axis: AxisType[] = [...LINE_AXIS_TYPE, 'xAxisExt']
-  axisConfig = {
+  axisConfig: AxisConfig = {
     ...this['axisConfig'],
     xAxis: {
       name: `${t('chart.drag_block_type_axis')} / ${t('chart.dimension')}`,
@@ -94,6 +94,8 @@ export class Line extends G2ChartView {
       allowEmpty: true
     },
     yAxis: {
+      // 拆分维度承担系列划分后，仅保留一个指标；未选拆分维度时仍可使用多个指标
+      limitWhen: { axis: 'xAxisExt', limit: 1 },
       name: `${t('chart.drag_block_value_axis')} / ${t('chart.quota')}`,
       type: 'q'
     }
@@ -798,7 +800,10 @@ export class Line extends G2ChartView {
               if (showMetric && item.value !== null && item.value !== undefined) {
                 const formatter =
                   formatterMap[fieldId] ?? yAxis.find(axis => axis.id === fieldId) ?? yAxis[0]
-                const value = valueFormatter(item.value, formatter.formatterCfg)
+                const value = valueFormatter(
+                  item.value,
+                  formatter.formatterCfg ?? tooltipAttr.tooltipFormatter
+                )
                 const color = hasSubCategory ? 'transparent' : item.color
                 metricItems.push(renderItem(getFieldDisplayName(formatter), value, color))
               }
@@ -816,7 +821,10 @@ export class Line extends G2ChartView {
                 dynamicFieldIds.add(dynamicItem.fieldId)
                 let value = ''
                 if (dynamicItem.value !== null && dynamicItem.value !== undefined) {
-                  value = valueFormatter(parseFloat(dynamicItem.value), formatter.formatterCfg)
+                  value = valueFormatter(
+                    parseFloat(dynamicItem.value),
+                    formatter.formatterCfg ?? tooltipAttr.tooltipFormatter
+                  )
                 }
                 const color = hasSubCategory ? 'transparent' : 'grey'
                 const html = renderItem(getFieldDisplayName(formatter), value, color)

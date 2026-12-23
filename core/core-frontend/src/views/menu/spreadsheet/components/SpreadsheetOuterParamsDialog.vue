@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElInput, ElMessage } from 'element-plus-secondary'
 import { CaretBottom, CaretRight, Plus } from '@element-plus/icons-vue'
 import HandleMore from '@/components/handle-more/src/HandleMore.vue'
@@ -17,6 +17,7 @@ import { iconFieldMap } from '@/components/icon-group/field-list'
 import { fieldType } from '@/utils/attr'
 import { presentError } from '@/config/axios/errorPresenter'
 import { useI18n } from '@/hooks/web/useI18n'
+import { getSpreadsheetConflictVersion } from '../api'
 import { findOuterParamsSnapshot, saveOuterParams } from '../api/outer-params'
 import type {
   SpreadsheetOuterParam,
@@ -28,6 +29,7 @@ import type {
 const props = defineProps<{
   modelValue: boolean
   spreadsheetId: string
+  expectedVersion: number
   context: SpreadsheetOuterParamsContext
 }>()
 const emit = defineEmits<{
@@ -39,9 +41,14 @@ const draft = ref<SpreadsheetOuterParamsConfig>()
 const loading = ref(false)
 const saving = ref(false)
 const loadFailed = ref(false)
+const versionConflict = ref(false)
 const activeIndex = ref(0)
 const editingIndex = ref<number | null>(null)
+const pendingNames = reactive(new Set<SpreadsheetOuterParam>())
+let nameEdited = false
+const preview = ref<HTMLElement>()
 const paramNameInput = ref<InstanceType<typeof ElInput>>()
+const defaultValueInput = ref<InstanceType<typeof ElInput>>()
 let requestVersion = 0
 let loadController: AbortController | undefined
 
@@ -57,7 +64,7 @@ const paramNodes = computed(() =>
   (draft.value?.outerParamsInfoArray || []).map((param, index) => ({
     index,
     param,
-    label: param.paramName || t('visualization.no_setting_params_name_tip')
+    label: param.paramName.trim() || t('visualization.no_setting_params_name_tip')
   }))
 )
 const paramMenu = computed(() => [
@@ -82,10 +89,12 @@ const loadConfig = async () => {
   loadController?.abort()
   draft.value = undefined
   loadFailed.value = false
+  versionConflict.value = false
   loading.value = false
   saving.value = false
   activeIndex.value = 0
   editingIndex.value = null
+  pendingNames.clear()
   if (!props.modelValue || !props.spreadsheetId) return
   const controller = new AbortController()
   loadController = controller
@@ -94,6 +103,11 @@ const loadConfig = async () => {
     const config = await findOuterParamsSnapshot(props.spreadsheetId, controller.signal)
     // 关闭、切换资源或重新打开后，旧请求不能覆盖当前编辑草稿。
     if (version !== requestVersion) return
+    // 弹窗的可绑定字段来自刚保存的工作簿，外参也必须属于同一版本。
+    if (!Number.isInteger(config.version) || config.version !== props.expectedVersion) {
+      versionConflict.value = true
+      return
+    }
     draft.value = config
   } catch (error) {
     if (controller.signal.aborted || version !== requestVersion) return
@@ -157,14 +171,23 @@ const targetError = (target: SpreadsheetOuterParamsTarget) => {
   }
   return ''
 }
+const nameCounts = computed(() => {
+  const counts = new Map<string, number>()
+  draft.value?.outerParamsInfoArray.forEach(param => {
+    // 输入中的名称暂不参与查重，避免键入时把其他参数也标红。
+    if (pendingNames.has(param)) return
+    const name = param.paramName.trim().toLowerCase()
+    counts.set(name, (counts.get(name) || 0) + 1)
+  })
+  return counts
+})
 const nameError = (param: SpreadsheetOuterParam) => {
+  if (pendingNames.has(param)) return ''
   const name = param.paramName.trim()
-  const normalizedName = name.toLowerCase()
-  const matches = draft.value?.outerParamsInfoArray.filter(
-    item => item.paramName.trim().toLowerCase() === normalizedName
-  )
-  if (!name || name.length > 255 || (matches?.length || 0) > 1) {
-    return t('spreadsheet.outer_params_invalid_name')
+  if (!name) return t('spreadsheet.outer_params_empty_name')
+  if (name.length > 255) return t('spreadsheet.outer_params_name_too_long')
+  if ((nameCounts.value.get(name.toLowerCase()) || 0) > 1) {
+    return t('spreadsheet.outer_params_duplicate_name')
   }
   return ''
 }
@@ -189,7 +212,6 @@ const defaultError = (param: SpreadsheetOuterParam) => {
 const paramInvalid = (param: SpreadsheetOuterParam) => {
   return !!nameError(param) || !!defaultError(param) || param.targetList.some(targetError)
 }
-const invalid = computed(() => draft.value?.outerParamsInfoArray.some(paramInvalid) || false)
 
 const selectParam = (index: number) => {
   if (!saving.value) activeIndex.value = index
@@ -198,25 +220,45 @@ const renameParam = async (index: number) => {
   if (saving.value) return
   activeIndex.value = index
   editingIndex.value = index
+  nameEdited = false
   await nextTick()
   paramNameInput.value?.focus()
 }
+const onNameInput = (param: SpreadsheetOuterParam) => {
+  nameEdited = true
+  pendingNames.add(param)
+}
+const finishRename = (index: number, confirm = false) => {
+  if (editingIndex.value !== index || !draft.value) return
+  // 新增后直接移开焦点时保留占位提示，输入后失焦或按回车才校验。
+  if (nameEdited || confirm) pendingNames.delete(draft.value.outerParamsInfoArray[index])
+  editingIndex.value = null
+}
+const onNameKeydown = (event: KeyboardEvent, index: number) => {
+  // 输入法选词的回车不结束重命名。
+  if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  finishRename(index, true)
+}
 const addParam = () => {
   if (!draft.value || saving.value) return
-  draft.value.outerParamsInfoArray.push({
+  const param: SpreadsheetOuterParam = {
     paramName: '',
     checked: true,
     required: false,
     enabledDefault: false,
     defaultValue: null,
     targetList: []
-  })
+  }
+  pendingNames.add(param)
+  draft.value.outerParamsInfoArray.push(param)
   renameParam(draft.value.outerParamsInfoArray.length - 1)
 }
 const removeParam = (index: number) => {
-  if (saving.value) return
+  if (!draft.value || saving.value) return
   editingIndex.value = null
-  draft.value?.outerParamsInfoArray.splice(index, 1)
+  const [removed] = draft.value.outerParamsInfoArray.splice(index, 1)
+  pendingNames.delete(removed)
   if (activeIndex.value >= index) activeIndex.value = Math.max(0, activeIndex.value - 1)
 }
 const handleParamCommand = (command: string | number | object, index: number) => {
@@ -434,13 +476,56 @@ const fieldIconType = (deType?: number) => {
   const type = fieldType[deType ?? 0] as keyof typeof iconFieldMap
   return iconFieldMap[type] ? type : 'text'
 }
+const focusInvalidParam = async (index: number) => {
+  activeIndex.value = index
+  const param = activeParam.value
+  if (!param) return
+  if (nameError(param)) {
+    await renameParam(index)
+    return
+  }
+
+  // 切换参数后再查找对应的绑定行，展开被折叠的错误项。
+  await nextTick()
+  preview.value?.querySelector('.custom-tree .is-current')?.scrollIntoView({ block: 'nearest' })
+  if (defaultError(param)) {
+    defaultValueInput.value?.focus()
+    return
+  }
+  if (queryRows.value.some(row => queryRowError(row.target))) {
+    queryExpanded.value = true
+  } else {
+    datasetsExpanded.value = true
+    for (const group of datasetGroups.value) {
+      const row = group.rows.find(item => item.targets.some(targetError))
+      if (row) {
+        row.expanded = true
+        break
+      }
+    }
+  }
+  await nextTick()
+  preview.value?.querySelector('.binding-error')?.scrollIntoView({ block: 'center' })
+}
 const save = async () => {
-  if (!draft.value || loading.value || saving.value || invalid.value) return
+  if (!draft.value || loading.value || saving.value || versionConflict.value) return
+  // 确定时校验全部参数，包括尚未输入过名称的新参数。
+  pendingNames.clear()
+  const params = draft.value.outerParamsInfoArray
+  let invalidIndex = activeIndex.value
+  if (!activeParam.value || !paramInvalid(activeParam.value)) {
+    invalidIndex = params.findIndex(paramInvalid)
+  }
+  if (invalidIndex >= 0) {
+    await focusInvalidParam(invalidIndex)
+    return
+  }
   const version = requestVersion
-  const payload: SpreadsheetOuterParamsConfig = {
+  const payload = {
     spreadsheetId: props.spreadsheetId,
+    expectedVersion: draft.value.version,
     checked: draft.value.checked,
-    outerParamsInfoArray: draft.value.outerParamsInfoArray.map(param => ({
+    outerParamsInfoArray: params.map(param => ({
       ...param,
       paramName: param.paramName.trim(),
       defaultValue: param.defaultValue?.trim() || null,
@@ -455,7 +540,12 @@ const save = async () => {
     emit('update:modelValue', false)
     ElMessage.success(t('common.save_success'))
   } catch (error) {
-    if (version === requestVersion) presentError(error, t('spreadsheet.outer_params_save_error'))
+    if (version !== requestVersion) return
+    if (getSpreadsheetConflictVersion(error) !== undefined) {
+      versionConflict.value = true
+      return
+    }
+    presentError(error, t('spreadsheet.outer_params_save_error'))
   } finally {
     if (version === requestVersion) saving.value = false
   }
@@ -476,7 +566,7 @@ const save = async () => {
     :show-close="!saving"
   >
     <div class="outer-params-content">
-      <div v-loading="loading || saving" class="preview">
+      <div ref="preview" v-loading="loading || saving" class="preview">
         <div v-if="loadFailed" class="load-error">
           <el-alert
             type="error"
@@ -520,10 +610,11 @@ const save = async () => {
                     :disabled="saving"
                     :placeholder="t('visualization.input_param_name')"
                     :aria-label="t('common.name')"
+                    :aria-invalid="!!nameError(data.param)"
+                    @input="onNameInput(data.param)"
                     @click.stop
-                    @keydown.stop
-                    @keydown.enter.prevent="editingIndex = null"
-                    @blur="editingIndex = null"
+                    @keydown.stop="onNameKeydown($event, data.index)"
+                    @blur="finishRename(data.index)"
                   />
                   <template v-else>
                     <span class="auth-span" @click.stop>
@@ -551,7 +642,7 @@ const save = async () => {
                 </span>
               </template>
             </el-tree>
-            <div v-if="activeParam && nameError(activeParam)" class="param-name-error">
+            <div v-if="activeParam && nameError(activeParam)" class="param-name-error" role="alert">
               {{ nameError(activeParam) }}
             </div>
           </el-col>
@@ -799,6 +890,7 @@ const save = async () => {
                 </div>
                 <el-form-item :error="defaultError(activeParam)">
                   <el-input
+                    ref="defaultValueInput"
                     v-model="activeParam.defaultValue"
                     type="textarea"
                     :autosize="{ minRows: 4, maxRows: 8 }"
@@ -814,8 +906,8 @@ const save = async () => {
         <el-checkbox v-if="draft" v-model="draft.checked" :disabled="saving">
           {{ t('spreadsheet.outer_params_enable') }}
         </el-checkbox>
-        <span v-if="invalid" class="validation-message">
-          {{ t('spreadsheet.outer_params_fix_errors') }}
+        <span v-if="versionConflict" class="validation-message" role="alert">
+          {{ t('spreadsheet.outer_params_version_conflict') }}
         </span>
         <div class="footer-actions">
           <el-button :disabled="saving" @click="visible = false">
@@ -824,7 +916,7 @@ const save = async () => {
           <el-button
             type="primary"
             :loading="saving"
-            :disabled="loading || !draft || invalid"
+            :disabled="loading || !draft || versionConflict"
             @click="save"
           >
             {{ t('commons.confirm') }}

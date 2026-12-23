@@ -38,7 +38,7 @@ public interface DataFillingApi {
     DataFillingDTO get(@PathVariable("id") Long id);
 
     @Operation(summary = "移动数据填报至文件夹")
-    @DePermit({"#p0.id+':manage'"})
+    @DePermit({"#p0.id+':auth'", "#p0.pid+':manage'"})
     @PostMapping("/move")
     DataFillingDTO move(@RequestBody DataFillingDTO dataFillingDTO);
 
@@ -166,7 +166,7 @@ public interface DataFillingApi {
 
     @Operation(summary = "查询用户待填报任务条数")
     @PostMapping("/user-task/todo/count")
-    long countUserTodoList() throws Exception;
+    Long countUserTodoList() throws Exception;
 
     @Operation(summary = "根据ID查询用户填报任务列表")
     @GetMapping("/user-task/list/{id}")

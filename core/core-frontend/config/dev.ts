@@ -1,6 +1,11 @@
 export default {
   server: {
     proxy: {
+      // 导出容器按部署环境的 API 路径回调，开发模式也转发到同一后端。
+      '/de2api/internal/spreadsheet-export/query': {
+        target: 'http://localhost:8100',
+        changeOrigin: true
+      },
       '/api/f': {
         target: 'http://localhost:8100',
         changeOrigin: true,

@@ -11,7 +11,7 @@ import org.hibernate.annotations.Comment;
 @Setter
 @Comment("可视化大屏信息表")
 @Entity
-@Table(name = "data_visualization_info")
+@Table(name = "data_visualization_info", indexes = @jakarta.persistence.Index(name = "idx_visualization_pid_id", columnList = "pid, id"))
 public class DataVisualizationInfo {
     @Id
     @Comment("主键")

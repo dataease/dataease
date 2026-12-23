@@ -58,29 +58,30 @@ public class PgEngineProvider extends EngineProvider {
                         if (type.equals("LONG") || type.equals("DOUBLE")) {
                             strings1[length] = "0";
                         } else {
-                            strings1[length] = null;
+                            strings1[length] = "null";
                         }
                     } else {
-                        strings1[length] = strings[i].replace("\\", "\\\\").replace("'", "\\'");
+                        strings1[length] = quoteTextLiteral(strings[i]);
                     }
                     length++;
                 }
             }
-            values.append("('").append(String.join("','", Arrays.asList(strings1)))
-                    .append("'),");
+            values.append("(").append(String.join(",", Arrays.asList(strings1)))
+                    .append("),");
         }
-        String insetSql = (insertSql + values.substring(0, values.length() - 1)).replaceAll("'null'", "null");
-        if (dsType.contains(DatasourceConfiguration.DatasourceType.API.name())) {
+        String insetSql = insertSql + values.substring(0, values.length() - 1);
+        if (dsType.contains(DatasourceConfiguration.DatasourceType.API.name())
+                || dsType.contains(DatasourceConfiguration.DatasourceType.Excel.name())) {
             List<TableField> keys = tableFields.stream().filter(tableField -> tableField.isPrimaryKey() && tableField.isChecked()).toList();
             List<TableField> notKeys = tableFields.stream().filter(tableField -> tableField.isChecked() && !tableField.isPrimaryKey()).toList();
             if (CollectionUtils.isNotEmpty(keys) && extractType.equals(DatasourceServer.UpdateType.add_scope)) {
                 String keyColumns = keys.stream().map(f -> quoteIdentifier(f.getName(), '"')).collect(Collectors.joining(","));
                 insetSql = insetSql + " ON CONFLICT (" + keyColumns + ") DO UPDATE SET ";
-                List<String> updateColumes = new ArrayList<>();
+                List<String> updateColumns = new ArrayList<>();
                 for (TableField notKey : notKeys) {
-                    updateColumes.add(quoteIdentifier(notKey.getName(), '"') + " = EXCLUDED." + quoteIdentifier(notKey.getName(), '"'));
+                    updateColumns.add(quoteIdentifier(notKey.getName(), '"') + " = EXCLUDED." + quoteIdentifier(notKey.getName(), '"'));
                 }
-                insetSql = insetSql + updateColumes.stream().collect(Collectors.joining(","));
+                insetSql = insetSql + updateColumns.stream().collect(Collectors.joining(","));
             }
         }
 
@@ -112,6 +113,33 @@ public class PgEngineProvider extends EngineProvider {
                 + " RENAME TO " + table + "; ALTER TABLE " + oldTable + " RENAME TO " + tmpTable;
         String dropTableSql = "DROP TABLE IF EXISTS " + tmpTable;
         return replaceTableSql + ";" + dropTableSql;
+    }
+
+    @Override
+    public String restoreTable(String name, CoreDeEngine engine) {
+        String table = quoteIdentifier(name, '"');
+        String tmpTable = quoteIdentifier(TableUtils.tmpName(name), '"');
+        String oldTable = quoteIdentifier(name + "_tmp", '"');
+        return "ALTER TABLE IF EXISTS " + oldTable + " RENAME TO " + table + "; DROP TABLE IF EXISTS " + tmpTable;
+    }
+
+    @Override
+    public List<TableSwitchStep> switchSteps(String name, CoreDeEngine engine) {
+        String table = quoteIdentifier(name, '"');
+        String tmpTable = quoteIdentifier(TableUtils.tmpName(name), '"');
+        String oldTable = quoteIdentifier(name + "_tmp", '"');
+        return List.of(
+                new TableSwitchStep("ALTER TABLE " + table + " RENAME TO " + oldTable,
+                        "ALTER TABLE IF EXISTS " + oldTable + " RENAME TO " + table),
+                new TableSwitchStep("ALTER TABLE " + tmpTable + " RENAME TO " + table,
+                        "ALTER TABLE IF EXISTS " + table + " RENAME TO " + tmpTable),
+                new TableSwitchStep("ALTER TABLE " + oldTable + " RENAME TO " + tmpTable,
+                        "ALTER TABLE IF EXISTS " + tmpTable + " RENAME TO " + oldTable));
+    }
+
+    @Override
+    public boolean transactionalDdl() {
+        return true;
     }
 
     @Override

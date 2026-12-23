@@ -1,5 +1,7 @@
 package io.dataease.utils;
 
+import java.util.Locale;
+
 import io.dataease.constant.AuthConstant;
 import io.dataease.exception.DEException;
 import org.apache.commons.lang3.StringUtils;
@@ -50,8 +52,13 @@ public class WhitelistUtils {
             "/embedded/initIframe",
             "/sysParameter/i18nOptions",
             "/login/modifyInvalidPwd",
+            "/login/selfModifyPwd/verify",
+            "/login/selfModifyPwd/save",
+            "/login/selfModifyPwd/cancel",
             "/perSetting/hmac/info",
             "/perSetting/hmac/exchange",
+            // 仅此 POST 端点自行验证导出任务凭据，不接受用户身份或通用登录令牌。
+            AuthConstant.SPREADSHEET_EXPORT_QUERY_PATH,
             "/share/proxyInfo",
             "/share/validate",
             "/typeface/defaultFont",
@@ -123,7 +130,6 @@ public class WhitelistUtils {
                 || StringUtils.startsWithAny(requestURI, "/login/platformLogin/")
                 || StringUtils.startsWithAny(requestURI, "/appearance/image/")
                 || StringUtils.startsWithAny(requestURI, "/xpackComponent/contentPlugin/")
-                || matchSinglePathVariable(requestURI, "/xpackComponent/pluginStaticInfo/")
                 || StringUtils.startsWithAny(requestURI, "/geo/")
                 || StringUtils.equals(requestURI, "/websocket")
                 || StringUtils.startsWith(requestURI, "/websocket/")
@@ -151,7 +157,7 @@ public class WhitelistUtils {
     }
 
     private static void invalidUrl(String requestURI) {
-        if (requestURI.contains("./") || requestURI.contains(".%") || requestURI.toLowerCase().contains("%2e") || (requestURI.contains(";") && !requestURI.contains("?"))) {
+        if (requestURI.contains("./") || requestURI.contains(".%") || requestURI.toLowerCase(Locale.ROOT).contains("%2e") || (requestURI.contains(";") && !requestURI.contains("?"))) {
             DEException.throwException(INTERFACE_ADDRESS_INVALID.code(), String.format("%s [%s]", INTERFACE_ADDRESS_INVALID.message(), requestURI));
         }
     }

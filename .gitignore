@@ -40,7 +40,7 @@ core/core-frontend/.stylelintcache
 core/core-frontend/src/assets/fsSvg.js
 core/core-frontend/src/assets/fsSvg.html
 .flattened-pom.xml
-/core/core-backend/
+/core/core-backend/.*
 /core/frontend/
 /core/mobile/
 /sdk/dataease-plugin-common/
@@ -55,8 +55,24 @@ core/core-frontend/src/assets/fsSvg.html
 /core/core-frontend/.claude/settings.json
 
 .workbuddy/
-docs/
+docs/*
+!docs/adr/
+docs/adr/*
+!docs/adr/0001-assistant-intent-and-validation.md
+!docs/adr/0002-assistant-response-compatibility.md
+!docs/adr/0003-assistant-failure-recovery.md
+!docs/development/
+docs/development/*
+!docs/development/backend.md
+!docs/development/frontend.md
+!docs/development/validation.md
+!docs/ai/
+docs/ai/*
+!docs/ai/conversation.md
+!docs/ai/sql-draft-example.md
 
 .codex/**/.env.local
 .codex/**/browser-profile/
 .codex/**/output/
+.reasonix/
+reasonix.toml

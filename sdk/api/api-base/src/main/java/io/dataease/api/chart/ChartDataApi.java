@@ -30,6 +30,7 @@ public interface ChartDataApi {
 
     @Operation(summary = "校验图表计算字段")
     @PostMapping("validateCalcField")
+    @DePermit(value = {"#p0.datasetId+':read'"}, busiFlag = "DATASET")
     void validateCalcField(@RequestBody ChartCalcFieldValidateRequest request) throws Exception;
 
     @Operation(summary = "导出数据")
