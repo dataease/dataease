@@ -105,7 +105,7 @@ final class CalcFieldCanvas {
                 if (original != null && !Objects.equals(original.getDatasourceId(), table.getDatasourceId())) throw AiErrors.error("scope_changed");
                 if (original != null && info.equals(JSON.readTree(original.getInfo()))
                         && Objects.equals(table.getSqlVariableDetails(), original.getSqlVariableDetails())) {
-                    checkSavedCalls(query);
+                    checkSqlCalls(query);
                     name = original.getTableName();
                     table.setTableName(name);
                     unchangedSql = stored;
@@ -125,6 +125,7 @@ final class CalcFieldCanvas {
                     var projection = projection(query, table, source);
                     if (projection == null) {
                         verifiedOutput = verifyOutput(table, source, sqlOutputEvidence.get(table.getId()));
+                        checkSqlCalls(query);
                         allowed.addAll(verifiedOutput.keySet());
                     } else {
                         allowed.addAll(projection.outputs());
@@ -192,8 +193,8 @@ final class CalcFieldCanvas {
         if (unchangedSql != null) table.setInfo(unchangedSql.getCurrentDs().getInfo());
     }
 
-    // Unchanged saved SQL runs verbatim. Inspect call names without restricting it to the projection parser's dialects.
-    private void checkSavedCalls(String query) {
+    // Saved SQL and drafts with verified output columns both retain the original query for preview.
+    private void checkSqlCalls(String query) {
         try {
             if (SqlExpressionGuard.hasDangerousCall(query)) throw AiErrors.error("calc_sql_manual");
         } catch (TokenMgrException unsupported) {
@@ -212,9 +213,7 @@ final class CalcFieldCanvas {
 
     private Map<String, SqlOutputFields.Column> verifyOutput(DatasetTableDTO table, AiDatasourceTools.Scope source,
                                                             SqlOutputFields.Evidence evidence) {
-        var columns = sqlOutputProof.verify(table, scope.isCross(), metadata.authorize(source), evidence);
-        sqlPreviewUnavailable = true;
-        return columns;
+        return sqlOutputProof.verify(table, scope.isCross(), metadata.authorize(source), evidence);
     }
 
     private static void addSavedKeys(Set<String> names, UnionParamDTO join, boolean parent) {

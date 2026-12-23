@@ -249,7 +249,7 @@ npm --prefix tests/browser test -- --config=playwright.dataset-calc-assistant.co
 
 关闭 AI 后，在图表中新建计算字段 A，再用 B 引用 A，C 引用 B。保存、清空持久化会话后重读并实际取数。修改 A 的时间单位，核对 B、C 的结果、参数覆盖和无关存量公式。再让内层输出列与单位重名，分别验证直接保存、引用保存、编辑及引用数据集计算字段均被拒绝，重读确认未写入。检查重复引用只编译一次，无独立参数时不编译。表目录查询应在写事务外，写入失败后应能回滚。
 
-用[受控会话](CalcFieldCorrectionBatchRegression.java)一次提交两个候选。首条自身与输出列重名时应返回 `INVALID / invalid_formula`，同批第二条通过后仅有一条建议。将同样的冲突放到其他字段或引用链中，预期首条 `PREVIEW_FAILED / dataset_preview_failed`、第二条 `DEFERRED`，没有可应用建议。在[无法自动预览的 SQL 草稿](CalcFieldRegression.java)中分别测试目标和其他字段含有未核实的独立参数，检查失败候选不能应用，取列和预览次数不增加。
+用[受控会话](CalcFieldCorrectionBatchRegression.java)一次提交两个候选。首条自身与输出列重名时应返回 `INVALID / invalid_formula`，同批第二条通过后仅有一条建议。将同样的冲突放到其他字段或引用链中，预期首条 `PREVIEW_FAILED / dataset_preview_failed`、第二条 `DEFERRED`，没有可应用建议。[未保存的 SQL 节点](CalcFieldRegression.java)复用已核验的输出列，检查预览保留原 SQL 和参数、应用成功建议不重复查询、失败候选不可应用，以及凭据失效或调用危险函数时拒绝预览。
 
 在[列权限回归](CalcFieldRegression.java)中同时隐藏同名列和包含冲突参数的存量计算字段。候选即使只引用可见列，也应返回 `dataset_preview_failed`，不执行查询、不给出建议。另用[实际编译器](CalcFieldPreviewRegression.java)验证草稿省略已保存的别名时，手动预览与保存校验都在查询前拒绝重名参数，每次只读取一次对应字段。
 
