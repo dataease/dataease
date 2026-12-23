@@ -1,5 +1,7 @@
 package io.dataease.datasource.strategy;
 
+import java.util.Locale;
+
 import io.dataease.dao.auto.entity.CoreDatasource;
 import io.dataease.datasource.manage.DatasourceSaveOrchestrator;
 import io.dataease.datasource.provider.CalciteProvider;
@@ -93,7 +95,7 @@ public class NormalDbWriteStrategy implements DatasourceWriteStrategy {
             }
             String message = current.getMessage();
             if (message != null) {
-                String lower = message.toLowerCase();
+                String lower = message.toLowerCase(Locale.ROOT);
                 if (lower.contains("access denied")
                         || lower.contains("connection refused")
                         || lower.contains("timeout")
