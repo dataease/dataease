@@ -1498,12 +1498,13 @@ public class DatasourceSyncManage {
             JobKey job = new JobKey(task.getId().toString(), task.getDsId().toString());
             TriggerKey trigger = new TriggerKey(job.getName(), job.getGroup());
             var data = scheduleManager.getDefaultJobDataMap(job.getGroup(), task.getCron(), job.getName(), task.getUpdateType());
+            boolean immediate = StringUtils.equalsIgnoreCase(task.getSyncRate(), DatasourceTaskServer.ScheduleType.RIGHTNOW.toString());
             Date start = task.getStartTime() == null ? new Date() : new Date(task.getStartTime());
             Date end = task.getEndTime() == null || task.getEndTime() == 0 ? null : new Date(task.getEndTime());
-            if (end != null && start.after(end)) {
+            if (!immediate && end != null && start.after(end)) {
                 throw DEException.of(ErrorCategory.VALIDATION, "i18n_sync_start_after_end");
             }
-            if (StringUtils.equalsIgnoreCase(task.getSyncRate(), DatasourceTaskServer.ScheduleType.RIGHTNOW.toString())) {
+            if (immediate) {
                 scheduleManager.addSingleJob(job, trigger, ExtractDataJob.class, start, data);
             } else {
                 if (end != null && end.before(new Date())) {
@@ -1585,7 +1586,7 @@ public class DatasourceSyncManage {
             return;
         }
         var start = new Date(datasourceTask.getStartTime() == null ? System.currentTimeMillis() : datasourceTask.getStartTime());
-        if (endTime != null && start.after(endTime)) {
+        if (!immediate && endTime != null && start.after(endTime)) {
             throw DEException.of(ErrorCategory.VALIDATION, "i18n_sync_start_after_end");
         }
         var triggerData = new JobDataMap();
