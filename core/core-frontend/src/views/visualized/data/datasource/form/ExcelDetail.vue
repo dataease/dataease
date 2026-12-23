@@ -445,12 +445,8 @@ const infoTableHeight = computed(() => {
   if (currentMode.value !== 'preview') return '200px'
   const rowCount = sheetObj.jsonArray?.length || 0
   if (!rowCount) return '360px'
-  return `${(Math.min(rowCount, 4) + 1) * 40}px`
-})
-const hasCompactPreview = computed(() => {
-  if (currentMode.value !== 'preview') return false
-  const rowCount = sheetObj.jsonArray?.length || 0
-  return rowCount >= 1 && rowCount <= 3
+  // 超过 3 行后固定高度，第 4 行起表格内部滚动
+  return `${(Math.min(rowCount, 3) + 1) * 40}px`
 })
 const refreshData = () => {
   currentMode.value = 'preview'
@@ -571,7 +567,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="excel-detail" :class="{ 'excel-detail--compact': hasCompactPreview }">
+  <div class="excel-detail">
     <div class="detail-inner">
       <el-form
         @submit.prevent
@@ -838,7 +834,6 @@ defineExpose({
 
 <style lang="less">
 .excel-detail {
-  --preview-table-max-height: max(40px, calc(100vh - 644px));
   display: flex;
   justify-content: center;
   width: calc(100% + 48px);
@@ -925,7 +920,6 @@ defineExpose({
 
     .info-table {
       width: 100%;
-      max-height: var(--preview-table-max-height);
       overflow: auto;
       .ed-select--light .ed-select__prefix:after {
         display: none;
@@ -937,17 +931,5 @@ defineExpose({
       }
     }
   }
-}
-
-.excel-detail.excel-detail--compact {
-  --preview-table-max-height: max(40px, calc(100vh - 628px));
-}
-
-.datasource-drawer-fullscreen
-  .datasource
-  .ds-editor
-  .editor-content
-  .editor-content__inner:has(.excel-detail.excel-detail--compact) {
-  padding-bottom: 0;
 }
 </style>
