@@ -1,5 +1,7 @@
 package io.dataease.datasource.manage;
 
+import java.util.Locale;
+
 import io.dataease.dao.auto.entity.CoreDatasource;
 import io.dataease.datasource.dao.auto.entity.CoreDeEngine;
 import io.dataease.datasource.dao.auto.repository.CoreDatasourceRepository;
@@ -560,7 +562,7 @@ public class EngineManage {
             Pattern pattern = Pattern.compile("CURRENT_SCHEMA\\s*=\\s*([\\w\\d_#]+)", Pattern.CASE_INSENSITIVE);
             Matcher matcher = pattern.matcher(arg);
             if (matcher.find()) {
-                return matcher.group(1).toUpperCase();
+                return matcher.group(1).toUpperCase(Locale.ROOT);
             }
             // 如果没有匹配到，返回默认值
             return "USERS";

@@ -1,4 +1,6 @@
 package io.dataease.datasource.provider;
+
+import java.util.Locale;
 import io.dataease.utils.LogUtil;
 
 import com.google.common.collect.MapMaker;
@@ -1400,7 +1402,7 @@ public class CalciteProvider extends Provider {
                 continue;
             }
             String l = StringUtils.isNotEmpty(metaData.getColumnLabel(j + 1)) ? metaData.getColumnLabel(j + 1) : f;
-            String t = metaData.getColumnTypeName(j + 1).toUpperCase();
+            String t = metaData.getColumnTypeName(j + 1).toUpperCase(Locale.ROOT);
             TableField field = new TableField();
             field.setOriginName(l);
             field.setName(l);
@@ -1456,7 +1458,7 @@ public class CalciteProvider extends Provider {
                         String columnTypeName = metaData.getColumnTypeName(j + 1);
                         if ("blob".equalsIgnoreCase(columnTypeName) || "bytea".equalsIgnoreCase(columnTypeName) || "binary".equalsIgnoreCase(columnTypeName) || "varbinary".equalsIgnoreCase(columnTypeName)) {
                             row[j] = readBinaryValue(rs, j + 1, columnTypeName);
-                        } else if ("bfile".equalsIgnoreCase(columnTypeName) || columnTypeName.toUpperCase().endsWith("XMLTYPE")) {
+                        } else if ("bfile".equalsIgnoreCase(columnTypeName) || columnTypeName.toUpperCase(Locale.ROOT).endsWith("XMLTYPE")) {
                             row[j] = "";
                         } else if (targetCharset != null && StringUtils.isNotEmpty(rs.getString(j + 1)) && columnType == Types.CLOB) {
                             if (originCharset == null) {
@@ -1660,7 +1662,7 @@ public class CalciteProvider extends Provider {
     private TableField getTableFieldDesc(DatasourceRequest datasourceRequest, ResultSet resultSet, int commentIndex) throws SQLException {
         TableField tableField = new TableField();
         tableField.setOriginName(resultSet.getString(1));
-        tableField.setType(resultSet.getString(2).toUpperCase());
+        tableField.setType(resultSet.getString(2).toUpperCase(Locale.ROOT));
         tableField.setFieldType(tableField.getType());
         int deType = transType2DeType(tableField.getType(), datasourceRequest);
         tableField.setDeExtractType(deType);
@@ -2062,7 +2064,7 @@ public class CalciteProvider extends Provider {
                             String columnTypeName = metaData.getColumnTypeName(j + 1);
                             if ("blob".equalsIgnoreCase(columnTypeName) || "bytea".equalsIgnoreCase(columnTypeName) || "binary".equalsIgnoreCase(columnTypeName) || "varbinary".equalsIgnoreCase(columnTypeName)) {
                                 row[j] = readBinaryValue(rs, j + 1, columnTypeName);
-                            } else if ("bfile".equalsIgnoreCase(columnTypeName) || columnTypeName.toUpperCase().endsWith("XMLTYPE")) {
+                            } else if ("bfile".equalsIgnoreCase(columnTypeName) || columnTypeName.toUpperCase(Locale.ROOT).endsWith("XMLTYPE")) {
                                 row[j] = "";
                             } else {
                                 row[j] = rs.getString(j + 1);
@@ -2570,7 +2572,7 @@ public class CalciteProvider extends Provider {
                 && db2.getUrlType().equalsIgnoreCase("jdbcUrl")) {
             String[] params = db2.getJdbcUrl().split(";");
             for (String param : params) {
-                if (param.toLowerCase().startsWith("user=")) {
+                if (param.toLowerCase(Locale.ROOT).startsWith("user=")) {
                     username = param.substring(param.indexOf("=") + 1);
                     break;
                 }
