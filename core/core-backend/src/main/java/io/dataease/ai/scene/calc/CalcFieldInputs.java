@@ -12,6 +12,7 @@ final class CalcFieldInputs {
     private final Map<String, String> labels = new HashMap<>();
     private final Map<String, DatasetTableFieldDTO> available = new LinkedHashMap<>();
     private final Set<Long> hidden;
+    private final boolean directDoris;
     private final Map<String, Set<String>> parameterOwners = new HashMap<>();
     private final Map<String, Integer> nameCounts = new HashMap<>();
     private final Map<String, List<String>> choices = new HashMap<>();
@@ -35,8 +36,9 @@ final class CalcFieldInputs {
     }
 
     CalcFieldInputs(DatasetGroupInfoDTO dataset, Long targetId, CalcFieldAccess.Grant grant,
-                    Map<Long, CalcFieldAccess.Column> physical, CalcFieldSemantics semantics) {
+                    Map<Long, CalcFieldAccess.Column> physical, CalcFieldSemantics semantics, boolean directDoris) {
         hidden = grant.hidden();
+        this.directDoris = directDoris;
         var fields = dataset.getAllFields();
         DatasetTableFieldDTO editing = null;
         for (var f : fields) {
@@ -148,7 +150,7 @@ final class CalcFieldInputs {
             CalcFieldValidator.bind(f.getOriginName(), ref -> {
                 if (!ownsParameter(id, ref)) dependencies(ref, path, expanded);
                 return ref;
-            });
+            }, directDoris);
         }
         path.remove(id);
     }
@@ -161,7 +163,7 @@ final class CalcFieldInputs {
             if (id == null) throw new IllegalArgumentException("invalid_formula");
             if (!ownsParameter(target.getId().toString(), id)) dependencies(id, new HashSet<>(), expanded);
             return id;
-        });
+        }, directDoris);
         target.setOriginName(binding);
         if (!preserveType) {
             target.setDeType(deType);

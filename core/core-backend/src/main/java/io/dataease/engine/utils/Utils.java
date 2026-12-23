@@ -19,6 +19,7 @@ import org.springframework.util.CollectionUtils;
 
 import java.text.SimpleDateFormat;
 import java.util.*;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -338,19 +339,29 @@ public class Utils {
         }
     }
 
-    // 字段列表只检查公式及其引用链，不能为了识别聚合函数查询数据源或生成执行 SQL。
-    public static boolean isAggregateCalcField(DatasetTableFieldDTO field, List<DatasetTableFieldDTO> fields) {
-        if (!Objects.equals(field.getExtField(), ExtFieldConstant.EXT_CALC)) return false;
-        return containsAggregate(field, fields, mergeParam(getParams(fields), null), new HashSet<>(), new HashMap<>());
+    // 只在当前字段列表内复用解析结果，不查数据源，不跨权限范围缓存。
+    public static Predicate<DatasetTableFieldDTO> aggregateCalcFieldFilter(List<DatasetTableFieldDTO> fields) {
+        var params = mergeParam(getParams(fields), null);
+        Map<Long, Aggregation> checked = new HashMap<>();
+        return field -> Objects.equals(field.getExtField(), ExtFieldConstant.EXT_CALC)
+                && checkAggregation(field, fields, params, new HashSet<>(), checked).aggregate();
     }
 
-    private static boolean containsAggregate(DatasetTableFieldDTO field, List<DatasetTableFieldDTO> fields,
-                                             Map<String, String> params, Set<Long> path, Map<Long, Boolean> checked) {
-        String expression = field.getOriginName();
-        if (expression == null || path.size() >= 100 || path.contains(field.getId())) {
+    private record Aggregation(boolean aggregate, int depth) {}
+
+    private static Aggregation checkAggregation(DatasetTableFieldDTO field, List<DatasetTableFieldDTO> fields,
+                                                Map<String, String> params, Set<Long> path, Map<Long, Aggregation> checked) {
+        // 命中已解析的子链时，仍须计算从当前根字段起的完整深度。
+        Aggregation known = checked.get(field.getId());
+        if (path.size() + (known == null ? 1 : known.depth()) > 100 || path.contains(field.getId())) {
             throw DEException.getException(Translator.get("i18n_field_circular_error"));
         }
-        if (expression.isBlank()) return false;
+        if (known != null) return known;
+        String expression = field.getOriginName();
+        if (expression == null) {
+            throw DEException.getException(Translator.get("i18n_field_circular_error"));
+        }
+        if (expression.isBlank()) return new Aggregation(false, 1);
         path.add(field.getId());
         var scope = calcFieldScope(field.getId(), fields, params);
         var refs = CalcFieldValidator.referencesForAggregation(expression, scope.fieldIds(), scope.paramIds());
@@ -363,15 +374,18 @@ public class Utils {
             }
         }
         // 即使已找到聚合函数，仍须检查其他引用的权限、参数及循环依赖。
+        int depth = 1;
         for (DatasetTableFieldDTO nested : fields) {
             if (!refs.contains(String.valueOf(nested.getId()))
                     || Objects.equals(nested.getExtField(), ExtFieldConstant.EXT_NORMAL)) continue;
-            Boolean result = checked.get(nested.getId());
-            aggregate |= result != null ? result : containsAggregate(nested, fields, params, path, checked);
+            Aggregation child = checkAggregation(nested, fields, params, path, checked);
+            aggregate |= child.aggregate();
+            depth = Math.max(depth, 1 + child.depth());
         }
         path.remove(field.getId());
-        checked.put(field.getId(), aggregate);
-        return aggregate;
+        Aggregation result = new Aggregation(aggregate, depth);
+        checked.put(field.getId(), result);
+        return result;
     }
 
     public static boolean matchFunction(String func, String originField) {

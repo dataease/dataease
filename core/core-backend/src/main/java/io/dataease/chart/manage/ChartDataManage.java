@@ -113,6 +113,10 @@ public class ChartDataManage {
         Set<String> paramIds = CollectionUtils.emptyIfNull(request.getParams()).stream()
                 .map(CalParam::getId).filter(StringUtils::isNotBlank).collect(Collectors.toSet());
         Utils.validateCalcParams(request.getParams());
+        boolean needsDialect = StringUtils.containsIgnoreCase(request.getOriginName(), "TIMESTAMPDIFF");
+        if (!needsDialect) {
+            CalcFieldValidator.validate(request.getOriginName(), fieldIds, paramIds);
+        }
         ChartViewFieldDTO field = new ChartViewFieldDTO();
         field.setId(IDUtils.snowID());
         field.setOriginName(request.getOriginName());
@@ -127,8 +131,10 @@ public class ChartDataManage {
         Map<Long, DatasourceSchemaDTO> dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
         DatasourceUtils.checkDsStatus(dsMap);
         boolean crossDs = dataset.getIsCross();
-        String adapter = !crossDs && dsMap.size() == 1 ? dsMap.values().iterator().next().getType() : null;
-        CalcFieldValidator.validate(request.getOriginName(), adapter, fieldIds, paramIds);
+        if (needsDialect) {
+            String adapter = !crossDs && dsMap.size() == 1 ? dsMap.values().iterator().next().getType() : null;
+            CalcFieldValidator.validate(request.getOriginName(), adapter, fieldIds, paramIds);
+        }
         String sql = (String) sqlMap.get("sql");
         Provider provider;
         if (crossDs) {

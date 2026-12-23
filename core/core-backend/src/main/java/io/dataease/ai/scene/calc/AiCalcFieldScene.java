@@ -29,7 +29,8 @@ public class AiCalcFieldScene implements AiConversationScene {
     private static final String MANUAL_VALIDATION_REQUIRED = "MANUAL_VALIDATION_REQUIRED";
     private static final AiToolProtocol.Definition TOOL = AiTool.readOnly("tools/editor.md", PROPOSE, "expression", "name", "groupType", "deType").asEditorProposal();
     private record Draft(long target, String dataset, List<ResourceRevision> sources, Map<Long, CalcFieldAccess.Column> columns,
-                         CalcFieldAccess.Grant grant, AiQueryDialect.Dialect dialect, String executionFingerprint, boolean preserveType, String currentExpression, boolean requiresManualValidation) implements SceneState { }
+                         CalcFieldAccess.Grant grant, AiQueryDialect.Dialect dialect, String executionFingerprint, boolean directDoris,
+                         boolean preserveType, String currentExpression, boolean requiresManualValidation) implements SceneState { }
 
     private final io.dataease.ai.tool.sql.AiSqlStaticValidator sqlValidator = new io.dataease.ai.tool.sql.AiSqlStaticValidator();
 
@@ -98,7 +99,8 @@ public class AiCalcFieldScene implements AiConversationScene {
         CalcFieldInputs.checkNodes(draft.getUnion().getFirst(), grant);
         draft.getAllFields().forEach(canvas::restoreOutputType);
         var semantics = new CalcFieldSemantics(canvas, semanticTools);
-        var fields = new CalcFieldInputs(draft, input.fieldId(), grant, canvas.columns, semantics);
+        boolean directDoris = !isCross && canvas.sources.size() == 1 && "doris".equalsIgnoreCase(resource.type());
+        var fields = new CalcFieldInputs(draft, input.fieldId(), grant, canvas.columns, semantics, directDoris);
         var tableMeanings = semantics.tables();
         var version = metadata.editorDatabaseVersion(resource, execution);
         var dialect = dialects.withVersion(execution, version);
@@ -117,7 +119,7 @@ public class AiCalcFieldScene implements AiConversationScene {
         String revision = AiPromptFingerprint.of(new Prompt(snapshot + CalcFieldCanvas.json(fields.projection) + CalcFieldCanvas.json(tableMeanings)
                 + CalcFieldCanvas.json(sources) + executionFingerprint + grant.savedVersion() + input.fieldId() + canvas.requiresManualValidation));
         return new Context(resource.id(), resource.name(), revision, instruction, null, isCross, null,
-                new Draft(input.fieldId(), snapshot, sources, Map.copyOf(canvas.columns), grant, dialect, executionFingerprint, Boolean.TRUE.equals(input.preserveType()),
+                new Draft(input.fieldId(), snapshot, sources, Map.copyOf(canvas.columns), grant, dialect, executionFingerprint, directDoris, Boolean.TRUE.equals(input.preserveType()),
                         Objects.toString(input.currentExpression(), basis), canvas.requiresManualValidation), version);
     }
 
@@ -145,7 +147,7 @@ public class AiCalcFieldScene implements AiConversationScene {
             if (!current && !PROPOSE.equals(name))
                 return AiTool.execute(DIALECT_TOOLS, scope.dialect(), name, args, active, deadline);
             var draft = CalcFieldCanvas.copy(scope.dataset());
-            var fields = new CalcFieldInputs(draft, scope.target(), scope.grant(), scope.columns(), null);
+            var fields = new CalcFieldInputs(draft, scope.target(), scope.grant(), scope.columns(), null, scope.directDoris());
             String display = current ? scope.currentExpression() : args.get("expression");
             String fieldName = args.get("name");
             String group = args.get("groupType");

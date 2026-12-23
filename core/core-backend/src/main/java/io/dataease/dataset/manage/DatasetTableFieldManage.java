@@ -303,7 +303,7 @@ public class DatasetTableFieldManage {
         List<DatasetTableFieldDTO> tmp = permissionManage
                 .filterColumnPermissions(fields, desensitizationList, id, userId)
                 .stream()
-                .filter(ele -> !Utils.isAggregateCalcField(ele, fields))
+                .filter(Utils.aggregateCalcFieldFilter(fields).negate())
                 .sorted(Comparator.comparing(DatasetTableFieldDTO::getGroupType))
                 .toList();
         tmp.forEach(ele -> ele.setDesensitized(desensitizationList.containsKey(ele.getDataeaseName())));

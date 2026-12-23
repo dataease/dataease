@@ -21,15 +21,13 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Function;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Bind DE references before embedding one expression. The query engine resolves functions and types. */
 public final class CalcFieldValidator {
     // WITH also occurs in type names. Nested queries are rejected by the expression tree check.
     private static final Set<String> QUERY_KEYWORDS = Set.of("SELECT", "VALUES", "TABLE");
-    private static final Pattern DORIS_TIME_UNIT = Pattern.compile(
-            "(?i)(\\s*\\(\\s*)('?)(YEAR|MONTH|WEEK|DAY|HOUR|MINUTE|SECOND)\\2(?=\\s*,)");
+    private static final Set<String> DORIS_TIME_UNITS = Set.of("YEAR", "MONTH", "WEEK", "DAY", "HOUR", "MINUTE", "SECOND");
     private static final Pattern REFERENCE_ID = Pattern.compile("(?:params_)?-?[0-9]{1,20}");
     // Quoted text must remain opaque to the later DE field and placeholder expansion.
     private static final Pattern TOKEN = Pattern.compile(
@@ -40,7 +38,7 @@ public final class CalcFieldValidator {
 
     private CalcFieldValidator() {}
 
-    private enum Mode { STANDARD, DIRECT_DORIS, AGGREGATION }
+    private enum Mode { STANDARD, DIRECT_DORIS, DORIS_BIND, AGGREGATION }
 
     public static void validate(String expression, String adapter, Set<String> fieldIds, Set<String> paramIds) {
         prepare(expression, fieldIds, paramIds, "doris".equalsIgnoreCase(adapter));
@@ -64,6 +62,11 @@ public final class CalcFieldValidator {
         return bind(source, references, Mode.STANDARD);
     }
 
+    // AI 仅绑定字段 ID，保留编辑器中的函数名和引号，执行时再按方言转换。
+    public static String bind(String source, Function<String, String> references, boolean directDoris) {
+        return bind(source, references, directDoris ? Mode.DORIS_BIND : Mode.STANDARD);
+    }
+
     // 字段列表尚无执行方言。只返回引用，不向 SQL 构建入口提供此处的解析结果。
     public static Set<String> referencesForAggregation(String expression, Set<String> fieldIds, Set<String> paramIds) {
         Set<String> fields = new HashSet<>();
@@ -79,17 +82,42 @@ public final class CalcFieldValidator {
         return fields;
     }
 
-    private static Matcher timeUnit(String source, int offset, String token, Mode mode) {
+    private record TimeUnit(int start, String name, int end) {}
+
+    private static int skipSpaces(String source, int offset) {
+        while (offset < source.length()) {
+            char c = source.charAt(offset);
+            if (c != ' ' && (c < '\t' || c > '\r')) break;
+            offset++;
+        }
+        return offset;
+    }
+
+    private static TimeUnit timeUnit(String source, int offset, String token, Mode mode) {
         if (mode == Mode.STANDARD
                 || !("TIMESTAMPDIFF".equalsIgnoreCase(token) || "TIMESTAMPDIFF_DORIS".equalsIgnoreCase(token))) {
             return null;
         }
-        var unit = DORIS_TIME_UNIT.matcher(source).region(offset, source.length());
-        if (unit.lookingAt()) {
-            // 聚合识别只需区分裸时间单位与列名，带引号和其他方言的参数仍按原语法解析。
-            return mode == Mode.DIRECT_DORIS || unit.group(2).isEmpty() ? unit : null;
+        int open = skipSpaces(source, offset);
+        if (source.startsWith("(", open)) {
+            int start = skipSpaces(source, open + 1);
+            boolean quoted = source.startsWith("'", start);
+            // 聚合识别只区分裸时间单位与列名，其他方言的参数仍按原语法解析。
+            if (quoted && mode == Mode.AGGREGATION) return null;
+            int nameStart = quoted ? start + 1 : start;
+            int end = nameStart;
+            while (end < source.length()) {
+                char c = source.charAt(end);
+                if (!(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z')) break;
+                end++;
+            }
+            String name = source.substring(nameStart, end);
+            if (DORIS_TIME_UNITS.contains(name.toUpperCase(Locale.ROOT)) && (!quoted || source.startsWith("'", end))) {
+                if (quoted) end++;
+                if (source.startsWith(",", skipSpaces(source, end))) return new TimeUnit(start, name, end);
+            }
         }
-        if (mode == Mode.DIRECT_DORIS) throw invalid();
+        if (mode != Mode.AGGREGATION) throw invalid();
         return null;
     }
 
@@ -105,7 +133,7 @@ public final class CalcFieldValidator {
             if (!matcher.region(offset, source.length()).lookingAt()) throw invalid();
             String token = matcher.group();
             int end = matcher.end();
-            Matcher unit = timeUnit(source, end, token, mode);
+            TimeUnit unit = timeUnit(source, end, token, mode);
             if (matcher.group(1) != null) {
                 // A numbered JDBC placeholder would merge a reference with a following number.
                 if (matcher.end() < source.length() && Character.isDigit(source.charAt(matcher.end()))) throw invalid();
@@ -117,7 +145,7 @@ public final class CalcFieldValidator {
                 checkTimestampDiff = true;
                 // Consume only the fixed first argument at a function token, never quoted text or expanded SQL.
                 if (mode == Mode.DIRECT_DORIS) {
-                    bound.append(token, 0, "TIMESTAMPDIFF".length()).append(unit.group(1)).append(unit.group(3));
+                    bound.append(token, 0, "TIMESTAMPDIFF".length()).append(source, end, unit.start()).append(unit.name());
                 } else {
                     bound.append(source, offset, unit.end());
                 }

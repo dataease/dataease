@@ -534,7 +534,7 @@ public class DatasetGroupManage {
                     DatasetTableDTO dto = new DatasetTableDTO();
                     BeanUtils.copyBean(dto, ds);
                     var fields = datasetTableFieldManage.listFieldsWithPermissions(ds.getId());
-                    var p_fields = fields.stream().filter(ele -> !Utils.isAggregateCalcField(ele, fields)).toList();
+                    var p_fields = fields.stream().filter(Utils.aggregateCalcFieldFilter(fields).negate()).toList();
                     List<DatasetTableFieldDTO> dimensionList = p_fields.stream().filter(ele -> StringUtils.equalsIgnoreCase(ele.getGroupType(), "d")).toList();
                     List<DatasetTableFieldDTO> quotaList = p_fields.stream().filter(ele -> StringUtils.equalsIgnoreCase(ele.getGroupType(), "q")).toList();
                     Map<String, List<DatasetTableFieldDTO>> map = new LinkedHashMap<>();

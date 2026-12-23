@@ -157,8 +157,9 @@ public class ChartViewQueryManage {
         List<ChartViewFieldDTO> list = transFieldDTO(datasetTableFieldDTOS);
 
         // 获取list中的聚合函数，将字段的summary设置成空
+        var isAggregate = Utils.aggregateCalcFieldFilter(datasetTableFieldDTOS);
         for (ChartViewFieldDTO ele : list) {
-            if (Utils.isAggregateCalcField(ele, datasetTableFieldDTOS)) {
+            if (isAggregate.test(ele)) {
                 ele.setSummary("");
                 ele.setAgg(true);
             }
