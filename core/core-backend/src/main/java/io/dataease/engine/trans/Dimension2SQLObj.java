@@ -76,7 +76,7 @@ public class Dimension2SQLObj {
                 }
                 String fieldAlias = String.format(SQLConstants.FIELD_ALIAS_X_PREFIX, i);
                 // 处理横轴字段
-                xFields.add(getXFields(x, originField, fieldAlias, isCross));
+                xFields.add(getXFields(x, originField, fieldAlias, isCross, dsType));
 
                 // 处理横轴排序
                 if (StringUtils.isNotEmpty(x.getSort()) && Utils.joinSort(x.getSort())) {
@@ -95,6 +95,10 @@ public class Dimension2SQLObj {
     }
 
     public static SQLObj getXFields(ChartViewFieldDTO x, String originField, String fieldAlias, boolean isCross) {
+        return getXFields(x, originField, fieldAlias, isCross, null);
+    }
+
+    public static SQLObj getXFields(ChartViewFieldDTO x, String originField, String fieldAlias, boolean isCross, String dsType) {
         String fieldName = "";
         boolean partialDate = "H_m_s".equals(x.getDateStyle()) || "M_d".equals(x.getDateStyle());
         if (isCross && partialDate && Objects.equals(x.getDeExtractType(), DeTypeConstants.DE_TIME)
@@ -115,7 +119,7 @@ public class Dimension2SQLObj {
                 fieldName = String.format(SQLConstants.UNIX_TIMESTAMP, originField);
             } else if (Objects.equals(x.getDeType(), DeTypeConstants.DE_TIME) && !StringUtils.equalsIgnoreCase(x.getType(), "year")) {
                 // 如果都是时间类型，把date和time类型进行字符串拼接
-                if (isCross) {
+                if (isCross || isPostgresLike(dsType)) {
                     if (StringUtils.equalsIgnoreCase(x.getType(), "date")) {
                         originField = String.format(SQLConstants.DE_STR_TO_DATE, String.format(SQLConstants.CONCAT, originField, "' 00:00:00'"), SQLConstants.DEFAULT_DATE_FORMAT);
                     } else if (StringUtils.equalsIgnoreCase(x.getType(), "time")) {
@@ -160,7 +164,13 @@ public class Dimension2SQLObj {
                         fieldName = String.format(SQLConstants.DE_CAST_DATE_FORMAT, from_unixtime, SQLConstants.DEFAULT_DATE_FORMAT, format);
                     }
                 } else {
-                    fieldName = String.format(SQLConstants.DE_DATE_FORMAT, originField, format);
+                    if (isCross || isPostgresLike(dsType)) {
+                        originField = wrapTimeText(x.getType(), originField);
+                        fieldName = String.format(SQLConstants.DE_CAST_DATE_FORMAT, originField,
+                                SQLConstants.DEFAULT_DATE_FORMAT, format);
+                    } else {
+                        fieldName = String.format(SQLConstants.DE_DATE_FORMAT, originField, format);
+                    }
                 }
             } else if (Objects.equals(x.getDeType(), DeTypeConstants.DE_STRING) && Objects.equals(x.getDeExtractType(), DeTypeConstants.DE_STRING)) {
                 fieldName = originField;
@@ -178,6 +188,28 @@ public class Dimension2SQLObj {
                 .fieldName(fieldName)
                 .fieldAlias(fieldAlias)
                 .build();
+    }
+
+    /**
+     * 跨源或 PostgreSQL 系方言下把 date/time 列先转成 TIMESTAMP 文本，再交给格式化函数。
+     * PostgreSQL 没有 TO_CHAR(date, varchar) 重载，直接格式化 date 列会报错。
+     */
+    private static String wrapTimeText(String type, String originField) {
+        if (StringUtils.equalsIgnoreCase(type, "date")) {
+            return String.format(SQLConstants.DE_STR_TO_DATE,
+                    String.format(SQLConstants.CONCAT, originField, "' 00:00:00'"),
+                    SQLConstants.DEFAULT_DATE_FORMAT);
+        }
+        if (StringUtils.equalsIgnoreCase(type, "time")) {
+            return String.format(SQLConstants.DE_STR_TO_DATE,
+                    String.format(SQLConstants.CONCAT, "'1970-01-01 '", originField),
+                    SQLConstants.DEFAULT_DATE_FORMAT);
+        }
+        return originField;
+    }
+
+    private static boolean isPostgresLike(String dsType) {
+        return StringUtils.equalsAnyIgnoreCase(dsType, "pg", "kingbase", "gaussdb", "redshift");
     }
 
 }
