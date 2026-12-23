@@ -862,6 +862,7 @@ defineExpose({
       <plugin-component
         :jsname="jsName"
         :api-item="apiItem"
+        :pid="credentialPid"
         ref="xpackApiItemBasicInfo"
         @submitForm="handleSubmit"
         v-if="dsType !== 'API'"
