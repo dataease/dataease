@@ -155,6 +155,20 @@ service.interceptors.request.use(
         value.toString(16).padStart(2, '0')
       ).join('')
     )
+    if (config.method === 'get' && config.params) {
+      let url = config.url as string
+      url += '?'
+      const keys = Object.keys(config.params)
+      for (const key of keys) {
+        if (config.params[key] !== void 0 && config.params[key] !== null) {
+          url += `${key}=${encodeURIComponent(config.params[key])}&`
+        }
+      }
+      url = url.substring(0, url.length - 1)
+      config.params = {}
+      config.url = url
+    }
+
     await securityConfig(config, service.getUri(config))
     if (
       config.method === 'post' &&
@@ -179,20 +193,6 @@ service.interceptors.request.use(
     const locale = getLocale()
     if (locale) {
       ;(config.headers as AxiosRequestHeaders)['Accept-Language'] = requestLanguageTag(locale)
-    }
-
-    if (config.method === 'get' && config.params) {
-      let url = config.url as string
-      url += '?'
-      const keys = Object.keys(config.params)
-      for (const key of keys) {
-        if (config.params[key] !== void 0 && config.params[key] !== null) {
-          url += `${key}=${encodeURIComponent(config.params[key])}&`
-        }
-      }
-      url = url.substring(0, url.length - 1)
-      config.params = {}
-      config.url = url
     }
 
     if (config.queryRequest) {
