@@ -273,7 +273,12 @@ async function submit() {
     emit('moved', from)
     ElMessage.success(t('data_set.moved_successfully'))
   } catch (error) {
-    presentError(error)
+    const canvasMoveConflict =
+      (kind.value === 'dashboard' || kind.value === 'dataV') &&
+      error instanceof DataEaseError &&
+      error.category === 'CONFLICT' &&
+      error.messageKey === 'i18n_error_conflict'
+    presentError(error, canvasMoveConflict ? t('resource_move.refresh') : undefined)
     if (
       error instanceof DataEaseError &&
       error.category === 'CONFLICT' &&
