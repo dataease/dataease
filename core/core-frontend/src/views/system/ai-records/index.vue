@@ -523,7 +523,7 @@ onBeforeUnmount(() => request?.abort())
   margin-inline-start: 4px;
 }
 
-.ai-records-more[aria-expanded='false'] .ai-records-chevron {
+.ai-records-more[aria-expanded='true'] .ai-records-chevron {
   transform: rotate(180deg);
 }
 

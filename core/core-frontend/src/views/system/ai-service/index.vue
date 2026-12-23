@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref, watch, type VNode } from 'vue'
-import { CaretBottom, Operation } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, ElScrollbar } from 'element-plus-secondary'
 import { Icon } from '@/components/icon-custom'
+import icon_admin_outlined from '@/assets/svg/icon_admin_outlined.svg'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_syncPlayRound_outlined from '@/assets/svg/icon_sync-play-round_outlined.svg'
 import icon_more_outlined from '@/assets/svg/icon_more_outlined.svg'
@@ -391,8 +391,7 @@ onMounted(load)
             clearable
             :placeholder="tr('search_model')"
             :aria-label="tr('search_model')"
-            @keyup.enter="query"
-            @clear="query"
+            @change="query"
           />
           <el-select
             class="ai-default-model-select"
@@ -406,7 +405,6 @@ onMounted(load)
                   tr('no_default_model')
               })
             "
-            :suffix-icon="CaretBottom"
             :fit-input-width="false"
             popper-class="ai-default-model-options"
             placement="bottom-end"
@@ -420,7 +418,9 @@ onMounted(load)
             @change="selectDefault"
           >
             <template #prefix
-              ><el-icon aria-hidden="true"><Operation /></el-icon
+              ><el-icon aria-hidden="true"
+                ><Icon name="icon_admin_outlined"
+                  ><icon_admin_outlined class="svg-icon" /></Icon></el-icon
             ></template>
             <template #label>{{ tr('default_model') }}</template>
             <el-option value="" :label="tr('no_default_model')" />
