@@ -1355,7 +1355,8 @@ function getMultipleValueList(data) {
                   @click="drawerMainOpen"
                   :disabled="dsLoading || !state.paginationConfig.key"
                   :plain="!!searchConditions.length"
-                  :class="searchConditions.length ? 'filter-condition-button' : 'filter-button'"
+                  :secondary="!searchConditions.length"
+                  :class="{ 'filter-condition-button': searchConditions.length }"
                 >
                   <template #icon>
                     <Icon name="icon-filter">
