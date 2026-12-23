@@ -14,6 +14,7 @@ import icon_refresh_outlined from '@/assets/svg/icon_refresh_outlined.svg'
 import icon_expandRight_filled from '@/assets/svg/icon_expand-right_filled.svg'
 import icon_switch_outlined from '@/assets/svg/icon_switch_outlined.svg'
 import icon_copy_outlined from '@/assets/svg/icon_copy_outlined.svg'
+import icon_close_outlined from '@/assets/svg/icon_close_outlined.svg'
 import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_info_outlined from '@/assets/svg/icon_info_outlined.svg'
@@ -3161,6 +3162,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
     size="calc(100% - 60px)"
     append-to-body
     :close-on-click-modal="false"
+    :show-close="false"
   >
     <template #header="{ titleId, titleClass }">
       <h2 :id="titleId" :class="titleClass">{{ calcTitle }}</h2>
@@ -3183,6 +3185,10 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
         >{{ t('datasource.validate') }}
       </el-button>
       <el-button type="primary" @click="confirmEditCalc()">{{ t('dataset.confirm') }} </el-button>
+      <el-divider direction="vertical" />
+      <el-icon class="hover-icon" @click="closeEditCalc()">
+        <Icon name="icon_close_outlined"><icon_close_outlined class="svg-icon" /></Icon>
+      </el-icon>
     </template>
     <div
       v-if="editCalcField"
@@ -4263,17 +4269,17 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
   > .ed-drawer__header {
     flex: none;
     flex-wrap: wrap;
-    gap: 8px;
+    row-gap: 8px;
     height: auto;
     min-height: 57px;
-    padding-block: 12px;
+    padding: 12px 16px;
 
-    .ed-button + .ed-button {
+    .assistant-toggle + .ed-button {
       margin-left: 0;
     }
 
-    .ed-drawer__close-btn {
-      position: static;
+    .ed-divider--vertical {
+      margin: 0 10px 0 16px;
     }
   }
 
