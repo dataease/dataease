@@ -1138,6 +1138,9 @@ public class AiConversationManage implements AiToolConversationFeature {
     private enum AnswerSource { MODEL_TEXT, TOOL_RESULT, REQUEST_LIMIT }
     private void complete(Run run) { complete(run, AnswerSource.MODEL_TEXT, null); }
     private void complete(Run run, AnswerSource source, String finalText) {
+        complete(run, source, finalText, null);
+    }
+    private void complete(Run run, AnswerSource source, String finalText, Result priorSuggestion) {
         synchronized (run.state) {
             if (!"RUNNING".equals(run.status)) return;
             try {
@@ -1151,7 +1154,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                 var target = run.state.view;
                 var scene = scene(target.scene());
                 String answer = finalText != null && scene.editorConversation() ? finalText : run.text.toString();
-                var result = scene.result(run.state.context, answer, run.resultTools, target.editorId(), target.draftVersion());
+                var result = priorSuggestion != null ? priorSuggestion
+                        : scene.result(run.state.context, answer, run.resultTools, target.editorId(), target.draftVersion());
                 var confirmed = run.suggestions.get(result.asCandidate(null, ""));
                 if (source == AnswerSource.REQUEST_LIMIT && !scene.applicable(result)) {
                     terminate(run, "FAILED", "step_limit");
@@ -1361,6 +1365,11 @@ public class AiConversationManage implements AiToolConversationFeature {
                 formulaBatch = count > 1 && scene.usesProposalAlternatives(step.calls());
                 requests = prepareCalls(run, stream, scene, step.calls(), formulaBatch);
             }
+            var priorSuggestion = requests.getFirst().priorSuggestion();
+            if (priorSuggestion != null) {
+                complete(run, AnswerSource.TOOL_RESULT, step.text(), priorSuggestion);
+                return;
+            }
             var results = new HashMap<String, String>();
             boolean deferAlternatives = false;
             for (var request : requests) {
@@ -1397,7 +1406,8 @@ public class AiConversationManage implements AiToolConversationFeature {
         } catch (RuntimeException failure) { fail(run, failure); }
     }
     private record PreparedCall(AiToolProtocol.Call call, AiToolProtocol.Definition definition,
-                                Map<String, String> arguments, String canonical, String feedback, boolean followUp) {}
+                                Map<String, String> arguments, String canonical, String feedback,
+                                boolean followUp, Result priorSuggestion) {}
 
     /** Check the whole response before any of its tools touch business metadata. Called under the state lock. */
     private List<PreparedCall> prepareCalls(Run run, AiRuntimeManage.ToolStreaming stream, AiConversationScene scene,
@@ -1416,7 +1426,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             catch (AiErrors.Failure malformed) {
                 if (formulaBatch || !"tool_arguments_invalid".equals(malformed.safeCode())) throw malformed;
                 String feedback = AiToolProtocol.correction(call, stream.recovery(), run.invalidRequests, malformed);
-                prepared.add(new PreparedCall(call, definition, Map.of(), null, feedback, false));
+                prepared.add(new PreparedCall(call, definition, Map.of(), null, feedback, false, null));
                 continue;
             }
             var arguments = parsed.values();
@@ -1437,6 +1447,15 @@ public class AiConversationManage implements AiToolConversationFeature {
                         throw AiToolProtocol.repeatedRequest();
                 } else {
                     boolean newRequest = run.toolRequests.add(canonical);
+                    // Reuse the exact proposal named in the final reply, which may precede a later revision.
+                    if (!newRequest && calls.size() == 1 && !parsed.followUp()
+                            && "dataset-sql".equals(scene.code()) && "propose_sql".equals(call.name())) {
+                        var prior = run.suggestions.keySet().stream()
+                                .filter(candidate -> "PREVIEW_PASS".equals(candidate.sqlValidation())
+                                        && arguments.get("sql").equals(candidate.sql()))
+                                .findFirst().orElseThrow(AiToolProtocol::repeatedRequest);
+                        return List.of(new PreparedCall(call, definition, arguments, canonical, null, false, prior));
+                    }
                     // Repeating these searches reports the current match count without paging.
                     if (!newRequest && !("dataset-sql".equals(scene.code())
                             && Set.of("search_registered_tables", "search_physical_tables").contains(call.name())))
@@ -1444,7 +1463,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     run.toolIds.add(call.id());
                 }
             }
-            prepared.add(new PreparedCall(call, definition, arguments, canonical, feedback, parsed.followUp()));
+            prepared.add(new PreparedCall(call, definition, arguments, canonical, feedback, parsed.followUp(), null));
         }
         if (!formulaBatch && calls.size() > 1) prepared.sort(Comparator.comparingInt(request -> scene.toolBatchOrder(request.call().name())));
         return prepared;
