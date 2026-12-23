@@ -34,6 +34,7 @@ export interface AiAuditSearch extends AiAuditFilterValues {
   startedBefore?: number
   sortBy?: 'time' | 'duration'
   sortDirection?: 'asc' | 'desc'
+  keyword?: string
 }
 
 export interface AiAuditFailureDetails {

@@ -4,7 +4,7 @@ import type { AiAuditFilterOptions, AiAuditFilterValues } from '@/api/aiAudit'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useAuditLabels } from './auditLabels'
 
-const props = defineProps<{ options: AiAuditFilterOptions; showAdvanced: boolean }>()
+const props = defineProps<{ options: AiAuditFilterOptions }>()
 const filters = defineModel<AiAuditFilterValues>({ required: true })
 const { t } = useI18n()
 const { statusLabel, featureName, formatTime } = useAuditLabels()
@@ -44,84 +44,83 @@ const modelOptions = computed(() => {
 const selectedModel = computed(() =>
   modelOptions.value.find(option => option.id === filters.value.modelId)
 )
-
-const textFields = ['actorName', 'actorAccount', 'resourceName', 'resourceId'] as const
-const textLabels = {
-  actorName: 'actor_name',
-  actorAccount: 'actor_account',
-  resourceName: 'resource_name',
-  resourceId: 'resource_id'
-} as const
 </script>
 
 <template>
-  <div class="audit-filter-row">
-    <div class="audit-filter-date">
-      <span class="audit-date-label">{{ tr('date') }}</span>
-      <slot name="date" />
-    </div>
-    <el-select
-      v-model="filters.feature"
-      :aria-label="tr('feature')"
-      :placeholder="tr('all_features')"
-      clearable
-      filterable
-    >
-      <el-option
-        v-for="feature in options.features"
-        :key="feature"
-        :label="featureName(feature)"
-        :value="feature"
-      />
-    </el-select>
-    <el-select
-      v-model="filters.modelId"
-      :aria-label="tr('model')"
-      :placeholder="tr('all_models')"
-      clearable
-      filterable
-    >
-      <template #label>
-        <span :title="[selectedModel?.label, selectedModel?.detail].filter(Boolean).join(' · ')">{{
-          selectedModel?.label ?? filters.modelId
-        }}</span>
-      </template>
-      <el-option
-        v-for="option in modelOptions"
-        :key="option.id"
-        class="audit-model-option"
-        :label="option.searchLabel"
-        :value="option.id"
+  <div class="audit-filter-fields">
+    <div class="audit-filter-field">
+      <span class="audit-filter-label">{{ tr('feature') }}</span>
+      <el-select
+        v-model="filters.feature"
+        :aria-label="tr('feature')"
+        :placeholder="tr('all_features')"
+        clearable
+        filterable
       >
-        <span class="audit-model-line" :title="option.label">
-          <span>{{ option.model }}</span
-          >{{ option.suffix }}
-        </span>
-        <span
-          v-if="option.modelIdentifier || option.detail"
-          class="audit-model-line audit-model-detail"
+        <el-option
+          v-for="feature in options.features"
+          :key="feature"
+          :label="featureName(feature)"
+          :value="feature"
+        />
+      </el-select>
+    </div>
+    <div class="audit-filter-field">
+      <span class="audit-filter-label">{{ tr('model') }}</span>
+      <el-select
+        v-model="filters.modelId"
+        :aria-label="tr('model')"
+        :placeholder="tr('all_models')"
+        clearable
+        filterable
+      >
+        <template #label>
+          <span
+            :title="[selectedModel?.label, selectedModel?.detail].filter(Boolean).join(' · ')"
+            >{{ selectedModel?.label ?? filters.modelId }}</span
+          >
+        </template>
+        <el-option
+          v-for="option in modelOptions"
+          :key="option.id"
+          class="audit-model-option"
+          :label="option.searchLabel"
+          :value="option.id"
         >
-          <span v-if="option.modelIdentifier" :title="option.modelIdentifier">{{
-            option.modelIdentifier
-          }}</span>
-          <span v-if="option.detail" class="audit-model-time">{{ option.detail }}</span>
-        </span>
-      </el-option>
-    </el-select>
-    <el-select
-      v-model="filters.status"
-      :aria-label="tr('status')"
-      :placeholder="tr('all_statuses')"
-      clearable
-    >
-      <el-option
-        v-for="status in options.statuses"
-        :key="status"
-        :label="statusLabel(status)"
-        :value="status"
-      />
-    </el-select>
-    <div v-show="showAdvanced" id="ai-audit-more-filters" class="audit-filter-advanced">
+          <span class="audit-model-line" :title="option.label">
+            <span>{{ option.model }}</span
+            >{{ option.suffix }}
+          </span>
+          <span
+            v-if="option.modelIdentifier || option.detail"
+            class="audit-model-line audit-model-detail"
+          >
+            <span v-if="option.modelIdentifier" :title="option.modelIdentifier">{{
+              option.modelIdentifier
+            }}</span>
+            <span v-if="option.detail" class="audit-model-time">{{ option.detail }}</span>
+          </span>
+        </el-option>
+      </el-select>
+    </div>
+    <div class="audit-filter-field">
+      <span class="audit-filter-label">{{ tr('status') }}</span>
+      <el-select
+        v-model="filters.status"
+        :aria-label="tr('status')"
+        :placeholder="tr('all_statuses')"
+        clearable
+      >
+        <el-option
+          v-for="status in options.statuses"
+          :key="status"
+          :label="statusLabel(status)"
+          :value="status"
+        />
+      </el-select>
+    </div>
+    <div class="audit-filter-field">
+      <span class="audit-filter-label">{{ t('ai_service.identifier') }}</span>
       <el-select
         v-model="filters.modelIdentifier"
         :aria-label="t('ai_service.identifier')"
@@ -138,17 +137,10 @@ const textLabels = {
           class="audit-identifier-option"
         />
       </el-select>
-      <el-input
-        v-for="field in textFields"
-        :key="field"
-        v-model="filters[field]"
-        :aria-label="tr(textLabels[field])"
-        :placeholder="tr(textLabels[field])"
-        :maxlength="field === 'resourceId' ? 24 : 256"
-        clearable
-      />
+    </div>
+    <div v-if="options.organizations.length || filters.organizationId" class="audit-filter-field">
+      <span class="audit-filter-label">{{ tr('workspace') }}</span>
       <el-select
-        v-if="options.organizations.length || filters.organizationId"
         v-model="filters.organizationId"
         :aria-label="tr('workspace')"
         :placeholder="tr('all_workspaces')"
@@ -163,35 +155,28 @@ const textLabels = {
         />
       </el-select>
     </div>
-    <div class="audit-filter-actions">
-      <slot name="actions" />
-    </div>
   </div>
 </template>
 
 <style scoped>
-.audit-filter-row {
+.audit-filter-fields {
   display: grid;
-  grid-template-columns: clamp(326px, 25%, 366px) 1fr 1.35fr 0.85fr max-content;
-  align-items: center;
-  gap: 12px;
+  gap: 16px;
 }
 
-.audit-filter-date {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+.audit-filter-field {
+  display: grid;
+  gap: 8px;
   min-width: 0;
 }
 
-.audit-date-label {
-  flex: none;
-  font-size: 14px;
+.audit-filter-label {
   color: var(--ed-text-color-regular);
+  font-size: 14px;
+  line-height: 22px;
 }
 
-.audit-filter-row :deep(.ed-select),
-.audit-filter-advanced > :deep(.ed-input) {
+.audit-filter-fields :deep(.ed-select) {
   width: 100%;
   min-width: 0;
 }
@@ -226,68 +211,5 @@ const textLabels = {
 
 .audit-model-time {
   flex: none;
-}
-
-.audit-filter-actions {
-  grid-area: 1 / 5;
-}
-
-.audit-filter-advanced {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 0.8fr)) repeat(2, minmax(0, 1.4fr));
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: 12px;
-}
-
-@container (width < 1240px) {
-  .audit-filter-row {
-    grid-template-columns: minmax(236px, 1.5fr) 1fr 1.15fr 0.8fr max-content;
-    gap: 8px;
-  }
-
-  .audit-date-label {
-    display: none;
-  }
-}
-
-@container (width < 960px) {
-  .audit-filter-advanced {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-auto-flow: row;
-  }
-
-  .audit-filter-row {
-    grid-template-columns: minmax(244px, 1.4fr) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 0.9fr);
-    gap: 12px;
-  }
-
-  .audit-filter-actions {
-    grid-area: auto / 1 / auto / -1;
-    justify-self: end;
-    max-width: 100%;
-  }
-}
-
-@container (width < 680px) {
-  .audit-filter-advanced {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .audit-filter-row {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .audit-filter-date {
-    grid-column: 1 / -1;
-  }
-}
-
-@container (width < 400px) {
-  .audit-filter-row,
-  .audit-filter-advanced {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 </style>

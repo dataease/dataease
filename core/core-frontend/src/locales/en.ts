@@ -379,7 +379,11 @@ export default {
     assistant: 'Assistant'
   },
   ai_records: {
-    more_filters: 'More filters',
+    search_placeholder: 'Search number, name, account, dataset or datasource name',
+    date_preset_7d: 'Past 7 days',
+    date_preset_30d: 'Past 30 days',
+    date_preset_today: 'Today',
+    date_preset_custom: 'Custom dates',
     all_workspaces: 'All organizations',
     all_features: 'All features',
     all_models: 'All models',

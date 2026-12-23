@@ -15,7 +15,14 @@ public interface AiAuditApi {
     record Search(Integer page, Integer pageSize, Long startedFrom, Long startedBefore,
             String actorName, String actorAccount, String resourceName, String resourceId,
             String organizationId, String feature, String modelId, String status,
-            String sortBy, String sortDirection, String modelIdentifier) {
+            String sortBy, String sortDirection, String modelIdentifier, String keyword) {
+        public Search(Integer page, Integer pageSize, Long startedFrom, Long startedBefore,
+                String actorName, String actorAccount, String resourceName, String resourceId,
+                String organizationId, String feature, String modelId, String status,
+                String sortBy, String sortDirection, String modelIdentifier) {
+            this(page, pageSize, startedFrom, startedBefore, actorName, actorAccount, resourceName, resourceId,
+                    organizationId, feature, modelId, status, sortBy, sortDirection, modelIdentifier, null);
+        }
         public Search(Integer page, Integer pageSize, Long startedFrom, Long startedBefore,
                 String actorName, String actorAccount, String resourceName, String resourceId,
                 String organizationId, String feature, String modelId, String status,

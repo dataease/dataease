@@ -332,7 +332,11 @@ export default {
     assistant: '助手'
   },
   ai_records: {
-    more_filters: '更多筛选',
+    search_placeholder: '搜索编号、姓名、账号、数据集或数据源名称',
+    date_preset_7d: '过去 7 天',
+    date_preset_30d: '过去 30 天',
+    date_preset_today: '今天',
+    date_preset_custom: '自定义日期',
     all_workspaces: '全部组织',
     all_features: '全部功能',
     all_models: '全部模型',

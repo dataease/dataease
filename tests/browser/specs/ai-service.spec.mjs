@@ -249,9 +249,20 @@ test.beforeEach(async ({ page }) => {
       const items = state.orgs.filter((o) => o.name.includes(term))
       result = { items, total: items.length, available: true }
     } else if (path === '/ai/audit') {
+      const keyword = (params.keyword ?? '').toLowerCase()
       const matches = (state.auditRows ?? [state.auditSummary]).filter(
         row =>
-          row.actorName.includes(params.actorName ?? '') &&
+          (!keyword ||
+            [
+              row.executionId,
+              row.taskId,
+              row.actorName,
+              row.actorAccount,
+              row.resourceName,
+              row.resourceId
+            ].some(value => String(value ?? '').toLowerCase().includes(keyword))) &&
+          (!params.feature || row.feature === params.feature) &&
+          (!params.status || row.status === params.status) &&
           (!params.modelId || row.modelId === params.modelId) &&
           (!params.modelIdentifier || row.modelIdentifier === params.modelIdentifier)
       )
@@ -481,17 +492,30 @@ test('AI 目录兼容旧入口并支持调用记录筛选', async ({ page }) => 
   await expect(row).toContainText('42（完整）')
   await page.screenshot({ path: 'output/ai-records.png' })
 
-  const actorName = page.getByRole('textbox', { name: '姓名', exact: true })
-  await expect(actorName).toBeHidden()
-  await page.getByRole('button', { name: '更多筛选', exact: true }).click()
-  await actorName.fill('没有匹配的调用人')
-  await page.getByRole('button', { name: '查询', exact: true }).click()
+  const search = page.getByRole('textbox', {
+    name: '搜索编号、姓名、账号、数据集或数据源名称',
+    exact: true
+  })
+  await expect(search).toBeVisible()
+  await page.locator('.ai-records-date-preset').click()
+  await expect(page.getByRole('option')).toHaveText([
+    '过去 7 天',
+    '过去 30 天',
+    '今天',
+    '自定义日期'
+  ])
+  await page.getByRole('option', { name: '过去 30 天', exact: true }).click()
+  await expect
+    .poll(() => requests.filter(r => r.path === '/ai/audit').at(-1).params)
+    .toMatchObject({ page: '1' })
+  await search.fill('没有匹配的调用人')
+  await search.press('Enter')
   await expect(
     page.getByText('当前筛选条件下没有可查看的调用记录', { exact: true })
   ).toBeVisible()
   expect(requests.filter(r => r.path === '/ai/audit').at(-1)).toMatchObject({
     method: 'GET',
-    params: { page: '1', actorName: '没有匹配的调用人' }
+    params: { page: '1', keyword: '没有匹配的调用人' }
   })
   expect(errors).toEqual([])
 })
@@ -556,7 +580,9 @@ test('调用记录按模型名称和标识搜索，按模型 ID 筛选并展示�
   const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
   await expect(row).toContainText('通用模型')
   await expect(row).toContainText('general-chat')
-  const model = page.getByRole('combobox', { name: '模型', exact: true })
+  await page.locator('.ai-records-filter-button').click()
+  const drawer = page.getByRole('dialog', { name: '筛选条件', exact: true })
+  const model = drawer.getByRole('combobox', { name: '模型', exact: true })
   const options = page.getByRole('option')
   await model.click()
   await model.fill('财务')
@@ -566,24 +592,23 @@ test('调用记录按模型名称和标识搜索，按模型 ID 筛选并展示�
   await model.fill('CURRENT')
   await expect.poll(() => options.allInnerTexts()).toEqual(['通用模型\ncurrent-chat'])
   await options.click()
-  const filters = page.locator('.ai-records-filters')
-  await expect(filters.getByText('通用模型', { exact: true })).toBeVisible()
-  await expect(filters).not.toContainText('current-chat')
-  await filters.getByRole('button', { name: '更多筛选' }).click()
-  const identifier = filters.getByRole('combobox', { name: '模型标识' })
+  await expect(drawer.getByText('通用模型', { exact: true })).toBeVisible()
+  await expect(drawer).not.toContainText('current-chat')
+  const identifier = drawer.getByRole('combobox', { name: '模型标识', exact: true })
   await identifier.click()
   await identifier.fill('general')
   await page.getByRole('option', { name: 'general-chat', exact: true }).click()
-  await page.getByRole('button', { name: '查询', exact: true }).click()
+  await drawer.getByRole('button', { name: '查询', exact: true }).click()
+  await expect(drawer).toBeHidden()
   await expect
     .poll(() => requests.filter(r => r.path === '/ai/audit').at(-1).params)
     .toMatchObject({ modelId: '1001', modelIdentifier: 'general-chat' })
   await row.getByRole('button', { name: '查看详情', exact: true }).click()
-  const drawer = page.getByRole('dialog', { name: '调用详情' })
-  await expect(drawer.locator('.ai-audit-overview')).toContainText('通用模型 · general-chat')
-  await expect(drawer.locator('.ai-audit-evidence-context')).toContainText('通用模型 · general-chat')
-  await drawer.getByRole('tab', { name: '技术详情', exact: true }).click()
-  const fields = drawer.locator('.ai-audit-step-fields')
+  const detail = page.getByRole('dialog', { name: '调用详情' })
+  await expect(detail.locator('.ai-audit-overview')).toContainText('通用模型 · general-chat')
+  await expect(detail.locator('.ai-audit-evidence-context')).toContainText('通用模型 · general-chat')
+  await detail.getByRole('tab', { name: '技术详情', exact: true }).click()
+  const fields = detail.locator('.ai-audit-step-fields')
   await expect(fields).toContainText('模型名称通用模型')
   await expect(fields).toContainText('模型标识general-chat')
 })
@@ -597,9 +622,9 @@ test('调用记录可切换未调用和已删除的模型，重置后恢复全�
   ]
   await page.goto('/?view=ai-menu&access=records')
   const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
-  const filters = page.locator('.ai-records-filters')
-  const model = filters.getByRole('combobox', { name: '模型', exact: true })
-  const query = filters.getByRole('button', { name: '查询', exact: true })
+  await expect(row).toBeVisible()
+  requests = []
+  const filterButton = page.locator('.ai-records-filter-button')
   const options = page.getByRole('option')
   const labels = [
     '未调用模型unused-chat',
@@ -607,28 +632,43 @@ test('调用记录可切换未调用和已删除的模型，重置后恢复全�
     '未调用模型（已删除）general-chat',
     'legacy-chat（已删除）'
   ]
-  await expect(row).toBeVisible()
+  const openDrawer = async () => {
+    await filterButton.click()
+    return page.getByRole('dialog', { name: '筛选条件', exact: true })
+  }
+  let drawer = await openDrawer()
+  let model = drawer.getByRole('combobox', { name: '模型', exact: true })
   await model.click()
   await model.fill('unused')
   await expect(options).toHaveText([labels[0]])
   await options.click()
-  await query.click()
+  await drawer.getByRole('button', { name: '查询', exact: true }).click()
+  await expect(drawer).toBeHidden()
   await expect(page.getByText('当前筛选条件下没有可查看的调用记录')).toBeVisible()
   expect(requests.at(-1).params.modelId).toBe('1003')
 
+  drawer = await openDrawer()
+  model = drawer.getByRole('combobox', { name: '模型', exact: true })
   await model.click()
   await expect(options).toHaveText(labels)
   await model.fill('general')
   await expect(options).toHaveText([labels[2]])
   await options.click()
-  await query.click()
+  await expect(drawer.getByText('未调用模型（已删除）', { exact: true })).toBeVisible()
+  await drawer.getByRole('button', { name: '查询', exact: true }).click()
+  await expect(drawer).toBeHidden()
   await expect(row).toBeVisible()
-  await expect(filters.getByText('未调用模型（已删除）', { exact: true })).toBeVisible()
+  await expect(filterButton).toContainText('筛选(1)')
   expect(requests.at(-1).params.modelId).toBe('1001')
 
-  await filters.getByRole('button', { name: '重置', exact: true }).click()
-  await expect(filters.getByText('全部模型', { exact: true })).toBeVisible()
+  drawer = await openDrawer()
+  await drawer.getByRole('button', { name: '重置', exact: true }).click()
+  await expect(drawer).toBeHidden()
+  await expect(filterButton).toHaveText('筛选')
   await expect.poll(() => requests.at(-1).params.modelId).toBeUndefined()
+  drawer = await openDrawer()
+  await expect(drawer.getByText('全部模型', { exact: true })).toBeVisible()
+  model = drawer.getByRole('combobox', { name: '模型', exact: true })
   await model.click()
   await expect(options).toHaveText(labels)
   expect(requests.every(r => r.path === '/ai/audit')).toBe(true)
@@ -644,31 +684,43 @@ test('调用记录重复查询刷新当前页，修改条件或重置后回到�
   const first = page.getByText('测试资源 1', { exact: true })
   const updated = page.getByText('更新后的资源', { exact: true })
   const secondPage = page.locator('.ai-records-pagination').getByText('2', { exact: true })
-  const query = page.getByRole('button', { name: '查询', exact: true })
+  const filterButton = page.locator('.ai-records-filter-button')
+  const openFilters = async () => {
+    await filterButton.click()
+    return page.getByRole('dialog', { name: '筛选条件', exact: true })
+  }
   await expect(first).toBeVisible()
   await expect(page.getByRole('button', { name: '刷新', exact: true })).toHaveCount(0)
   await secondPage.click()
   await expect(page.getByText('测试资源 21', { exact: true })).toBeVisible()
   state.auditRows[20].resourceName = '更新后的资源'
-  await query.click()
+  let drawer = await openFilters()
+  await drawer.getByRole('button', { name: '查询', exact: true }).click()
+  await expect(drawer).toBeHidden()
   await expect(updated).toBeVisible()
+  expect(requests.filter(r => r.path === '/ai/audit').at(-1).params.page).toBe('2')
 
-  await page.getByRole('button', { name: '重置', exact: true }).click()
+  drawer = await openFilters()
+  await drawer.getByRole('button', { name: '重置', exact: true }).click()
+  await expect(drawer).toBeHidden()
   await expect(first).toBeVisible()
 
   await secondPage.click()
   await expect(updated).toBeVisible()
-  await page.getByRole('button', { name: '更多筛选', exact: true }).click()
-  await page.getByRole('textbox', { name: '姓名', exact: true }).fill(auditSummary.actorName)
-  await query.click()
+  const search = page.getByRole('textbox', {
+    name: '搜索编号、姓名、账号、数据集或数据源名称',
+    exact: true
+  })
+  await search.fill(auditSummary.actorName)
+  await search.press('Enter')
   await expect(first).toBeVisible()
   expect(requests.filter(r => r.path === '/ai/audit').at(-1).params).toMatchObject({
     page: '1',
-    actorName: auditSummary.actorName
+    keyword: auditSummary.actorName
   })
 })
 
-test('仅有调用记录菜单时旧入口支持编号回查和查看证据，不请求配置 API', async ({ page }) => {
+test('仅有调用记录菜单时支持按编号搜索和查看证据，不请求配置 API', async ({ page }) => {
   requests = []
   await page.goto('/?view=ai-menu&access=records')
   await expect(page.getByRole('heading', { name: '调用记录', exact: true })).toBeVisible()
@@ -676,21 +728,21 @@ test('仅有调用记录菜单时旧入口支持编号回查和查看证据，�
     .poll(() => page.evaluate(() => window.aiRoute()))
     .toBe('/sys-setting/ai-service/records')
   await expect(page.getByRole('row').filter({ hasText: auditSummary.actorName })).toBeVisible()
-  const lookupNumber = page.getByRole('textbox', { name: '排查编号', exact: true })
-  await expect(lookupNumber).toBeHidden()
-  await page
-    .locator('.ai-records-filters')
-    .getByRole('button', { name: '按编号查找', exact: true })
-    .click()
-  await expect(lookupNumber).toHaveAttribute('placeholder', '输入执行编号或请求编号')
+  const search = page.getByRole('textbox', {
+    name: '搜索编号、姓名、账号、数据集或数据源名称',
+    exact: true
+  })
   const unknownNumber = '00000000000000000000000000000000'
-  await lookupNumber.fill(unknownNumber)
-  await lookupNumber.press('Enter')
-  const unavailable = page.locator('.ai-audit-diagnostic').getByRole('status')
-  await expect(unavailable).toContainText('没有可查看的记录')
-  await expect(unavailable).toContainText('请核对完整编号。若有执行编号，也可用执行编号查找。')
-  await lookupNumber.fill(auditSummary.executionId)
-  await lookupNumber.press('Enter')
+  await search.fill(unknownNumber)
+  await search.press('Enter')
+  await expect(
+    page.getByText('当前筛选条件下没有可查看的调用记录', { exact: true })
+  ).toBeVisible()
+  await search.fill(auditSummary.executionId)
+  await search.press('Enter')
+  const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  await expect(row).toBeVisible()
+  await row.getByRole('button', { name: '查看详情', exact: true }).click()
   const drawer = page.getByRole('dialog', { name: '调用详情' })
   await expect(drawer).toBeVisible()
   const executionNumber = drawer.getByText(auditSummary.executionId, { exact: true })
@@ -733,14 +785,15 @@ test('仅有调用记录菜单时旧入口支持编号回查和查看证据，�
   await expect(body).toHaveJSProperty('textContent', auditUsage)
   await formats.getByText('可读', { exact: true }).click()
   await expect(readable).toContainText(auditUsage)
-  expect(requests.filter(r => r.path === '/ai/audit/lookup').map(r => r.params.number)).toEqual([
+  expect(requests.filter(r => r.path === '/ai/audit').map(r => r.params.keyword)).toEqual([
+    undefined,
     unknownNumber,
     auditSummary.executionId
   ])
   expect(requests.map(r => r.path)).toEqual([
     '/ai/audit',
-    '/ai/audit/lookup',
-    '/ai/audit/lookup',
+    '/ai/audit',
+    '/ai/audit',
     `${auditExecutionPath}/summary`,
     `${auditExecutionPath}/entries`,
     evidencePath

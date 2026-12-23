@@ -333,7 +333,11 @@ export default {
     assistant: '助手'
   },
   ai_records: {
-    more_filters: '更多篩選',
+    search_placeholder: '搜尋編號、姓名、帳號、資料集或資料來源名稱',
+    date_preset_7d: '過去 7 天',
+    date_preset_30d: '過去 30 天',
+    date_preset_today: '今天',
+    date_preset_custom: '自訂日期',
     all_workspaces: '全部組織',
     all_features: '全部功能',
     all_models: '全部模型',

@@ -6,8 +6,7 @@ import iconRunning from '@/assets/svg/icon_replace_outlined.svg'
 import iconSucceed from '@/assets/svg/icon_succeed_filled.svg'
 import iconLogs from '@/assets/svg/icon_sync_logs_outlined.svg'
 import iconSearch from '@/assets/svg/icon_search-outline_outlined.svg'
-import iconChevron from '@/assets/svg/icon_down_outlined.svg'
-import iconNumber from '@/assets/svg/icon_number_outlined.svg'
+import iconFilter from '@/assets/svg/icon-filter.svg'
 import { useI18n } from '@/hooks/web/useI18n'
 import EmptyBackground from '@/components/empty-background/src/EmptyBackground.vue'
 import {
@@ -19,7 +18,6 @@ import {
 } from '@/api/aiAudit'
 import AiAuditFilters from './AiAuditFilters.vue'
 import SettingPageHeader from '@/views/system/common/SettingPageHeader.vue'
-import AiAuditDiagnosticSearch from './AiAuditDiagnosticSearch.vue'
 import AiAuditResource from './AiAuditResource.vue'
 import AiAuditSummaryDrawer from './AiAuditSummaryDrawer.vue'
 import { useAuditLabels } from './auditLabels'
@@ -53,11 +51,18 @@ const actorContext = (row: AiAuditSummary) =>
     .join(' · ')
 
 type DateRange = [Date, Date]
+type DatePreset = '7d' | '30d' | 'today' | 'custom'
 
-const recentWeek = (): DateRange => {
+const presetDays: Record<Exclude<DatePreset, 'custom'>, number> = {
+  '7d': 7,
+  '30d': 30,
+  today: 1
+}
+
+const presetRange = (days: number): DateRange => {
   const today = new Date()
   const first = new Date(today)
-  first.setDate(first.getDate() - 6)
+  first.setDate(first.getDate() - (days - 1))
   return [first, today]
 }
 
@@ -78,26 +83,20 @@ const emptyOptions: AiAuditFilterOptions = {
 }
 
 const table = ref<{ sort: (prop: string, order: string) => void }>()
-const filters = ref<AiAuditFilterValues>({})
+const draftFilters = ref<AiAuditFilterValues>({})
 const appliedFilters = shallowRef<AiAuditFilterValues>({})
-const showAdvanced = ref(false)
-const showLookup = ref(false)
-const advancedFields = [
-  'modelIdentifier',
-  'actorName',
-  'actorAccount',
-  'resourceName',
-  'resourceId',
-  'organizationId'
-] as const
-const filterFields = ['feature', 'modelId', 'status', ...advancedFields] as const
-const appliedAdvancedCount = computed(
-  () => advancedFields.filter(field => appliedFilters.value[field]?.trim()).length
+const drawerFields = ['feature', 'modelId', 'status', 'modelIdentifier', 'organizationId'] as const
+const appliedFilterCount = computed(
+  () => drawerFields.filter(field => appliedFilters.value[field]?.trim()).length
 )
+const showFilters = ref(false)
+const keyword = ref('')
+const appliedKeyword = shallowRef('')
+const datePreset = ref<DatePreset>('7d')
+const dateRange = ref<DateRange>(presetRange(7))
+const appliedDates = shallowRef(dateBounds(dateRange.value))
 const options = shallowRef(emptyOptions)
 const sorting = shallowRef<AuditSort>(defaultSort)
-const dateRange = ref<DateRange | null>(recentWeek())
-const appliedDates = shallowRef(dateBounds(dateRange.value ?? recentWeek()))
 const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
@@ -108,7 +107,6 @@ const activeExecution = ref('')
 let request: AbortController | undefined
 
 const openExecution = (id: string) => {
-  showLookup.value = false
   activeExecution.value = id
 }
 
@@ -125,6 +123,7 @@ const load = async () => {
         pageSize: pageSize.value,
         ...appliedDates.value,
         ...appliedFilters.value,
+        keyword: appliedKeyword.value || undefined,
         ...sorting.value
       },
       current.signal
@@ -149,23 +148,51 @@ const load = async () => {
 }
 
 const query = () => {
-  const dates = dateBounds((dateRange.value ??= recentWeek()))
+  const dates = dateBounds(dateRange.value)
+  const nextKeyword = keyword.value.trim()
   const changed =
     dates.startedFrom !== appliedDates.value.startedFrom ||
     dates.startedBefore !== appliedDates.value.startedBefore ||
-    filterFields.some(key => (filters.value[key] || '') !== (appliedFilters.value[key] || ''))
+    nextKeyword !== appliedKeyword.value
   if (changed) page.value = 1
   appliedDates.value = dates
-  appliedFilters.value = { ...filters.value }
+  appliedKeyword.value = nextKeyword
   void load()
+}
+
+const changePreset = (preset: DatePreset) => {
+  datePreset.value = preset
+  if (preset === 'custom') return
+  dateRange.value = presetRange(presetDays[preset])
+  query()
+}
+
+const openFilters = () => {
+  draftFilters.value = { ...appliedFilters.value }
+  showFilters.value = true
+}
+
+const applyFilters = () => {
+  const next = { ...draftFilters.value }
+  const changed = drawerFields.some(
+    field => (next[field] || '') !== (appliedFilters.value[field] || '')
+  )
+  if (changed) page.value = 1
+  appliedFilters.value = next
+  showFilters.value = false
+  query()
 }
 
 const reset = () => {
   page.value = 1
-  dateRange.value = recentWeek()
-  filters.value = {}
+  datePreset.value = '7d'
+  dateRange.value = presetRange(presetDays['7d'])
+  keyword.value = ''
+  draftFilters.value = {}
+  appliedFilters.value = {}
   sorting.value = defaultSort
   table.value?.sort('startedAt', 'descending')
+  showFilters.value = false
   query()
 }
 
@@ -207,67 +234,54 @@ onBeforeUnmount(() => request?.abort())
     </SettingPageHeader>
 
     <div class="ai-records-card" :aria-busy="loading">
-      <form class="ai-records-filters" @submit.prevent="query">
-        <AiAuditFilters v-model="filters" :options="options" :show-advanced="showAdvanced">
-          <template #date>
-            <el-date-picker
-              v-model="dateRange"
-              class="ai-records-date"
-              :aria-label="tr('date')"
-              type="daterange"
-              :clearable="false"
-              unlink-panels
-              :start-placeholder="tr('start_date')"
-              :end-placeholder="tr('end_date')"
-            />
+      <div class="ai-records-filters">
+        <el-input
+          v-model="keyword"
+          class="ai-records-search"
+          clearable
+          :placeholder="tr('search_placeholder')"
+          :aria-label="tr('search_placeholder')"
+          @change="query"
+        >
+          <template #prefix>
+            <el-icon><iconSearch fill="currentColor" aria-hidden="true" /></el-icon>
           </template>
-          <template #actions>
-            <div class="ai-records-filter-actions">
-              <el-button type="primary" native-type="submit" :loading="loading">
-                <template #icon><iconSearch fill="currentColor" aria-hidden="true" /></template>
-                {{ tr('query') }}
-              </el-button>
-              <el-button @click="reset">{{ tr('reset') }}</el-button>
-              <el-button
-                link
-                type="primary"
-                class="ai-records-more"
-                :aria-expanded="showAdvanced"
-                aria-controls="ai-audit-more-filters"
-                @click="showAdvanced = !showAdvanced"
-              >
-                {{ tr('more_filters') }}
-                <span v-if="appliedAdvancedCount" class="ai-records-filter-count">
-                  {{ appliedAdvancedCount }}
-                </span>
-                <el-icon class="ai-records-chevron" aria-hidden="true">
-                  <iconChevron fill="currentColor" />
-                </el-icon>
-              </el-button>
-              <div class="ai-records-lookup">
-                <el-popover
-                  v-model:visible="showLookup"
-                  trigger="click"
-                  placement="bottom-end"
-                  :width="400"
-                  :popper-style="{ maxWidth: 'calc(100vw - 24px)' }"
-                  :persistent="false"
-                >
-                  <template #reference>
-                    <el-button link type="primary" :aria-expanded="showLookup">
-                      <template #icon
-                        ><iconNumber fill="currentColor" aria-hidden="true"
-                      /></template>
-                      {{ t('ai_audit_diagnostic.lookup') }}
-                    </el-button>
-                  </template>
-                  <AiAuditDiagnosticSearch @open="openExecution" />
-                </el-popover>
-              </div>
-            </div>
-          </template>
-        </AiAuditFilters>
-      </form>
+        </el-input>
+        <el-select
+          class="ai-records-date-preset"
+          :model-value="datePreset"
+          :aria-label="tr('date')"
+          @change="changePreset"
+        >
+          <el-option value="7d" :label="tr('date_preset_7d')" />
+          <el-option value="30d" :label="tr('date_preset_30d')" />
+          <el-option value="today" :label="tr('date_preset_today')" />
+          <el-option value="custom" :label="tr('date_preset_custom')" />
+        </el-select>
+        <el-date-picker
+          v-if="datePreset === 'custom'"
+          v-model="dateRange"
+          class="ai-records-date"
+          :aria-label="tr('date')"
+          type="daterange"
+          :clearable="false"
+          unlink-panels
+          :start-placeholder="tr('start_date')"
+          :end-placeholder="tr('end_date')"
+          @change="query"
+        />
+        <el-button
+          class="ai-records-filter-button"
+          :plain="!!appliedFilterCount"
+          :secondary="!appliedFilterCount"
+          :class="{ 'filter-condition-button': appliedFilterCount }"
+          :aria-expanded="showFilters"
+          @click="openFilters"
+        >
+          <template #icon><iconFilter fill="currentColor" aria-hidden="true" /></template>
+          {{ t('common.filter') + (appliedFilterCount ? `(${appliedFilterCount})` : '') }}
+        </el-button>
+      </div>
 
       <div v-if="failed" class="ai-records-feedback" role="alert">
         <p>{{ tr('list_failed') }}</p>
@@ -291,7 +305,7 @@ onBeforeUnmount(() => request?.abort())
               <span v-if="loading">{{ tr('loading') }}</span>
               <empty-background
                 v-else
-                :description="t('data_set.relevant_content_found')"
+                :description="tr('empty')"
                 img-type="no-results"
                 :image-size="125"
               />
@@ -429,6 +443,20 @@ onBeforeUnmount(() => request?.abort())
       </template>
     </div>
 
+    <el-drawer
+      v-model="showFilters"
+      :title="t('common.filter_condition')"
+      size="600px"
+      direction="rtl"
+      modal-class="ai-records-filter-modal"
+    >
+      <AiAuditFilters v-model="draftFilters" :options="options" />
+      <template #footer>
+        <el-button secondary @click="reset">{{ tr('reset') }}</el-button>
+        <el-button type="primary" @click="applyFilters">{{ tr('query') }}</el-button>
+      </template>
+    </el-drawer>
+
     <AiAuditSummaryDrawer
       v-if="activeExecution"
       :key="activeExecution"
@@ -467,81 +495,24 @@ onBeforeUnmount(() => request?.abort())
 }
 
 .ai-records-filters {
-  container-type: inline-size;
-  display: grid;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 12px;
   padding-bottom: 16px;
 }
 
-.ai-records-filter-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-
-  :deep(.ed-button + .ed-button) {
-    margin-left: 0;
-  }
+.ai-records-search {
+  width: min(280px, 100%);
 }
 
-.ai-records-more {
-  padding-inline: 4px 0;
-}
-
-.ai-records-lookup {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-inline-start: 4px;
-
-  &::before {
-    height: 16px;
-    border-inline-start: 1px solid var(--ed-border-color);
-    content: '';
-  }
-}
-
-@container (width < 1240px) {
-  .ai-records-filter-actions > .ed-button:not(.is-link) {
-    min-width: 0;
-    padding-inline: 10px;
-  }
-}
-
-@container (width < 420px) {
-  .ai-records-lookup {
-    flex-basis: 100%;
-    margin-inline-start: 0;
-
-    &::before {
-      display: none;
-    }
-  }
-}
-
-.ai-records-chevron {
-  margin-inline-start: 4px;
-}
-
-.ai-records-more[aria-expanded='true'] .ai-records-chevron {
-  transform: rotate(180deg);
-}
-
-.ai-records-filter-count {
-  min-width: 18px;
-  padding: 0 4px;
-  margin-inline-start: 6px;
-  border-radius: 9px;
-  background: var(--ed-color-primary-light-9);
-  font-size: 12px;
-  line-height: 18px;
-  font-variant-numeric: tabular-nums;
+.ai-records-date-preset {
+  width: 132px;
 }
 
 .ai-records-date.ed-date-editor {
-  flex: 1;
-  min-width: 0;
-  width: 100%;
+  width: min(260px, 100%);
 }
 
 .ai-records-table {
@@ -586,5 +557,17 @@ onBeforeUnmount(() => request?.abort())
   align-self: center;
   margin: auto;
   text-align: center;
+}
+</style>
+
+<style lang="less">
+.ai-records-filter-modal {
+  .ed-drawer__body {
+    padding: 16px 24px 80px !important;
+  }
+  .ed-drawer__footer {
+    padding: 16px 24px;
+    height: 64px;
+  }
 }
 </style>
