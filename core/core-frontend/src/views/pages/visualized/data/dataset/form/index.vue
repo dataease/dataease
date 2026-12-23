@@ -2568,16 +2568,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
           </div>
           <div v-show="tabActive !== 'preview' && !!allfields.length" class="batch-area">
             <div class="manage-container">
-              <el-collapse
-                v-model="state.fieldCollapse"
-                class="style-collapse"
-                :class="{
-                  'pin-quota':
-                    (!onlyPendingDrift || batchDimensions.length) &&
-                    state.fieldCollapse.includes('dimension') &&
-                    !state.fieldCollapse.includes('quota')
-                }"
-              >
+              <el-collapse v-model="state.fieldCollapse" class="style-collapse">
                 <el-collapse-item
                   v-if="!onlyPendingDrift || batchDimensions.length"
                   name="dimension"
@@ -4001,16 +3992,6 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
 }
 
 .style-collapse {
-  &.pin-quota {
-    display: flex;
-    flex-direction: column;
-    min-height: 100%;
-
-    .quota-manage-header {
-      margin-top: auto;
-    }
-  }
-
   :deep(.ed-collapse-item__header),
   :deep(.ed-collapse-item__wrap) {
     border-bottom: none !important;
