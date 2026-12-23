@@ -34,10 +34,11 @@ public class DatasetSqlSemanticTools {
             active.run();
             if (structure == null) return TABLE_NOT_FOUND;
             var evidence = inspect(scope, structure.table(), structure);
-            scope.recordChecked(structure, true, List.of());
             var projection = JSON.<com.fasterxml.jackson.databind.node.ObjectNode>valueToTree(evidence);
             projection.set("namespaceParts", JSON.valueToTree(scope.executionNamespace()));
-            return AiToolProtocol.result(projection);
+            String result = AiToolProtocol.result(projection);
+            scope.recordChecked(structure, true, List.of());
+            return result;
         });
     }
 
@@ -52,10 +53,11 @@ public class DatasetSqlSemanticTools {
             active.run();
             if (physical == null) return TABLE_NOT_FOUND;
             var selected = inspect(scope, physical.table(), physical).fields();
-            scope.recordChecked(physical, false, names);
             var found = selected.stream().map(FieldEvidence::name).collect(Collectors.toSet());
-            return AiToolProtocol.result(Map.of("source", "CURRENT_READ", "table", physical.table(), "fields", selected,
+            String result = AiToolProtocol.result(Map.of("source", "CURRENT_READ", "table", physical.table(), "fields", selected,
                     "namespaceParts", scope.executionNamespace(), "absentFields", names.stream().filter(n -> !found.contains(n)).toList()));
+            scope.recordChecked(physical, false, names);
+            return result;
         });
     }
 
