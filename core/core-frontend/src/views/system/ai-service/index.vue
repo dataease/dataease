@@ -7,6 +7,7 @@ import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_syncPlayRound_outlined from '@/assets/svg/icon_sync-play-round_outlined.svg'
 import icon_more_outlined from '@/assets/svg/icon_more_outlined.svg'
 import { useI18n } from '@/hooks/web/useI18n'
+import EmptyBackground from '@/components/empty-background/src/EmptyBackground.vue'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import ModelEditor from './ModelEditor.vue'
 import UsageSettings from './UsageSettings.vue'
@@ -433,7 +434,14 @@ onMounted(load)
           </el-select>
         </div>
       </div>
-      <el-table :data="models" class="ai-model-table" :empty-text="tr('no_models')" height="100%">
+      <el-table :data="models" class="ai-model-table" height="100%">
+        <template #empty>
+          <empty-background
+            :description="search.trim() ? t('data_set.relevant_content_found') : tr('no_models')"
+            :img-type="search.trim() ? 'no-results' : 'no-data'"
+            :image-size="125"
+          />
+        </template>
         <el-table-column :label="tr('model_name')" min-width="200"
           ><template #default="{ row }"
             ><div class="ai-model-name">
@@ -547,6 +555,7 @@ onMounted(load)
         >
       </el-table>
       <el-pagination
+        v-if="total > 0"
         v-model:current-page="page"
         v-model:page-size="size"
         :page-sizes="[10, 20, 50]"

@@ -9,6 +9,7 @@ import iconSearch from '@/assets/svg/icon_search-outline_outlined.svg'
 import iconChevron from '@/assets/svg/icon_down_outlined.svg'
 import iconNumber from '@/assets/svg/icon_number_outlined.svg'
 import { useI18n } from '@/hooks/web/useI18n'
+import EmptyBackground from '@/components/empty-background/src/EmptyBackground.vue'
 import {
   listAiAudit,
   type AiAuditFilterOptions,
@@ -285,8 +286,16 @@ onBeforeUnmount(() => request?.abort())
             :data="rows"
             row-key="executionId"
             height="100%"
-            :empty-text="loading ? tr('loading') : tr('empty')"
           >
+            <template #empty>
+              <span v-if="loading">{{ tr('loading') }}</span>
+              <empty-background
+                v-else
+                :description="t('data_set.relevant_content_found')"
+                img-type="no-results"
+                :image-size="125"
+              />
+            </template>
             <el-table-column
               prop="startedAt"
               :label="tr('called_at')"
@@ -406,6 +415,7 @@ onBeforeUnmount(() => request?.abort())
           </el-table>
         </div>
         <el-pagination
+          v-if="total > 0"
           class="ai-records-pagination"
           background
           :current-page="page"

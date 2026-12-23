@@ -421,6 +421,9 @@ onBeforeUnmount(() => gridObserver?.disconnect())
                 </el-dropdown>
               </div>
             </div>
+            <p v-if="!filteredCategories.length" class="category-empty">
+              {{ t('data_set.no_data') }}
+            </p>
           </el-scrollbar>
         </aside>
       </template>
@@ -680,6 +683,12 @@ onBeforeUnmount(() => gridObserver?.disconnect())
   padding: 0 8px;
   border-radius: 4px;
   cursor: pointer;
+}
+.category-empty {
+  margin: 24px 0;
+  text-align: center;
+  font-size: 14px;
+  color: var(--N600, #646a73);
 }
 .category-node.active {
   color: var(--ed-color-primary);
