@@ -218,24 +218,26 @@ for (const longList of [false, true]) {
         )
         .toBe(true);
     }
+    await adjacent();
     await expect
       .poll(async () => {
         const { quotaBottom, containerBottom } = await positions();
-        return Math.abs(containerBottom - quotaBottom);
+        return quotaBottom <= containerBottom + 1;
       })
-      .toBeLessThan(2);
+      .toBe(true);
     await dimension
       .locator(".ed-table__body tr")
       .first()
       .locator(".ed-table-column--selection .ed-checkbox")
       .click();
     await expect(page.locator(".batch-operate")).toBeVisible();
+    await adjacent();
     await expect
       .poll(async () => {
         const { quotaBottom, containerBottom } = await positions();
-        return Math.abs(containerBottom - quotaBottom);
+        return quotaBottom <= containerBottom + 1;
       })
-      .toBeLessThan(2);
+      .toBe(true);
     if (!longList) {
       // 1920 宽屏无横向滚动时保持按表格列对齐
       await page.setViewportSize({ width: 1920, height: 900 });
