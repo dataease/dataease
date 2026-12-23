@@ -7,7 +7,7 @@ export const useI18n = () => ({
   t: key => key.split('.').reduce((value, part) => value?.[part], messages) ?? key
 })
 export class DataEaseError extends Error {}
-export const presentError = error => ElMessage.error(error.message)
+export const presentError = (error, message) => ElMessage.error(message || error.message)
 
 const folder = (id, pid, name, orgId, children = []) => ({ id, pid, name, orgId, weight: 9, children })
 const sourceId = '90000000000000002'
