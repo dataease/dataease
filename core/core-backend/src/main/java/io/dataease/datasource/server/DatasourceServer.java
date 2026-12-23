@@ -1857,6 +1857,10 @@ public class DatasourceServer implements DatasourceApi {
         if (syncSetting == null || syncSetting.getStartTime() == null || syncSetting.getEndTime() == null) {
             return;
         }
+        // 立即执行不使用开始/结束时间调度，避免复制场景带过来的旧时间误报。
+        if (RIGHTNOW.name().equalsIgnoreCase(syncSetting.getSyncRate())) {
+            return;
+        }
         if (syncSetting.getEndTime() > 0 && syncSetting.getStartTime() > syncSetting.getEndTime()) {
             throw DEException.of(ErrorCategory.VALIDATION, "i18n_sync_start_after_end");
         }

@@ -530,7 +530,8 @@ const unlockHandler = row => {
         <el-button
           @click="drawerMainOpen"
           :plain="!!state.conditions.length"
-          :class="state.conditions.length ? 'filter-condition-button' : 'filter-button'"
+          :secondary="!state.conditions.length"
+          :class="{ 'filter-condition-button': state.conditions.length }"
         >
           <template #icon>
             <Icon name="icon-filter"><iconFilter class="svg-icon" /></Icon>
@@ -911,22 +912,6 @@ const unlockHandler = row => {
     margin-left: 33px;
     display: flex;
     align-items: center;
-  }
-}
-.right-filter {
-  .filter-button {
-    &:hover {
-      color: #bbbfc4;
-      border-color: #bbbfc4;
-      background-color: #f5f6f7;
-      outline: 0;
-    }
-    &:focus {
-      color: #bbbfc4;
-      border-color: #bbbfc4;
-      background-color: #eff0f1;
-      outline: 0;
-    }
   }
 }
 </style>
