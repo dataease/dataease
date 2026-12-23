@@ -9,6 +9,7 @@ import org.apache.calcite.sql.parser.SqlParser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.apache.calcite.sql.SqlKind.*;
@@ -34,20 +35,75 @@ public class SqlUtils {
             sql = sql.substring(0, sql.length() - 1);
         }
 
+        List<String> nvarcharValues = new ArrayList<>();
+        String parseSql = maskSqlServerNvarchar(sql, nvarcharValues);
+
         SqlParser.Config config =
                 SqlParser.config()
                         .withLex(Lex.JAVA)
                         .withIdentifierMaxLength(256);
         // 创建解析器
         SqlParser sqlParser = SqlParser
-                .create(sql, config);
+                .create(parseSql, config);
         // 生成 AST 语法树
         SqlNode sqlNode = sqlParser.parseStmt();
         addTableSchema(sqlNode, false, schema, config);
         String sqlRender = sqlNode.toString();
         // 处理sql中多余的`都替换成1个
         sqlRender = sqlRender.replaceAll("(`+)", "`");
-        return sqlRender;
+        return restoreSqlServerNvarchar(sqlRender, nvarcharValues);
+    }
+
+    /**
+     * Calcite 的 Java Lexer 无法解析 SQL Server 的 N'中文' 字面量（会按 ISO-8859-1 编码）。
+     * 解析前先替换为 ASCII 占位符，渲染后再恢复原始 N'...' 字面量。
+     */
+    private static String maskSqlServerNvarchar(String sql, List<String> values) {
+        StringBuilder out = new StringBuilder(sql.length());
+        int i = 0;
+        while (i < sql.length()) {
+            char c = sql.charAt(i);
+            if (c == 'N' || c == 'n') {
+                if (i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
+                    int j = i + 2;
+                    StringBuilder value = new StringBuilder();
+                    boolean closed = false;
+                    while (j < sql.length()) {
+                        char next = sql.charAt(j);
+                        if (next == '\'' && j + 1 < sql.length() && sql.charAt(j + 1) == '\'') {
+                            value.append("''");
+                            j += 2;
+                            continue;
+                        }
+                        if (next == '\'') {
+                            j++;
+                            closed = true;
+                            break;
+                        }
+                        value.append(next);
+                        j++;
+                    }
+                    if (closed) {
+                        String placeholder = "__DE_NVARCHAR_" + values.size() + "__";
+                        values.add(value.toString());
+                        out.append('\'').append(placeholder).append('\'');
+                        i = j;
+                        continue;
+                    }
+                }
+            }
+            out.append(c);
+            i++;
+        }
+        return out.toString();
+    }
+
+    private static String restoreSqlServerNvarchar(String sql, List<String> values) {
+        String result = sql;
+        for (int i = 0; i < values.size(); i++) {
+            result = result.replace("'" + "__DE_NVARCHAR_" + i + "__" + "'", "N'" + values.get(i) + "'");
+        }
+        return result;
     }
 
     private static void addTableSchema(SqlNode sqlNode, Boolean fromOrJoin, String schema, SqlParser.Config config) {
