@@ -13,7 +13,7 @@ core/core-backend/src/test/scripts/sql-utils-nvarchar-mask/run-sql-utils-nvarcha
 - 普通字符串 `'JOHN''S'`、`'JOHN'`、`'Alice'` 不被掩码且可解析；
 - 行注释、块注释中的 `N'中文'` 不被掩码；
 - 反引号/方括号标识符中的 `N'` 不被掩码；
-- 独立 `N'中文'`、`n'abc'`、`N'JOHN''S'`、多字面量被掩码并在渲染后原样恢复；
+- 独立 `N'中文'`、`n'abc'`、`N'JOHN''S'`、多字面量被掩码并在渲染后恢复为普通字符串字面量（去掉 N/n 前缀，避免 Calcite 执行阶段对非 ASCII N 字面量做 ISO-8859-1 编码失败）；
 - 占位符与用户原始字符串冲突时自动加长，不误还原普通字符串；
 - 未闭合的 `N'...` 不掩码，保留原始语法错误。
 

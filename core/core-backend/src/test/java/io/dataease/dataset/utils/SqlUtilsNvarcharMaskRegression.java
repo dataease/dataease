@@ -38,9 +38,10 @@ public class SqlUtilsNvarcharMaskRegression {
         SqlUtils.NvarcharMask unclosed = SqlUtils.maskSqlServerNvarchar("SELECT N'abc AS name FROM customers");
         assertEquals("SELECT N'abc AS name FROM customers", unclosed.sql(), "unclosed N literal must not be masked");
 
-        // addSchemaChecked 端到端：N 字面量恢复且 schema 正常添加。
+        // addSchemaChecked 端到端：N 字面量去掉前缀后恢复为普通字符串，schema 正常添加。
         String rendered = SqlUtils.addSchemaChecked("SELECT N'中文' AS name FROM customers", "TEST");
-        assertContains(rendered, "N'中文'", "restored N literal");
+        assertContains(rendered, "'中文'", "restored plain literal");
+        assertNotContains(rendered, "N'中文'", "final SQL must not keep N prefix");
         assertContains(rendered, "TEST", "schema qualified");
 
         System.out.println("PASS: sql server nvarchar mask and restore");
@@ -69,12 +70,19 @@ public class SqlUtilsNvarcharMaskRegression {
         String parsed = parse(mask.sql());
         String restored = SqlUtils.restoreSqlServerNvarchar(parsed, mask);
         for (String literal : expectedLiterals) {
-            assertContains(restored, literal, "restored literal");
+            assertContains(restored, plainLiteral(literal), "restored plain literal");
+            assertNotContains(restored, literal, "restored SQL must not keep N prefix");
         }
         String checked = SqlUtils.addSchemaChecked(sql, "TEST");
         for (String literal : expectedLiterals) {
-            assertContains(checked, literal, "restored literal through addSchemaChecked");
+            assertContains(checked, plainLiteral(literal), "restored plain literal through addSchemaChecked");
+            assertNotContains(checked, literal, "addSchemaChecked result must not keep N prefix");
         }
+    }
+
+    private static String plainLiteral(String literal) {
+        return literal.length() >= 2 && (literal.charAt(0) == 'N' || literal.charAt(0) == 'n')
+                ? literal.substring(1) : literal;
     }
 
     private static String parse(String sql) throws Exception {
@@ -90,6 +98,12 @@ public class SqlUtilsNvarcharMaskRegression {
     private static void assertContains(String text, String expected, String message) {
         if (text == null || !text.contains(expected)) {
             throw new AssertionError(message + ": <" + text + "> does not contain <" + expected + ">");
+        }
+    }
+
+    private static void assertNotContains(String text, String unexpected, String message) {
+        if (text != null && text.contains(unexpected)) {
+            throw new AssertionError(message + ": <" + text + "> should not contain <" + unexpected + ">");
         }
     }
 }
