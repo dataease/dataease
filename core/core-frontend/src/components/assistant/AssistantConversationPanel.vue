@@ -412,7 +412,7 @@ const resizeKey = (event: KeyboardEvent) => {
   font-size: 24px;
 }
 .assistant-empty-text {
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 400;
   line-height: 24px;
   letter-spacing: 0;
@@ -458,7 +458,7 @@ article + article {
 }
 .question {
   align-self: flex-end;
-  min-height: 52px;
+  min-height: 48px;
   max-width: 80%;
   box-sizing: border-box;
   padding: 12px;
@@ -466,8 +466,8 @@ article + article {
   border-radius: 12px;
   background: #f5f6f7;
   font-weight: 400;
-  font-size: 16px;
-  line-height: 28px;
+  font-size: 14px;
+  line-height: 24px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -524,7 +524,7 @@ article + article {
     color: #1f2329;
     font-family: 'PingFang SC', var(--de-custom_font, sans-serif);
     font-weight: 400;
-    font-size: 16px;
+    font-size: 14px;
     line-height: 24px;
     letter-spacing: 0;
 
@@ -532,7 +532,7 @@ article + article {
       color: #8f959e;
       font-weight: 400;
       font-style: normal;
-      font-size: 16px;
+      font-size: 14px;
       line-height: 24px;
       letter-spacing: 0;
     }
