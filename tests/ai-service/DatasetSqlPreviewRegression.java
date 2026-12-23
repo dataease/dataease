@@ -50,12 +50,14 @@ final class DatasetSqlPreviewRegression {
 
     static DatasetDataManage assistantPreview() {
         return new DatasetDataManage() {
-            @Override public String previewAssistantSql(PreviewSqlDTO request, long deadline) {
+            @Override public AssistantSqlPreview previewAssistantSql(PreviewSqlDTO request, long deadline) {
                 String sql = new String(Base64.getDecoder().decode(request.getSql()), StandardCharsets.UTF_8);
                 if (sql.contains("MISSING_COLUMN")) throw queryFailure("42S22", 1054);
                 if (sql.endsWith(" AS PREVIEW_ERROR")) throw new IllegalStateException(SECRET);
                 if (INVALID_FUNCTION.equals(sql)) throw queryFailure(new SQLException(FUNCTION_ERROR, "XX000"));
-                return "PREVIEW_PASS";
+                boolean missing = sql.contains("$[minimum]");
+                if (missing && !sql.contains("$f2cde[123456789012345678]")) throw new AssertionError("Missing system ID for preview");
+                return new AssistantSqlPreview("PREVIEW_PASS", missing);
             }
         };
     }

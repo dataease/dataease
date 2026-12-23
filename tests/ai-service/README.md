@@ -241,7 +241,7 @@ npm --prefix tests/browser test -- --config=playwright.dataset-calc-assistant.co
 - [SQL 引用用例](../browser/specs/dataset-sql-assistant-reference.spec.cjs)同时检查两个编辑器。核对「引用到助手」位于代码区下方，收起助手或确认 AI 停用后按钮消失，多行原文可展开。SQL 用例还核对发送时固定的版本，以及修改草稿后排除旧预览。
 - [计算字段引用用例](../browser/specs/dataset-calc-assistant-reference.spec.cjs)检查切换引用、定位原提问和保留待发追问。[计算字段多轮对话用例](../browser/specs/dataset-calc-assistant-turns.spec.cjs)检查取消指定后能否自动沿用仍适用的建议。
 
-计算字段的定向后端入口为 `uv run python tests/ai-service/run.py --recovery-tools --ai-classpath /path/to/current-runtime-classpath.txt`。受控模型覆盖正文示例与建议卡、同名字段澄清和本轮纠正、参数归属、候选顺序校验、失败反馈、建议应用、方言及画布限制。实际模型能否按自然提问选择解释、生成或修正，需要在编辑器中另行核对。脚本随后运行 `CalcFieldPreviewRegression`，用合成数据在 H2 的 MySQL 兼容模式和 Calcite 上区分一行 SQL `NULL`、一行空文本、零行和执行错误，并核对文本公式的实际预览值。上面的 `playwright.dataset-calc-assistant.config.cjs` 覆盖入口可见性、手动校验、零行建议的应用以及三种界面语言的无样本提示。
+计算字段的定向后端入口为 `uv run python tests/ai-service/run.py --recovery-tools --ai-classpath /path/to/current-runtime-classpath.txt`。受控模型覆盖正文示例与建议卡、同名字段澄清和本轮纠正、参数归属、候选顺序校验、失败反馈、建议应用、方言及画布限制。实际模型能否按自然提问选择解释、生成或修正，需要在编辑器中另行核对。脚本随后运行 `CalcFieldPreviewRegression`，用合成数据在 H2 的 MySQL 兼容模式和 Calcite 上区分一行 SQL `NULL`、一行空文本、零行和执行错误，并核对文本公式的实际预览值。上面的 `playwright.dataset-calc-assistant.config.cjs` 覆盖入口可见性、明细预览、零行建议的应用以及三种界面语言的无样本提示。
 
 原生函数参数回归先手写 `TIMESTAMPDIFF(HOUR, [开始时间], [结束时间])`，再由另一个计算字段引用它并用 `/ 24.0` 换算为天。直连和跨源预览都要从 23:00 到次日 01:00 算出 2 小时，保存前校验通过后，助手预览应返回 `DETAIL_PASS`。这里用常量构造时间列，未覆盖 Calcite 将计算下推到物理表的行为。另用 [CalcFieldValidatorTest](../../core/core-backend/src/test/java/io/dataease/engine/calc/CalcFieldValidatorTest.java) 检查原文保留、嵌套引用、图表独立保存、隐藏列重名以及无法确认查询输出范围时的拒绝行为。
 
@@ -249,7 +249,7 @@ npm --prefix tests/browser test -- --config=playwright.dataset-calc-assistant.co
 
 关闭 AI 后，在图表中新建计算字段 A，再用 B 引用 A，C 引用 B。保存、清空持久化会话后重读并实际取数。修改 A 的时间单位，核对 B、C 的结果、参数覆盖和无关存量公式。再让内层输出列与单位重名，分别验证直接保存、引用保存、编辑及引用数据集计算字段均被拒绝，重读确认未写入。检查重复引用只编译一次，无独立参数时不编译。表目录查询应在写事务外，写入失败后应能回滚。
 
-用[受控会话](CalcFieldCorrectionBatchRegression.java)一次提交两个候选。首条自身与输出列重名时应返回 `INVALID / invalid_formula`，同批第二条通过后仅有一条建议。将同样的冲突放到其他字段或引用链中，预期首条 `PREVIEW_FAILED / dataset_preview_failed`、第二条 `DEFERRED`，没有可应用建议。在[仅支持手动校验的 SQL 草稿](CalcFieldRegression.java)中分别测试目标和其他字段含有未核实的独立参数，检查失败候选不能应用，取列和预览次数不增加。
+用[受控会话](CalcFieldCorrectionBatchRegression.java)一次提交两个候选。首条自身与输出列重名时应返回 `INVALID / invalid_formula`，同批第二条通过后仅有一条建议。将同样的冲突放到其他字段或引用链中，预期首条 `PREVIEW_FAILED / dataset_preview_failed`、第二条 `DEFERRED`，没有可应用建议。在[无法自动预览的 SQL 草稿](CalcFieldRegression.java)中分别测试目标和其他字段含有未核实的独立参数，检查失败候选不能应用，取列和预览次数不增加。
 
 在[列权限回归](CalcFieldRegression.java)中同时隐藏同名列和包含冲突参数的存量计算字段。候选即使只引用可见列，也应返回 `dataset_preview_failed`，不执行查询、不给出建议。另用[实际编译器](CalcFieldPreviewRegression.java)验证草稿省略已保存的别名时，手动预览与保存校验都在查询前拒绝重名参数，每次只读取一次对应字段。
 

@@ -719,14 +719,6 @@ public final class ToolConversationRegression {
                 } else if (mode.get().equals("dataset-suggest") && sent.size() == 2
                         || mode.get().equals("unsupported-dialect") && sent.size() == 1) {
                     content = call("proposal", "propose_sql", JSON.writeValueAsString(Map.of("sql", editorProposal.get())));
-                } else if (mode.get().equals("dataset-suggest") && sent.size() == 3) {
-                    var messages = body.path("messages");
-                    var feedback = JSON.readTree(messages.path(messages.size() - 1).path("content").asText());
-                    content = "parameters_required".equals(feedback.path("code").asText())
-                            ? call("keep-runtime-filter", "propose_sql", JSON.writeValueAsString(Map.of("sql", editorProposal.get())))
-                            : frame(Map.of("content", "Cannot submit this query."), "stop");
-                } else if (mode.get().equals("dataset-suggest") && sent.size() == 4) {
-                    content = frame(Map.of("content", "Dashboard parameters are supplied at runtime, so this query was not previewed."), "stop");
                 } else if (mode.get().equals("suggest") && sent.size() == 1) {
                     content = call("proposal", "propose_sql", "{\"sql\":\"SELECT ID FROM AI_PROBE\"}");
                 } else if (Set.of("validate-stop", "validate-revoke").contains(mode.get()) && sent.size() == 1) {
@@ -1337,6 +1329,7 @@ public final class ToolConversationRegression {
             var editor = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "dataset-node",
                             "sql", "SELECT COUNT(*) AS row_count FROM AI_PROBE", "systemVariableNames", List.of("账号", "订单租户"),
+                            "systemVariableIds", Map.of("订单租户", "123456789012345678"),
                             "systemVariableValues", Map.of("订单租户", "private-fixture-value"))))).andReturn().getResponse().getContentAsString());
             var dateBefore = java.time.LocalDate.now();
             var editorRun = start(mvc, editor, "Count the rows using my tenant and a dashboard filter");
@@ -1348,18 +1341,19 @@ public final class ToolConversationRegression {
                     || !java.time.ZoneId.systemDefault().getId().equals(facts.path("serverTimeZone").asText()))
                 throw new AssertionError("Expected the server date and time zone for this SQL turn");
             String modelRequest = sent.getFirst().path("messages").toString();
-            if (!modelRequest.contains("订单租户") || !modelRequest.contains("账号") || modelRequest.contains("private-fixture-value"))
+            if (!modelRequest.contains("订单租户") || !modelRequest.contains("账号") || modelRequest.contains("private-fixture-value")
+                    || modelRequest.contains("123456789012345678"))
                 throw new AssertionError("The formal model request needs editor-visible names only");
             var application = post(editorRun + "/check-application").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("contextVersion", editor.path("contextVersion").asText(),
                             "draftVersion", editor.path("draftVersion").asText())));
             var replacement = JSON.readTree(mvc.perform(application).andReturn().getResponse().getContentAsString());
             if (!"SQL_SUGGESTION".equals(proposed.path("result").path("type").asText()) || proposed.path("suggestions").size() != 1
-                    || !"parameters_required".equals(proposed.at("/suggestions/0/sqlValidationReason").asText())
-                    || sent.size() != 4
-                    || !proposed.toString().contains("Dashboard parameters are supplied at runtime")
+                    || !"PREVIEW_PASS".equals(proposed.at("/suggestions/0/sqlValidation").asText())
+                    || !"parameters_skipped".equals(proposed.at("/suggestions/0/sqlValidationReason").asText())
+                    || sent.size() != 2 || !editorProposal.get().equals(proposed.at("/result/sql").asText())
                     || !editorProposal.get().equals(replacement.path("sql").asText()) || !reads.equals(List.of("tables", "fields")))
-                throw new AssertionError("editor must offer the complete unrun query without running a preview or a Demo validation: " + proposed);
+                throw new AssertionError("Preview must skip the unbound filter in one proposal and keep the original SQL for application: " + proposed);
             var deniedTarget = post(editorRun + "/check-application").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("contextVersion", editor.path("contextVersion").asText(),
                             "draftVersion", editor.path("draftVersion").asText(), "targetResourceId", "13", "targetIsCross", false)));
@@ -1381,7 +1375,7 @@ public final class ToolConversationRegression {
                         throw new AssertionError("Corrections must retain the UI language and SQL draft without private variable values");
                 }
                 if ("SQL_SUGGESTION".equals(checked.path("result").path("type").asText()))
-                    throw new AssertionError("only a single unrun read-only query may be applied: " + candidateSql);
+                    throw new AssertionError("only a single read-only query may be applied: " + candidateSql);
             }
             var editorContexts = new ArrayList<String>();
             var parentId = editor.path("sessionId").asText();

@@ -49,17 +49,14 @@ export function toolOutcome(
 }
 
 export function sqlValidationKey(validation?: string | null, reason?: unknown) {
+  const skipped = reason === 'parameters_skipped'
   switch (validation) {
     case 'PREVIEW_PASS':
-      return 'sql_preview_pass'
+      return skipped ? 'sql_preview_pass_parameters_skipped' : 'sql_preview_pass'
     case 'NO_PREVIEW_ROWS':
-      return 'sql_preview_empty'
-    case 'MANUAL_VALIDATION_REQUIRED':
-      if (reason === 'parameters_required') return 'sql_preview_parameters_required'
-      if (reason === 'TIMEOUT') return 'sql_preview_timeout'
-      if (reason === 'CONNECTION') return 'sql_preview_connection_failed'
-      if (reason === 'FAILED') return 'sql_preview_failed'
-      return 'sql_manual_validation_required'
+      return skipped ? 'sql_preview_empty_parameters_skipped' : 'sql_preview_empty'
+    case 'NOT_RUN':
+      return 'unrun_sql'
   }
 }
 
@@ -73,7 +70,6 @@ export function hasFormulaProposal(process: AnswerProcess): boolean {
       'DETAIL_PASS',
       'NO_PREVIEW_ROWS',
       'AGGREGATE_PLACEHOLDER',
-      'MANUAL_VALIDATION_REQUIRED',
       'INVALID',
       'PREVIEW_FAILED'
     ].includes(toolOutcome(proposal) ?? '')

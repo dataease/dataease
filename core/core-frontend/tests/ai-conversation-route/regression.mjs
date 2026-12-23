@@ -832,50 +832,54 @@ function assistantSetup(context, name, api = {}, dependencies = {}) {
     scope.run(() => vue.proxyRefs(component.default.setup(props, { emit: noop, expose: noop })))
 }
 
-test('SQL preview labels expose only known manual reasons in each locale', () => {
-  const { sqlValidationKey } = load('views/visualized/data/dataset/form/assistantProcess')
+test('SQL cards and steps distinguish skipped conditions and empty previews in each locale', context => {
+  const { outcomeLabel } = assistantSetup(context, 'AssistantProcess')({})
+  const { validationLabel, canApplySuggestion } = assistantSetup(
+    context,
+    'DatasetEditorAssistant'
+  )({})
   const locales = ['zh-CN', 'tw', 'en'].map(locale => load('locales/' + locale).default)
-  const manual = 'MANUAL_VALIDATION_REQUIRED'
   for (const [outcome, key, reason] of [
-    ['PREVIEW_PASS', 'sql_preview_pass', 'TIMEOUT'],
+    ['PREVIEW_PASS', 'sql_preview_pass', 'unexpected driver message'],
     ['NO_PREVIEW_ROWS', 'sql_preview_empty'],
-    [manual, 'sql_manual_validation_required'],
-    [manual, 'sql_manual_validation_required', 'unexpected driver message'],
-    [manual, 'sql_preview_parameters_required', 'parameters_required'],
-    [manual, 'sql_preview_timeout', 'TIMEOUT'],
-    [manual, 'sql_preview_connection_failed', 'CONNECTION'],
-    [manual, 'sql_preview_failed', 'FAILED']
+    ['PREVIEW_PASS', 'sql_preview_pass_parameters_skipped', 'parameters_skipped'],
+    ['NO_PREVIEW_ROWS', 'sql_preview_empty_parameters_skipped', 'parameters_skipped']
   ]) {
-    assert.equal(sqlValidationKey(outcome, reason), key)
+    const card = { sqlValidation: outcome, sqlValidationReason: reason }
+    const result = JSON.stringify({ status: outcome, reason })
+    const label = 'ai_conversation.' + key
+    assert.equal(validationLabel(card), label)
+    assert.ok(canApplySuggestion(card))
+    assert.equal(outcomeLabel({ name: 'propose_sql', status: 'SUCCEEDED', result }), label)
     for (const locale of locales) assert.ok(locale.ai_conversation[key], key)
   }
-  for (const locale of locales) assert.ok(locale.ai_conversation.preview_timeout)
 })
 
-test('SQL cards and steps use the preview reason and preserve formula labels', context => {
+test('unknown validation never passes while unrun SQL and empty formula previews retain their labels', context => {
   const { outcomeLabel } = assistantSetup(context, 'AssistantProcess')({})
-  const { validationLabel } = assistantSetup(context, 'DatasetEditorAssistant')({})
+  const { validationLabel, canApplySuggestion } = assistantSetup(
+    context,
+    'DatasetEditorAssistant'
+  )({})
   const sql = { name: 'propose_sql', status: 'SUCCEEDED' }
   const formula = { ...sql, name: 'propose_calc_field' }
-  const manual = 'MANUAL_VALIDATION_REQUIRED'
-  const result = JSON.stringify({ status: manual, reason: 'TIMEOUT' })
-  const label = 'ai_conversation.sql_preview_timeout'
-  assert.equal(validationLabel({ sqlValidation: manual, sqlValidationReason: 'TIMEOUT' }), label)
-  assert.equal(outcomeLabel({ ...sql, result }), label)
+  for (const card of [{ sqlValidation: 'UNKNOWN' }, { calcField: { validation: 'UNKNOWN' } }]) {
+    assert.equal(validationLabel(card), 'ai_conversation.validation_unknown')
+    assert.equal(canApplySuggestion(card), false)
+  }
+  for (const tool of [sql, formula])
+    assert.equal(
+      outcomeLabel({ ...tool, outcome: 'UNKNOWN' }),
+      'ai_conversation.validation_unknown'
+    )
   assert.equal(validationLabel({}), 'ai_conversation.suggested_sql')
-  assert.equal(
-    validationLabel({ calcField: { validation: manual } }),
-    'ai_conversation.calc_manual_validation_required'
-  )
+  assert.ok(canApplySuggestion({}))
   assert.equal(outcomeLabel({ ...sql, outcome: 'NOT_RUN' }), 'ai_conversation.unrun_sql')
   assert.equal(outcomeLabel({ ...sql, outcome: 'INVALID' }), 'ai_conversation.validation_rejected')
+  assert.ok(canApplySuggestion({ calcField: { validation: 'NO_PREVIEW_ROWS' } }))
   assert.equal(
     outcomeLabel({ ...formula, outcome: 'NO_PREVIEW_ROWS' }),
     'ai_conversation.empty_preview'
-  )
-  assert.equal(
-    outcomeLabel({ ...formula, outcome: manual }),
-    'ai_conversation.calc_manual_validation_required'
   )
 })
 
@@ -911,13 +915,31 @@ test('the editor sends SQL parameters only for the current draft or a matching p
   const draft = await open({})
   assert.equal(draft.sql, sql)
   assert.equal(draft.sqlVariableDetails, sqlVariableDetails)
+  assert.equal(draft.systemVariableIds, undefined)
+  const systemVariableNames = [...Array.from({ length: 64 }, (_, i) => 'v' + i), 'minimum']
+  const systemVariableIds = Object.fromEntries(
+    systemVariableNames.map((name, i) => [name, String(i)])
+  )
+  const variables = { systemVariableNames, systemVariableIds }
+  const opening = await open(variables)
+  assert.equal(opening.systemVariableNames.length, 64)
+  assert.equal(opening.systemVariableIds.minimum, '64')
+  assert.deepEqual(
+    Object.keys(opening.systemVariableIds).sort(),
+    [...opening.systemVariableNames].sort()
+  )
   assert.equal((await open({ preview })).sqlVariableDetails, sqlVariableDetails)
   assert.equal((await open({ preview, draftRevision: 3 })).sqlVariableDetails, undefined)
   assert.equal((await open({ preview, resourceId: '2' })).sqlVariableDetails, undefined)
   assert.equal((await open({ preview, isCross: true })).sqlVariableDetails, undefined)
-  const formula = await open({ calcFieldDraft: () => ({ dataset: { id: '3', allFields: [] } }) })
+  const formula = await open({
+    ...variables,
+    calcFieldDraft: () => ({ dataset: { id: '3', allFields: [] } })
+  })
   assert.equal(formula.scene, 'dataset-calc-field')
   assert.equal(formula.sqlVariableDetails, undefined)
+  assert.equal(formula.systemVariableNames, undefined)
+  assert.equal(formula.systemVariableIds, undefined)
 })
 
 test('SQL and formula opens share a draft only until the first dataset save', async context => {

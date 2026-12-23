@@ -47,10 +47,10 @@ public final class DatasetSqlDialectRegression {
 
     // Exercise the preview dispatch for every built-in, imported source and registered plugin profile.
     private static final DatasetDataManage PREVIEW = new DatasetDataManage() {
-        @Override public String previewAssistantSql(PreviewSqlDTO request, long deadline) {
+        @Override public AssistantSqlPreview previewAssistantSql(PreviewSqlDTO request, long deadline) {
             if (request.getDatasourceId() != 11L || request.getIsCross() == null || request.getSql().isBlank())
                 throw new AssertionError("Invalid preview target");
-            return "PREVIEW_PASS";
+            return new AssistantSqlPreview("PREVIEW_PASS", false);
         }
     };
 
@@ -221,13 +221,13 @@ public final class DatasetSqlDialectRegression {
             Exception failure;
             boolean revoke;
             boolean cross;
-            @Override public String previewAssistantSql(PreviewSqlDTO dto, long deadline) throws Exception {
+            @Override public AssistantSqlPreview previewAssistantSql(PreviewSqlDTO dto, long deadline) throws Exception {
                 calls++;
-                if (!variables.equals(dto.getSqlVariableDetails()) || dto.getDatasourceId() != 11L || dto.getIsCross() != cross
+                if (dto.getDatasourceId() != 11L || dto.getIsCross() != cross
                         || deadline != Long.MAX_VALUE || dto.getSql().isEmpty()) throw new AssertionError("Preview scope");
                 if (revoke) authorized.set(false);
                 if (failure != null) throw failure;
-                return outcome;
+                return new AssistantSqlPreview(outcome, false);
             }
         }
         var preview = new Preview();
@@ -258,7 +258,7 @@ public final class DatasetSqlDialectRegression {
             turn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
             var params = Map.of("sql", entry.getValue());
             for (String status : "mysql".equals(entry.getKey())
-                    ? List.of("PREVIEW_PASS", "NO_PREVIEW_ROWS", "MANUAL_VALIDATION_REQUIRED") : List.of("PREVIEW_PASS")) {
+                    ? List.of("PREVIEW_PASS", "NO_PREVIEW_ROWS") : List.of("PREVIEW_PASS")) {
                 preview.outcome = status;
                 int before = preview.calls;
                 var payload = turn.execute("propose_sql", params, () -> {}, Long.MAX_VALUE);
@@ -287,7 +287,7 @@ public final class DatasetSqlDialectRegression {
         preview.cross = true;
         var cross = scene.beginTurn(crossServer, "Show orders by oid");
         cross.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
-        preview.outcome = "MANUAL_VALIDATION_REQUIRED";
+        preview.outcome = "PREVIEW_UNAVAILABLE";
         checkOutcome(cross, "SELECT oid FROM orders", "preview_failed");
         preview.outcome = "PREVIEW_PASS";
         checkOutcome(cross, "SELECT oid FROM orders", "PREVIEW_PASS");
@@ -347,39 +347,17 @@ public final class DatasetSqlDialectRegression {
             String result = turn.execute("propose_sql", Map.of("sql", rejected), () -> {}, Long.MAX_VALUE);
             if (!"INVALID".equals(JSON.readTree(result).path("status").asText())) throw new AssertionError(result);
         }
-        for (String sql : List.of(queries.get("mysql").replace("start_date", "end_date"),
-                queries.get("mysql").replace("start_date", "START_DATE"),
-                "SELECT oid FROM orders WHERE created_at >= ${START_DATE}")) {
-            checkMissingBinding(turn, sql);
-        }
-        for (String details : List.of("""
-                [{"variableName":"start_date","defaultValue":""}]
-                """, """
-                [{"variableName":"start_date","defaultValue":"a"},{"variableName":"START_DATE","defaultValue":"b"}]
-                """)) {
-            var draft = scene.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null, false,
-                    List.of(), null, null, null, null, null, details));
-            var candidate = scene.beginTurn(draft, "Show orders");
-            candidate.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
-            checkMissingBinding(candidate, queries.get("mysql"));
-        }
-        if (preview.calls != before) throw new AssertionError("A rejected or unbound proposal reached the preview engine");
+        checkOutcome(turn, "SELECT oid FROM orders WHERE $DE_PARAM{oid = $[id]} AND created_at >= ${start_date}", "parameters_invalid");
+        checkOutcome(turn, "SELECT oid FROM orders WHERE $DE_PARAM{oid = $[id]} AND oid = '$f2cde[sysParams.userId]'", "parameters_invalid");
+        if (preview.calls != before) throw new AssertionError("A rejected proposal reached the preview engine");
         for (var entry : Map.of("42883", "FUNCTION", "42803", "GROUPING", "42601", "SYNTAX", "42S22", "UNKNOWN_COLUMN", "08001", "CONNECTION", "HYT00", "TIMEOUT").entrySet()) {
             preview.failure = "HYT00".equals(entry.getKey()) ? new java.sql.SQLTimeoutException("private-value")
                     : new java.sql.SQLException("password=private-value", entry.getKey());
             var proposal = "42S22".equals(entry.getKey())
                     ? Map.of("sql", "SELECT TIMESTAMPDIFF(MONTH, created_at, not_preloaded) FROM orders") : PROPOSAL;
             String payload = turn.execute("propose_sql", proposal, () -> {}, Long.MAX_VALUE);
-            boolean manualOnly = List.of("CONNECTION", "TIMEOUT").contains(entry.getValue());
-            if (manualOnly) {
-                var tool = new AiConversationDtos.Tool("p", "propose_sql", "SUCCEEDED", proposal, payload);
-                var card = scene.result(context, "", List.of(tool), "node", "draft").asCandidate("1", "");
-                if (!entry.getValue().equals(card.sqlValidationReason())
-                        || !scene.visibleToolResult("propose_sql", payload, java.util.Locale.US).contains(entry.getValue()))
-                    throw new AssertionError("Missing preview failure category");
-            }
             if (payload.contains("private-value") || !payload.contains(entry.getValue())
-                    || !payload.contains(manualOnly ? "MANUAL_VALIDATION_REQUIRED" : "INVALID")) throw new AssertionError(payload);
+                    || !"INVALID".equals(JSON.readTree(payload).path("status").asText())) throw new AssertionError(payload);
         }
         preview.failure = new DatasetDataManage.UnsafePreviewQuery();
         if (!turn.execute("propose_sql", PROPOSAL, () -> {}, Long.MAX_VALUE).contains("read_query"))
@@ -397,12 +375,6 @@ public final class DatasetSqlDialectRegression {
             }
         }
         System.out.println("PASS SQL preview verdicts, parameter isolation, engine errors, guards and access recheck");
-    }
-
-    private static void checkMissingBinding(ToolExecution turn, String sql) throws Exception {
-        var verdict = JSON.readTree(turn.execute("propose_sql", Map.of("sql", sql), () -> {}, Long.MAX_VALUE));
-        if (!"INVALID".equals(verdict.path("status").asText()) || !"parameters_required".equals(verdict.path("code").asText())
-                || verdict.has("referencesVerified") || verdict.toString().contains("private-value")) throw new AssertionError(verdict);
     }
 
     private static void checkNativeEditorTopics(AiDatasourceTools metadata, AiQueryDialect dialects,

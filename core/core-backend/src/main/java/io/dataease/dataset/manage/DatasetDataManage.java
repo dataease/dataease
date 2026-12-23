@@ -364,7 +364,7 @@ public class DatasetDataManage {
         if (fieldId != null) {
             var row = previewQuery(datasourceRequest, provider::previewSingleRow);
             String validation = row.map(present -> aggregatePlaceholder ? "AGGREGATE_PLACEHOLDER"
-                    : present ? "DETAIL_PASS" : "NO_PREVIEW_ROWS").orElse("MANUAL_VALIDATION_REQUIRED");
+                    : present ? "DETAIL_PASS" : "NO_PREVIEW_ROWS").orElse("PREVIEW_UNAVAILABLE");
             return Map.of("validation", validation);
         }
 
@@ -557,23 +557,26 @@ public class DatasetDataManage {
         return map;
     }
 
+    public record AssistantSqlPreview(String status, boolean parametersSkipped) {}
+
     /** Invoked only after the assistant has authorized the source and verified the proposed SQL. */
-    public String previewAssistantSql(PreviewSqlDTO dto, long deadline) throws Exception {
+    public AssistantSqlPreview previewAssistantSql(PreviewSqlDTO dto, long deadline) throws Exception {
         return previewAssistantSql(dto, deadline, null);
     }
 
-    public String previewAssistantSql(PreviewSqlDTO dto, long deadline, SqlPreviewRequest scoped) throws Exception {
+    public AssistantSqlPreview previewAssistantSql(PreviewSqlDTO dto, long deadline, SqlPreviewRequest scoped) throws Exception {
         var preview = prepareSqlPreview(dto, deadline, scoped);
-        if (preview == null) return "MANUAL_VALIDATION_REQUIRED";
-        return previewQuery(preview.request(), preview.provider()::previewSingleRow)
+        if (preview == null) return new AssistantSqlPreview("PREVIEW_UNAVAILABLE", false);
+        var status = previewQuery(preview.request(), preview.provider()::previewSingleRow)
                 .map(present -> present ? "PREVIEW_PASS" : "NO_PREVIEW_ROWS")
-                .orElse("MANUAL_VALIDATION_REQUIRED");
+                .orElse("PREVIEW_UNAVAILABLE");
+        return new AssistantSqlPreview(status, preview.parametersSkipped());
     }
 
     public static final class UnsafePreviewQuery extends IllegalArgumentException {}
 
     // Preserve the editor SQL before DatasourceRequest.getQuery() moves WITH clauses for execution.
-    private record SqlPreview(Provider provider, DatasourceRequest request, String sql) {}
+    private record SqlPreview(Provider provider, DatasourceRequest request, String sql, boolean parametersSkipped) {}
 
     private SqlPreview prepareSqlPreview(PreviewSqlDTO dto, Long deadline, SqlPreviewRequest scoped) {
         if (dto == null || dto.getDatasourceId() == null || dto.getDatasourceId() <= 0) {
@@ -604,19 +607,14 @@ public class DatasetDataManage {
         else datasourceRequest.setRetainSqlFailureCause(dto.getDraftRevision() != null);
         Provider provider = ProviderFactory.getProvider(datasourceSchemaDTO.getType());
 
-        if (scoped != null) {
-            if (!(provider instanceof CalciteProvider jdbc)) return null;
-            if (scoped.metadataOnly()) {
-                jdbc.verifyPreviewNamespace(scoped, datasourceSchemaDTO);
-                return null;
-            }
-        }
+        if (scoped != null && !(provider instanceof CalciteProvider)) return null;
 
         // parser sql params and replace default value
 
         String s = new String(Base64.getDecoder().decode(dto.getSql()));
         s = provider.replaceComment(s);
-        SqlVariableHandleResult sqlResult = new SqlparserUtils().handleVariableDefaultValueWithPreparedParams(datasetSQLManage.subPrefixSuffixChar(s), dto.getSqlVariableDetails(), true, true, null, dto.getIsCross(), dsMap, pluginManage, getUserEntity());
+        var parser = new SqlparserUtils(deadline != null);
+        SqlVariableHandleResult sqlResult = parser.handleVariableDefaultValueWithPreparedParams(datasetSQLManage.subPrefixSuffixChar(s), dto.getSqlVariableDetails(), true, true, null, dto.getIsCross(), dsMap, pluginManage, getUserEntity());
         String originSql = sqlResult.getSql();
         if (deadline != null && !SqlUtil.isSingleReadQuery(originSql)) throw new UnsafePreviewQuery();
         try {
@@ -654,7 +652,7 @@ public class DatasetDataManage {
         }
         sql = renderPreviewSql(provider, datasourceRequest, sql, originSql);
         datasourceRequest.setQuery(sql);
-        return new SqlPreview(provider, datasourceRequest, sql);
+        return new SqlPreview(provider, datasourceRequest, sql, sqlResult.isParametersSkipped());
     }
 
     private String renderPreviewSql(Provider provider, DatasourceRequest request, String sql, String originSql) {

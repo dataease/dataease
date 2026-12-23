@@ -361,6 +361,8 @@ public class AiConversationManage implements AiToolConversationFeature {
         if (Boolean.TRUE.equals(request.isCross())) opening = fingerprint("cross", opening);
         if (request.systemVariableNames() != null)
             opening = fingerprint("variables", opening, io.dataease.utils.JsonUtil.toJSONString(request.systemVariableNames()));
+        if (request.systemVariableIds() != null)
+            opening = fingerprint("variableIds", opening, io.dataease.utils.JsonUtil.toJSONString(request.systemVariableIds()));
         boolean oversizedDraft = false;
         String draftVersion = AiPromptFingerprint.of(new Prompt(Objects.toString(request.sql(), "")));
         if (request.sqlVariableDetails() != null) {
@@ -1534,8 +1536,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     if (scene.applicable(candidate)) {
                         run.suggestions.computeIfAbsent(candidate, ignored -> UUID.randomUUID().toString());
                         recorded = true;
-                        // A retained runtime parameter needs an explanation even if the model omitted followUp.
-                        finish = !request.followUp() && !"parameters_required".equals(candidate.sqlValidationReason());
+                        finish = !request.followUp();
                         toolEvent(run, call, "SUCCEEDED", arguments, result, null);
                     }
                 }
@@ -1610,8 +1611,12 @@ public class AiConversationManage implements AiToolConversationFeature {
         var suggestions = new ArrayList<Map<String, Object>>();
         for (var card : cards) {
             String id = card.equals(primary) ? "#" + number : "#" + number + "." + (suggestions.size() + 1);
-            suggestions.add(Map.of("number", id, "validation", card.sql() != null ? Objects.toString(card.sqlValidation(), "NOT_RUN") : card.calcField().validation(),
-                    "text", EditorDialogue.excerpt(card.sql() != null ? card.sql() : card.calcField().expression())));
+            var summary = new LinkedHashMap<String, Object>();
+            summary.put("number", id);
+            summary.put("validation", card.sql() != null ? Objects.toString(card.sqlValidation(), "NOT_RUN") : card.calcField().validation());
+            if ("parameters_skipped".equals(card.sqlValidationReason())) summary.put("reason", card.sqlValidationReason());
+            summary.put("text", EditorDialogue.excerpt(card.sql() != null ? card.sql() : card.calcField().expression()));
+            suggestions.add(summary);
         }
         if (!suggestions.isEmpty()) facts.put("suggestions", suggestions);
         return facts;

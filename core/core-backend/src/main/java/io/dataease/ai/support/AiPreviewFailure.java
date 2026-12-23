@@ -99,7 +99,10 @@ public enum AiPreviewFailure {
         }
         if (transport != FAILED) return new Diagnosis(transport);
         if (statementSetup || failure instanceof PreviewQueryFailure wrapped && wrapped.templateFailure()) return new Diagnosis(FAILED);
-        if (readOnlySetup) return new Diagnosis(READ_ONLY_SETUP);
+        if (readOnlySetup) {
+            if (messages.stream().filter(Objects::nonNull).anyMatch(DENIAL.asPredicate())) return new Diagnosis(PERMISSION);
+            return new Diagnosis(READ_ONLY_SETUP);
+        }
         // A message-only denial cannot establish a platform permission or a defect in the SQL.
         messages.remove(null);
         if (query == FAILED && messages.stream().anyMatch(DENIAL.asPredicate())) return new Diagnosis(FAILED);

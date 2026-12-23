@@ -66,17 +66,13 @@ final class DatasetSqlBatchRegression {
         if (mode.startsWith("batch-proposal-")) {
             String scenario = mode.substring("batch-proposal-".length());
             String prior = last.path("tool_call_id").asText();
-            String sql = scenario.equals("manual") ? "SELECT ${id} AS id" : MONTHLY;
             if (prior.isEmpty())
                 return call("first", "propose_sql", JSON.writeValueAsString(Map.of("sql",
-                        scenario.equals("revise") ? DAILY : sql, "followUp", true)));
+                        scenario.equals("revise") ? DAILY : MONTHLY, "followUp", true)));
             if (scenario.equals("return") && prior.equals("first"))
                 return call("other", "propose_sql", JSON.writeValueAsString(Map.of("sql", DAILY, "followUp", true)));
-            // The first unbound parameter prompts correction. Keeping it deliberately requires manual validation.
-            if (scenario.equals("manual") && prior.equals("first"))
-                return call("retain", "propose_sql", JSON.writeValueAsString(Map.of("sql", sql, "followUp", true)));
             var args = new LinkedHashMap<String, Object>();
-            args.put("sql", sql);
+            args.put("sql", MONTHLY);
             if (!scenario.equals("omitted")) args.put("followUp", scenario.equals("continue"));
             String text = Set.of("repeat", "omitted").contains(scenario)
                     ? frame(Map.of("content", EXPLANATION), "").replace("\"finish_reason\":\"\"", "\"finish_reason\":null") : "";
@@ -233,7 +229,7 @@ final class DatasetSqlBatchRegression {
     }
 
     private static void verifyFinalProposals(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> sent) throws Exception {
-        for (String scenario : List.of("repeat", "omitted", "revise", "return", "continue", "same-id", "manual")) {
+        for (String scenario : List.of("repeat", "omitted", "revise", "return", "continue", "same-id")) {
             mode.set("batch-proposal-" + scenario);
             sent.clear();
             var session = openEditor(mvc, mode.get());
@@ -241,15 +237,14 @@ final class DatasetSqlBatchRegression {
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             boolean revise = scenario.equals("revise");
             boolean earlier = scenario.equals("return");
-            boolean manual = scenario.equals("manual");
             int cards = revise || earlier ? 2 : 1;
             var candidates = page.path("suggestions");
             var outcomes = page.path("events").findParents("callId").stream()
                     .filter(tool -> "SUCCEEDED".equals(tool.path("status").asText())).map(tool -> tool.path("outcome").asText()).toList();
-            var expected = manual ? List.of("INVALID", "MANUAL_VALIDATION_REQUIRED") : Collections.nCopies(cards, "PREVIEW_PASS");
-            if (sent.size() != (earlier || manual ? 3 : 2) || candidates.size() != cards || !outcomes.equals(expected))
+            var expected = Collections.nCopies(cards, "PREVIEW_PASS");
+            if (sent.size() != (earlier ? 3 : 2) || candidates.size() != cards || !outcomes.equals(expected))
                 throw new AssertionError("Unexpected proposal executions for " + scenario + ": " + page);
-            if (scenario.equals("continue") || scenario.equals("same-id") || manual) {
+            if (scenario.equals("continue") || scenario.equals("same-id")) {
                 if (!"FAILED".equals(page.path("status").asText()) || !page.toString().contains("duplicate_tool_call"))
                     throw new AssertionError("Duplicate guard lost for " + scenario + ": " + page);
                 continue;

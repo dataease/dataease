@@ -52,6 +52,8 @@ public class SqlparserUtils {
     private static final String PREPARED_BINDING_TOKEN_PREFIX = "DE_BIND_";
     private static final String SubstitutedSql = " 'DE-BI' = 'DE-BI' ";
     private boolean removeSysParams;
+    private boolean parametersSkipped;
+    private final boolean skipIncompletePredicates;
     boolean hasVariables = false;
     private UserFormVO userEntity;
     private final List<Map<String, String>> sysParams = new ArrayList<>();
@@ -59,6 +61,12 @@ public class SqlparserUtils {
     private int preparedBindingIndex;
     private static final String deVariablePattern = "\\$DE_PARAM\\{(.*?)\\}";
     private List<SqlVariableDetails> defaultsSqlVariableDetails = new ArrayList<>();
+
+    public SqlparserUtils() { this(false); }
+
+    public SqlparserUtils(boolean skipIncompletePredicates) {
+        this.skipIncompletePredicates = skipIncompletePredicates;
+    }
 
     public String handleVariableDefaultValue(String sql, String sqlVariableDetails, boolean isEdit, boolean isFromDataSet, List<SqlVariableDetails> parameters, boolean isCross, Map<Long, DatasourceSchemaDTO> dsMap, PluginManageApi pluginManage, UserFormVO userEntity) {
         return handleVariableDefaultValueWithPreparedParams(sql, sqlVariableDetails, isEdit, isFromDataSet, parameters, isCross, dsMap, pluginManage, userEntity).getSql();
@@ -72,7 +80,9 @@ public class SqlparserUtils {
         Pattern r = Pattern.compile(deVariablePattern);
         Matcher m = r.matcher(sql);
         if (m.find()) {
-            return new DeSqlparserUtils().handleVariableDefaultValueWithPreparedParams(sql, sqlVariableDetails, isEdit, isFromDataSet, parameters, isCross, dsMap, pluginManage, userEntity);
+            var parser = new DeSqlparserUtils();
+            parser.skipIncompletePredicates = skipIncompletePredicates;
+            return parser.handleVariableDefaultValueWithPreparedParams(sql, sqlVariableDetails, isEdit, isFromDataSet, parameters, isCross, dsMap, pluginManage, userEntity);
         }
 
         DatasourceSchemaDTO ds = dsMap.entrySet().iterator().next().getValue();
@@ -80,6 +90,7 @@ public class SqlparserUtils {
         this.preparedBindings.clear();
         this.preparedBindingIndex = 0;
         hasVariables = false;
+        parametersSkipped = false;
         sql = sql.trim();
         if (sql.endsWith(";")) {
             sql = sql.substring(0, sql.length() - 1);
@@ -186,7 +197,8 @@ public class SqlparserUtils {
         }
     }
 
-    private static boolean isParams(String paramId) {
+    public static boolean isSystemVariableId(String paramId) {
+        if (paramId == null) return false;
         if (Arrays.asList("sysParams.userId", "sysParams.userEmail", "sysParams.userName", "sysParams.userPhone", "sysParams.orgName").contains(paramId)) {
             return true;
         }
@@ -219,7 +231,7 @@ public class SqlparserUtils {
             matcher = pattern.matcher(tmpSql);
             while (matcher.find()) {
                 String paramId = matcher.group().substring(7, matcher.group().length() - 1);
-                if (!isParams(paramId)) {
+                if (!isSystemVariableId(paramId)) {
                     continue;
                 }
                 hasVariables = true;
@@ -235,7 +247,7 @@ public class SqlparserUtils {
                     continue;
                 }
                 String paramId = matcher.group().substring(7, matcher.group().length() - 1);
-                if (!isParams(paramId)) {
+                if (!isSystemVariableId(paramId)) {
                     continue;
                 }
                 QuotedLiteralContext quotedLiteralContext = findQuotedLiteralContext(tmpSql, matcher.start(), matcher.end());
@@ -958,7 +970,7 @@ public class SqlparserUtils {
                 preparedValueBuilder.append(unescapeQuotedLiteralText(literalSegment.content()));
                 continue;
             }
-            if (!isParams(literalSegment.content())) {
+            if (!isSystemVariableId(literalSegment.content())) {
                 return null;
             }
             hasVariable = true;
@@ -1196,6 +1208,7 @@ public class SqlparserUtils {
         matcher.appendTail(sqlBuilder);
         SqlVariableHandleResult result = new SqlVariableHandleResult(sqlBuilder.toString());
         result.setTableFieldWithValues(orderedBindings);
+        result.setParametersSkipped(parametersSkipped);
         return result;
     }
 
@@ -1230,6 +1243,11 @@ public class SqlparserUtils {
         return builder.toString();
     }
 
+    private String skipPredicate() {
+        parametersSkipped = true;
+        return SubstitutedSql;
+    }
+
     private String handleSubstitutedSql(String sql) {
         if (sql.contains(SysParamsSubstitutedParams) && userEntity != null) {
             Matcher matcher = Pattern.compile(Pattern.quote(SysParamsSubstitutedParams) + "([A-Za-z0-9_.]+)").matcher(sql);
@@ -1237,14 +1255,14 @@ public class SqlparserUtils {
             while (matcher.find()) {
                 PreparedSqlFragment preparedSqlFragment = buildPreparedSysSqlFragment(matcher.group(1), false);
                 if (preparedSqlFragment == null) {
-                    return SubstitutedSql;
+                    return skipPredicate();
                 }
                 matcher.appendReplacement(sqlBuffer, Matcher.quoteReplacement(preparedSqlFragment.replacement()));
             }
             matcher.appendTail(sqlBuffer);
             return sqlBuffer.toString();
         } else {
-            return SubstitutedSql;
+            return skipPredicate();
         }
     }
 
@@ -1256,14 +1274,14 @@ public class SqlparserUtils {
             while (matcher.find()) {
                 PreparedSqlFragment preparedSqlFragment = buildPreparedSysSqlFragment(matcher.group(1), true);
                 if (preparedSqlFragment == null) {
-                    return SubstitutedSql;
+                    return skipPredicate();
                 }
                 matcher.appendReplacement(sqlBuffer, Matcher.quoteReplacement(preparedSqlFragment.replacement()));
             }
             matcher.appendTail(sqlBuffer);
             return sqlBuffer.toString();
         } else {
-            return SubstitutedSql;
+            return skipPredicate();
         }
     }
 

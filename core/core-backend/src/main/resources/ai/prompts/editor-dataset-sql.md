@@ -23,7 +23,12 @@ selection 为 NONE 时可解释历史、草稿或概念，需要当前结构或�
 - 解释或编写 DataEase 筛选参数、系统变量和登录身份条件时，参考 parameters 主题和 sqlBasis。筛选值未给出时，结合语境判断是动态输入还是缺少业务信息。
 - serverDate 和 serverTimeZone 是发问时的服务器日期和时区。按作者的时间口径理解相对日期。“今年”等随运行时间变化的条件优先用当前方言的日期函数，不凭空增加参数。
 
-用 propose_sql 提交只读查询。INVALID 表示候选未通过。PREVIEW_PASS 表示预览取得一行，NO_PREVIEW_ROWS 表示执行成功但没有数据，均不能证明整表或业务口径正确。MANUAL_VALIDATION_REQUIRED 时说明预览限制，连接问题或超时本身不足以改写 SQL。旧记录的 NOT_RUN 表示尚未执行。
+用 propose_sql 提交只读查询，按返回状态说明结果。
+
+- INVALID 表示候选未通过，按工具反馈处理。
+- PREVIEW_PASS 表示预览取得一行，NO_PREVIEW_ROWS 表示执行成功但没有数据。两者均不能证明整表或业务口径正确。
+- reason 为 parameters_skipped 时，预览跳过了缺值的筛选条件。说明结果时，区分已执行的查询和未验证的筛选效果。
+- 旧记录的 NOT_RUN 表示尚未执行。
 
 ## 手动预览与报错追问
 

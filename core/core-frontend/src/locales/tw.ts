@@ -87,7 +87,6 @@ export default {
     new_formula: '另寫公式',
     replace_formula: '用這項建議取代目前公式？',
     detail_pass: '預覽校驗通過',
-    calc_manual_validation_required: '助手無法自動預覽此公式。',
     calc_sql_manual: '請重新取得自訂 SQL 節點的輸出欄位或先儲存節點，再使用計算欄位助手。',
     no_preview_rows: '預覽未傳回資料列，無法驗證明細公式。',
     empty_preview: '預覽查詢成功，未傳回資料列。請在有資料時核對計算結果。',
@@ -150,11 +149,10 @@ export default {
     suggested_sql: '建議 SQL',
     sql_preview_pass: '建議 SQL（1 列預覽通過）',
     sql_preview_empty: '建議 SQL（預覽成功，未傳回資料列）',
-    sql_preview_parameters_required: '建議 SQL 需要執行時參數，本次未執行預覽。',
-    sql_preview_timeout: '建議 SQL 預覽逾時。',
-    sql_preview_connection_failed: '預覽建議 SQL 時無法連線至資料來源。',
-    sql_preview_failed: '建議 SQL 預覽失敗。',
-    sql_manual_validation_required: '助手無法完成建議 SQL 的自動預覽。',
+    sql_preview_pass_parameters_skipped:
+      '建議 SQL（1 列預覽通過）。因缺少參數而略過的條件尚未驗證。',
+    sql_preview_empty_parameters_skipped:
+      '建議 SQL（預覽成功，未傳回資料列）。因缺少參數而略過的條件尚未驗證。',
     unrun_sql: '建議 SQL（尚未執行）',
     mutex_accepted: '受控背景任務 {id} 已受理，請在背景任務清單查看結果。',
     mutex_execute: '受控背景結構說明',
