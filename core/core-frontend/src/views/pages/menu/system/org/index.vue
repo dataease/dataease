@@ -639,6 +639,10 @@ onMounted(async () => {
     min-height: 0;
     padding: 0 8px;
 
+    :deep(.ed-tree__empty-text) {
+      color: var(--N600, #646a73);
+    }
+
     :deep(.ed-tree-node__content) {
       height: 40px;
     }

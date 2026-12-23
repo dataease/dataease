@@ -1265,6 +1265,7 @@ defineExpose({
           >
             <template #empty>
               <empty-background
+                v-if="!resourceKeyword"
                 :description="t('data_set.no_data')"
                 img-type="none"
               />
@@ -1495,6 +1496,10 @@ defineExpose({
     height: calc(100% - 109px);
     width: 100%;
     padding: 0 16px;
+
+    :deep(.ed-tree__empty-text) {
+      color: var(--N600, #646a73);
+    }
 
     .subject-tree-node.is-active {
       background-color: var(--ed-color-primary-1a, rgba(51, 112, 255, 0.1));
