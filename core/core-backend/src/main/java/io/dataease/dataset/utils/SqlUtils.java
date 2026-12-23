@@ -35,8 +35,8 @@ public class SqlUtils {
             sql = sql.substring(0, sql.length() - 1);
         }
 
-        List<String> nvarcharValues = new ArrayList<>();
-        String parseSql = maskSqlServerNvarchar(sql, nvarcharValues);
+        NvarcharMask mask = maskSqlServerNvarchar(sql);
+        String parseSql = mask.sql();
 
         SqlParser.Config config =
                 SqlParser.config()
@@ -51,57 +51,136 @@ public class SqlUtils {
         String sqlRender = sqlNode.toString();
         // 处理sql中多余的`都替换成1个
         sqlRender = sqlRender.replaceAll("(`+)", "`");
-        return restoreSqlServerNvarchar(sqlRender, nvarcharValues);
+        return restoreSqlServerNvarchar(sqlRender, mask);
+    }
+
+    /** N 字面量掩码结果：掩码后的 SQL、待还原的原始 N 字面量、本次使用的占位符前缀。 */
+    record NvarcharMask(String sql, List<String> literals, String marker) {
     }
 
     /**
      * Calcite 的 Java Lexer 无法解析 SQL Server 的 N'中文' 字面量（会按 ISO-8859-1 编码）。
-     * 解析前先替换为 ASCII 占位符，渲染后再恢复原始 N'...' 字面量。
+     * 解析前先按 SQL 词法边界识别独立的 N'...' 字面量并替换为 ASCII 占位符，渲染后再恢复原始字面量。
+     * 普通字符串、转义单引号、双引号/反引号/方括号标识符以及注释中的 N'...' 均保持原样。
      */
-    private static String maskSqlServerNvarchar(String sql, List<String> values) {
+    static NvarcharMask maskSqlServerNvarchar(String sql) {
+        String marker = "__DE_NVARCHAR_";
+        while (sql.contains(marker)) {
+            marker = "_" + marker;
+        }
+        List<String> literals = new ArrayList<>();
         StringBuilder out = new StringBuilder(sql.length());
         int i = 0;
-        while (i < sql.length()) {
+        int length = sql.length();
+        while (i < length) {
             char c = sql.charAt(i);
-            if (c == 'N' || c == 'n') {
-                if (i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
-                    int j = i + 2;
-                    StringBuilder value = new StringBuilder();
-                    boolean closed = false;
-                    while (j < sql.length()) {
-                        char next = sql.charAt(j);
-                        if (next == '\'' && j + 1 < sql.length() && sql.charAt(j + 1) == '\'') {
-                            value.append("''");
-                            j += 2;
-                            continue;
-                        }
-                        if (next == '\'') {
-                            j++;
-                            closed = true;
-                            break;
-                        }
-                        value.append(next);
-                        j++;
-                    }
-                    if (closed) {
-                        String placeholder = "__DE_NVARCHAR_" + values.size() + "__";
-                        values.add(value.toString());
-                        out.append('\'').append(placeholder).append('\'');
-                        i = j;
-                        continue;
-                    }
+            if (c == '\'' || c == '"' || c == '`') {
+                int end = quotedEnd(sql, i, c);
+                if (end < 0) {
+                    out.append(sql, i, length);
+                    break;
                 }
+                out.append(sql, i, end + 1);
+                i = end + 1;
+            } else if (c == '[') {
+                int end = bracketEnd(sql, i);
+                if (end < 0) {
+                    out.append(sql, i, length);
+                    break;
+                }
+                out.append(sql, i, end + 1);
+                i = end + 1;
+            } else if (c == '-' && i + 1 < length && sql.charAt(i + 1) == '-') {
+                int end = sql.indexOf('\n', i + 2);
+                if (end < 0) {
+                    out.append(sql, i, length);
+                    break;
+                }
+                out.append(sql, i, end + 1);
+                i = end + 1;
+            } else if (c == '/' && i + 1 < length && sql.charAt(i + 1) == '*') {
+                int end = sql.indexOf("*/", i + 2);
+                if (end < 0) {
+                    out.append(sql, i, length);
+                    break;
+                }
+                out.append(sql, i, end + 2);
+                i = end + 2;
+            } else if ((c == 'N' || c == 'n') && isNvarcharLiteralStart(sql, i)) {
+                int end = quotedEnd(sql, i + 1, '\'');
+                if (end < 0) {
+                    out.append(c);
+                    i++;
+                    continue;
+                }
+                String literal = sql.substring(i, end + 1);
+                literals.add(literal);
+                out.append('\'').append(marker).append(literals.size() - 1).append("__'");
+                i = end + 1;
+            } else {
+                out.append(c);
+                i++;
             }
-            out.append(c);
-            i++;
         }
-        return out.toString();
+        return new NvarcharMask(out.toString(), List.copyOf(literals), marker);
     }
 
-    private static String restoreSqlServerNvarchar(String sql, List<String> values) {
+    /**
+     * 独立的 N'...' 字面量：N/n 必须是一个独立 token 的前缀，而不是普通字符串内容
+     * 或标识符的一部分。前一个字符不能是标识符字符。
+     */
+    private static boolean isNvarcharLiteralStart(String sql, int i) {
+        if (i + 1 >= sql.length() || sql.charAt(i + 1) != '\'') {
+            return false;
+        }
+        if (i == 0) {
+            return true;
+        }
+        char previous = sql.charAt(i - 1);
+        return !(Character.isLetterOrDigit(previous) || previous == '_' || previous == '$');
+    }
+
+    /** 返回从 {@code start} 引号开始到其闭合引号的下标；转义双写引号会跳过。未闭合返回 -1。 */
+    private static int quotedEnd(String sql, int start, char quote) {
+        int i = start + 1;
+        int length = sql.length();
+        while (i < length) {
+            char c = sql.charAt(i);
+            if (c == quote && i + 1 < length && sql.charAt(i + 1) == quote) {
+                i += 2;
+                continue;
+            }
+            if (c == quote) {
+                return i;
+            }
+            i++;
+        }
+        return -1;
+    }
+
+    /** 返回从 {@code start} 的 '[' 到闭合 ']' 的下标；转义双写 ']' 会跳过。未闭合返回 -1。 */
+    private static int bracketEnd(String sql, int start) {
+        int i = start + 1;
+        int length = sql.length();
+        while (i < length) {
+            char c = sql.charAt(i);
+            if (c == ']' && i + 1 < length && sql.charAt(i + 1) == ']') {
+                i += 2;
+                continue;
+            }
+            if (c == ']') {
+                return i;
+            }
+            i++;
+        }
+        return -1;
+    }
+
+    static String restoreSqlServerNvarchar(String sql, NvarcharMask mask) {
         String result = sql;
-        for (int i = 0; i < values.size(); i++) {
-            result = result.replace("'" + "__DE_NVARCHAR_" + i + "__" + "'", "N'" + values.get(i) + "'");
+        for (int i = 0; i < mask.literals().size(); i++) {
+            String placeholder = "'" + mask.marker() + i + "__'";
+            result = result.replace(placeholder, mask.literals().get(i));
         }
         return result;
     }
