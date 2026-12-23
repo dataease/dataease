@@ -7,6 +7,7 @@ import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.dto.TableField;
 import org.apache.commons.lang3.StringUtils;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -97,6 +98,16 @@ public abstract class EngineProvider {
     public abstract String dropView(String name);
 
     public abstract String replaceTable(String name, CoreDeEngine engine);
+
+    /** 换表的一步；inverse 为空表示该步无法补偿。 */
+    public record TableSwitchStep(String forward, String inverse) { }
+
+    /**
+     * 返回按顺序执行的换表步骤。默认返回空，调用方回退到 {@link #replaceTable(String, CoreDeEngine)} 的旧路径。
+     */
+    public List<TableSwitchStep> switchSteps(String name, CoreDeEngine engine) {
+        return Collections.emptyList();
+    }
 
     /** 换表失败后的补偿 SQL；返回 null 表示该方言不提供自动恢复。 */
     public String restoreTable(String name, CoreDeEngine engine) {

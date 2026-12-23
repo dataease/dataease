@@ -1271,37 +1271,71 @@ public class DatasourceSyncManage {
         EngineProvider engineProvider = ProviderUtil.getEngineProvider(engine.getType());
         DatasourceDTO coreDatasource = new DatasourceDTO();
         BeanUtils.copyBean(coreDatasource, engine);
+        Deque<EngineProvider.TableSwitchStep> executed = new ArrayDeque<>();
         try (Connection connection = engineConnection(provider, coreDatasource)) {
             boolean autoCommit = connection.getAutoCommit();
             try {
                 connection.setAutoCommit(false);
                 for (String tableName : replaces) {
-                    for (String sql : engineProvider.replaceTable(tableName, engine).split(";")) {
-                        if (StringUtils.isNotEmpty(sql)) {
-                            try (Statement statement = connection.createStatement()) {
-                                statement.execute(sql);
-                            }
+                    List<EngineProvider.TableSwitchStep> steps = engineProvider.switchSteps(tableName, engine);
+                    if (steps.isEmpty()) {
+                        executeSwitchScript(connection, engineProvider.replaceTable(tableName, engine));
+                        continue;
+                    }
+                    for (EngineProvider.TableSwitchStep step : steps) {
+                        executeSwitchScript(connection, step.forward());
+                        if (StringUtils.isNotEmpty(step.inverse())) {
+                            executed.push(step);
                         }
                     }
                 }
                 for (String tableName : drops) {
-                    for (String sql : engineProvider.dropTable(tableName, engine).split(";")) {
-                        if (StringUtils.isNotEmpty(sql)) {
-                            try (Statement statement = connection.createStatement()) {
-                                statement.execute(sql);
-                            }
-                        }
-                    }
+                    executeSwitchScript(connection, engineProvider.dropTable(tableName, engine));
                 }
                 connection.commit();
             } catch (Exception e) {
-                connection.rollback();
+                try {
+                    connection.rollback();
+                } catch (Exception rollbackFailure) {
+                    e.addSuppressed(rollbackFailure);
+                }
+                compensateSwitchSteps(provider, coreDatasource, executed);
                 throw e;
             } finally {
                 try {
                     connection.setAutoCommit(autoCommit);
                 } catch (Exception ignore) {
                 }
+            }
+        }
+    }
+
+    private void executeSwitchScript(Connection connection, String script) throws Exception {
+        if (StringUtils.isBlank(script)) {
+            return;
+        }
+        for (String part : script.split(";")) {
+            String sql = part.trim();
+            if (StringUtils.isEmpty(sql)) {
+                continue;
+            }
+            try (Statement statement = connection.createStatement()) {
+                statement.execute(sql);
+            }
+        }
+    }
+
+    private void compensateSwitchSteps(Provider provider, DatasourceDTO coreDatasource,
+                                       Deque<EngineProvider.TableSwitchStep> executed) {
+        while (!executed.isEmpty()) {
+            EngineProvider.TableSwitchStep step = executed.pop();
+            if (StringUtils.isBlank(step.inverse())) {
+                continue;
+            }
+            try (Connection connection = engineConnection(provider, coreDatasource)) {
+                executeSwitchScript(connection, step.inverse());
+            } catch (Exception e) {
+                LogUtil.warn("Failed to compensate table switch step: " + step.inverse(), e);
             }
         }
     }

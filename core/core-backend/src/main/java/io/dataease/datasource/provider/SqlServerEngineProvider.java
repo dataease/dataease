@@ -125,6 +125,21 @@ public class SqlServerEngineProvider extends EngineProvider {
     }
 
     @Override
+    public List<TableSwitchStep> switchSteps(String name, CoreDeEngine engine) {
+        String table = bracketIdentifier(name);
+        String tmpTable = bracketIdentifier(TableUtils.tmpName(name));
+        String oldTable = bracketIdentifier(name + "_tmp");
+        return List.of(
+                new TableSwitchStep("EXEC sp_rename " + table + ", " + oldTable + ", 'OBJECT'",
+                        "EXEC sp_rename " + oldTable + ", " + table + ", 'OBJECT'"),
+                new TableSwitchStep("EXEC sp_rename " + tmpTable + ", " + table + ", 'OBJECT'",
+                        "EXEC sp_rename " + table + ", " + tmpTable + ", 'OBJECT'"),
+                new TableSwitchStep("EXEC sp_rename " + oldTable + ", " + tmpTable + ", 'OBJECT'",
+                        "EXEC sp_rename " + tmpTable + ", " + oldTable + ", 'OBJECT'"),
+                new TableSwitchStep("DROP TABLE " + tmpTable, null));
+    }
+
+    @Override
     public String createTableSql(String tableName, List<TableField> tableFields, CoreDeEngine engine) {
         String columnSql = createTableSql(tableFields);
         return creatTableSql.replace("TABLE_NAME", bracketIdentifier(tableName)).replace("Column_Fields", columnSql);

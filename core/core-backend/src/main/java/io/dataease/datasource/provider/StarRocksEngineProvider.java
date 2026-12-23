@@ -93,4 +93,19 @@ public class StarRocksEngineProvider extends MysqlEngineProvider {
         String dropTableSql = "DROP TABLE IF EXISTS " + tmpTable;
         return replaceTableSql + ";" + dropTableSql;
     }
+
+    @Override
+    public List<TableSwitchStep> switchSteps(String name, CoreDeEngine engine) {
+        String table = quoteIdentifier(name, '`');
+        String tmpTable = quoteIdentifier(TableUtils.tmpName(name), '`');
+        String oldTable = quoteIdentifier(name + "_tmp", '`');
+        return List.of(
+                new TableSwitchStep("ALTER TABLE " + table + " RENAME " + oldTable,
+                        "ALTER TABLE " + oldTable + " RENAME " + table),
+                new TableSwitchStep("ALTER TABLE " + tmpTable + " RENAME " + table,
+                        "ALTER TABLE " + table + " RENAME " + tmpTable),
+                new TableSwitchStep("ALTER TABLE " + oldTable + " RENAME " + tmpTable,
+                        "ALTER TABLE " + tmpTable + " RENAME " + oldTable),
+                new TableSwitchStep("DROP TABLE IF EXISTS " + tmpTable, null));
+    }
 }

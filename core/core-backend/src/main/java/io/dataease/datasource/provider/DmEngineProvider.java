@@ -108,6 +108,21 @@ public class DmEngineProvider extends EngineProvider {
     }
 
     @Override
+    public List<TableSwitchStep> switchSteps(String name, CoreDeEngine engine) {
+        String table = quoteIdentifier(name, '"');
+        String tmpTable = quoteIdentifier(TableUtils.tmpName(name), '"');
+        String oldTable = quoteIdentifier(name + "_tmp", '"');
+        return List.of(
+                new TableSwitchStep("ALTER TABLE " + table + " RENAME TO " + oldTable,
+                        "ALTER TABLE " + oldTable + " RENAME TO " + table),
+                new TableSwitchStep("ALTER TABLE " + tmpTable + " RENAME TO " + table,
+                        "ALTER TABLE " + table + " RENAME TO " + tmpTable),
+                new TableSwitchStep("ALTER TABLE " + oldTable + " RENAME TO " + tmpTable,
+                        "ALTER TABLE " + tmpTable + " RENAME TO " + oldTable),
+                new TableSwitchStep("DROP TABLE " + tmpTable, null));
+    }
+
+    @Override
     public String createTableSql(String tableName, List<TableField> tableFields, CoreDeEngine engine) {
         String quotedTable = quoteIdentifier(tableName, '"');
         String columnSql = createTableSql(tableFields);

@@ -111,6 +111,20 @@ public class MysqlEngineProvider extends EngineProvider {
     }
 
     @Override
+    public List<TableSwitchStep> switchSteps(String name, CoreDeEngine engine) {
+        String table = quoteIdentifier(name, '`');
+        String tmpTable = quoteIdentifier(TableUtils.tmpName(name), '`');
+        String oldTable = quoteIdentifier(name + "_tmp", '`');
+        String forward = "RENAME TABLE " + table + " TO " + oldTable + ", " + tmpTable
+                + " TO " + table + ", " + oldTable + " TO " + tmpTable;
+        String inverse = "RENAME TABLE " + tmpTable + " TO " + oldTable + ", " + table
+                + " TO " + tmpTable + ", " + oldTable + " TO " + table;
+        return List.of(
+                new TableSwitchStep(forward, inverse),
+                new TableSwitchStep("DROP TABLE IF EXISTS " + tmpTable, null));
+    }
+
+    @Override
     public String createTableSql(String tableName, List<TableField> tableFields, CoreDeEngine engine) {
         String quotedTable = quoteIdentifier(tableName, '`');
         String columnSql = createTableSql(tableFields);
