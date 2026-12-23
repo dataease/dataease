@@ -27,7 +27,7 @@ public interface PluginApi {
 
     record OperationAuthorization(String sessionId, String ticket, long expiresAt) { }
 
-    @DePermit("m:manage")
+    @DePermit("m:read")
     @PostMapping("/authorize")
     OperationAuthorization authorize(@RequestBody OperationConfirmation request);
 
@@ -37,32 +37,32 @@ public interface PluginApi {
     List<PluginVO> query();
 
     @Operation(summary = "安装")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     @PostMapping(value = "/install", consumes = {"multipart/form-data"})
     void install(@RequestPart(value = "file") MultipartFile file);
 
-    @DePermit("m:manage")
+    @DePermit("m:read")
     @PostMapping(value = "/prepare", consumes = {"multipart/form-data"})
     io.dataease.api.xpack.plugin.vo.PluginInstallCheck prepare(
             @RequestPart(value = "request", required = false) PluginEditor request,
             @RequestPart("file") MultipartFile file);
 
-    @DePermit("m:manage")
+    @DePermit("m:read")
     @PostMapping("/confirm")
     void confirm(@org.springframework.web.bind.annotation.RequestBody
                  io.dataease.api.xpack.plugin.dto.PluginInstallConfirm request);
 
-    @DePermit("m:manage")
+    @DePermit("m:read")
     @PostMapping("/cancel/{operation}")
     void cancel(@PathVariable String operation);
 
     @Operation(summary = "卸载")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     @PostMapping("/uninstall/{id}")
     void uninstall(@PathVariable("id") String id);
 
     @Operation(summary = "更新")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     @PostMapping(value = "/update", consumes = {"multipart/form-data"})
     void update(@RequestPart("request") PluginEditor request, @RequestPart(value = "file") MultipartFile file);
 
