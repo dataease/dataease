@@ -171,9 +171,9 @@ const selectedModel = computed(() =>
 }
 
 .audit-filter-label {
-  color: var(--ed-text-color-regular);
   font-size: 14px;
   line-height: 22px;
+  color: var(--ed-text-color-regular);
 }
 
 .audit-filter-fields :deep(.ed-select) {
