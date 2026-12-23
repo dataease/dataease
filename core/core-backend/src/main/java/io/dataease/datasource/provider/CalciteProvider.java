@@ -5,6 +5,7 @@ import io.dataease.utils.LogUtil;
 
 import com.google.common.collect.MapMaker;
 import com.jcraft.jsch.*;
+import io.dataease.ai.support.AiPreviewFailure;
 import io.dataease.constant.SQLConstants;
 import io.dataease.dao.auto.entity.CoreDatasource;
 import io.dataease.dataset.utils.FieldUtils;
@@ -518,16 +519,6 @@ public class CalciteProvider extends Provider {
         }
     }
 
-    /** Missing parameters prevent running the candidate, but the suggestion still needs a verified target. */
-    public void verifyPreviewNamespace(SqlPreviewRequest request, DatasourceSchemaDTO source) {
-        var config = JsonUtil.parseObject(source.getConfiguration(), DatasourceConfiguration.class);
-        try (var connection = captureEngineDataSource(source).getConnection()) {
-            request.verify(connection, source.getType(), previewQueryTimeout(config.getQueryTimeout(), request.getExecutionDeadline()));
-        } catch (SQLException failure) {
-            throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(failure);
-        }
-    }
-
     @Override
     public Optional<Boolean> previewSingleRow(DatasourceRequest request) {
         if (request.getExecutionDeadline() == null || request.getDsList() == null || request.getDsList().isEmpty())
@@ -550,6 +541,38 @@ public class CalciteProvider extends Provider {
         }
     }
 
+    private static void continueWithoutReadOnly(DatasourceDTO source, Exception failure, Connection transaction) {
+        var setup = new ReadOnlySetupFailure(source, false, failure);
+        // A driver can report unsupported read-only mode as a plain SQLException. Preserve access and transport failures.
+        if (failure instanceof SecurityException || AiPreviewFailure.classify(setup, source.getType()) != AiPreviewFailure.READ_ONLY_SETUP)
+            throw setup;
+        if (transaction != null) {
+            // PostgreSQL-like engines reject further statements until the failed transaction is rolled back.
+            try {
+                transaction.rollback();
+            } catch (SQLException | RuntimeException recoveryFailure) {
+                throw new ReadOnlySetupFailure(source, false, recoveryFailure);
+            }
+        }
+        LogUtil.warn("Assistant preview continuing without read-only mode for " + source.getType()
+                + " (" + failure.getClass().getSimpleName() + ")");
+    }
+
+    private static boolean beginPreviewTransaction(Connection connection, DatasourceDTO source) {
+        try {
+            if (!connection.getAutoCommit()) return false;
+        } catch (SQLException | RuntimeException failure) {
+            throw new ReadOnlySetupFailure(source, false, failure);
+        }
+        try {
+            connection.setAutoCommit(false);
+            return true;
+        } catch (SQLException | RuntimeException failure) {
+            continueWithoutReadOnly(source, failure, null);
+            return false;
+        }
+    }
+
     // Nest the transactions in alias order so every physical connection stays pinned through Calcite execution.
     private <T> T readOnlyQuery(DatasourceRequest request, Iterator<DatasourceSchemaDTO> sources,
                                 Connection calcite, ResultReader<T> reader) throws Exception {
@@ -567,26 +590,25 @@ public class CalciteProvider extends Provider {
             throw new ReadOnlySetupFailure(source, true, failure);
         }
         try (connection) {
-            try {
-                if (!connection.getAutoCommit()) throw new SQLFeatureNotSupportedException();
-                connection.setAutoCommit(false);
-            } catch (SQLException | RuntimeException failure) {
-                throw new ReadOnlySetupFailure(source, false, failure);
-            }
-            try (AutoCloseable transaction = () -> {
+            boolean started = beginPreviewTransaction(connection, source);
+            try (AutoCloseable transaction = started ? () -> {
                 try {
                     connection.rollback();
                     connection.setAutoCommit(true);
-                } catch (SQLException resetFailure) {
+                } catch (SQLException | RuntimeException resetFailure) {
                     if (pool instanceof BasicDataSource dbcp) dbcp.invalidateConnection(connection);
-                    throw resetFailure;
+                    throw new ReadOnlySetupFailure(source, false, resetFailure);
                 }
-            }) {
-                try (Statement guard = connection.createStatement()) {
-                    previewTimeout(guard, config.getQueryTimeout(), deadline);
-                    guard.execute(READ_ONLY_TRANSACTION.get(source.getType()));
-                } catch (SQLException | RuntimeException failure) {
-                    throw new ReadOnlySetupFailure(source, false, failure);
+            } : null) {
+                if (started) {
+                    try (Statement guard = connection.createStatement()) {
+                        previewTimeout(guard, config.getQueryTimeout(), deadline);
+                        try {
+                            guard.execute(READ_ONLY_TRANSACTION.get(source.getType()));
+                        } catch (SQLException | RuntimeException failure) {
+                            continueWithoutReadOnly(source, failure, connection);
+                        }
+                    }
                 }
                 if (calcite != null) {
                     attachReadOnlySchema(request, calcite, connection, source, config);
@@ -1087,17 +1109,20 @@ public class CalciteProvider extends Provider {
         return drivers;
     }
 
-    // Both automatic editor previews use this JDBC hint. Drivers can ignore it or report it unsupported.
+    // Both automatic previews skip the JDBC hint on Impala, whose drivers can reject mode changes.
     private AutoCloseable previewReadOnly(DatasourceRequest request, Connection connection) throws SQLException {
-        if (request.getExecutionDeadline() == null) return null;
+        if (request.getExecutionDeadline() == null || "impala".equalsIgnoreCase(request.getDatasource().getType())) return null;
         try {
-            if (!connection.getAutoCommit() || connection.isReadOnly()) return null;
+            if (!connection.getAutoCommit()) return null;
+        } catch (SQLException | RuntimeException failure) {
+            throw new ReadOnlySetupFailure(request.getDatasource(), false, failure);
+        }
+        try {
+            if (connection.isReadOnly()) return null;
             connection.setReadOnly(true);
         } catch (SQLException | RuntimeException failure) {
-            if (failure.getCause() == null && (failure instanceof UnsupportedOperationException
-                    || failure instanceof SQLFeatureNotSupportedException sql && sql.getNextException() == null
-                    && sql.getErrorCode() == 0 && (sql.getSQLState() == null || sql.getSQLState().startsWith("0A")))) return null;
-            throw new ReadOnlySetupFailure(request.getDatasource(), false, failure);
+            continueWithoutReadOnly(request.getDatasource(), failure, null);
+            return null;
         }
         return () -> {
             try {
@@ -1105,7 +1130,7 @@ public class CalciteProvider extends Provider {
             } catch (SQLException | RuntimeException resetFailure) {
                 if (captureEngineDataSource(request.getDatasource()) instanceof BasicDataSource pool)
                     pool.invalidateConnection(connection);
-                throw resetFailure;
+                throw new ReadOnlySetupFailure(request.getDatasource(), false, resetFailure);
             }
         };
     }

@@ -151,6 +151,7 @@ def main():
             'core/core-backend/src/main/java/io/dataease/dataset/server/DatasetDataServer.java',
             'core/core-backend/src/main/java/io/dataease/dataset/manage/DatasetDataManage.java',
             'core/core-backend/src/main/java/io/dataease/dataset/manage/DatasetSqlCompiler.java',
+            'core/core-backend/src/main/java/io/dataease/commons/utils/SqlVariableHandleResult.java',
             'core/core-backend/src/main/java/io/dataease/commons/utils/SqlparserUtils.java',
             'core/core-backend/src/main/java/io/dataease/commons/utils/DeSqlparserUtils.java',
             'core/core-backend/src/main/java/io/dataease/dataset/utils/SqlUtils.java',

@@ -102,7 +102,6 @@ export default {
     new_formula: 'New formula',
     replace_formula: 'Replace the current formula with this suggestion?',
     detail_pass: 'Preview validation passed',
-    calc_manual_validation_required: 'The assistant could not preview this formula automatically.',
     calc_sql_manual:
       'Retrieve the custom SQL output fields again or save the node before using the calculated-field assistant.',
     no_preview_rows: 'The preview returned no rows to validate the detail formula.',
@@ -177,13 +176,10 @@ export default {
     suggested_sql: 'Suggested SQL',
     sql_preview_pass: 'Suggested SQL (one-row preview passed)',
     sql_preview_empty: 'Suggested SQL (preview succeeded, no rows returned)',
-    sql_preview_parameters_required:
-      'The suggested SQL requires runtime parameters and was not previewed.',
-    sql_preview_timeout: 'The SQL preview timed out.',
-    sql_preview_connection_failed: 'The SQL preview could not connect to the data source.',
-    sql_preview_failed: 'SQL preview failed.',
-    sql_manual_validation_required:
-      'The assistant could not complete the automatic preview of the suggested SQL.',
+    sql_preview_pass_parameters_skipped:
+      'Suggested SQL (one-row preview passed). Conditions skipped due to missing parameters were not validated.',
+    sql_preview_empty_parameters_skipped:
+      'Suggested SQL (preview succeeded, no rows returned). Conditions skipped due to missing parameters were not validated.',
     unrun_sql: 'Suggested SQL (not run)',
     mutex_accepted:
       'Controlled background task {id} accepted. See background tasks for the result.',

@@ -33,7 +33,7 @@ final class DatasetSqlAuthorOutput {
     private static final String TABLE_OUTSIDE_TASK = "table_outside_task";
     private static final Set<String> REJECTION_REASONS = Set.of(
             "read_query", "parse", "native_syntax", "preview_failed", "unsupported_shape", "identifier", "namespace", "table_unchecked", "column_unchecked",
-            "ambiguous", "wildcard_scope", "parameters_required");
+            "ambiguous", "wildcard_scope", "parameters_invalid");
 
     private DatasetSqlAuthorOutput() { }
 
@@ -95,7 +95,7 @@ final class DatasetSqlAuthorOutput {
             if (data.path("referencesVerified").asBoolean(false)) {
                 visible.put("status", status);
                 visible.put("referencesVerified", true);
-                String reason = DatasetSqlValidation.manualReason(data);
+                String reason = DatasetSqlValidation.previewReason(data);
                 if (reason != null) visible.put("reason", reason);
             }
             return;

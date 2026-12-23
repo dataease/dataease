@@ -40,6 +40,7 @@ public class DeSqlparserUtils {
     private static final String SysParamsSubstitutedParams = "DeSysParams_";
     private static final String PREPARED_BINDING_TOKEN_PREFIX = "DE_BIND_";
     private UserFormVO userEntity;
+    boolean skipIncompletePredicates;
     private static final String SubstitutedSql = " 'DE-BI' = 'DE-BI' ";
     private final List<Map<String, String>> sysParams = new ArrayList<>();
     private final Map<String, TableFieldWithValue> preparedBindings = new LinkedHashMap<>();
@@ -69,6 +70,7 @@ public class DeSqlparserUtils {
             defaultsSqlVariableDetails = JsonUtil.parseList(sqlVariableDetails, listTypeReference);
         }
         List<TableFieldWithValue> tableFieldWithValues = new ArrayList<>();
+        boolean parametersSkipped = false;
         Pattern pattern = Pattern.compile(deVariablePattern);
         Matcher matcher = pattern.matcher(sql);
         StringBuilder sqlBuilder = new StringBuilder();
@@ -78,6 +80,7 @@ public class DeSqlparserUtils {
             String sqlItemWithParam = matcher.group();
             String sqlItem = sqlItemWithParam.substring(10, sqlItemWithParam.length() - 1);
             boolean replaceParam = false;
+            boolean missingParameter = false;
             List<TableFieldWithValue> sqlItemFieldWithValues = new ArrayList<>();
             Pattern p = Pattern.compile(sqlParamsRegex);
             Matcher m = p.matcher(sqlItem);
@@ -125,6 +128,7 @@ public class DeSqlparserUtils {
                     }
                 }
                 if (!replaceParamItem) {
+                    missingParameter = true;
                     replaceParam = false;
                     break;
                 } else {
@@ -139,7 +143,8 @@ public class DeSqlparserUtils {
             m = p.matcher(sqlItem);
             StringBuilder sysItemBuilder = new StringBuilder();
             int sysItemLastIndex = 0;
-            while (m.find()) {
+            // A bound system variable must not re-enable an incomplete assistant preview predicate.
+            while (!(skipIncompletePredicates && missingParameter) && m.find()) {
                 if (m.start() < sysItemLastIndex) {
                     continue;
                 }
@@ -204,6 +209,7 @@ public class DeSqlparserUtils {
                 sqlItem = sysItemBuilder.toString();
             }
             if (!replaceParam) {
+                parametersSkipped = true;
                 sqlBuilder.append(SubstitutedSql);
             } else {
                 sqlBuilder.append(sqlItem);
@@ -244,7 +250,9 @@ public class DeSqlparserUtils {
         } catch (Exception e) {
             LogUtil.error(e);
         }
-        return finalizePreparedSql(sql);
+        var result = finalizePreparedSql(sql);
+        result.setParametersSkipped(parametersSkipped);
+        return result;
     }
 
     private static boolean isParams(String paramId) {

@@ -12,17 +12,14 @@ import java.util.Set;
 public final class SqlPreviewRequest extends DatasourceRequest {
     private final String namespace;
     private final Set<String> tables;
-    private final boolean metadataOnly;
     private String unconfirmedTable;
 
-    public SqlPreviewRequest(String namespace, Set<String> tables, boolean metadataOnly) {
+    public SqlPreviewRequest(String namespace, Set<String> tables) {
         this.namespace = namespace;
         this.tables = new LinkedHashSet<>(tables);
-        this.metadataOnly = metadataOnly;
         this.unconfirmedTable = this.tables.iterator().next();
     }
 
-    public boolean metadataOnly() { return metadataOnly; }
     public String unconfirmedTable() { return unconfirmedTable; }
 
     // A field probe and the final SELECT can borrow different sessions.

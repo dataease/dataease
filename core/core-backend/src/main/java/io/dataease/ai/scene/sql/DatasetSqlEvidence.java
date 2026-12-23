@@ -29,7 +29,12 @@ final class DatasetSqlEvidence {
         var allowed = HISTORICAL_OUTCOMES.get(tool);
         if (allowed == null || result == null) return Map.of();
         try {
-            String status = JSON.readTree(result).path("status").asText("");
+            var data = JSON.readTree(result);
+            String status = data.path("status").asText("");
+            if ("propose_sql".equals(tool) && DatasetSqlValidation.OUTCOMES.contains(status)) {
+                var reason = DatasetSqlValidation.previewReason(data);
+                return reason == null ? Map.of("status", status) : Map.of("status", status, "reason", reason);
+            }
             // Old tool results used confirmation labels even when AI-generated paths were eligible.
             if ("read_relations".equals(tool)) {
                 status = switch (status) {
@@ -38,8 +43,7 @@ final class DatasetSqlEvidence {
                     default -> status;
                 };
             }
-            return allowed.contains(status) || "propose_sql".equals(tool) && DatasetSqlValidation.OUTCOMES.contains(status)
-                    ? Map.of("status", status) : Map.of();
+            return allowed.contains(status) ? Map.of("status", status) : Map.of();
         } catch (java.io.IOException invalid) {
             return Map.of();
         }
@@ -177,7 +181,7 @@ final class DatasetSqlEvidence {
                     var lineage = JSON.readTree(tool.result());
                     String status = lineage.path("status").asText();
                     validation = DatasetSqlValidation.OUTCOMES.contains(status) ? status : null;
-                    reason = DatasetSqlValidation.manualReason(lineage);
+                    reason = DatasetSqlValidation.previewReason(lineage);
                     var matched = new ArrayList<RelationEvidence>();
                     for (var join : lineage.path("joins")) {
                         if (!join.isObject()) continue;

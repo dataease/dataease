@@ -71,6 +71,7 @@ const props = defineProps<{
   isCross: boolean
   sqlVariableDetails?: string
   systemVariableNames: string[]
+  systemVariableIds?: Record<string, string>
   resourceId: string
   resourceLabel: string
   dialect?: string
@@ -89,18 +90,21 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const assistantDataset = useAssistantDataset()
 const tr = (key: string) => t(`ai_conversation.${key}`)
-const canApplyCalcField = (validation: AiCalcFieldSuggestion['validation']) =>
-  validation === 'MANUAL_VALIDATION_REQUIRED' ||
-  validation === 'DETAIL_PASS' ||
-  validation === 'NO_PREVIEW_ROWS' ||
-  validation === 'AGGREGATE_PLACEHOLDER'
+const canApplySuggestion = ({ calcField, sqlValidation }: AiAssistanceResult) => {
+  if (!calcField) return sqlValidation == null || !!sqlValidationKey(sqlValidation)
+  return ['DETAIL_PASS', 'NO_PREVIEW_ROWS', 'AGGREGATE_PLACEHOLDER'].includes(calcField.validation)
+}
 const validationLabel = ({ calcField, sqlValidation, sqlValidationReason }: AiAssistanceResult) => {
-  if (!calcField) return tr(sqlValidationKey(sqlValidation, sqlValidationReason) ?? 'suggested_sql')
+  if (!calcField) {
+    if (sqlValidation == null) return tr('suggested_sql')
+    return tr(sqlValidationKey(sqlValidation, sqlValidationReason) ?? 'validation_unknown')
+  }
   const { validation } = calcField
-  if (validation === 'MANUAL_VALIDATION_REQUIRED') return tr('calc_manual_validation_required')
+  if (validation === 'DETAIL_PASS') return tr('detail_pass')
   if (validation === 'NO_PREVIEW_ROWS') return tr('empty_preview')
   if (validation === 'AGGREGATE_PLACEHOLDER') return tr('aggregate_placeholder')
-  return tr(validation === 'DETAIL_PASS' ? 'detail_pass' : 'calc_failed')
+  if (validation === 'INVALID' || validation === 'PREVIEW_FAILED') return tr('calc_failed')
+  return tr('validation_unknown')
 }
 const elapsedLabel = (ms: number) =>
   tr('elapsed_time') + ' ' + (ms < 1000 ? ms + ' ms' : ms / 1000 + ' s')
@@ -1166,6 +1170,15 @@ const send = async (choice?: number) => {
         (basis.preview.resourceId === source &&
           basis.preview.isCross === isCross &&
           basis.preview.revision === draftRevision))
+    const systemVariableNames = calcField
+      ? undefined
+      : [...new Set(props.systemVariableNames)]
+          .sort(
+            (a, b) =>
+              Number(question.includes(b) || sql.includes(b)) -
+              Number(question.includes(a) || sql.includes(a))
+          )
+          .slice(0, 64)
     const opening = {
       scene: calcField ? ('dataset-calc-field' as const) : ('dataset-sql' as const),
       ...(calcField?.dataset.id ? undefined : assistantDataset?.forConversation()),
@@ -1175,15 +1188,15 @@ const send = async (choice?: number) => {
       isCross: basis.preview?.isCross ?? isCross,
       preview: basis.preview,
       sqlVariableDetails: useDraftParameters ? sqlVariableDetails : undefined,
-      systemVariableNames: calcField
-        ? undefined
-        : [...new Set(props.systemVariableNames)]
-            .sort(
-              (a, b) =>
-                Number(question.includes(b) || sql.includes(b)) -
-                Number(question.includes(a) || sql.includes(a))
+      systemVariableNames,
+      systemVariableIds:
+        systemVariableNames?.length && props.systemVariableIds
+          ? Object.fromEntries(
+              Object.entries(props.systemVariableIds).filter(([name]) =>
+                systemVariableNames.includes(name)
+              )
             )
-            .slice(0, 64),
+          : undefined,
       editorId,
       sql,
       openKey: uuid.v4(),
@@ -1849,10 +1862,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
               :data-testid="result.sql ? 'dataset-sql-assistant-apply' : undefined"
               :loading="result === generatingSuggestion"
               :disabled="
-                busy ||
-                applying ||
-                (!!result.sql && !resourceId) ||
-                (!!result.calcField && !canApplyCalcField(result.calcField.validation))
+                busy || applying || (!!result.sql && !resourceId) || !canApplySuggestion(result)
               "
               @click="apply(turn, result)"
             >

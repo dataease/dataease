@@ -18,10 +18,10 @@
 - DETAIL_PASS 表示明细预览有返回行，字段值可以为空。
 - NO_PREVIEW_ROWS 表示执行成功但没有样本。
 - AGGREGATE_PLACEHOLDER 表示明细预览用了占位值。聚合公式要到图表实际分组时才执行，函数参数、类型和方言写法尚未验证。
-- MANUAL_VALIDATION_REQUIRED 表示引用已绑定，当前画布或环境无法自动预览。
 
 根据失败证据判断问题所在。
 
 - CLARIFY_FIELD 时从 choices 选准确引用，仍有歧义再问。invalid_formula 时核对引用、语法和建议属性。
 - formula_execution_failed 表示候选失败，同一画布换成常量后成功。结合 databaseError 核对函数、类型和运算。
-- PREVIEW_FAILED 时按原因说明限制。dataset_preview_failed 携带的 databaseError 来自保留其他字段和关联的常量对照。preview_unavailable 可能带有本次查询的报错。对照失败、跨源找不到表、连接失败或超时本身都不能证明公式有误。
+- PREVIEW_FAILED 时先核对失败环节。reason 为 SQL_NODE_PREVIEW_UNAVAILABLE 表示依赖的 SQL 节点无法自动预览，READ_ONLY_SETUP 表示连接未能恢复到可查询状态。
+- dataset_preview_failed 携带的 databaseError 来自保留其他字段和关联的常量对照。preview_unavailable 可能带有本次查询的报错。对照失败、跨源找不到表、连接失败或超时本身都不能证明公式有误。

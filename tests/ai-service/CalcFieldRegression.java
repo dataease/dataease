@@ -493,6 +493,7 @@ final class CalcFieldRegression {
             case "calc-unit-literal" -> "The separately named input is in yuan.";
             case "calc-unit-converted" -> "The calculated input is already in yuan; keep the same unit.";
             case "calc-unit-like" -> "Apply the rate only to yuan amounts starting with 1.";
+            case "calc-draft-output" -> "The SQL node could not be previewed, so the formula is unverified.";
             default -> "Confirmed detail projection";
         };
         String candidate = switch (mode) {
@@ -805,9 +806,10 @@ final class CalcFieldRegression {
             requests.clear();
             var session = openCanvas(mvc, editor);
             var candidate = terminal(mvc, start(mvc, session, "Double the unit price")).at("/result/calcField");
-            if (!"MANUAL_VALIDATION_REQUIRED".equals(candidate.path("validation").asText())
+            if (!"PREVIEW_FAILED".equals(candidate.path("validation").asText())
+                    || !"dataset_preview_failed".equals(candidate.path("reason").asText()) || candidate.hasNonNull("boundExpression")
                     || requests.isEmpty() || requests.toString().contains("join_code"))
-                throw new AssertionError("Signed ON-only keys must stay private and require manual validation: " + candidate);
+                throw new AssertionError("Signed ON-only keys must stay private and cannot authorize a suggestion: " + candidate);
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
             editor.withObject("/calcField/sqlOutputEvidence/1/columns/1").put("type", "VARCHAR");
             expectManualValidation(mvc, editor.toString(), "calc_sql_manual");
@@ -860,20 +862,34 @@ final class CalcFieldRegression {
                 var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                         .content(editor.toString())).andReturn().getResponse().getContentAsByteArray());
                 String run = start(mvc, session, "Double the unit price");
-                var candidate = terminal(mvc, run).at("/result/calcField");
-                if (!"MANUAL_VALIDATION_REQUIRED".equals(candidate.path("validation").asText())
+                var report = terminal(mvc, run);
+                var candidate = report.at("/result/calcField");
+                var feedback = JSON.createObjectNode();
+                for (var request : requests) for (var message : request.path("messages")) {
+                    if (!"tool".equals(message.path("role").asText())) continue;
+                    var result = JSON.readTree(message.path("content").asText());
+                    feedback.set(result.path("code").asText(), result);
+                }
+                var argumentHint = io.dataease.ai.support.AiPromptResources.section("tools/editor.md", "calc_argument_invalid");
+                if (!"PREVIEW_FAILED".equals(candidate.path("validation").asText())
+                        || !"dataset_preview_failed".equals(candidate.path("reason").asText())
                         || !"[单价(元)] * 2".equals(candidate.path("expression").asText())
-                        || !"[102] * 2".equals(candidate.path("boundExpression").asText())
-                        || requests.size() != 2 || !requests.getLast().toString().contains("invalid_formula")
-                        || !requests.getLast().toString().contains(io.dataease.ai.support.AiPromptResources.section("tools/editor.md", "calc_argument_invalid"))
+                        || candidate.hasNonNull("boundExpression") || !report.path("suggestions").isEmpty()
+                        || !argumentHint.equals(feedback.at("/invalid_formula/message").asText())
+                        || !"SQL_NODE_PREVIEW_UNAVAILABLE".equals(feedback.at("/dataset_preview_failed/reason").asText())
                         || !requests.getFirst().toString().contains("Draft orders")
                         || requests.getFirst().toString().contains(response.at("/evidence/token").asText()))
-                    throw new AssertionError("Expected a bound, manual-validation-only draft from existing fields: " + candidate);
+                    throw new AssertionError("The model must receive the SQL preview limitation without an applicable draft: " + candidate);
+                assertPrivateBindingAbsent(requests);
                 var check = JSON.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(),
                         "draftVersion", session.path("draftVersion").asText()));
-                var applied = JSON.readTree(mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON)
-                        .content(check)).andReturn().getResponse().getContentAsByteArray());
-                if (!applied.path("calcField").equals(candidate) || fieldLookups.get() != beforeLookup + 1 || previews.get() != beforePreview)
+                try {
+                    mvc.perform(post(run + "/check-application").contentType(MediaType.APPLICATION_JSON).content(check));
+                    throw new AssertionError("Unverified formula was applicable");
+                } catch (jakarta.servlet.ServletException rejected) {
+                    if (!(rejected.getCause() instanceof AiErrors.Failure failure) || !"invalid".equals(failure.safeCode())) throw rejected;
+                }
+                if (fieldLookups.get() != beforeLookup + 1 || previews.get() != beforePreview)
                     throw new AssertionError("Opening, generation and application must not execute custom SQL or preview the formula");
                 allowedSource.set(false);
                 expectDenied(mvc, editor.toString());
@@ -948,7 +964,7 @@ final class CalcFieldRegression {
                 if (requests.size() != modelCalls || fieldLookups.get() != beforeLookup + 1 || previews.get() != beforePreview)
                     throw new AssertionError("Stale, tampered and revoked outputs must not enter the model or query the provider");
             }
-            System.out.println("PASS unsaved SQL formula draft through normal field lookup, controlled model and checked application");
+            System.out.println("PASS unsaved SQL output binds references but cannot authorize an unverified formula");
             System.out.println("PASS unsaved SQL output rejects missing proof, tampering, changes to node, SQL, parameters, source, revision and workspace, and revoked source access");
         } finally {
             connector = "mysql";

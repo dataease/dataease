@@ -58,7 +58,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 public final class AssistantSqlQueryRegression {
     private static final String SQL = "SELECT ID FROM ORDERS";
     private static final String FILTER = SQL + " WHERE ID = ${id}";
-    private static final String MANUAL = "MANUAL_VALIDATION_REQUIRED";
+    private static final String UNAVAILABLE = "PREVIEW_UNAVAILABLE";
 
     private static boolean hasLimit(String sql, int rows) {
         return sql.matches("(?is).*\\b(?:LIMIT\\s+(?:0,\\s*)?|FETCH\\s+(?:NEXT|FIRST)\\s+"
@@ -72,7 +72,7 @@ public final class AssistantSqlQueryRegression {
         @Override public Connection getConnection() throws SQLException {
             borrows++;
             return new DelegatingConnection<>(super.getConnection()) {
-                boolean guarded;
+                boolean guarded, rolledBack;
                 @Override public Statement createStatement() throws SQLException {
                     return new DelegatingStatement(this, super.createStatement()) {
                         @Override public void setQueryTimeout(int seconds) throws SQLException {
@@ -80,7 +80,7 @@ public final class AssistantSqlQueryRegression {
                             super.setQueryTimeout(seconds);
                         }
                         @Override public boolean execute(String sql) throws SQLException {
-                            if (!guarded) {
+                            if (!guarded && !rolledBack) {
                                 require(!getConnection().getAutoCommit() && getQueryTimeout() > 0 && getQueryTimeout() <= 7, "transaction setup");
                                 guard = sql;
                                 if (guardFailure != null && borrows >= failFromBorrow) throw guardFailure;
@@ -90,17 +90,21 @@ public final class AssistantSqlQueryRegression {
                             return super.execute(sql);
                         }
                         @Override public ResultSet executeQuery(String sql) throws SQLException {
-                            require(guarded && getMaxRows() == 1 && getQueryTimeout() > 0 && getQueryTimeout() <= 7, "unguarded query");
+                            require((guarded || rolledBack) && getMaxRows() == 1 && getQueryTimeout() > 0 && getQueryTimeout() <= 7, "unbounded query");
                             return super.executeQuery(sql);
                         }
                     };
                 }
                 @Override public PreparedStatement prepareStatement(String sql) throws SQLException {
-                    require(guarded, "prepared before guard");
+                    require(guarded || rolledBack, "prepared before guard or recovery");
                     prepared = sql;
                     return super.prepareStatement(sql);
                 }
-                @Override public void rollback() throws SQLException { super.rollback(); rollbacks++; }
+                @Override public void rollback() throws SQLException {
+                    super.rollback();
+                    if (!rolledBack) rollbacks++;
+                    rolledBack = true;
+                }
                 @Override public void setAutoCommit(boolean value) throws SQLException {
                     if (value) require(rollbacks == ++restored, "returned before rollback");
                     super.setAutoCommit(value);
@@ -130,15 +134,20 @@ public final class AssistantSqlQueryRegression {
                  SQLException failure;
                  String sessionSchema = "PUBLIC";
                  int borrows, hints, resets, failFromBorrow;
-                 boolean unsupported;
+                 boolean unsupported, probeUnsupported;
                  @Override public Connection getConnection() throws SQLException {
                      borrows++;
                      if (failure != null && borrows >= failFromBorrow) throw failure;
                      var connection = super.getConnection();
                      connection.setSchema(sessionSchema);
                      return new DelegatingConnection<>(connection) {
+                         @Override public boolean isReadOnly() throws SQLException {
+                             if (probeUnsupported) throw new SQLFeatureNotSupportedException();
+                             return super.isReadOnly();
+                         }
                          @Override public void setReadOnly(boolean value) throws SQLException {
-                             if (unsupported) throw new SQLFeatureNotSupportedException();
+                             require(!"impala".equals(source.getType()), "Impala preview changed the read-only state");
+                             if (unsupported) throw new SQLException("Enabling read-only mode not supported");
                              if (value) hints++; else resets++;
                              super.setReadOnly(value);
                          }
@@ -158,7 +167,7 @@ public final class AssistantSqlQueryRegression {
                 private Long probeDeadline;
                 private boolean simulatedDialect() {
                     // Other vendors' SQL is rendered by the real dialect, but only H2 can execute in this fixture.
-                    return !List.of("h2", "sqlServer").contains(source.getType()) && !DatasourceConfiguration.usesDeEngine(source.getType());
+                    return !List.of("h2", "sqlServer", "impala").contains(source.getType()) && !DatasourceConfiguration.usesDeEngine(source.getType());
                 }
                 @Override public Connection take() { return calcite; }
                 @Override public DataSource captureEngineDataSource(DatasourceDTO expected) {
@@ -175,7 +184,7 @@ public final class AssistantSqlQueryRegression {
                     return super.fetchTableField(request);
                 }
                 @Override public Map<String, Object> fetchResultField(DatasourceRequest request) {
-                    if (io.dataease.engine.utils.Utils.isNeedOrder(List.of(source.getType()))) {
+                    if (request.getExpectedPreviewColumns() == null && io.dataease.engine.utils.Utils.isNeedOrder(List.of(source.getType()))) {
                         require(probeDeadline != null && probeDeadline.equals(request.getExecutionDeadline())
                                 && request.getQuery().contains("ORDER BY"), "missing bounded ordering probe");
                         probeDeadline = null;
@@ -234,9 +243,11 @@ public final class AssistantSqlQueryRegression {
             require(setup.contains("preview_failed") && !setup.contains("databaseError"), setup);
             pool.timeoutSetupFailure = null;
             pool.guardFailure = new SQLFeatureNotSupportedException();
-            require(propose(turn, "SELECT 1").contains(MANUAL), "read-only setup is not a SQL error");
-            pool.guardFailure = new SQLSyntaxErrorException("private-access", "42501");
-            requireDenied(turn, "SELECT 1");
+            require(propose(turn, "SELECT 1").contains("PREVIEW_PASS"), "unsupported transaction blocked preview");
+            for (var denial : List.of(new SQLSyntaxErrorException("private-access", "42501"), new SQLException("Permission denied"))) {
+                pool.guardFailure = denial;
+                requireDenied(turn, "SELECT 1");
+            }
             // The import connector and its underlying MySQL engine have different identities.
             source.setType("Excel");
             ReflectionTestUtils.setField(data, "engineConfigManage", new EngineConfigManage() {
@@ -283,6 +294,9 @@ public final class AssistantSqlQueryRegression {
             int prior = pool.borrows;
             require(context.getBean(CalciteProvider.class).previewSingleRow(joined).orElseThrow() && pool.borrows == prior + 2,
                     "both physical sources must use a protected connection");
+            pool.failFromBorrow = pool.borrows + 2;
+            pool.guardFailure = new SQLException("Read-only transaction not supported");
+            require(context.getBean(CalciteProvider.class).previewSingleRow(joined).orElseThrow(), "second source blocked preview");
             pool.failFromBorrow = pool.borrows + 2;
             pool.guardFailure = new SQLSyntaxErrorException("private-second-source", "42000", 1142);
             try {
@@ -336,7 +350,11 @@ public final class AssistantSqlQueryRegression {
             }
             init.execute("CREATE SCHEMA ARCHIVE");
             init.execute("CREATE TABLE ARCHIVE.ORDERS (ID INT)");
-            var scoped = h2.beginTurn(h2.resolve("11", ""), "Show ORDERS");
+            // Applying the candidate retains only exact names, even though the JDBC binder ignores case.
+            var scoped = h2.beginTurn(h2.resolve(new AiConversationDtos.Open("dataset-sql", "11", "node", "", null, null,
+                    false, List.of(), null, null, null, null, null, """
+                    [{"variableName":"ID","deType":2,"operator":"eq","defaultValue":"0"}]
+                    """)), "Show ORDERS");
             String missing = SQL + " WHERE ID = ${id}";
             for (var reason : List.of("CONNECTION", "TIMEOUT")) {
                 boolean timeout = "TIMEOUT".equals(reason);
@@ -353,7 +371,12 @@ public final class AssistantSqlQueryRegression {
             }
             generic.failure = null;
             require(propose(scoped, SQL).contains("PREVIEW_PASS"), "current schema should allow ORDERS");
-            require(propose(scoped, missing).contains("parameters_required"), "manual check with verified table");
+            require(propose(scoped, SQL + " WHERE ID = ${ID}").contains("NO_PREVIEW_ROWS"), "exact default was ignored");
+            for (var sql : List.of(missing, SQL + " WHERE $DE_PARAM{ID = $[id] AND ID = $f2cde[sysParams.userId]}")) {
+                var verdict = JsonParser.parseString(propose(scoped, sql)).getAsJsonObject();
+                require("PREVIEW_PASS".equals(verdict.get("status").getAsString()) && verdict.get("referencesVerified").getAsBoolean()
+                        && "parameters_skipped".equals(verdict.get("reason").getAsString()), "unbound predicate: " + verdict);
+            }
             generic.sessionSchema = "ARCHIVE";
             for (var candidate : List.of(SQL, missing)) {
                 var verdict = JsonParser.parseString(propose(scoped, candidate)).getAsJsonObject();
@@ -366,6 +389,9 @@ public final class AssistantSqlQueryRegression {
             generic.unsupported = true;
             expect(data, SQL, false, "PREVIEW_PASS");
             generic.unsupported = false;
+            generic.probeUnsupported = true;
+            expect(data, SQL, false, "PREVIEW_PASS");
+            generic.probeUnsupported = false;
             int previousHints = generic.hints;
             for (boolean cross : List.of(false, true)) {
                 expect(data, SQL, cross, "PREVIEW_PASS");
@@ -411,6 +437,12 @@ public final class AssistantSqlQueryRegression {
 
     private static String propose(ToolExecution turn, String sql) {
         return turn.execute("propose_sql", Map.of("sql", sql), () -> {}, Long.MAX_VALUE);
+    }
+
+    private static void requirePreviewFailed(String response, String reason) {
+        var verdict = JsonParser.parseString(response).getAsJsonObject();
+        require("INVALID".equals(verdict.get("status").getAsString()) && "preview_failed".equals(verdict.get("code").getAsString())
+                && reason.equals(verdict.get("reason").getAsString()) && !verdict.has("databaseError"), response);
     }
 
     private static void requireDenied(ToolExecution turn, String sql) {
@@ -484,6 +516,21 @@ public final class AssistantSqlQueryRegression {
             for (boolean cross : List.of(false, true)) {
                 expect(data, SQL, cross, "PREVIEW_PASS");
             }
+            if (type == DatasourceConfiguration.DatasourceType.impala) {
+                var schema = new DatasourceSchemaDTO();
+                schema.setId(source.getId());
+                schema.setType(source.getType());
+                schema.setConfiguration(source.getConfiguration());
+                var formula = new DatasourceRequest();
+                formula.setDsList(Map.of(schema.getId(), schema));
+                formula.setIsCross(false);
+                formula.setExecutionDeadline(Long.MAX_VALUE);
+                formula.setFetchSize(1);
+                formula.setRetainSqlFailureCause(true);
+                formula.setExpectedPreviewColumns(1);
+                formula.setQuery("SELECT ID + 1 FROM ORDERS LIMIT 1");
+                require(ProviderFactory.getProvider(source.getType()).previewSingleRow(formula).orElseThrow(), "Impala formula preview");
+            }
         }
         System.out.println("PASS single-row routing and dialect rendering for built-in JDBC and imported sources");
     }
@@ -546,7 +593,7 @@ public final class AssistantSqlQueryRegression {
                     Map.of("fields", fields, "data", List.of(new String[]{"1"}, new String[]{"2"})),
                     Map.of("fields", fields, "data", List.of("not a row")))) {
                 plugin.result = invalid;
-                expect(data, FILTER, false, MANUAL);
+                expect(data, FILTER, false, UNAVAILABLE);
                 try {
                     plugin.previewSingleRow(formula);
                     throw new AssertionError("Invalid plugin projection passed formula validation");
@@ -561,6 +608,8 @@ public final class AssistantSqlQueryRegression {
             var turn = scene.beginTurn(editor, "Show ID in ORDERS");
             turn.execute("get_table_fields", Map.of("table", "ORDERS"), () -> {}, Long.MAX_VALUE);
             var args = Map.of("sql", "SELECT vendorDate(`ID`) FROM `ORDERS`");
+            // The plugin's invalid projection above cannot become a draft when no parameters are missing.
+            requirePreviewFailed(propose(turn, args.get("sql")), "PREVIEW_UNAVAILABLE");
             plugin.templateFailure = new SQLSyntaxErrorException("Unknown function [vendorDate]", "42601");
             String template = propose(turn, args.get("sql"));
             require(template.contains("INVALID") && template.contains("preview_failed") && !template.contains("databaseError"),
@@ -635,7 +684,8 @@ public final class AssistantSqlQueryRegression {
             }
             plugin.failure = new SQLTransientConnectionException("Cannot connect to db-internal:5432");
             String unavailable = propose(turn, args.get("sql"));
-            require(unavailable.contains(MANUAL) && unavailable.contains("CONNECTION") && !unavailable.contains("db-internal"), unavailable);
+            requirePreviewFailed(unavailable, "CONNECTION");
+            require(!unavailable.contains("db-internal"), unavailable);
             for (String state : List.of("42501", "28000", "08001", "HYT00")) {
                 var failure = new SQLSyntaxErrorException("Unknown function [vendorDate]", "42601");
                 failure.setNextException(new SQLException("private-driver-message", state));
@@ -717,10 +767,10 @@ public final class AssistantSqlQueryRegression {
             reply.set(new Reply(504, ""));
             failure(data, SQL, Long.MAX_VALUE, SQLTimeoutException.class);
             int before = requests.get();
-            expect(data, FILTER, false, MANUAL);
+            expect(data, FILTER, false, UNAVAILABLE);
             checkUnsupportedCrossSql(data);
             source.setConfiguration(source.getConfiguration().replace("_sql", "_bulk"));
-            expect(data, SQL, false, MANUAL);
+            expect(data, SQL, false, UNAVAILABLE);
             require(requests.get() == before, "unexpected ES requests");
         } finally {
             server.stop(0);
@@ -765,7 +815,7 @@ public final class AssistantSqlQueryRegression {
 
     private static void expect(DatasetDataManage data, String sql, boolean cross, String expected) throws Exception {
         var actual = data.previewAssistantSql(request(sql, cross), System.currentTimeMillis() + 15_000);
-        require(expected.equals(actual), "expected " + expected + ", received " + actual);
+        require(expected.equals(actual.status()) && !actual.parametersSkipped(), "expected " + expected + ", received " + actual);
     }
 
     private static SQLException failure(DatasetDataManage data, String sql, long deadline, Class<? extends SQLException> expected) throws Exception {

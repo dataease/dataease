@@ -22,7 +22,6 @@ import org.springframework.stereotype.Component;
 import java.time.ZonedDateTime;
 import java.util.Arrays;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -40,7 +39,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     @Autowired
     private DatasetSqlPreviewEvidence previews;
 
-    private record SqlState(PreviewTurn preview, String variables) implements SceneState {}
+    private record SqlState(PreviewTurn preview, String variables, Map<String, String> systemVariableIds) implements SceneState {}
 
     record PreviewTurn(DatasetSqlPreviewEvidence.Diagnosis diagnosis, int revision, int currentRevision) {
         PreviewOutcome outcome() { return diagnosis.currentOutcome(); }
@@ -129,7 +128,6 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         var tools = beginTurn(context, scope);
         String basis = Objects.toString(context.sqlBasis(), "");
         var tables = new DatasetSqlTurnTables(metadata, scope, question, basis, previousReadTables);
-        var parameterReviews = new HashSet<String>();
         var proposal = new AiTool<AiDatasourceTools.Scope>(PROPOSE, (authorizedScope, arguments, active, deadline) -> {
             if (context.resourceId().isBlank()) throw AiErrors.error("tool_datasource_required");
             var source = metadata.authorize(authorizedScope);
@@ -143,15 +141,12 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             authorize(context);
             if (rejection != null) return AiToolProtocol.result(rejection);
             active.run();
-            String variables = context.sceneState() instanceof SqlState state ? state.variables() : null;
+            var state = context.sceneState() instanceof SqlState editor ? editor : new SqlState(null, null, Map.of());
             String engine = context.isCross() ? source.type() : identifiers.engine();
-            var verdict = DatasetSqlValidation.preview(datasets, context, sql, variables, engine, source.type(), candidate, deadline);
+            var verdict = DatasetSqlValidation.preview(datasets, context, sql, state.variables(), state.systemVariableIds(),
+                    engine, source.type(), candidate, deadline);
             active.run();
             authorize(context);
-            // Let the model fix an unnecessary placeholder before recording a card. A deliberate
-            // resubmission still goes through the same table, parameter and access checks.
-            if ("parameters_required".equals(verdict.get("reason")) && parameterReviews.add(sql.strip()))
-                return AiToolProtocol.result(DatasetSqlProposal.rejected("parameters_required"));
             return AiToolProtocol.result(verdict);
         });
         return (name, arguments, active, deadline) -> {
@@ -183,6 +178,8 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         var sql = Objects.toString(editor.sql(), "");
         var context = resolve(Objects.toString(editor.resourceId(), ""), sql, Boolean.TRUE.equals(editor.isCross()));
         var names = editor.systemVariableNames() == null ? List.of() : editor.systemVariableNames();
+        var ids = editor.systemVariableIds();
+        if (ids != null && !names.containsAll(ids.keySet())) throw AiErrors.error("invalid");
         var preview = editor.preview();
         if (preview != null) validatePreview(editor, preview);
         ResourceRevision currentEditor = null;
@@ -200,7 +197,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         return new Context(context.resourceId(), context.resourceName(), context.revision(),
                 context.instruction() + "\n" + JsonUtil.toJSONString(Map.of("systemVariableNames", names)),
                 context.selectedTables(), Boolean.TRUE.equals(editor.isCross()), currentEditor,
-                new SqlState(run, editor.sqlVariableDetails()), context.executionVersion(), context.sqlBasis());
+                new SqlState(run, editor.sqlVariableDetails(), ids == null ? Map.of() : ids), context.executionVersion(), context.sqlBasis());
     }
 
     @Override public TurnFacts turnFacts(Context context) {

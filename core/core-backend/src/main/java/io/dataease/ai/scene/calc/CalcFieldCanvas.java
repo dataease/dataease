@@ -31,7 +31,7 @@ final class CalcFieldCanvas {
     private final AiDatasourceTools metadata;
     private final SqlOutputFieldProof sqlOutputProof;
     boolean hasDraftSql;
-    boolean requiresManualValidation;
+    boolean sqlPreviewUnavailable;
     private final AiDatasourceTools.Scope scope;
     private final boolean directElasticsearch;
     final Map<String, AiDatasourceTools.Scope> sources = new LinkedHashMap<>();
@@ -197,7 +197,7 @@ final class CalcFieldCanvas {
         try {
             if (SqlExpressionGuard.hasDangerousCall(query)) throw AiErrors.error("calc_sql_manual");
         } catch (TokenMgrException unsupported) {
-            requiresManualValidation = true;
+            sqlPreviewUnavailable = true;
         }
     }
 
@@ -213,7 +213,7 @@ final class CalcFieldCanvas {
     private Map<String, SqlOutputFields.Column> verifyOutput(DatasetTableDTO table, AiDatasourceTools.Scope source,
                                                             SqlOutputFields.Evidence evidence) {
         var columns = sqlOutputProof.verify(table, scope.isCross(), metadata.authorize(source), evidence);
-        requiresManualValidation = true;
+        sqlPreviewUnavailable = true;
         return columns;
     }
 

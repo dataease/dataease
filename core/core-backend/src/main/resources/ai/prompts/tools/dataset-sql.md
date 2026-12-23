@@ -82,11 +82,11 @@
 
 ## propose_sql.preview_failed
 
-本次预览失败，原因尚未确认。有独立依据时再修正重验。
+本次预览失败。reason 为 CONNECTION 表示连接失败，TIMEOUT 表示预览超时，READ_ONLY_SETUP 表示连接未能恢复到可查询状态，FAILED 表示原因未明。仅凭这些信息无法判断 SQL 正误，有查询相关的证据时再改写。
 
-## cross.unavailable
+## preview.unavailable
 
-当前执行路径无法提供跨源预览，未生成建议卡。说明限制，无法据此判断 SQL 正误。
+当前执行路径未能提供有效的单行预览，未生成建议卡。
 
 ## cross.execution
 
@@ -94,12 +94,9 @@
 
 区分候选本身与执行时的改写。候选有误时按诊断修正重验。如果引擎拒绝系统添加的部分，改写候选中的引号未必能改变下推语句。没有可行修正时说明报错、已尝试的修正和当前跨源限制。
 
-## propose_sql.parameters_required
+## propose_sql.parameters_invalid
 
-参数无法绑定，本次未执行 SQL，未生成卡片。根据作者需求、sqlBasis 和本轮日期核对参数，保留筛选语义，不猜值。
-
-- 条件有依据或参数写法有误时，提交修正后的 SQL 重验。
-- 确需运行时传值时，保留动态参数，用新的调用编号原样重提这条 SQL。生成卡片后会自动续答。此处 MANUAL_VALIDATION_REQUIRED 表示需要运行时参数，说明由谁传值、为何本次未执行预览，无需作者手动验证。
+核对参数写法后重新提交。每个 $DE_PARAM{...} 条件至少包含一个 $[参数名] 或 $f2cde[系统变量]。使用非空参数名和 systemVariableNames 中的系统变量显示名。采用可选条件时，把所有系统变量都写在对应的条件块内。旧式 ${参数名} 与 $DE_PARAM{...} 分开使用。
 
 ## sqlserver.ordering
 
