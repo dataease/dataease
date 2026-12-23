@@ -633,7 +633,7 @@ public class DatasetSQLBotManage {
                     try {
                         connection.getConnection().close();
                     } catch (SQLException e) {
-                        throw new RuntimeException(e);
+                        LogUtil.error(e);
                     }
                 }
             }
