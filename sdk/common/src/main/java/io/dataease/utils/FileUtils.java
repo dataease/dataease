@@ -146,16 +146,15 @@ public class FileUtils {
                 copyFolder(file.getAbsolutePath(), movePath);
             } else {
                 //如果是文件则复制文件
-                BufferedInputStream in = new BufferedInputStream(new FileInputStream(file));
-                BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(movePath));
+                try (BufferedInputStream in = new BufferedInputStream(new FileInputStream(file));
+                     BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(movePath))) {
 
-                byte[] b = new byte[1024];
-                int temp = 0;
-                while ((temp = in.read(b)) != -1) {
-                    out.write(b, 0, temp);
+                    byte[] b = new byte[1024];
+                    int temp = 0;
+                    while ((temp = in.read(b)) != -1) {
+                        out.write(b, 0, temp);
+                    }
                 }
-                out.close();
-                in.close();
             }
         }
     }
