@@ -10,6 +10,7 @@ import org.apache.http.HttpEntity;
 import org.apache.http.HttpResponse;
 import org.apache.http.HttpStatus;
 import org.apache.http.NameValuePair;
+import org.apache.http.TruncatedChunkException;
 import org.apache.http.client.HttpResponseException;
 import org.apache.http.client.ResponseHandler;
 import org.apache.http.client.config.RequestConfig;
@@ -197,7 +198,15 @@ public class HttpClientUtil {
                 throw new Exception(msg);
             }
             httpGet.abort();
-            if (response.getEntity() != null) response.getEntity().getContent().close();
+            if (response.getEntity() != null) {
+                InputStream content = response.getEntity().getContent();
+                try {
+                    content.close();
+                } catch (TruncatedChunkException e) {
+                    // Closing the stream can drain an unfinished chunk after our intentional abort.
+                    logger.debug("URL 校验成功，主动中止请求后关闭响应流时分块不完整", e);
+                }
+            }
             return true;
         } catch (Exception e) {
             logger.error("HttpClient查询失败", e);
