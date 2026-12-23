@@ -12,6 +12,9 @@ on:
         required: true
         default: "dev-v2"
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
