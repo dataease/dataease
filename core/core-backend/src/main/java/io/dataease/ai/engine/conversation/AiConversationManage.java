@@ -1387,7 +1387,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     // A continuation needs a paired result even for calls that did not run.
                     deferAlternatives = formulaBatch && !AiToolProtocol.invalidResult(result);
                 } else {
-                    stream.result(result);
+                    checkToolResult(run, stream, result);
                 }
                 results.put(request.call().id(), result);
             }
@@ -1471,6 +1471,12 @@ public class AiConversationManage implements AiToolConversationFeature {
         return prepared;
     }
 
+    private static void checkToolResult(Run run, AiRuntimeManage.ToolStreaming stream, String result) {
+        // Editors bound each result here and the entire request (including prior results) at send time.
+        if (run.state.editor != null) AiToolProtocol.checkResultSize(result);
+        else stream.result(result);
+    }
+
     /** Return feedback for the next model request, or null when the tool outcome completes the answer. */
     private String executeTool(Run run, AiRuntimeManage.ToolStreaming stream, AiConversationScene scene, PreparedCall request, boolean formulaBatch) {
         var call = request.call();
@@ -1486,7 +1492,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 run.resultTools.add(previous);
                 if (formulaBatch) {
                     String feedback = scene.modelToolResult(previous.name(), previous.result());
-                    stream.result(feedback);
+                    checkToolResult(run, stream, feedback);
                     return feedback;
                 }
                 return null;
@@ -1524,7 +1530,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (result == null) throw AiErrors.error("tool_result_invalid");
             modelResult = scene.modelToolResult(call.name(), result);
             // A proposal must fit the result budget before it becomes an applicable suggestion.
-            stream.result(modelResult);
+            checkToolResult(run, stream, modelResult);
             if (scene.editorConversation() && scene.proposedContent(call.name(), arguments) != null) {
                 synchronized (run.state) {
                     progress(run);
@@ -1564,6 +1570,13 @@ public class AiConversationManage implements AiToolConversationFeature {
                 result = null;
             if (!recorded && (!(failure instanceof AiErrors.Failure known) || !Set.of("forbidden", "scope_changed", "conflict").contains(known.safeCode())))
                 toolEvent(run, call, "FAILED", arguments, result, failure instanceof AiErrors.Failure reason ? reason.safeCode() : "upstream_failed");
+            if (run.state.editor != null && failure instanceof AiErrors.Failure known && "tool_result_limit".equals(known.safeCode())
+                    && definition.retrySafety() == AiToolProtocol.RetrySafety.READ_ONLY && !definition.editorProposal()
+                    && !"revalidate_current_formula".equals(call.name())) {
+                authorized(run.state, () -> { check(run.state); stream.verifyStep(); return null; });
+                return AiToolProtocol.result(Map.of("status", "TOOL_RESULT_LIMIT", "message",
+                        AiPromptResources.section("conversation.md", "oversizedRead")));
+            }
             throw failure;
         }
         synchronized (run.state) {
