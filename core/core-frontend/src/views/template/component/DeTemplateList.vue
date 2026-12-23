@@ -170,7 +170,7 @@ defineExpose({
       top: 50%;
       right: 10px;
       transform: translateY(-50%);
-      display: none;
+      visibility: hidden;
 
       .el-icon-more {
         width: 24px;
@@ -197,7 +197,7 @@ defineExpose({
       background: rgba(31, 35, 41, 0.1);
 
       .more {
-        display: block;
+        visibility: visible;
       }
     }
   }
