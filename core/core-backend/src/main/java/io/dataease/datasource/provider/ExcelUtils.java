@@ -70,6 +70,7 @@ public class ExcelUtils {
     private static final int CSV_ROW_LENGTH_LIMIT = 1024 * 1024;
     private static final int CSV_COLUMN_LIMIT = 16384;
     private static final int CSV_CELL_LENGTH_LIMIT = 32767;
+    private static final int MAX_REMOTE_URL_LENGTH = 4096;
     private static String path = getExcelPath();
     private static ObjectMapper objectMapper = new ObjectMapper();
 
@@ -924,6 +925,9 @@ public class ExcelUtils {
         File p = new File(path);
         if (!p.exists()) {
             p.mkdirs();
+        }
+        if (remoteExcelRequest.getUrl().trim().length() > MAX_REMOTE_URL_LENGTH) {
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_address_too_long");
         }
         if (remoteExcelRequest.getUrl().trim().startsWith("http")) {
             HttpClientConfig httpClientConfig = new HttpClientConfig();
