@@ -41,7 +41,7 @@ public class InitSqlListener implements ApplicationRunner {
             groupedSqlBlocks.computeIfAbsent(versionGroup, k -> new ArrayList<>()).add(block);
         }
 
-        executeGroups(groupedSqlBlocks, "0", "1", "2", "3", "5");
+        executeGroups(groupedSqlBlocks, "0", "1", "2", "3", "4", "5");
     }
 
     private void executeGroups(Map<String, List<SqlBlock>> groupedSqlBlocks, String... groups) {
