@@ -1,0 +1,32 @@
+name: Traditional Chinese translations
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/zh-tw-check.yml'
+      - 'scripts/check-zh-tw.cjs'
+      - 'core/core-frontend/src/locales/**'
+      - 'core/core-frontend/src/views/menu/spreadsheet/plugins/DataEaseToolbarUIPlugin/locales/**'
+      - 'core/core-frontend/src/views/menu/system/report/deliveryLocale.ts'
+      - 'core/core-frontend/public/tinymce-dataease-private/langs/**'
+      - 'core/core-backend/src/main/resources/i18n/**'
+
+permissions:
+  contents: read
+
+jobs:
+  zh-tw:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Check built-in translations
+        run: |
+          if ! command -v uconv >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends icu-devtools
+          fi
+          npm install --prefix "$RUNNER_TEMP/tw-check" --ignore-scripts --no-audit --no-fund typescript@4.9.5
+          NODE_PATH="$RUNNER_TEMP/tw-check/node_modules" node scripts/check-zh-tw.cjs

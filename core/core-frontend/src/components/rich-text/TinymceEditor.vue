@@ -6,6 +6,8 @@
 <script lang="ts" setup>
 import { ref, toRefs, watch } from 'vue'
 import { formatDataEaseBi, getResourceBaseUrl } from '@/utils/url'
+import { getEditorLanguage } from './editorLanguage'
+import { useI18n } from '@/hooks/web/useI18n'
 import tinymce from 'tinymce/tinymce' // tinymce默认hidden，不引入不显示
 import 'tinymce/tinymce'
 import Editor from '@tinymce/tinymce-vue'
@@ -13,8 +15,6 @@ import 'tinymce/models/dom'
 import 'tinymce/themes/silver'
 // Icon
 import 'tinymce/icons/default'
-// 語言包
-import 'tinymce-i18n/langs6/zh-Hans.js'
 // 引入插件
 // 源代码
 import 'tinymce/plugins/code'
@@ -35,6 +35,7 @@ import 'tinymce/plugins/nonbreaking'
 import 'tinymce/plugins/pagebreak'
 import '@npkg/tinymce-plugins/letterspacing'
 import { propTypes } from '@/utils/propTypes'
+const { t } = useI18n()
 const props = defineProps({
   modelValue: String,
   inline: propTypes.bool.def(true)
@@ -62,8 +63,7 @@ const tinymceId = 'tinymce-view-pf'
 const init = ref({
   selector: '#' + tinymceId,
   toolbar_items_size: 'small',
-  language_url: formatDataEaseBi(`${getResourceBaseUrl()}tinymce-dataease-private/langs/zh_CN.js`), // 汉化路径是自定义的，一般放在public或static里面
-  language: 'zh_CN',
+  ...getEditorLanguage(),
   skin_url: formatDataEaseBi(`${getResourceBaseUrl()}tinymce-dataease-private/skins/ui/oxide`), // 皮肤
   content_css: formatDataEaseBi(
     `${getResourceBaseUrl()}tinymce-dataease-private/skins/content/default/content.css`
@@ -81,7 +81,7 @@ const init = ref({
   fontsize_formats: '12px 14px 16px 18px 20px 22px 24px 28px 32px 36px 48px 56px 72px', // 字体大小
   menubar: false,
   placeholder: '',
-  outer_placeholder: '双击输入文字',
+  outer_placeholder: t('visualization.rich_text_tips'),
   inline: inline.value,
   branding: true,
   relative_urls: false,
