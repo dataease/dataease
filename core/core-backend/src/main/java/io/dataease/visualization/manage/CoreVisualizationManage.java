@@ -291,7 +291,7 @@ public class CoreVisualizationManage {
         Long uid = V3UserUtil.getUid();
         String type = null;
         if (StringUtils.isNotBlank(request.getType())) {
-            BusiResourceEnum busiResourceEnum = BusiResourceEnum.valueOf(request.getType().toUpperCase());
+            BusiResourceEnum busiResourceEnum = BusiResourceEnum.valueOf(request.getType().toUpperCase(Locale.ROOT));
             if (ObjectUtils.isEmpty(busiResourceEnum)) {
                 DEException.throwException("type is invalid");
             }
