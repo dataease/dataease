@@ -103,11 +103,19 @@ public class Utils {
             if (CollectionUtils.isEmpty(ids)) {
                 return originField;
             }
-            // 替换参数
+            // 参数必须来自已声明的参数，且不能覆盖字段引用。
             if (ObjectUtils.isNotEmpty(paramMap)) {
-                Set<Map.Entry<String, String>> entries = paramMap.entrySet();
-                for (Map.Entry<String, String> ele : entries) {
-                    originField = originField.replaceAll("\\[" + ele.getKey() + "]", ele.getValue());
+                Set<String> fieldIds = originFields.stream()
+                        .map(field -> String.valueOf(field.getId())).collect(Collectors.toSet());
+                for (Map.Entry<String, String> ele : paramMap.entrySet()) {
+                    if (fieldIds.contains(ele.getKey())) {
+                        DEException.throwException("Illegal calc param id");
+                    }
+                    validateCalcParamValue(ele.getValue());
+                    String value = ele.getValue();
+                    // 负值不能与公式中的减号组成 SQL 注释。
+                    originField = originField.replace("[" + ele.getKey() + "]",
+                            value.startsWith("-") ? "(" + value + ")" : value);
                 }
             }
             // 替换字段引用
@@ -127,6 +135,8 @@ public class Utils {
                 }
             }
             return originField;
+        } catch (DEException e) {
+            throw e;
         } catch (Exception e) {
             DEException.throwException(Translator.get("i18n_field_circular_error"));
         }
@@ -508,15 +518,29 @@ public class Utils {
         Map<String, String> map = new HashMap<>();
         if (ObjectUtils.isNotEmpty(fieldParam)) {
             for (CalParam param : fieldParam) {
+                if (param == null || StringUtils.isBlank(param.getId())
+                        || !param.getId().matches("(?:params_)?-?[0-9]{1,20}")) {
+                    DEException.throwException("Illegal calc param id");
+                }
+                validateCalcParamValue(param.getValue());
                 map.put(param.getId(), param.getValue());
             }
         }
         if (ObjectUtils.isNotEmpty(chartParam)) {
             for (CalParam param : chartParam) {
-                map.put(param.getId(), param.getValue());
+                if (param != null && map.containsKey(param.getId())) {
+                    validateCalcParamValue(param.getValue());
+                    map.put(param.getId(), param.getValue());
+                }
             }
         }
         return map;
+    }
+
+    private static void validateCalcParamValue(String value) {
+        if (value == null || !value.matches("^-?\\d+(\\.\\d+)?$|^\\d{4}-\\d{2}-\\d{2}([ T]\\d{2}:\\d{2}(:\\d{2})?)?$")) {
+            DEException.throwException("Illegal calc param value");
+        }
     }
 
     private static DsTypeDTO getDs(PluginManageApi pluginManage, String type) {
