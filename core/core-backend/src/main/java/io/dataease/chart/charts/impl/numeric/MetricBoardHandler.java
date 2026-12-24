@@ -537,6 +537,8 @@ public class MetricBoardHandler extends DefaultChartHandler {
         work.setYAxis(metrics.stream().map(f -> BeanUtils.copyBean(new ChartViewFieldDTO(), f)).toList());
         int limit = MAX_CELLS / width;
         if (!primary) {
+            // 聚合条件只筛选本期卡片，基期和趋势按已展示成员独立聚合
+            work.getYAxis().forEach(field -> field.setFilter(List.of()));
             work.setSortPriority(List.of());
         }
         if (!primary || !ChartConstants.VIEW_RESULT_MODE.CUSTOM.equals(work.getResultMode())
