@@ -21,6 +21,7 @@ import io.dataease.dataset.utils.DatasetUtils;
 import io.dataease.dataset.utils.FieldUtils;
 import io.dataease.dataset.utils.SqlUtils;
 import io.dataease.dataset.utils.TableUtils;
+import io.dataease.resource.RootFolderCreatePermissionManage;
 import io.dataease.datasource.dao.auto.repository.CoreDatasourceRepository;
 import io.dataease.datasource.manage.DataSourceManage;
 import io.dataease.datasource.manage.EngineConfigManage;
@@ -101,6 +102,8 @@ public class DatasetDataManage {
     private DataSourceManage dataSourceManage;
     @Resource
     private DatasetCacheManage datasetCacheManage;
+    @Resource
+    private RootFolderCreatePermissionManage rootFolderCreatePermissionManage;
 
     private static Logger logger = LoggerFactory.getLogger(DatasetDataManage.class);
 
@@ -244,6 +247,16 @@ public class DatasetDataManage {
 
     public Map<String, Object> previewDataWithLimit(DatasetGroupInfoDTO datasetGroupInfoDTO, Integer start, Integer count, boolean checkPermission, boolean encode) throws Exception {
         return previewDataWithLimit(datasetGroupInfoDTO, start, count, checkPermission, encode, null, 0, false);
+    }
+
+    /**
+     * 数据集预览入口的目录管理权限校验，与数据集创建保持一致。
+     */
+    public void checkPreviewDataPermission(DatasetGroupInfoDTO dto) {
+        if (dto == null) {
+            return;
+        }
+        rootFolderCreatePermissionManage.check(dto.getPid(), BusiResourceEnum.DATASET);
     }
 
     void validateForSave(DatasetGroupInfoDTO dataset) throws Exception {

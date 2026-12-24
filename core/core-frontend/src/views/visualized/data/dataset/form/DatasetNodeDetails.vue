@@ -34,6 +34,7 @@ const props = defineProps<{
   applyFields: (node: Node, fields: Field[]) => Promise<boolean>
   fieldTypeDrift?: (field: Field) => number | null
   fieldTypeBaseline?: (field: Field) => number | null
+  datasetPid?: string | number
 }>()
 const emit = defineEmits<{
   select: [id: string]
@@ -371,7 +372,8 @@ const preview = async () => {
           }
         ],
         allFields: cloneDeep(currentDsFields.map(field => getDatasetField(field))),
-        isCross: props.isCross
+        isCross: props.isCross,
+        pid: props.datasetPid || undefined
       },
       query
     )

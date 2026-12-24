@@ -412,6 +412,10 @@ let nodeInfo = {
 }
 provideAssistantDataset(() => nodeInfo.id)
 
+const previewDataPermission = () => ({
+  pid: route.query.pid || nodeInfo.pid || undefined
+})
+
 const defaultProps = {
   children: 'children',
   label: 'label'
@@ -1540,7 +1544,13 @@ const verify = () => {
       datasetPreviewLoading.value = true
       const query = previewQuery.start()
       getPreviewData(
-        { union: arr, allFields: allfieldsCopy, isCross: isCross.value, previewFieldId: obj.id },
+        {
+          ...previewDataPermission(),
+          union: arr,
+          allFields: allfieldsCopy,
+          isCross: isCross.value,
+          previewFieldId: obj.id
+        },
         query
       )
         .then(result => {
@@ -1787,7 +1797,10 @@ const datasetPreview = () => {
   const request = ++datasetPreviewRequest
   const query = previewQuery.start()
   datasetPreviewLoading.value = true
-  getPreviewData({ union: arr, allFields: allfields.value, isCross: isCross.value }, query)
+  getPreviewData(
+    { ...previewDataPermission(), union: arr, allFields: allfields.value, isCross: isCross.value },
+    query
+  )
     .then(res => {
       if (request !== datasetPreviewRequest || !query.isCurrent()) return
       columns.value = generateColumns((res.data.fields as Field[]) || [])
@@ -2154,7 +2167,10 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
         >
       </span>
     </div>
-    <dataset-table-details ref="tableDetails" />
+    <dataset-table-details
+      ref="tableDetails"
+      :dataset-pid="route.query.pid || nodeInfo.pid || undefined"
+    />
     <div class="container dataset-db">
       <p
         v-show="editorStep === 'relation' && !showLeft"
@@ -2365,6 +2381,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
             :field-options-text="fieldOptionsText"
             :field-type-drift="getFieldTypeDrift"
             :field-type-baseline="getFieldTypeDriftBaseline"
+            :dataset-pid="route.query.pid || nodeInfo.pid || undefined"
             @field-name="changeNodeFieldName"
             @field-type="changeNodeFieldType"
             @keep-field-type="confirmFieldTypeDriftById"
