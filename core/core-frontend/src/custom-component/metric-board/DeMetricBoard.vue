@@ -42,6 +42,8 @@ interface Result {
   fields: ChartViewField[]
   metricBoardComparisonDetails?: Record<string, ComparisonDetail>
   metricBoardComparisonReasons?: Record<string, Record<string, string>>
+  metricBoardNullRow?: number
+  metricBoardInvalidDate?: boolean
   metricBoardWarning?: string
   metricBoardTrendLimit?: TrendLimit
   metricBoardSecondary?: Result['metricBoard']
@@ -175,7 +177,7 @@ function trendRequest(view: ChartObj, state: ReturnType<typeof queryState>) {
   )
     return
   let scope: MetricScope = 'all'
-  if (!state.combined && !data.value.metricBoardWarning) {
+  if (!state.combined && !data.value.metricBoardWarning && !data.value.metricBoardInvalidDate) {
     if (displayed.main === state.main) scope = 'secondary'
     else if (displayed.secondary === state.secondary) scope = 'main'
   }
@@ -185,6 +187,7 @@ function trendRequest(view: ChartObj, state: ReturnType<typeof queryState>) {
 function mergeTrends(previous: Result, patch: Partial<Result>, scope: MetricScope): Result {
   const result = {
     ...previous,
+    metricBoardInvalidDate: patch.metricBoardInvalidDate,
     metricBoardWarning: patch.metricBoardWarning,
     metricBoardTrendLimit: patch.metricBoardTrendLimit
   }
@@ -440,16 +443,21 @@ const actions = computed(() =>
 )
 function action(option: string) {
   const { field, row } = selected.value
+  const rowIndex = option === 'linkage' ? rows.value.indexOf(row) : -1
+  const exactMember = rowIndex >= 0 && data.value?.metricBoardNullRow != null
   const param = {
     option,
     innerType: 'metric-board',
     viewId: chart.value.id,
     name: field.id,
-    dimensionList: chart.value.xAxis.map(f => ({ ...f, value: row[f.dataeaseName] })),
+    dimensionList: chart.value.xAxis.map(f => ({
+      ...f,
+      value: exactMember && data.value.metricBoardNullRow === rowIndex ? null : row[f.dataeaseName]
+    })),
     quotaList: [{ ...field, value: row[keyOf(field)] }],
     customFilter: chart.value.customFilter
   }
-  if (option === 'linkage') store.addViewTrackFilter(param, runtime.data)
+  if (option === 'linkage') store.addViewTrackFilter({ ...param, exactMember }, runtime.data)
   else if (option === 'jump') {
     if (!store.nowPanelJumpInfo[source(field)] && dim.value) param.name = dim.value.id
     emit('onJumpClick', param)
@@ -504,6 +512,12 @@ defineExpose({ calcData, renderChart, trackMenu, invalidateQuery })
       :style="position"
       @trackClick="action"
     />
+    <div
+      v-if="data?.metricBoardInvalidDate && chart.senior.metricBoard?.trend?.enabled"
+      role="status"
+    >
+      {{ t('chart.mb.reselectDate') }}
+    </div>
     <metric-trend-warning
       v-if="trendWarning"
       :message="trendWarning"

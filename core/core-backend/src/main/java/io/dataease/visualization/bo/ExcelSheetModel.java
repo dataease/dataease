@@ -5,6 +5,7 @@ import lombok.Data;
 import java.io.Serial;
 import java.io.Serializable;
 import java.util.List;
+import java.util.Map;
 
 @Data
 public class ExcelSheetModel implements Serializable {
@@ -18,4 +19,6 @@ public class ExcelSheetModel implements Serializable {
     private List<List<String>> data;
 
     private List<Integer> filedTypes;
+
+    private Map<Integer, String> percentFormats;
 }
