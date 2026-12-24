@@ -77,7 +77,7 @@ public class DynamicCaseNamingStrategy extends CamelCaseToUnderscoresNamingStrat
         currentTableName.set(name.getText());
         Identifier identifier = super.toPhysicalTableName(name, context);
         if (name.getText().startsWith("QRTZ_")) {
-            identifier = Identifier.toIdentifier(name.getText().toUpperCase());
+            identifier = Identifier.toIdentifier(name.getText().toUpperCase(Locale.ROOT));
         }
         // Oracle及兼容数据库(达梦等)特殊处理
         Dialect dialect = context.getDialect();
@@ -93,7 +93,7 @@ public class DynamicCaseNamingStrategy extends CamelCaseToUnderscoresNamingStrat
     public Identifier toPhysicalColumnName(Identifier name, JdbcEnvironment context) {
         Identifier identifier = super.toPhysicalColumnName(name, context);
         if (currentTableName.get().startsWith("QRTZ_")) {
-            identifier = Identifier.toIdentifier(name.getText().toUpperCase());
+            identifier = Identifier.toIdentifier(name.getText().toUpperCase(Locale.ROOT));
         }
         Dialect dialect = context.getDialect();
         if (dialect instanceof SQLServerDialect && "checkpoint".equalsIgnoreCase(identifier.getText())) {
