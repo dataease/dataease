@@ -615,7 +615,7 @@ public class DatasetDataManage {
             // check permission
             BusiPerCheckDTO dto = new BusiPerCheckDTO();
             dto.setId(datasetGroupId);
-            dto.setAuthEnum(AuthEnum.READ);
+            dto.setAuthEnum(withPermissions ? AuthEnum.READ : AuthEnum.MANAGE);
             boolean checked = corePermissionManage.checkAuth(dto);
             if (!checked) {
                 DEException.throwException(Translator.get("i18n_no_dataset_permission"));
