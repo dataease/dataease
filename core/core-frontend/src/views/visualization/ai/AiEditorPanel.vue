@@ -527,7 +527,7 @@ const dashboardPixels = ['left', 'top', 'width', 'height'] as const
 function sameConfig(
   current: NativeCanvasSnapshot,
   before: NativeCanvasSnapshot,
-  context?: Pick<VisualizationContext, 'action' | 'canvasType'>
+  context?: Pick<VisualizationContext, 'action' | 'canvasType' | 'routeContext' | 'targetId'>
 ) {
   // Opening the native inspector resizes the viewport. Dashboard grid units remain authoritative.
   const sameComponents =
@@ -550,11 +550,21 @@ function sameConfig(
     !isEqual(current.canvasStyleData, before.canvasStyleData)
   )
     return false
+  // The native label panel can finish initializing after submission. Restrict default
+  // row normalization to the selected chart during routing and direct or routed edits.
+  const selectedChartId =
+    context?.action === 'route'
+      ? context.routeContext?.layers
+          .find(layer => layer.key === context.routeContext?.activeLayer)
+          ?.components.find(item => item.selected)?.id
+      : context?.action === 'modify' || context?.action === 'layout'
+      ? context.targetId
+      : undefined
   const views = (v: NativeCanvasSnapshot) =>
     Object.fromEntries(
       Object.entries(v.canvasViewInfo).map(([id, view]) => {
         const compared =
-          context?.action === 'check' && v === current
+          v === current && (context?.action === 'check' || id === selectedChartId)
             ? inspectionViewConfig(
                 view,
                 before.canvasViewInfo[id],
