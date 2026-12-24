@@ -1221,26 +1221,69 @@ public class SqlparserUtils {
     private record LiteralSegment(boolean variable, String content) {
     }
 
-    // Match whole quoted tokens so backticks inside literals or native identifiers stay untouched.
-    private static final Pattern QUOTED_SQL = Pattern.compile(
-            "'(?:[^']|'')*+'|\"(?:[^\"]|\"\")*+\"|"
-                    + "(?<![\\p{L}\\p{N}_$])(\\$(?:[\\p{L}_][\\p{L}\\p{N}_]*)?\\$)(?s:.*?)\\1|"
-                    + "`(?<identifier>(?:[^`]|``)*+)`");
-    private static final Pattern BRACKET_QUOTED_SQL = Pattern.compile(QUOTED_SQL.pattern() + "|\\[(?:[^\\]]|\\]\\])*+\\]");
+    // Match only the opening delimiter at the current position, never the body of a dollar quote.
+    private static final Pattern DOLLAR_QUOTE_START =
+            Pattern.compile("(?<![\\p{L}\\p{N}_$])\\$(?:[\\p{L}_][\\p{L}\\p{N}_]*+)?\\$");
 
     static String replaceQuotedIdentifiers(String sql, String prefix, String suffix) {
         if (sql.indexOf('`') < 0 || ("`".equals(prefix) && "`".equals(suffix))) return sql;
-        Matcher matcher = ("[".equals(prefix) ? BRACKET_QUOTED_SQL : QUOTED_SQL).matcher(sql);
-        StringBuilder builder = new StringBuilder();
-        while (matcher.find()) {
-            String name = matcher.group("identifier");
-            if (name == null) continue;
-            name = name.replace("``", "`");
-            if (StringUtils.isNotEmpty(suffix)) name = name.replace(suffix, suffix + suffix);
-            matcher.appendReplacement(builder, Matcher.quoteReplacement(prefix + name + suffix));
+        boolean brackets = "[".equals(prefix);
+        StringBuilder result = null;
+        int copied = 0;
+        Matcher dollar = null;
+        Map<String, Integer> lastTags = null;
+        for (int i = 0; i < sql.length(); i++) {
+            char open = sql.charAt(i);
+            if (open == '$') {
+                if (dollar == null) dollar = DOLLAR_QUOTE_START.matcher(sql).useTransparentBounds(true);
+                if (!dollar.region(i, sql.length()).lookingAt()) continue;
+                String tag = dollar.group();
+                if (lastTags != null && lastTags.getOrDefault(tag, -1) < dollar.end()) continue;
+                int close = sql.indexOf(tag, dollar.end());
+                if (close < 0) {
+                    // Keep searching after an unmatched opener, without rescanning the tail for every tag.
+                    lastTags = lastDollarTags(sql, dollar.end());
+                } else {
+                    i = close + tag.length() - 1;
+                }
+                continue;
+            }
+            if (open != '\'' && open != '"' && open != '`' && !(brackets && open == '[')) continue;
+            int end = closingQuote(sql, i + 1, open == '[' ? ']' : open);
+            if (end < 0) {
+                if (open == '[') brackets = false; // No remaining unescaped closing bracket.
+                continue;
+            }
+            if (open == '`') {
+                if (result == null) result = new StringBuilder(sql.length());
+                String name = sql.substring(i + 1, end).replace("``", "`");
+                if (StringUtils.isNotEmpty(suffix)) name = name.replace(suffix, suffix + suffix);
+                result.append(sql, copied, i).append(prefix).append(name).append(suffix);
+                copied = end + 1;
+            }
+            i = end;
         }
-        matcher.appendTail(builder);
-        return builder.toString();
+        return result == null ? sql : result.append(sql, copied, sql.length()).toString();
+    }
+
+    private static int closingQuote(String sql, int from, char quote) {
+        int end = sql.indexOf(quote, from);
+        while (end >= 0 && end + 1 < sql.length() && sql.charAt(end + 1) == quote) {
+            end = sql.indexOf(quote, end + 2);
+        }
+        return end;
+    }
+
+    private static Map<String, Integer> lastDollarTags(String sql, int from) {
+        Map<String, Integer> last = new HashMap<>();
+        int start = sql.indexOf('$', from);
+        while (start >= 0) {
+            int end = sql.indexOf('$', start + 1);
+            if (end < 0) break;
+            last.put(sql.substring(start, end + 1), start);
+            start = end;
+        }
+        return last;
     }
 
     private String skipPredicate() {
