@@ -135,6 +135,9 @@ public class DataVisualizationServer implements DataVisualizationApi {
     private VisualizationDraftManage visualizationDraftManage;
 
     @Resource
+    private VisualizationPublishValidator publishValidator;
+
+    @Resource
     private ChartDataManage chartDataManage;
 
     @Resource
@@ -336,7 +339,16 @@ public class DataVisualizationServer implements DataVisualizationApi {
         }
     }
 
-    private DataVisualizationInfo requireVisualizationDraftAccess(Long id) {
+    public DataVisualizationInfo requirePublishedVisualizationRead(Long id) {
+        DataVisualizationInfo resource = requireVisualizationPermission(id, AuthEnum.READ);
+        if (!"leaf".equals(resource.getNodeType()) || !Objects.equals(resource.getStatus(), CommonConstants.DV_STATUS.PUBLISHED)
+                && !Objects.equals(resource.getStatus(), CommonConstants.DV_STATUS.SAVED_UNPUBLISHED)) {
+            denyVisualizationRead();
+        }
+        return resource;
+    }
+
+    public DataVisualizationInfo requireVisualizationDraftAccess(Long id) {
         DataVisualizationInfo resource = requireVisualizationResource(id);
         InteractiveAuthApi auth = visualizationAuth(resource);
         if (Objects.equals(resource.getPid(), -1L)) {
@@ -881,9 +893,10 @@ public class DataVisualizationServer implements DataVisualizationApi {
         visualizationDraftManage.lockAndCheck(request);
         Long dvId = request.getId();
         Integer status = request.getStatus();
-        if (status == CommonConstants.DV_STATUS.PUBLISHED
-                && snapshotDataVisualizationInfoRepository.findSnapshotDvInfoEntity(dvId, null).isEmpty()) {
-            throw DEException.of(ErrorCategory.NOT_FOUND, "i18n_error_not_found");
+        if (status == CommonConstants.DV_STATUS.PUBLISHED) {
+            var draft = snapshotDataVisualizationInfoRepository.findSnapshotDvInfoEntity(dvId, null)
+                    .orElseThrow(() -> DEException.of(ErrorCategory.NOT_FOUND, "i18n_error_not_found"));
+            publishValidator.validate(draft);
         }
 
         DataVisualizationInfo visualizationInfo = new DataVisualizationInfo();
@@ -1064,13 +1077,16 @@ public class DataVisualizationServer implements DataVisualizationApi {
         resourceMoveGuard.lock();
         Long sourceDvId = request.getId();
         DataVisualizationInfo source = visualizationDraftManage.lock(sourceDvId);
+        boolean fromDraft = CommonConstants.RESOURCE_TABLE.SNAPSHOT.equals(request.getResourceTable());
+        if (fromDraft) requireVisualizationDraftAccess(sourceDvId);
         Long newDvId = IDUtils.snowID();
         DataVisualizationInfo target = BeanUtils.copyBean(new DataVisualizationInfo(), source);
         target.setId(newDvId);
         target.setPid(-1L);
         target.setName(request.getName());
+        if (fromDraft) target.setStatus(CommonConstants.DV_STATUS.UNPUBLISHED);
         coreVisualizationManage.preInnerSave(target);
-        coreVisualizationManage.copyResource(sourceDvId, newDvId);
+        coreVisualizationManage.copyResource(sourceDvId, newDvId, fromDraft);
         return String.valueOf(newDvId);
     }
 

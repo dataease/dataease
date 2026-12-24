@@ -1,0 +1,434 @@
+package io.dataease.api.ai.conversation;
+
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+
+import java.util.List;
+import java.util.Map;
+
+/** Author-facing projections. Native canvas JSON and model credentials do not cross this contract. */
+public final class AiVisualizationDtos {
+    private AiVisualizationDtos() { }
+
+    /** Editor-only resource scope; group 1 is the native destination folder, including root 0. */
+    public static final String UNSAVED_CANVAS = "new:(0|[1-9][0-9]{0,18}):[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
+
+    public record Field(String id, String name, int deType, String groupType, String dataeaseName,
+                        String type, Integer extField, Integer deExtractType, Integer precision,
+                        Integer scale, String dateFormat, String description, String semantic, boolean agg, Boolean percentPoints,
+                        @JsonIgnore boolean parameterized) {
+        public Field(String id, String name, int deType, String groupType, String dataeaseName,
+                     String type, Integer extField, Integer deExtractType, Integer precision,
+                     Integer scale, String dateFormat, String description, String semantic, boolean agg, Boolean percentPoints) {
+            this(id, name, deType, groupType, dataeaseName, type, extField, deExtractType, precision, scale,
+                    dateFormat, description, semantic, agg, percentPoints, false);
+        }
+        public Field(String id, String name, int deType, String groupType, String dataeaseName,
+                     String type, Integer extField, Integer deExtractType, Integer precision,
+                     Integer scale, String dateFormat, String description, String semantic, boolean agg) {
+            this(id, name, deType, groupType, dataeaseName, type, extField, deExtractType, precision, scale,
+                    dateFormat, description, semantic, agg, null);
+        }
+    }
+    public record Dataset(String id, String name, List<Field> fields) { }
+    public record Dimension(String fieldId, String dateStyle) { }
+    public record Metric(String fieldId, String aggregation, String unit, Boolean percentPoints) {
+        public Metric(String fieldId, String aggregation, String unit) { this(fieldId, aggregation, unit, null); }
+    }
+    public record Filter(String fieldId, String operator, List<String> values) { }
+    public record CreationOverlay(String host, String corner) { }
+    public record CreationSlot(int row, int weight, @JsonInclude(JsonInclude.Include.NON_NULL) Boolean focus,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) CreationOverlay overlay) {
+        public CreationSlot(int row, int weight) {
+            this(row, weight, null, null);
+        }
+    }
+    public record Chart(String key, String title, String type, String datasetId, List<Dimension> dimensions,
+                        List<Metric> metrics, List<Filter> filters, String basis, List<String> questions,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) CreationSlot slot) {
+        public Chart(String key, String title, String type, String datasetId, List<Dimension> dimensions,
+                     List<Metric> metrics, List<Filter> filters, String basis, List<String> questions) {
+            this(key, title, type, datasetId, dimensions, metrics, filters, basis, questions, null);
+        }
+    }
+    public record Query(String key, String title, String datasetId, String fieldId, String control,
+                        List<String> targets, List<String> defaults,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Integer row) {
+        public Query(String key, String title, String datasetId, String fieldId, String control,
+                     List<String> targets, List<String> defaults) {
+            this(key, title, datasetId, fieldId, control, targets, defaults, null);
+        }
+    }
+    public record GridItem(String id, int x, int y, int sizeX, int sizeY, boolean movable, boolean indicator) { }
+    public record DashboardGrid(int columns, List<GridItem> items) { }
+    public record DashboardPlacement(String id, int x, int y, int sizeX, int sizeY) { }
+    public record NativeEdit(double width, double height, Map<String, Object> canvas, List<NativeItem> items,
+                             Map<String, Object> resource) {
+        public NativeEdit(double width, double height, Map<String, Object> canvas, List<NativeItem> items) {
+            this(width, height, canvas, items, null);
+        }
+    }
+    public record NativeItem(String id, String kind, String chartType, Map<String, Object> values,
+                             Map<String, Object> view, Map<String, String> series, Boolean colorThreshold) {
+        public NativeItem(String id, String kind, String chartType, Map<String, Object> values,
+                          Map<String, Object> view, Map<String, String> series) {
+            this(id, kind, chartType, values, view, series, null);
+        }
+    }
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record NativeChange(String op, String scope, String id, Map<String, Object> values, String relativeTo, String place,
+                               Map<String, String> bindingMap) {
+        public NativeChange(String op, String scope, String id, Map<String, Object> values, String relativeTo, String place) {
+            this(op, scope, id, values, relativeTo, place, null);
+        }
+    }
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record NativeRead(String scope, String id, String section) { }
+
+    public record ChartSelection(@NotNull @Valid Proof proof, @NotBlank String datasetId, @NotBlank String type,
+                                 @NotNull @Size(max = 16) List<@NotNull @Valid Dimension> dimensions,
+                                 @NotNull @Size(min = 1, max = 16) List<@NotNull @Valid Metric> metrics) { }
+
+    public record FilterChoice(String label, String datasetId, String fieldId, List<String> targetIds) { }
+    public record FilterField(@NotBlank String datasetId, @NotBlank String fieldId) { }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record FilterSelection(@NotNull @Valid Proof proof, String datasetId, String fieldId,
+                                  @Size(min = 1, max = 64) List<@NotNull @Valid FilterField> fields,
+                                  @Size(max = 100) String componentId,
+                                  @Size(min = 1, max = 64) List<Map<String, Object>> conditions) {
+        public FilterSelection(Proof proof, String datasetId, String fieldId, List<FilterField> fields) {
+            this(proof, datasetId, fieldId, fields, null, null);
+        }
+        public FilterSelection(Proof proof, String datasetId, String fieldId) {
+            this(proof, datasetId, fieldId, null);
+        }
+        public FilterSelection(Proof proof, List<FilterField> fields) {
+            this(proof, null, null, fields);
+        }
+    }
+
+    /** A model-selected editor workflow. Layer aliases only identify entries in this request. */
+    public record Route(String action, String layer, String delivery,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 256) String layerName,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) String placementIntent,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Boolean rearrange,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Boolean review,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 128) List<String> moveOnly,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 20) String specialist) {
+        public Route(String action, String layer, String delivery, String layerName, String placementIntent,
+                     Boolean rearrange, Boolean review, List<String> moveOnly) {
+            this(action, layer, delivery, layerName, placementIntent, rearrange, review, moveOnly, null);
+        }
+        public Route(String action, String layer, String delivery, String layerName, String placementIntent) {
+            this(action, layer, delivery, layerName, placementIntent, null, null, null);
+        }
+        public Route(String action, String layer, String delivery, String layerName) {
+            this(action, layer, delivery, layerName, null);
+        }
+        public Route(String action, String layer, String delivery) {
+            this(action, layer, delivery, null);
+        }
+    }
+    public record RouteItem(String id, Boolean selected) { }
+    public record RouteLayer(String key, String name, List<RouteItem> components) { }
+    public record RouteContext(String activeLayer, String preferredAction, String previousLayer, List<RouteLayer> layers) { }
+
+    /** Editorial advice. A proposed title is signed with the verified component ID and reviewed before application. */
+    public record ReadingSuggestion(String componentId, String reason, String impact, String action,
+                                    @JsonInclude(JsonInclude.Include.NON_NULL) String basis,
+                                    @JsonInclude(JsonInclude.Include.NON_NULL) String suggestedTitle) {
+        public ReadingSuggestion(String componentId, String reason, String impact, String action, String basis) {
+            this(componentId, reason, impact, action, basis, null);
+        }
+        public ReadingSuggestion(String componentId, String reason, String impact, String action) {
+            this(componentId, reason, impact, action, null);
+        }
+    }
+    /** Bounded editor rule observations. These inputs are not publication or authorization decisions. */
+    public record CheckFinding(String componentId, String kind, String reason, Number size,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) PeerComparison peer) {
+        public CheckFinding(String componentId, String kind, String reason, Number size) {
+            this(componentId, kind, reason, size, null);
+        }
+    }
+    public record PeerComparison(List<String> references, String property, String before, String after,
+                                 @JsonInclude(JsonInclude.Include.NON_NULL) Boolean fontSize) {
+        public PeerComparison(List<String> references, String property, String before, String after) {
+            this(references, property, before, after, null);
+        }
+    }
+
+    /** Zero-based rectangles in a single layer, in dashboard cells or screen pixels. */
+    public record CheckRect(String id, double x, double y, double w, double h) { }
+    public record CheckLayer(double width, double height, List<CheckRect> items, @JsonInclude(JsonInclude.Include.NON_NULL) String unit,
+                             @JsonInclude(JsonInclude.Include.NON_NULL) List<String> writableIds,
+                             @JsonInclude(JsonInclude.Include.NON_NULL) Integer viewportRows) {
+        public CheckLayer(double width, double height, List<CheckRect> items, String unit) {
+            this(width, height, items, unit, null, null);
+        }
+        public CheckLayer(double width, double height, List<CheckRect> items) { this(width, height, items, null); }
+    }
+    public record LayoutCandidate(String id, String kind, List<String> references, List<CheckRect> placements) { }
+    public record CheckLayout(List<CheckLayer> layers, List<LayoutCandidate> candidates,
+                              @JsonInclude(JsonInclude.Include.NON_NULL) Boolean modelFirst) {
+        public CheckLayout(List<CheckLayer> layers, List<LayoutCandidate> candidates) { this(layers, candidates, null); }
+    }
+    public record LayoutSuggestion(String candidateId, String reason, String impact,
+                                   @JsonInclude(JsonInclude.Include.NON_NULL) List<String> references,
+                                   @JsonInclude(JsonInclude.Include.NON_NULL) List<CheckRect> placements) {
+        public LayoutSuggestion(String candidateId, String reason, String impact) {
+            this(candidateId, reason, impact, null, null);
+        }
+    }
+
+    public record StylePeerGroup(List<String> members, String reason) { }
+
+    public record DataPreparation(String kind, @JsonInclude(JsonInclude.Include.NON_NULL) String datasetId, String purpose) { }
+
+    public record Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                       List<String> questions, List<String> advice, Integer fontSize,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<DashboardPlacement> placements,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<NativeChange> changes,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<NativeRead> contextReads,
+                       @JsonInclude(JsonInclude.Include.NON_EMPTY) List<FilterChoice> filterChoices,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<String> deletionMovableIds,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) Route route,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<ReadingSuggestion> readingSuggestions,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) String checkFocus,
+                       @JsonInclude(JsonInclude.Include.NON_EMPTY) List<LayoutSuggestion> layoutSuggestions,
+                       @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> verifiedGridCandidateIds,
+                       @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> verifiedLayoutComponentIds,
+                       @JsonInclude(JsonInclude.Include.NON_EMPTY) List<StylePeerGroup> stylePeerGroups,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) DataPreparation dataPreparation) {
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
+                    List<String> deletionMovableIds, Route route, List<ReadingSuggestion> readingSuggestions, String checkFocus,
+                    List<LayoutSuggestion> layoutSuggestions, List<String> verifiedGridCandidateIds, List<String> verifiedLayoutComponentIds,
+                    List<StylePeerGroup> stylePeerGroups) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads, filterChoices,
+                    deletionMovableIds, route, readingSuggestions, checkFocus, layoutSuggestions, verifiedGridCandidateIds,
+                    verifiedLayoutComponentIds, stylePeerGroups, null);
+        }
+
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
+                    List<String> deletionMovableIds, Route route, List<ReadingSuggestion> readingSuggestions, String checkFocus,
+                    List<LayoutSuggestion> layoutSuggestions, List<String> verifiedGridCandidateIds, List<String> verifiedLayoutComponentIds) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads, filterChoices,
+                    deletionMovableIds, route, readingSuggestions, checkFocus, layoutSuggestions, verifiedGridCandidateIds, verifiedLayoutComponentIds, null);
+        }
+
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
+                    List<String> deletionMovableIds, Route route, List<ReadingSuggestion> readingSuggestions, String checkFocus,
+                    List<LayoutSuggestion> layoutSuggestions, List<String> verifiedGridCandidateIds) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads,
+                    filterChoices, deletionMovableIds, route, readingSuggestions, checkFocus, layoutSuggestions,
+                    verifiedGridCandidateIds, null);
+        }
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
+                    List<String> deletionMovableIds, Route route, List<ReadingSuggestion> readingSuggestions, String checkFocus,
+                    List<LayoutSuggestion> layoutSuggestions) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads,
+                    filterChoices, deletionMovableIds, route, readingSuggestions, checkFocus, layoutSuggestions, null);
+        }
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
+                    List<String> deletionMovableIds, Route route, List<ReadingSuggestion> readingSuggestions, String checkFocus) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads,
+                    filterChoices, deletionMovableIds, route, readingSuggestions, checkFocus, null);
+        }
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
+                    List<String> deletionMovableIds, Route route) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads,
+                    filterChoices, deletionMovableIds, route, null, null);
+        }
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
+                    List<String> deletionMovableIds) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes,
+                    contextReads, filterChoices, deletionMovableIds, null);
+        }
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes,
+                    contextReads, filterChoices, null);
+        }
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads) {
+            this(name,layout,theme,charts,queries,questions,advice,fontSize,placements,changes,contextReads,null);
+        }
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, null, null);
+        }
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, null);
+        }
+    }
+
+    /** Only explicit author-visible labels, field bindings and layout are accepted from the editor. */
+    public record Component(String id, String title, String type, String datasetId, Boolean locked,
+                            List<String> fieldIds, Integer fontSize,
+                            @JsonInclude(JsonInclude.Include.NON_NULL) Map<String,List<BoundField>> axes,
+                            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean hasFixedFilters,
+                            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean deletable,
+                            @JsonInclude(JsonInclude.Include.NON_NULL) Double top,
+                            @JsonInclude(JsonInclude.Include.NON_NULL) List<String> removalIds,
+                            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean filterTarget,
+                            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean titleEditable) {
+        public Component(String id, String title, String type, String datasetId, Boolean locked,
+                         List<String> fieldIds, Integer fontSize, Map<String,List<BoundField>> axes, Boolean hasFixedFilters,
+                         Boolean deletable, Double top, List<String> removalIds, Boolean filterTarget) {
+            this(id, title, type, datasetId, locked, fieldIds, fontSize, axes, hasFixedFilters, deletable, top, removalIds, filterTarget, null);
+        }
+        public Component(String id, String title, String type, String datasetId, Boolean locked,
+                         List<String> fieldIds, Integer fontSize, Map<String,List<BoundField>> axes, Boolean hasFixedFilters,
+                         Boolean deletable, Double top, List<String> removalIds) {
+            this(id,title,type,datasetId,locked,fieldIds,fontSize,axes,hasFixedFilters,deletable,top,removalIds,null);
+        }
+        public Component(String id, String title, String type, String datasetId, Boolean locked,
+                         List<String> fieldIds, Integer fontSize, Map<String,List<BoundField>> axes, Boolean hasFixedFilters,
+                         Boolean deletable, Double top) {
+            this(id,title,type,datasetId,locked,fieldIds,fontSize,axes,hasFixedFilters,deletable,top,null);
+        }
+        public Component(String id, String title, String type, String datasetId, Boolean locked,
+                         List<String> fieldIds, Integer fontSize, Map<String,List<BoundField>> axes, Boolean hasFixedFilters) {
+            this(id,title,type,datasetId,locked,fieldIds,fontSize,axes,hasFixedFilters,null,null);
+        }
+        public Component(String id, String title, String type, String datasetId, Boolean locked, List<String> fieldIds, Integer fontSize) {
+            this(id,title,type,datasetId,locked,fieldIds,fontSize,null,null);
+        }
+    }
+    public record BoundField(String fieldId, String aggregation, String dateStyle) { }
+    /** Author-visible, completed editor turns. Message contents are resolved from server-owned receipts. */
+    public record DialogueTurn(Proof proof, String state, List<String> targetIds) { }
+
+    /** A native toolbar entry actually offered by the current editor. The server verifies the type independently. */
+    public record AddableComponent(String component, String innerType, String label, @JsonInclude(JsonInclude.Include.NON_NULL) List<String> axes) {
+        public AddableComponent(String component, String innerType, String label) { this(component,innerType,label,null); }
+    }
+
+    public record Open(String action, String canvasType, List<String> datasetIds, String targetId,
+                       String draftRevision, String layout, String theme, List<Component> components, Plan plan, String purpose,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) DashboardGrid dashboardGrid,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) NativeEdit nativeEdit,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<NativeRead> nativeReads,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<DialogueTurn> dialogue,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<AddableComponent> addableComponents,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) @Valid FilterSelection filterChoice,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) RouteContext routeContext,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) Route route,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) @Valid ChartSelection chartChoice,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) Boolean presetOnly,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<CheckFinding> checkFindings,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) CheckLayout checkLayout) {
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
+                    String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid,
+                    NativeEdit nativeEdit, List<NativeRead> nativeReads, List<DialogueTurn> dialogue,
+                    List<AddableComponent> addableComponents, FilterSelection filterChoice, RouteContext routeContext, Route route,
+                    ChartSelection chartChoice, Boolean presetOnly, List<CheckFinding> checkFindings) {
+            this(action, canvasType, datasetIds, targetId, draftRevision, layout, theme, components, plan, purpose,
+                    dashboardGrid, nativeEdit, nativeReads, dialogue, addableComponents, filterChoice, routeContext, route,
+                    chartChoice, presetOnly, checkFindings, null);
+        }
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
+                    String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid,
+                    NativeEdit nativeEdit, List<NativeRead> nativeReads, List<DialogueTurn> dialogue,
+                    List<AddableComponent> addableComponents, FilterSelection filterChoice, RouteContext routeContext, Route route,
+                    ChartSelection chartChoice, Boolean presetOnly) {
+            this(action, canvasType, datasetIds, targetId, draftRevision, layout, theme, components, plan, purpose,
+                    dashboardGrid, nativeEdit, nativeReads, dialogue, addableComponents, filterChoice, routeContext, route,
+                    chartChoice, presetOnly, null);
+        }
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
+                    String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid,
+                    NativeEdit nativeEdit, List<NativeRead> nativeReads, List<DialogueTurn> dialogue,
+                    List<AddableComponent> addableComponents, FilterSelection filterChoice, RouteContext routeContext, Route route,
+                    ChartSelection chartChoice) {
+            this(action, canvasType, datasetIds, targetId, draftRevision, layout, theme, components, plan, purpose, dashboardGrid,
+                    nativeEdit, nativeReads, dialogue, addableComponents, filterChoice, routeContext, route, chartChoice, null);
+        }
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
+                    String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid,
+                    NativeEdit nativeEdit, List<NativeRead> nativeReads, List<DialogueTurn> dialogue,
+                    List<AddableComponent> addableComponents, FilterSelection filterChoice, RouteContext routeContext, Route route) {
+            this(action, canvasType, datasetIds, targetId, draftRevision, layout, theme, components, plan, purpose, dashboardGrid,
+                    nativeEdit, nativeReads, dialogue, addableComponents, filterChoice, routeContext, route, null);
+        }
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId,
+                    String draftRevision, String layout, String theme, List<Component> components, Plan plan, String purpose,
+                    DashboardGrid dashboardGrid, NativeEdit nativeEdit, List<NativeRead> nativeReads,
+                    List<DialogueTurn> dialogue, List<AddableComponent> addableComponents, FilterSelection filterChoice) {
+            this(action, canvasType, datasetIds, targetId, draftRevision, layout, theme, components, plan, purpose,
+                    dashboardGrid, nativeEdit, nativeReads, dialogue, addableComponents, filterChoice, null, null);
+        }
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
+                    String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid,
+                    NativeEdit nativeEdit, List<NativeRead> nativeReads, List<DialogueTurn> dialogue, List<AddableComponent> addableComponents) {
+            this(action,canvasType,datasetIds,targetId,draftRevision,layout,theme,components,plan,purpose,dashboardGrid,nativeEdit,nativeReads,dialogue,addableComponents,null);
+        }
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
+                    String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid,
+                    NativeEdit nativeEdit, List<NativeRead> nativeReads, List<DialogueTurn> dialogue) {
+            this(action, canvasType, datasetIds, targetId, draftRevision, layout, theme, components, plan, purpose,
+                    dashboardGrid, nativeEdit, nativeReads, dialogue, null);
+        }
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
+                    String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid,
+                    NativeEdit nativeEdit, List<NativeRead> nativeReads) {
+            this(action, canvasType, datasetIds, targetId, draftRevision, layout, theme, components, plan, purpose,
+                    dashboardGrid, nativeEdit, nativeReads, null);
+        }
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
+                    String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid) {
+            this(action, canvasType, datasetIds, targetId, draftRevision, layout, theme, components, plan, purpose, dashboardGrid, null, null);
+        }
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
+                    String layout, String theme, List<Component> components, Plan plan, String purpose) {
+            this(action, canvasType, datasetIds, targetId, draftRevision, layout, theme, components, plan, purpose, null);
+        }
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
+                    String layout, String theme, List<Component> components, Plan plan) {
+            this(action, canvasType, datasetIds, targetId, draftRevision, layout, theme, components, plan, null);
+        }
+    }
+    public record ReadChart(String viewId, io.dataease.extensions.view.dto.ChartExtRequest chartExtRequest) { }
+    public record Read(String canvasType, List<ReadChart> charts) { }
+    public record Proof(@NotBlank String sessionId, @NotBlank String executionId,
+                        @NotBlank String contextVersion, @NotBlank String draftVersion) { }
+    public record Application(@NotBlank String contextVersion, @NotBlank String draftVersion,
+                              @NotBlank String action, @NotBlank String canvasType,
+                              @NotBlank String resourceId, @NotNull Plan plan) { }
+    public record LinkageApplication(@Valid @NotNull Application application, String expectedContentId) { }
+    public record OuterParamApplication(@Valid @NotNull Application application, String expectedContentId, boolean commit) { }
+    public record OuterParamResult(String contentId, Map<String,Object> before, Map<String,Object> after) { }
+    public record AppliedLinkages(String contentId, Map<String, List<String>> trackInfo) { }
+
+    public record JumpApplication(@Valid @NotNull Application application, String expectedContentId, String previewDigest, boolean commit) { }
+    public record JumpResult(String contentId, String digest, Map<String,List<String>> before, Map<String,List<String>> after,
+                             Map<String,Boolean> switches, io.dataease.api.visualization.response.VisualizationLinkJumpBaseResponse jumpInfo,
+                             @JsonInclude(JsonInclude.Include.NON_NULL) AppliedLinkages linkages) {
+        public JumpResult(String contentId, String digest, Map<String,List<String>> before, Map<String,List<String>> after,
+                          Map<String,Boolean> switches, io.dataease.api.visualization.response.VisualizationLinkJumpBaseResponse jumpInfo) {
+            this(contentId, digest, before, after, switches, jumpInfo, null);
+        }
+    }
+}

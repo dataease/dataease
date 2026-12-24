@@ -1,0 +1,354 @@
+export type AuthoringCanvasType = 'dashboard' | 'dataV'
+export type AuthoringAction = 'create' | 'add' | 'modify' | 'layout' | 'check'
+export interface AuthoringRoute {
+  action: AuthoringAction | 'arrange'
+  layer: string
+  layerName?: string
+  delivery: 'preview' | 'apply' | 'chooseFields'
+  placementIntent?: 'specified'
+  rearrange?: boolean
+  review?: boolean
+  moveOnly?: string[]
+  specialist?: 'style' | 'data' | 'derive' | 'filters' | 'interactions' | 'mobile' | 'rebind'
+}
+export interface AuthoringRouteContext {
+  activeLayer: string
+  previousLayer?: string
+  preferredAction?: AuthoringAction
+  layers: {
+    key: string
+    name: string
+    components: { id: string; selected?: boolean }[]
+  }[]
+}
+export type AuthoringChartType = 'indicator' | 'bar' | 'line' | 'pie' | 'table' | 'dual'
+export type AuthoringControl = 'date-range' | 'single' | 'multiple' | 'text'
+
+export interface AuthoringField {
+  id: string
+  name: string
+  deType: number
+  groupType: string
+  dataeaseName?: string
+  type?: string
+  extField?: number
+  deExtractType?: number
+  precision?: number
+  scale?: number
+  dateFormat?: string
+  description?: string
+  semantic?: string
+  agg?: boolean
+  percentPoints?: boolean | null
+}
+
+export interface AuthoringDataset {
+  id: string
+  name: string
+  fields: AuthoringField[]
+}
+
+export const authoringAxisNames = [
+  'xAxis',
+  'xAxisExt',
+  'yAxis',
+  'yAxisExt',
+  'extStack',
+  'extBubble',
+  'extColor',
+  'extLabel',
+  'extTooltip',
+  'flowMapStartName',
+  'flowMapEndName',
+  'drillFields'
+] as const
+
+export interface AuthoringDimension {
+  fieldId: string
+  dateStyle?: string
+}
+
+export interface AuthoringMetric {
+  fieldId: string
+  aggregation: string
+  percentPoints?: boolean | null
+  unit?: string
+}
+
+export interface AuthoringChart {
+  slot?: {
+    row: number
+    weight: number
+    focus?: boolean
+    overlay?: { host: string; corner: 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight' }
+  }
+  key: string
+  title: string
+  type: AuthoringChartType
+  datasetId: string
+  dimensions: AuthoringDimension[]
+  metrics: AuthoringMetric[]
+  filters?: {
+    fieldId: string
+    operator?: 'eq' | 'not_eq' | 'in' | 'not_in' | 'between'
+    values: string[]
+  }[]
+  questions?: string[]
+  basis?: string
+}
+
+export interface AuthoringQuery {
+  row?: number
+  key: string
+  title: string
+  datasetId: string
+  fieldId: string
+  control: AuthoringControl
+  targets: string[]
+  defaults: string[]
+}
+
+export interface DashboardRectangle {
+  x: number
+  y: number
+  sizeX: number
+  sizeY: number
+}
+
+export interface DashboardPlacement extends DashboardRectangle {
+  id: string
+}
+
+export type NativeInsertionPlacement = 'auto' | 'top' | DashboardRectangle
+
+export interface DashboardGrid {
+  columns: number
+  items: (DashboardPlacement & { movable: boolean; indicator: boolean })[]
+}
+
+export type NativeEditScope = 'canvasStyleData' | 'componentData' | 'canvasViewInfo' | 'dvInfo'
+export type NativeValues = Record<string, unknown>
+export interface NativeEditContext {
+  width: number
+  height: number
+  canvas: NativeValues
+  resource?: NativeValues
+  items: {
+    id: string
+    kind: string
+    chartType: string
+    values: NativeValues
+    view: NativeValues
+    series?: Record<string, string>
+    colorThreshold?: boolean
+  }[]
+}
+export interface NativeContextRead {
+  scope: NativeEditScope | 'container'
+  id?: string
+  section: string
+}
+export interface NativeInsertionEntry {
+  component: string
+  innerType: string
+  label: string
+  axes?: string[]
+}
+export interface NativeSourceAxisField {
+  fieldId: string
+  aggregation?: string
+  dateStyle?: string
+}
+export interface NativeInsertionBindings {
+  datasetId: string
+  axes?: Record<string, string[]>
+  dimensions?: AuthoringDimension[]
+  metrics?: AuthoringMetric[]
+  filters?: AuthoringChart['filters']
+}
+export interface NativeInsertionValues {
+  '/placement'?: NativeInsertionPlacement
+  '/component': string
+  '/innerType'?: string
+  '/name'?: string
+  '/text'?: string
+  '/url'?: string
+  '/images'?: { name: string; url: string }[]
+  '/carousel'?: boolean
+  '/interval'?: number
+  '/bindings'?: NativeInsertionBindings
+  '/material'?: { materialName: string; reference: string }
+  '/resourceId'?: string
+  '/resourceName'?: string
+  '/sourceId'?: string
+  '/sourceName'?: string
+  '/sourceVersion'?: string
+  '/adaptTheme'?: boolean
+}
+export type NativeEditChange =
+  | {
+      op: 'reviseChart'
+      scope: 'canvasViewInfo'
+      id: string
+      values: { '/type': string; '/bindings': NativeInsertionBindings }
+    }
+  | { op: 'addComponent'; scope: 'componentData'; id?: never; values: NativeInsertionValues }
+  | {
+      op: 'addQuery'
+      scope: 'componentData'
+      id?: never
+      values: {
+        '/conditions': unknown[]
+        '/includeNewCharts'?: true
+        '/placement'?: NativeInsertionPlacement
+        '/name'?: string
+      }
+    }
+  | { op: 'delete'; scope: 'componentData'; id: string; values?: never }
+  | {
+      op: 'set'
+      scope: NativeEditScope
+      id?: string
+      values: NativeValues
+      bindingMap?: Record<string, string>
+    }
+  | {
+      op: 'reorder'
+      scope: 'componentData'
+      id: string
+      relativeTo: string
+      place: 'before' | 'after'
+    }
+
+export interface AuthoringFilterField {
+  datasetId: string
+  fieldId: string
+}
+
+export interface AuthoringFilterChoice extends AuthoringFilterField {
+  label: string
+  targetIds: string[]
+}
+
+export interface AuthoringFilterCondition extends AuthoringFilterField {
+  name: string
+  displayType: string
+  multiple?: boolean
+  defaults?: string[]
+  relativeRange?: string
+  targets: Record<string, string>
+}
+
+export type AuthoringCheckFocus = 'all' | 'font' | 'unit' | 'data' | 'layout' | 'style'
+export interface AuthoringLayoutRect {
+  id: string
+  x: number
+  y: number
+  w: number
+  h: number
+}
+export interface AuthoringLayoutCandidate {
+  id: string
+  kind: 'closeGap' | 'balanceSize' | 'fillGrid' | 'modelGrid' | 'modelScreen'
+  references: string[]
+  placements: AuthoringLayoutRect[]
+}
+export interface AuthoringCheckLayout {
+  modelFirst?: boolean
+  layers: {
+    unit: 'grid' | 'px'
+    width: number
+    height: number
+    items: AuthoringLayoutRect[]
+    viewportRows?: number
+    writableIds?: string[]
+  }[]
+  candidates: AuthoringLayoutCandidate[]
+}
+export interface AuthoringLayoutSuggestion {
+  candidateId: string
+  references?: string[]
+  placements?: AuthoringLayoutRect[]
+  reason: string
+  impact: string
+}
+export interface AuthoringReadingSuggestion {
+  suggestedTitle?: string
+  basis?: AuthoringCheckFinding['reason'] | 'visibleTitle' | 'layoutGeometry'
+  componentId: string
+  reason: string
+  impact: string
+  action: string
+}
+
+export interface AuthoringCheckFinding {
+  componentId?: string
+  kind: 'required' | 'recommended' | 'unchecked'
+  reason:
+    | 'bounds'
+    | 'source'
+    | 'fields'
+    | 'binding'
+    | 'emptyQuery'
+    | 'small'
+    | 'unit'
+    | 'business'
+    | 'title'
+    | 'colors'
+    | 'peerStyle'
+    | 'peerStyleDifference'
+    | 'peerAxisUnit'
+    | 'peerAlignment'
+    | 'query'
+    | 'catalog'
+  size?: number
+  peer?: {
+    references: string[]
+    property: string
+    before: string
+    after: string
+    fontSize?: boolean
+  }
+}
+
+export interface AuthoringStylePeerGroup {
+  members: string[]
+  reason: string
+}
+
+export interface AuthoringDataPreparation {
+  kind: 'calculation' | 'sql'
+  datasetId?: string
+  purpose: string
+}
+
+export interface AuthoringPlan {
+  dataPreparation?: AuthoringDataPreparation
+  stylePeerGroups?: AuthoringStylePeerGroup[]
+  verifiedLayoutComponentIds?: string[]
+  verifiedGridCandidateIds?: string[]
+  layoutSuggestions?: AuthoringLayoutSuggestion[]
+  readingSuggestions?: AuthoringReadingSuggestion[]
+  checkFocus?: AuthoringCheckFocus
+  route?: AuthoringRoute
+  deletionMovableIds?: string[]
+  filterChoices?: AuthoringFilterChoice[]
+  changes?: NativeEditChange[]
+  contextReads?: NativeContextRead[]
+  placements?: DashboardPlacement[]
+  name: string
+  layout: string
+  theme: string
+  charts: AuthoringChart[]
+  queries: AuthoringQuery[]
+  questions: string[]
+  advice: string[]
+  fontSize?: number
+}
+
+export interface AuthoringProof {
+  sessionId: string
+  executionId: string
+  contextVersion: string
+  draftVersion: string
+}

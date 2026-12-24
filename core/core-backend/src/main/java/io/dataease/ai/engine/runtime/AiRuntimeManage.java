@@ -339,7 +339,8 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         private final CoreAiSetting settings;
         private Runnable verify;
         private final Runnable delivery;
-        private final AiTransport.Stream stream;
+        private AiTransport.Stream stream;
+        private boolean dataReviewed, delegated, closed;
         private final ModelSnapshot model;
         private final AiRecovery recovery;
         private Streaming(Context context, Prompt prompt, AiConfigurationManage.Connection connection, CoreAiSetting settings, Runnable verify, Runnable delivery, ModelSnapshot model, Integer maxRequests) {
@@ -363,7 +364,45 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                         context.background() ? delta : text::append, () -> { text.finish(); completed.run(); }, failed, recovery);
             } finally { connection = null; prompt = null; verify = null; }
         }
+        /** A bounded read-only review may precede the existing layout stage of a multi-source draft. */
+        public synchronized void reviewData(Prompt input, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
+                                            Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            if (dataReviewed || delegated || !"development-assistant".equals(context.feature())) throw AiErrors.error("cancelled");
+            dataReviewed = true;
+            startDelegate(input, deadline, progress, delta, completed, failed);
+        }
+
+        /** Run one server-authored follow-up under the accepted model, identity, audit and request budget. */
+        public synchronized void delegate(Prompt input, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
+                                          Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            if (delegated) throw AiErrors.error("cancelled");
+            delegated = true;
+            startDelegate(input, deadline, progress, delta, completed, failed);
+        }
+
+        private void startDelegate(Prompt input, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
+                                   Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            if (closed || context.background() || context.snapshot() == null) throw AiErrors.error("cancelled");
+            progress.run();
+            recovery.usage().requireRemaining();
+            var accepted = resolve(context, settings);
+            Prompt child = AiPromptPolicy.constrain(input, accepted.getModelIdentifier(), settings.getMaxOutputTokens(),
+                    settings.getMaxInputChars(), json, accepted.getOutputTokenParameter());
+            var original = context.scope();
+            var scope = new AiDataScope(original.reference(), original.permissionVersion(), AiPromptFingerprint.of(child), false, null);
+            // The shared admission ticket tracks the whole turn. Keep the shorter stage deadline for transport.
+            long stageDeadline = Math.min(context.deadline(), deadline);
+            Context childContext = new Context(context.executionId(), context.feature(), context.actorId(), context.organizationId(), false,
+                    stageDeadline, null, context.proxyBinding(), null, null, scope,
+                    context.deployment(), context.usageRevision(), context.snapshot());
+            Runnable recheck = () -> { resolve(childContext, settings); inspect(childContext, child); };
+            var childConnection = new AiConfigurationManage.Connection(accepted.getId(), accepted.getConfigRevision(), accepted.getProvider(),
+                    accepted.getBaseUrl(), secrets.decrypt(accepted.getKeyEnvelope(), accepted.getId()), accepted.getModelIdentifier());
+            stream = transport.stream(true);
+            stream.start(childConnection, settings, child, stageDeadline, recheck, progress, delta, completed, failed, recovery);
+        }
         @Override public synchronized void close() {
+            closed = true;
             stream.close();
             // A background attempt owns its audit outcome, even when transport closes before commit.
             if (!context.background()) { context.close(); finishAudit("CANCELLED"); }

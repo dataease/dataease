@@ -457,8 +457,7 @@ export function applyLabelTextStyle(
   if (Array.isArray(label.seriesLabelFormatter)) label.seriesLabelFormatter.forEach(update)
 }
 
-export function adaptCurTheme(customStyle, customAttr) {
-  const canvasStyle = dvMainStore.canvasStyleData
+export function adaptCurTheme(customStyle, customAttr, canvasStyle = dvMainStore.canvasStyleData) {
   const themeColor = canvasStyle.dashboard.themeColor
   if (themeColor === 'light') {
     recursionThemTransObj(THEME_STYLE_TRANS_MAIN, customStyle, LIGHT_THEME_COLOR_MAIN)
@@ -567,7 +566,13 @@ export function adaptTitleFontFamilyAll(fontFamily) {
   })
 }
 
-export function adaptCurThemeCommonStyle(component) {
+export function adaptComponentTheme(
+  component,
+  canvasStyle: typeof dvMainStore.canvasStyleData,
+  views: Record<string, ChartObj>,
+  resourceType: string,
+  redraw?: (id: string, view: ChartObj) => void
+) {
   const currentBackgroundColor = component.commonBackground?.backgroundColor
   const isDefaultTabBackground =
     component.component === 'DeTabs' &&
@@ -580,7 +585,7 @@ export function adaptCurThemeCommonStyle(component) {
   }
   // 背景融合-Begin 如果是大屏['CanvasBoard', 'CanvasIcon', 'Picture']组件不需要设置背景
   if (
-    dvMainStore.dvInfo.type === 'dataV' &&
+    resourceType === 'dataV' &&
     [
       'CanvasBoard',
       'CanvasIcon',
@@ -596,8 +601,8 @@ export function adaptCurThemeCommonStyle(component) {
     component.commonBackground['backgroundColorSelect'] = false
     component.commonBackground['innerPadding'] = 0
   } else {
-    const themeColor = dvMainStore.canvasStyleData.dashboard.themeColor
-    const commonStyle = dvMainStore.canvasStyleData.component.chartCommonStyle
+    const themeColor = canvasStyle.dashboard.themeColor
+    const commonStyle = canvasStyle.component.chartCommonStyle
     for (const key in commonStyle) {
       component.commonBackground[key] = commonStyle[key]
     }
@@ -612,7 +617,7 @@ export function adaptCurThemeCommonStyle(component) {
   // 背景融合-End
   // 通用样式-Begin
   if (component.style.color) {
-    if (dvMainStore.canvasStyleData.dashboard.themeColor === 'light') {
+    if (canvasStyle.dashboard.themeColor === 'light') {
       component.style.color = LIGHT_THEME_COLOR_MAIN
     } else {
       component.style.color = DARK_THEME_COLOR_MAIN
@@ -620,18 +625,18 @@ export function adaptCurThemeCommonStyle(component) {
   }
   if (component.component === 'UserView') {
     // 图表-Begin
-    const curViewInfo = dvMainStore.canvasViewInfo[component.id]
-    if (curViewInfo.configError) return
-    adaptCurTheme(curViewInfo.customStyle, curViewInfo.customAttr)
-    adaptTitleFontFamily(dvMainStore.canvasStyleData.fontFamily, curViewInfo)
-    useEmitt().emitter.emit('renderChart-' + component.id, curViewInfo)
+    const curViewInfo = views[component.id]
+    if (!curViewInfo || curViewInfo.configError) return component
+    adaptCurTheme(curViewInfo.customStyle, curViewInfo.customAttr, canvasStyle)
+    adaptTitleFontFamily(canvasStyle.fontFamily, curViewInfo)
+    redraw?.(component.id, curViewInfo)
     // 图表-Begin
   } else if (component.component === 'Group') {
     component.propValue?.forEach(groupItem => {
-      adaptCurThemeCommonStyle(groupItem)
+      adaptComponentTheme(groupItem, canvasStyle, views, resourceType, redraw)
     })
   } else if (['DeTabs', 'DeScreen'].includes(component.component)) {
-    if (dvMainStore.canvasStyleData.dashboard.themeColor === 'light') {
+    if (canvasStyle.dashboard.themeColor === 'light') {
       component.style.headFontColor = LIGHT_THEME_COLOR_MAIN
       component.style.headFontActiveColor = LIGHT_THEME_COLOR_MAIN
     } else {
@@ -640,17 +645,27 @@ export function adaptCurThemeCommonStyle(component) {
     }
     component.propValue?.forEach(tabItem => {
       tabItem.componentData?.forEach(tabComponent => {
-        adaptCurThemeCommonStyle(tabComponent)
+        adaptComponentTheme(tabComponent, canvasStyle, views, resourceType, redraw)
       })
     })
   } else if (component.component === 'VQuery') {
-    const viewInfo = dvMainStore.canvasViewInfo[component.id]
+    const viewInfo = views[component.id]
     if (viewInfo) {
-      adaptCurThemeFilterStyleAllKeyComponent(viewInfo)
+      adaptCurThemeFilterStyleAllKeyComponent(viewInfo, canvasStyle.component.filterStyle)
     }
   }
 
   return component
+}
+
+export function adaptCurThemeCommonStyle(component) {
+  return adaptComponentTheme(
+    component,
+    dvMainStore.canvasStyleData,
+    dvMainStore.canvasViewInfo,
+    dvMainStore.dvInfo.type,
+    (id, view) => useEmitt().emitter.emit('renderChart-' + id, view)
+  )
 }
 
 export function adaptCurThemeCommonStyleAll() {
@@ -673,9 +688,11 @@ interface CanvasViewInfo {
 const colors = ['labelColor', 'borderColor', 'text', 'bgColor']
 const colorsSwitch = ['borderShow', 'textColorShow', 'bgColorShow']
 
-export function adaptCurThemeFilterStyleAllKeyComponent(component) {
+export function adaptCurThemeFilterStyleAllKeyComponent(
+  component,
+  filterStyle = dvMainStore.canvasStyleData.component.filterStyle
+) {
   if (!component.configError && isFilterComponent(component.type)) {
-    const filterStyle = dvMainStore.canvasStyleData.component.filterStyle
     colors.forEach(styleKey => {
       component.customStyle.component[styleKey] = filterStyle[styleKey]
       const index = colors.indexOf(styleKey)

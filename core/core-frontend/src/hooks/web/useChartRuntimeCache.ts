@@ -1,4 +1,12 @@
-import { inject, onBeforeUnmount, provide, shallowReactive, watch, type InjectionKey } from 'vue'
+import {
+  inject,
+  onBeforeUnmount,
+  provide,
+  ref,
+  shallowReactive,
+  watch,
+  type InjectionKey
+} from 'vue'
 import type { SpreadSheet } from '@antv/s2'
 import type { JumpQuerySelections } from '@/hooks/web/useFilter'
 import { cloneDeep } from 'lodash-es'
@@ -9,6 +17,7 @@ export interface CanvasIdentity {
   name?: string
 }
 const canvasContextKey: InjectionKey<() => CanvasRuntime> = Symbol('canvas-runtime-context')
+const previewVisibilityKey: InjectionKey<() => boolean> = Symbol('preview-visibility')
 
 export interface ChartRuntimeSnapshot {
   canvasInfo?: CanvasIdentity
@@ -23,16 +32,40 @@ export interface ChartRuntimeCache extends ChartRuntimeSnapshot {
   originData?: Partial<Chart['data']>
   pureData?: Partial<Chart['data']>
   pageInfo?: { currentPage: number; pageSize: number; total?: number }
+  reading?: {
+    viewId: string
+    title: string
+    chartExtRequest: Chart['chartExtRequest']
+    version: number
+  }
+  beginReading: () => void
+  finishReading: (view: Chart) => void
+  readonly readingVisible: boolean
   readonly legacy: boolean
   readonly publishToStore: boolean
   setDetails: (response: Partial<Chart>) => void
   snapshot: () => ChartRuntimeSnapshot | undefined
 }
-const key: InjectionKey<ChartRuntimeCache> = Symbol('chart-runtime')
+const key: InjectionKey<ChartRuntimeCache | undefined> = Symbol('chart-runtime')
 const runtimes = new Map<string, ChartRuntimeCache>()
 let sequence = 0
+const readingRevision = ref(0)
+const readableTypes = new Set([
+  'bar',
+  'bar-group',
+  'bar-horizontal',
+  'line',
+  'pie',
+  'indicator',
+  'table-normal',
+  'chart-mix-group',
+  'chart-mix-dual-line'
+])
 
 export const useChartRuntimeCache = () => inject(key, undefined)
+
+/** A nested preview creates its own runtime even when it renders the same view ID. */
+export const isolateChartRuntime = () => provide(key, undefined)
 
 export const provideChartRuntimeCache = (
   getView: () => Chart | undefined,
@@ -40,6 +73,7 @@ export const provideChartRuntimeCache = (
   getCanvasInfo?: () => CanvasIdentity
 ) => {
   const canvasContext = inject(canvasContextKey, undefined)
+  const previewVisible = inject(previewVisibilityKey, undefined)
   const parent = useChartRuntimeCache()
   if (parent && getView()?.id && parent.view?.id === getView()?.id) return parent
   const cache: ChartRuntimeCache = shallowReactive<ChartRuntimeCache>({
@@ -50,6 +84,9 @@ export const provideChartRuntimeCache = (
     get view() {
       return getView()
     },
+    get readingVisible() {
+      return previewVisible?.() ?? true
+    },
     get legacy() {
       const view = getView()
       return !!(view?.isPlugin || (typeof view?.plugin === 'object' && view.plugin?.isPlugin))
@@ -58,6 +95,30 @@ export const provideChartRuntimeCache = (
       return ['canvas', 'canvasDataV', 'edit'].includes(getPosition())
     },
     request: getView()?.chartExtRequest,
+    beginReading() {
+      if (cache.reading) {
+        cache.reading = undefined
+        readingRevision.value++
+      }
+    },
+    finishReading(view) {
+      if (
+        getPosition() !== 'preview' ||
+        !cache.canvasInfo?.id ||
+        cache.legacy ||
+        !readableTypes.has(view.type) ||
+        view.calParams?.length ||
+        !view.yAxis?.length
+      )
+        return
+      const request = view.chartExtRequest || {}
+      cache.reading = {
+        viewId: String(view.id),
+        title: view.title || view.name,
+        chartExtRequest: cloneDeep(request),
+        version: ++readingRevision.value
+      }
+    },
     setDetails(response) {
       cache.data = response.data
       // 保留本实例的数据集参数，预览不能写入另一个画布的图表配置。
@@ -84,6 +145,7 @@ export const provideChartRuntimeCache = (
   runtimes.set(cache.id, cache)
   provide(key, cache)
   const reset = () => {
+    cache.beginReading()
     cache.data = undefined
     cache.originData = undefined
     cache.pureData = undefined
@@ -109,6 +171,29 @@ export const collectChartRuntimeCaches = (root: HTMLElement) => {
   return [...ids].map(id => runtimes.get(id)).filter((cache): cache is ChartRuntimeCache => !!cache)
 }
 
+/** Only successful visible chart queries from this mounted instance of the published canvas. */
+export function readingCharts(root: HTMLElement | undefined, resourceId: string) {
+  void readingRevision.value
+  if (!root) return []
+  const ids = new Set<string>()
+  root.querySelectorAll<HTMLElement>('[data-chart-runtime]').forEach(el => {
+    if (el.dataset.chartRuntime && el.getClientRects().length) ids.add(el.dataset.chartRuntime)
+  })
+  const seen = new Set<string>()
+  return [...ids].flatMap(id => {
+    const cache = runtimes.get(id)
+    if (
+      String(cache?.canvasInfo?.id) !== resourceId ||
+      !cache?.reading ||
+      !cache.readingVisible ||
+      seen.has(cache.reading.viewId)
+    )
+      return []
+    seen.add(cache.reading.viewId)
+    return [cache.reading]
+  })
+}
+
 export interface CanvasRuntime {
   componentData: object
   canvasStyleData: { screenAdaptor?: string; popupAvailable?: boolean }
@@ -118,7 +203,13 @@ export interface CanvasRuntime {
 export const useCanvasRuntime = () => inject(canvasContextKey, undefined)
 
 const canvases = new Map<string, () => CanvasRuntime>()
-export const registerCanvasRuntime = (getCanvas: () => CanvasRuntime, inheritContext = false) => {
+export const registerCanvasRuntime = (
+  getCanvas: () => CanvasRuntime,
+  inheritContext = false,
+  visible?: () => boolean
+) => {
+  const parentVisible = inject(previewVisibilityKey, undefined)
+  if (visible) provide(previewVisibilityKey, () => (parentVisible?.() ?? true) && visible())
   const id = `canvas-runtime-${++sequence}`
   canvases.set(id, getCanvas)
   if (!inheritContext || !useCanvasRuntime()) provide(canvasContextKey, getCanvas)

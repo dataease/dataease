@@ -21,6 +21,7 @@ import java.util.Map;
 @ApiSupport(order = 978)
 public interface DatasetDataApi {
     @Operation(summary = "预览数据")
+    @DePermit({"#p0.pid+':manage'"})
     @PostMapping("previewData")
     Map<String, Object> previewData(@RequestBody DatasetGroupInfoDTO datasetGroupInfoDTO) throws Exception;
 

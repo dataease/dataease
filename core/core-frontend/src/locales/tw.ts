@@ -1,4 +1,7 @@
+import aiAuthoring from './authoring/tw'
+
 export default {
+  ai_authoring: aiAuthoring,
   resource_move: {
     search: '搜尋',
     sort: '排序',
@@ -500,6 +503,8 @@ export default {
     seconds: '{value} 秒',
     feature_sql: '資料集 SQL 助手',
     feature_calc: '計算欄位助手',
+    feature_visualization_design: '儀表板/大螢幕製作助手',
+    feature_visualization_read: '儀表板/大螢幕 AI 解讀',
     feature_sql_demo: 'SQL 助手示範',
     feature_assistant_request: 'AI 助手請求'
   },
@@ -1025,7 +1030,7 @@ export default {
     language_switch_failed: '語言切換失敗，請重試',
     display_formats: '展示形式',
     dropdown_display: '下拉展示',
-    tile_display: '平铺展示',
+    tile_display: '平鋪展示',
     month_to_yesterday: '月初至昨天',
     to_this_month: '年初至本月',
     up_to_options: '最多展示1000個選項',

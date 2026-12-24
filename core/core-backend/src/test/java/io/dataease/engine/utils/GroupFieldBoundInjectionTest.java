@@ -77,6 +77,29 @@ public class GroupFieldBoundInjectionTest {
     }
 
     @Test
+    public void rejectsNonLiteralBoundsForAllNumericTypes() {
+        String[] invalid = {null, "", " ", "0+/*!50000SLEEP*/(2)",
+                "(SELECT 1)", "0+1", "NaN", "Infinity", "0 -- comment", "0\n"};
+        for (int deType : new int[]{2, 3, 4}) {
+            for (boolean cross : new boolean[]{false, true}) {
+                for (String value : invalid) {
+                    assertThrows(DEException.class, () -> Utils.transGroupFieldToSql(
+                            numericGroupField(value, "99"),
+                            List.of(originField(deType)), cross, Map.of(1L, schema()), null));
+                    assertThrows(DEException.class, () -> Utils.transGroupFieldToSql(
+                            numericGroupField("0", value),
+                            List.of(originField(deType)), cross, Map.of(1L, schema()), null));
+                }
+                String sql = Utils.transGroupFieldToSql(
+                        numericGroupField("-1.25e-2", "2E+3"),
+                        List.of(originField(deType)), cross, Map.of(1L, schema()), null);
+                assertTrue(sql, sql.contains("> -1.25e-2"));
+                assertTrue(sql, sql.contains("<= 2E+3"));
+            }
+        }
+    }
+
+    @Test
     public void rejectsSqlInjectionInDateGroupBound() {
         assertThrows(DEException.class, () -> Utils.transGroupFieldToSql(
                 dateGroupField("2024-01-01 00:00:00' OR '1'='1", "2024-12-31 23:59:59"),

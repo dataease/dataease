@@ -57,31 +57,41 @@ class VisualizationResourceStore {
     @PersistenceContext
     private EntityManager entityManager;
 
-    void copyResource(long sourceId, long targetId) {
+    void copyResource(long sourceId, long targetId, boolean fromDraft) {
         DataVisualizationInfo source = requireResource(sourceId);
         DataVisualizationInfo target = requireResource(targetId);
-        Set<Long> viewIds = VisualizationUtils.canvasViewIds(source.getComponentData());
-        var ids = new VisualizationCopyIds(sourceId, targetId, viewIds);
-        target.setComponentData(VisualizationUtils.remapCanvasViewIds(source.getComponentData(), ids.viewIds()));
-        dataVisualizationInfoRepository.saveAndFlush(target);
-        copyRows(CHARTS, sourceId, ids, CHART.id.in(viewIds));
-        for (Relation<?, ?> relation : RELATIONS) {
-            copyRows(relation, sourceId, ids, null);
+        // 编辑器中的换源副本必须使用同一版本的画布、图表和关联，目录复制仍取已发布版本。
+        String componentData = source.getComponentData();
+        if (fromDraft) {
+            SnapshotDataVisualizationInfo draft = requireDraft(sourceId);
+            componentData = draft.getComponentData();
+            target.setCanvasStyleData(draft.getCanvasStyleData());
+            target.setMobileLayout(draft.getMobileLayout());
+            target.setSelfWatermarkStatus(draft.getSelfWatermarkStatus());
+            target.setCheckVersion(draft.getCheckVersion());
         }
-        // 编辑器打开快照，使用刚复制的同一份已发布画布、图表及关联。
+        Set<Long> viewIds = VisualizationUtils.canvasViewIds(componentData);
+        var ids = new VisualizationCopyIds(sourceId, targetId, viewIds);
+        target.setComponentData(VisualizationUtils.remapCanvasViewIds(componentData, ids.viewIds()));
+        dataVisualizationInfoRepository.saveAndFlush(target);
+        copyRows(CHARTS, sourceId, ids, fromDraft, fromDraft ? DRAFT_CHART.id.in(viewIds) : CHART.id.in(viewIds));
+        for (Relation<?, ?> relation : RELATIONS) {
+            copyRows(relation, sourceId, ids, fromDraft, null);
+        }
         restoreDraft(targetId);
     }
 
-    private <P> void copyRows(Relation<P, ?> relation, long sourceId, VisualizationCopyIds ids, Predicate filter) {
-        ResourceTable<P> table = relation.published();
+    private <P> void copyRows(Relation<P, ?> relation, long sourceId, VisualizationCopyIds ids,
+                              boolean fromDraft, Predicate filter) {
+        ResourceTable<?> table = fromDraft ? relation.draft() : relation.published();
         var query = queryFactory.selectFrom(table.entity());
         if (filter == null) {
             query.where(table.scope().apply(sourceId));
         } else {
             query.where(table.scope().apply(sourceId), filter);
         }
-        for (P source : query.fetch()) {
-            P target = BeanUtils.copyBean(table.newRow().get(), source);
+        for (Object source : query.fetch()) {
+            P target = BeanUtils.copyBean(relation.published().newRow().get(), source);
             if (relation.remap().test(ids, target)) {
                 entityManager.persist(target);
             }
@@ -89,12 +99,17 @@ class VisualizationResourceStore {
         entityManager.flush();
     }
 
-    Set<Long> publishDraft(Long resourceId) {
-        requireResource(resourceId);
+    private SnapshotDataVisualizationInfo requireDraft(Long resourceId) {
         SnapshotDataVisualizationInfo draft = entityManager.find(SnapshotDataVisualizationInfo.class, resourceId);
         if (draft == null || Boolean.TRUE.equals(draft.getDeleteFlag())) {
             throw DEException.of(ErrorCategory.NOT_FOUND, "i18n_resource_not_exists");
         }
+        return draft;
+    }
+
+    Set<Long> publishDraft(Long resourceId) {
+        requireResource(resourceId);
+        SnapshotDataVisualizationInfo draft = requireDraft(resourceId);
         String componentData = draft.getComponentData();
         if (StringUtils.isBlank(componentData)) {
             throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");

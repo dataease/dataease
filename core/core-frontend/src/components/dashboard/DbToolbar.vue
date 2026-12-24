@@ -113,7 +113,7 @@ const { wsCache } = useCache('localStorage')
 const userStore = useUserStoreWithOut()
 const isIframe = computed(() => appStore.getIsIframe)
 const desktop = wsCache.get('app.desktop')
-const emits = defineEmits(['recoverToPublished'])
+const emits = defineEmits(['recoverToPublished', 'openNativePanel'])
 
 const editCanvasName = () => {
   nameEdit.value = true
@@ -389,11 +389,13 @@ onBeforeUnmount(() => {
   dvMainStore.setAppDataInfo(null)
 })
 const openDataBoardSetting = () => {
+  emits('openNativePanel')
   dvMainStore.setCurComponent({ component: null, index: null })
   dvMainStore.setHiddenListStatus(false)
 }
 
 const openHiddenList = () => {
+  emits('openNativePanel')
   dvMainStore.setHiddenListStatus()
 }
 
@@ -598,6 +600,7 @@ const userGroupShow = ref(false)
                 <Icon name="icon_redo_outlined"><icon_redo_outlined class="svg-icon" /></Icon>
               </el-icon>
             </el-tooltip>
+            <slot v-if="!linkageSettingStatus" name="authoring" />
           </div>
         </div>
         <div class="left-area" v-if="batchOptStatus">
@@ -946,12 +949,19 @@ const userGroupShow = ref(false)
       }
     }
     .opt-area {
+      position: relative;
       width: 300px;
       text-align: left;
       color: #a6a6a6;
 
       .opt-icon-redo {
         margin-left: 12px;
+      }
+      :slotted(.editor-assistant-button) {
+        position: absolute;
+        inset-inline-start: 68px;
+        top: 0;
+        height: 24px;
       }
     }
   }

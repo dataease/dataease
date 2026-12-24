@@ -83,6 +83,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     }
 
     @Override public String code() { return "dataset-sql"; }
+    @Override public SharedPrompt sharedPrompt() { return SharedPrompt.DATASET_EDITOR; }
     @Override public List<AiToolProtocol.Definition> tools() {
         var definitions = new ArrayList<>(super.tools());
         definitions.add(PROPOSE);

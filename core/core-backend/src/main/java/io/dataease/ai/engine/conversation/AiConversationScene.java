@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.ai.support.AiPromptResources;
 import io.dataease.datasource.provider.DatasourceExecutionVersion;
 
 import java.util.List;
@@ -13,6 +14,10 @@ import io.dataease.api.ai.conversation.AiConversationDtos;
 
 /** 业务上下文与权限边界。共享引擎不解析或执行 SQL，不持有数据源凭据。 */
 public interface AiConversationScene {
+    /** A recoverable structured-answer error. The message must contain only model-visible diagnostics. */
+    final class InvalidAnswer extends RuntimeException {
+        public InvalidAnswer(String diagnostic) { super(diagnostic); }
+    }
     record Resource(String id, String name) { }
     /** Trusted scene declaration after current business authorization and canonical metadata resolution. */
     record ResourceClaim(String datasourceId, String table, String operation) { }
@@ -65,8 +70,23 @@ public interface AiConversationScene {
     default boolean usesProposalAlternatives(List<AiToolProtocol.Call> calls) { return false; }
     /** Lower values execute first when a model groups independent reads in the same reply. */
     default int toolBatchOrder(String tool) { return 0; }
+    /** Only the validated result of a structured answer is visible to the editor. */
+    default boolean structuredAnswer() { return false; }
+    default String question(Context context, String text) { return text; }
+    default boolean continues(Context previous, Context next) { return true; }
+    default boolean retainsDialogue(Context previous, Context next) { return true; }
     /** A formal editor presents and retains each answer and its author-visible process. */
     default boolean editorConversation() { return false; }
+
+    /** Shared model instructions are selected by the business scene, independently of session and audit behavior. */
+    enum SharedPrompt {
+        DATASET_EDITOR("editor-shared.md"), VISUALIZATION("visualization-shared.md");
+
+        final String text;
+        SharedPrompt(String resource) { text = AiPromptResources.read(resource); }
+    }
+    default SharedPrompt sharedPrompt() { return null; }
+
     /** Hide provider call IDs, arguments and failed payloads from author-visible steps. */
     default boolean hideToolInputs() { return false; }
     /** Internal immutable snapshot. Parameters and raw results are never serialized into model history by default. */

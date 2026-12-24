@@ -1,0 +1,1109 @@
+package io.dataease.ai.scene.visualization;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.dataease.ai.engine.conversation.AiConversationScene;
+import io.dataease.ai.support.AiErrors;
+import io.dataease.ai.support.AiPromptResources;
+import io.dataease.api.ai.conversation.AiConversationDtos;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
+import io.dataease.api.ai.runtime.AiPromptFingerprint;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.stereotype.Component;
+
+import java.util.*;
+import java.util.stream.Collectors;
+
+import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.*;
+
+@Component
+public class AiVisualizationScene implements AiConversationScene {
+    private static final String CHART_BINDINGS = AiPromptResources.read("visualization-chart-bindings.md");
+    private static final String PAGE_QUERY = AiPromptResources.read("visualization-page-query.md");
+    private static final String INSTRUCTIONS = pageInstructions("visualization-design.md");
+    private static final String CREATE_CONTENT = pageInstructions("visualization-create-content.md");
+    private static final String DASHBOARD_LAYOUT = AiPromptResources.read("dashboard-layout.md");
+    private static final String PAGE_CHECK = AiPromptResources.read("visualization-page-check.md");
+    private static final String PAGE_REVIEW = AiPromptResources.read("visualization-page-review.md");
+    private static final String ARRANGEMENT_PRESET = AiPromptResources.read("canvas-arrangement-preset.md");
+    private static final String ARRANGEMENT = AiPromptResources.read("canvas-arrangement.md");
+    private static final String NATIVE_EDIT = AiPromptResources.read("native-visual-edit.md");
+    private static final Map<String, String> EDIT_INSTRUCTIONS = Map.of(
+            "mobile", AiPromptResources.read("visualization-mobile.md"),
+            "style", AiPromptResources.read("visualization-style.md"),
+            "filters", AiPromptResources.read("visualization-filters.md"),
+            "interactions", AiPromptResources.read("visualization-interactions.md"),
+            "rebind", AiPromptResources.read("visualization-rebind.md"));
+    private static final ObjectMapper JSON = new ObjectMapper()
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
+    private final VisualizationCatalog catalog;
+    @jakarta.annotation.Resource
+    private VisualizationJumpEdits jumps;
+    @jakarta.annotation.Resource
+    private NativePivotFormulas pivotFormulas;
+    @jakarta.annotation.Resource
+    private NativeComponentReuse componentReuse;
+
+    private record Draft(Open opening, VisualizationCatalog.Destination destination,
+                         VisualizationCatalog.Snapshot snapshot, Map<String, String> aliases, List<String> unresolved) implements SceneState { }
+
+    private static String pageInstructions(String resource) {
+        return AiPromptResources.read(resource).replace("{{chartBindings}}", CHART_BINDINGS).replace("{{pageQuery}}", PAGE_QUERY);
+    }
+
+    public AiVisualizationScene(VisualizationCatalog catalog) { this.catalog = catalog; }
+    @Override public String code() { return "visualization-design"; }
+    @Override public SharedPrompt sharedPrompt() { return SharedPrompt.VISUALIZATION; }
+    @Override public boolean structuredAnswer() { return true; }
+    @Override public boolean editorConversation() { return true; }
+    @Override public List<Resource> resources() { return List.of(); }
+    @Override public Context resolve(String resourceId, String input) { throw AiErrors.error("invalid"); }
+    @Override public boolean applicable(AiConversationDtos.Result result) {
+        var plan = result.visualization();
+        return plan != null && plan.route() == null && plan.dataPreparation() == null && plan.questions().isEmpty() && plan.contextReads() == null
+                && (plan.charts() == null || plan.charts().stream().allMatch(c -> c.questions() == null || c.questions().isEmpty()))
+                && (plan.changes() == null || !plan.changes().isEmpty());
+    }
+
+    @Override public Context resolve(AiConversationDtos.Open request) {
+        Open initial = request.visualization();
+        check(initial != null && request.preview() == null && request.calcField() == null
+                && request.isCross() == null && request.systemVariableNames() == null
+                && Objects.toString(request.sql(), "").isBlank());
+        String action = initial.action();
+        check(initial.checkFindings() == null && initial.checkLayout() == null || "check".equals(action));
+        check(!Boolean.TRUE.equals(initial.presetOnly()) || "arrange".equals(action));
+        VisualizationChartRevision.requireScope(initial);
+        if (initial.chartChoice() != null) {
+            var choice = initial.chartChoice();
+            check((Set.of("add", "layout").contains(action) || VisualizationChartRevision.applies(initial)) && initial.filterChoice() == null
+                    && initial.plan() == null && initial.dialogue() != null && !initial.dialogue().isEmpty());
+            var last = initial.dialogue().getLast();
+            check(last != null && "previous".equals(last.state()) && choice.proof() != null && choice.proof().equals(last.proof()));
+            VisualizationCatalog.id(choice.datasetId());
+            key(choice.type());
+            check(choice.dimensions() != null && choice.metrics() != null && !items(choice.metrics(), 16).isEmpty());
+            items(choice.dimensions(), 16);
+        }
+        if (initial.filterChoice()!=null) {
+            var selection = initial.filterChoice();
+            NativeFilterSuggestions.selectionFields(selection);
+            boolean applied = selection.componentId() != null;
+            check(applied == (selection.conditions() != null));
+            if (applied) {
+                key(selection.componentId());
+                check(!items(selection.conditions(), 64).isEmpty());
+            }
+            check(Set.of("layout","add").contains(action) && initial.dialogue()!=null && !initial.dialogue().isEmpty()
+                    && selection.proof()!=null && selection.proof().equals(initial.dialogue().getLast().proof())
+                    && (applied ? "applied" : "previous").equals(initial.dialogue().getLast().state()));
+        }
+        if (CreationPlanRevision.inEditor(initial)) CreationPlanRevision.requireBlankEditor(initial);
+        var destination = catalog.destination(initial, request.resourceId());
+        if ("check".equals(action)) {
+            var snapshot = catalog.candidates(initial);
+            var check = new VisualizationPageCheck(initial, snapshot.datasets());
+            var state = new Draft(initial, destination, snapshot, Map.of(), check.denied());
+            String metadata = json(check.context());
+            String revision = AiPromptFingerprint.of(new Prompt(json(List.of(destination, snapshot, metadata))));
+            String prompt = initial.checkLayout() != null && Boolean.TRUE.equals(initial.checkLayout().modelFirst()) ? PAGE_REVIEW : PAGE_CHECK;
+            return new Context(request.resourceId(), destination.name(), revision, prompt, null, false, null,
+                    new Input(state, metadata, null, null));
+        }
+        if ("arrange".equals(action)) {
+            var arrangement = new VisualizationArrangement(initial);
+            var metadata = json(arrangement.context(null));
+            var empty = new VisualizationCatalog.Snapshot(List.of(), List.of());
+            var state = new Draft(initial, destination, empty, Map.of(), List.of());
+            String revision = AiPromptFingerprint.of(new Prompt(json(List.of(destination, metadata))));
+            String instruction = Boolean.TRUE.equals(initial.presetOnly()) ? ARRANGEMENT_PRESET : ARRANGEMENT;
+            return new Context(request.resourceId(), destination.name(), revision, instruction,
+                    null, false, null, new Input(state, metadata, null, null));
+        }
+        if ("route".equals(action)) {
+            var snapshot = catalog.routeCandidates(initial);
+            var unavailable = new ArrayList<String>();
+            var metadata = VisualizationIntentRouter.context(initial, snapshot.datasets(), unavailable);
+            var state = new Draft(initial, destination, snapshot, Map.of(), List.copyOf(unavailable));
+            String revision = AiPromptFingerprint.of(new Prompt(json(List.of(destination, snapshot))));
+            return new Context(request.resourceId(), destination.name(), revision, VisualizationIntentRouter.INSTRUCTION,
+                    null, false, null, new Input(state, json(metadata), null, null));
+        }
+        check(initial.routeContext() == null);
+        var routeHint = VisualizationIntentRouter.hint(initial);
+        var selected = items(initial.datasetIds(), 128);
+        optional(initial.purpose(), 30000);
+        boolean inspecting = "layout".equals(action) || "check".equals(action);
+        boolean dashboardLayout = DashboardLayoutSuggestion.applies(initial);
+        check(initial.nativeEdit() != null || initial.nativeReads() == null);
+        var snapshot = catalog.candidates(initial);
+        var additions = new NativeComponentAdditions(initial, snapshot.datasets(), catalog::chartPlugins,
+                NativeMaterialSelection.inEditorLocale(name -> catalog.namedMaterial(request.resourceId(),initial.canvasType(),name)),
+                (resource, component) -> componentReuse.resolve(request.resourceId(), initial.canvasType(), resource, component));
+        var validator = new VisualizationPlanValidator(snapshot.datasets(), initial);
+        var components = items(initial.components(), 128);
+        unique(components, io.dataease.api.ai.conversation.AiVisualizationDtos.Component::id);
+        var data = new LinkedHashMap<String, Object>();
+        data.put("action", action);
+        if (!routeHint.isEmpty()) data.put("routeIntent", routeHint);
+        if (selected.isEmpty() && !dashboardLayout)
+            data.put("candidateScope", "从已授权的候选数据集和字段中选择最符合本次需求的一组，优先考虑画布已有的绑定。");
+        data.put("canvasType", initial.canvasType());
+        data.put("layout", choice(initial.layout(), LAYOUTS, "keep"));
+        data.put("theme", choice(initial.theme(), "create".equals(action) ? CREATION_THEMES : THEMES, "keep"));
+        data.put("selection", Objects.toString(initial.targetId(), ""));
+        var safeComponents = new ArrayList<Map<String, Object>>();
+        var unresolved = new ArrayList<String>();
+        var referencedFields = new HashMap<String, Set<String>>();
+        var seriesNames = new HashMap<String, Set<String>>();
+        for (var c : components) {
+            NativeStructureEdits.validateLocalMembers(c);
+            var info = new LinkedHashMap<String, Object>();
+            info.put("id", key(c.id()));
+            info.put("type", optional(c.type(), 64));
+            info.put("locked", Boolean.TRUE.equals(c.locked()));
+            // Unavailable bindings are only identified as unresolved; no client-supplied labels or field IDs escape.
+            var source = snapshot.datasets().stream().filter(ds -> ds.id().equals(c.datasetId())).findFirst();
+            var boundFields = items(c.fieldIds(), 64);
+            if (source.isPresent() && source.get().fields().stream().map(Field::id).collect(
+                    Collectors.toSet()).containsAll(boundFields)) {
+                info.put("title", optional(c.title(), 100));
+                if (initial.nativeEdit() != null) {
+                    seriesNames.put(c.id(), source.get().fields().stream().filter(field -> boundFields.contains(field.id()))
+                            .map(Field::name).filter(Objects::nonNull).collect(Collectors.toSet()));
+                }
+                if (!dashboardLayout) {
+                    info.put("datasetId", c.datasetId());
+                    info.put("fieldIds", boundFields);
+                    var axes = NativeChartSpec.sourceAxes(c,source.get(),java.util.function.Function.identity());
+                    if (!axes.isEmpty()) info.put("axes",axes);
+                    if (c.hasFixedFilters() != null) info.put("hasFixedFilters",c.hasFixedFilters());
+                    referencedFields.computeIfAbsent(c.datasetId(), ignored -> new HashSet<>()).addAll(boundFields);
+                }
+            } else if (initial.nativeEdit() != null && "rich-text".equals(c.type()) && boundFields.isEmpty()
+                    && (c.datasetId() == null || c.datasetId().isBlank())) {
+                // A static native text box has no query or dataset to authorize.
+                seriesNames.put(c.id(), Set.of());
+            } else if (c.datasetId() != null && !c.datasetId().isBlank() || !boundFields.isEmpty()) {
+                info.remove("type");
+                info.put("unavailable", true);
+                unresolved.add(c.id());
+            }
+            if (!unresolved.contains(c.id())) {
+                if (NativeStructureEdits.canDelete(c) && !info.containsKey("title")) info.put("title", optional(c.title(),100));
+                if (c.top() != null && Double.isFinite(c.top()) && c.top() >= 0 && c.top() <= 1_000_000) info.put("top",c.top());
+            }
+            info.put("deletable", !unresolved.contains(c.id()) && NativeStructureEdits.canDelete(c));
+            if (c.fontSize() != null && c.fontSize() > 0 && c.fontSize() <= 300) info.put("fontSize", c.fontSize());
+            safeComponents.add(info);
+        }
+        if (initial.nativeEdit() != null) {
+            if (VisualizationChartRevision.applies(initial)) {
+                check(!unresolved.contains(initial.targetId()) && seriesNames.containsKey(initial.targetId()));
+            }
+            var templates = NativeSubjectTemplates.requested(initial) ? catalog.subjects() : List.<NativeSubjectTemplates.Subject>of();
+            var slots = initial.nativeEdit().canvas();
+            boolean supportsExternal = slots != null && slots.containsKey(NativeOuterParameters.PATH);
+            if (supportsExternal) check(request.resourceId().matches("[1-9][0-9]{0,18}"));
+            boolean readsExternal = initial.nativeReads() != null && initial.nativeReads().contains(NativeOuterParameters.READ);
+            if (initial.plan() != null && initial.plan().changes() != null)
+                readsExternal |= initial.plan().changes().stream().anyMatch(c -> c.values() != null && c.values().containsKey(NativeOuterParameters.PATH));
+            Map<String,Object> external = Map.of();
+            if (supportsExternal && readsExternal) {
+                var boundSources = components.stream().filter(c -> !unresolved.contains(c.id())).map(io.dataease.api.ai.conversation.AiVisualizationDtos.Component::datasetId)
+                        .filter(Objects::nonNull).collect(Collectors.toSet());
+                var visibleSources = snapshot.datasets().stream().filter(d -> boundSources.contains(d.id())).toList();
+                external = catalog.outerParams(VisualizationCatalog.id(request.resourceId()),visibleSources);
+            }
+            var edit = new NativeVisualEdit(initial, unresolved, seriesNames, snapshot.datasets(), templates,
+                    NativeCanvasTargets.requested(initial) ? catalog.canvasTargets() : new NativeCanvasTargets(List.of()), request.resourceId(), external, additions);
+            edit.materialSelector = NativeMaterialSelection.inEditorLocale(name -> catalog.namedMaterial(request.resourceId(), initial.canvasType(), name));
+            edit.describeJumpSource = id -> jumps.describe(VisualizationCatalog.id(request.resourceId()), id);
+            if (initial.nativeReads() != null) for (var read : initial.nativeReads()) {
+                if (NativeCanvasTargets.GROUP.equals(read.section()) && "canvasViewInfo".equals(read.scope())
+                        && read.id() != null && seriesNames.containsKey(read.id()) && !edit.jumpSources.containsKey(read.id())) {
+                    edit.jumpSources.put(read.id(), edit.describeJumpSource.apply(read.id()));
+                }
+            }
+            var metadata = new LinkedHashMap<>(edit.context());
+            if (edit.interactionSpecialist() && !edit.jumpSources.isEmpty())
+                metadata.put("jumpDestinations", jumps.destinations(edit.targets, initial.purpose()));
+            if (!routeHint.isEmpty()) metadata.put("routeIntent", routeHint);
+            String input = json(metadata);
+            if (input.length() > 160_000) throw AiErrors.error("input_limit");
+            var state = new Draft(initial, destination, snapshot, Map.of(), List.copyOf(unresolved));
+            String revision = AiPromptFingerprint.of(new Prompt(json(List.of(destination, snapshot))));
+            String instructions = VisualizationChartRevision.applies(initial) ? NATIVE_EDIT +
+                    "\n本轮只修改选中的现有图表。保留数据集和组件 ID，用原生 set 操作表达修改。" +
+                    "如果历史中已有 reviseChart，表示作者手动确认过图表配置。服务端会保留这项选择，本轮只返回新增的 set 操作。"
+                    : EDIT_INSTRUCTIONS.getOrDefault(edit.specialist(), NATIVE_EDIT);
+            return new Context(request.resourceId(), destination.name(), revision, instructions, null, false, null,
+                    new Input(state, input, edit, additions));
+        }
+        if ("modify".equals(action)) {
+            var target = validator.target();
+            check(!unresolved.contains(target.id()) && !Boolean.TRUE.equals(target.locked()) && snapshot.datasets().stream().anyMatch(ds -> ds.id().equals(target.datasetId())));
+        }
+        data.put("components", safeComponents);
+        if ("add".equals(action)) {
+            var menu = additions.directory();
+            if (!menu.isEmpty()) {
+                data.put("addableComponents",menu);
+                data.put("chartAxisGroups",additions.chartAxisGroups());
+            }
+        }
+        if (dashboardLayout) {
+            DashboardLayoutSuggestion.addContext(initial, data, unresolved);
+            data.put("name", destination.name());
+        } else if ("add".equals(action) && "dashboard".equals(initial.canvasType()) && initial.dashboardGrid() != null) {
+            DashboardLayoutSuggestion.addGrid(initial, data, unresolved);
+            var slots = DashboardChartSlots.slots(initial, unresolved);
+            if (!slots.isEmpty()) data.put("availableChartSlots", slots);
+        } else {
+            check(initial.dashboardGrid() == null);
+        }
+        var pendingChanges = initial.plan() == null ? null : initial.plan().changes();
+        boolean pendingAdditions = "add".equals(action) && pendingChanges != null && !pendingChanges.isEmpty()
+                && pendingChanges.size() <= 384
+                && pendingChanges.stream().allMatch(change -> change != null && structural(change.op()));
+        if (initial.plan() != null && !inspecting && !pendingAdditions) {
+            // A previous whole-page proposal can supply context even when the active task is modifying one chart.
+            var page = new Open("create", initial.canvasType(), selected, null, initial.draftRevision(), null, null, List.of(), null);
+            data.put("previousPlan", new VisualizationPlanValidator(snapshot.datasets(), page).validate(initial.plan(), false));
+        }
+        var aliases = new LinkedHashMap<String, String>();
+        var compact = new ArrayList<Map<String, Object>>();
+        int datasetNumber = 0;
+        for (var ds : snapshot.datasets()) {
+            if (inspecting && !referencedFields.containsKey(ds.id())) continue;
+            String token = "D" + (++datasetNumber);
+            aliases.put(token, ds.id());
+            var fields = new ArrayList<Map<String, Object>>();
+            int fieldNumber = 0;
+            for (var field : ds.fields()) {
+                if (inspecting && !referencedFields.get(ds.id()).contains(field.id())) continue;
+                String fieldToken = token + "F" + (++fieldNumber);
+                aliases.put(fieldToken, field.id());
+                var visible = new LinkedHashMap<String, Object>();
+                visible.put("id", fieldToken);
+                visible.put("name", field.name());
+                visible.put("type", field.deType());
+                visible.put("role", field.groupType());
+                if (field.agg()) visible.put("aggregated", true);
+                if (field.percentPoints() != null) visible.put("percentPoints", field.percentPoints());
+                if ("-1".equals(field.id())) visible.put("recordCount", true);
+                if (!field.description().isEmpty()) visible.put("description", field.description());
+                if (!field.semantic().isEmpty()) visible.put("confirmedMeaning", field.semantic());
+                fields.add(visible);
+            }
+            compact.add(Map.of("id", token, "name", ds.name(), "fields", fields));
+        }
+        // Previous plans and component summaries use native IDs; rewrite these for this request's catalog.
+        var state = new Draft(initial, destination, snapshot, Map.copyOf(aliases), List.copyOf(unresolved));
+        ObjectNode authorData = JSON.valueToTree(data);
+        encode(authorData, aliases);
+        if (!dashboardLayout) authorData.set("datasets", JSON.valueToTree(compact));
+        if ("add".equals(action)) {
+            var reverse = new HashMap<String,String>();
+            aliases.forEach((alias,id)->reverse.put(id,alias));
+            var options = new NativeFilterSuggestions(initial,snapshot.datasets(),unresolved).modelDirectory(reverse::get,reverse::get);
+            if (!options.isEmpty()) authorData.set("filterCandidates",JSON.valueToTree(options));
+        }
+        if (pendingAdditions) {
+            validateStructure(state,pendingChanges);
+            var reverse = new HashMap<String,String>();
+            aliases.forEach((alias,id) -> reverse.put(id,alias));
+            var previous = pendingChanges.stream().map(change -> NativeChartBindings.ADD_QUERY.equals(change.op())
+                    ? queryChange(state,change,true) : !addition(change.op()) ? change
+                    : additions.forModel(change,reverse::get,reverse::get)).toList();
+            if (previous.size() == 1 && addition(previous.getFirst().op())) {
+                String key = NativeChartBindings.ADD_QUERY.equals(previous.getFirst().op()) ? "previousAddQuery" : "previousAddComponent";
+                authorData.set(key, JSON.valueToTree(previous.getFirst()));
+            } else {
+                authorData.set("previousAdditions", JSON.valueToTree(previous));
+            }
+        }
+        String input = json(authorData);
+        if (input.length() > 160_000) throw AiErrors.error("input_limit");
+        String revision = AiPromptFingerprint.of(new Prompt(json(List.of(destination, snapshot))));
+        String operation = switch (action) {
+            case "add" -> Boolean.TRUE.equals(routeHint.get("rearrange"))
+                    ? "本轮执行批量编辑的内容步骤。用 changes 完整描述作者要求的增删或替换，图表绑定真实可用的数据集与字段，每个新增项的 /placement 取 auto。布局助手将用同一批组件的最终目录处理排布。"
+                    : "本轮任务是添加作者要求的组件。仅在添加基础图表且作者没有指定位置、尺寸或布局时使用单图 Plan。"
+                    + "如果上下文提供 dashboardGrid，且作者要求放置或调整布局，用 addComponent 返回核实过的图表绑定，并在 /placement 中填写网格坐标与尺寸。其他组件需要移动时，一并写进同一个 changes 数组。"
+                    + "添加交互式过滤或查询组件时，按上文的 addQuery 结构返回。"
+                    + "普通查询组件可用 /conditions=[] 让编辑器自动匹配合适的字段和目标图表。添加其他原生组件时，"
+                    + "从 addableComponents 中选择完全匹配的条目。用同一个 changes 数组描述多个操作。若还要删除允许删除的现有组件，保留待添加项，并为该批次中的每个新增项指定 /placement。";
+            case "modify" -> "本轮任务是修改选中的图表。只返回一张图表，key 使用该组件的 ID。"
+                    + "沿用该图表当前的数据集，不生成查询组件或页面修改，不设置 fontSize。";
+            case "layout" -> "本轮只调整布局，不生成图表或查询组件。";
+            case "check" -> "本轮只检查页面，按本轮回答语言给出建议，省略图表和查询组件。";
+            default -> "本轮任务是创建新页面。";
+        };
+        String instructions = "create".equals(action) ? CREATE_CONTENT
+                : dashboardLayout ? DASHBOARD_LAYOUT : INSTRUCTIONS + "\n" + operation;
+        instructions += VisualizationDataAgent.instruction(initial);
+        return new Context(request.resourceId(), destination.name(), revision, instructions, null, false, null,
+                new Input(state, input, null, additions));
+    }
+
+    private record Input(Draft draft, String metadata, NativeVisualEdit nativeEdit, NativeComponentAdditions additions, String dialogue,
+                         List<VisualizationCatalog.Snapshot> dialogueScopes, Plan selectedDraft, Plan pending, Proof chartOrigin) implements SceneState {
+        Input(Draft draft, String metadata, NativeVisualEdit nativeEdit, NativeComponentAdditions additions) {
+            this(draft, metadata, nativeEdit, additions, null, List.of(), null, null, null);
+        }
+    }
+
+    public record CompletedTurn(Context source, String request, Plan answer, DialogueTurn reference) { }
+
+    /** Only the bounded author-visible exchange and the authorization dependencies survive projection. */
+    public Context withDialogue(Context current, List<CompletedTurn> history) {
+        var input = (Input) current.sceneState();
+        if ("arrange".equals(input.draft().opening().action())) return arrangementDialogue(current, input, history);
+        Plan selected = null;
+        Proof chartOrigin = null;
+        if (input.draft().opening().filterChoice() != null || input.draft().opening().chartChoice() != null) {
+            if (history.isEmpty()) throw AiErrors.error("scope_changed");
+            var previous = history.getLast();
+            if (input.draft().opening().chartChoice() == null) {
+                selected = selectedFilter(current, input, previous);
+            } else {
+                var source = (Input) previous.source().sceneState();
+                chartOrigin = source.chartOrigin() == null ? previous.reference().proof() : source.chartOrigin();
+                selected = selectedChart(current, input, history, chartOrigin);
+            }
+        }
+        boolean carriesChoice = VisualizationChartRevision.lastRevision(input.draft().opening().plan()) != null;
+        boolean revisingPage = CreationPlanRevision.inEditor(input.draft().opening()) && input.draft().opening().plan() != null;
+        if ((carriesChoice || revisingPage) && history.isEmpty()) throw AiErrors.error("scope_changed");
+        if (history.isEmpty()) return current;
+        Plan pending = null;
+        var exchanges = new ArrayDeque<Map<String, Object>>();
+        var scopes = new LinkedHashSet<VisualizationCatalog.Snapshot>();
+        int size = 2; // surrounding JSON array
+        for (var item : history.reversed()) {
+            Input source = (Input) item.source().sceneState();
+            if ("check".equals(input.draft.opening().action()) && (!"check".equals(source.draft.opening().action())
+                    || !Objects.equals(input.draft.opening().draftRevision(), source.draft.opening().draftRevision()))) continue;
+            if (!current.resourceId().equals(item.source().resourceId())
+                    || !input.draft.opening().canvasType().equals(source.draft.opening().canvasType())) continue;
+            // A delivered reply may mention evidence inherited from earlier turns. Carry their
+            // authorization dependencies (never their prompts), including after the old receipt is released.
+            var requiredScopes = new LinkedHashSet<>(source.dialogueScopes());
+            requiredScopes.add(source.draft.snapshot());
+            requiredScopes.remove(input.draft.snapshot());
+            requiredScopes.removeAll(scopes);
+            if (scopes.size() + requiredScopes.size() > 8) continue;
+            var summary = VisualizationDialogue.summarize(source.draft.opening(), source.draft.snapshot().datasets(),
+                    source.draft.aliases(), source.draft.unresolved(), source.nativeEdit(), input.draft.opening(),
+                    input.draft.unresolved(), input.nativeEdit(), item.request(), item.answer(), item.reference());
+            if (summary.isEmpty()) continue;
+            int required = json(summary).length() + (exchanges.isEmpty() ? 0 : 1);
+            if (size + required > 8192 && exchanges.isEmpty()) {
+                summary = VisualizationDialogue.essential(summary);
+                required = json(summary).length();
+            }
+            if (size + required > 8192) break;
+            if ("pending".equals(item.reference().state()) && item.answer().equals(input.draft.opening().plan())) {
+                if (revisingPage && (!CreationPlanRevision.inEditor(source.draft().opening())
+                        || !input.draft().destination().equals(source.draft().destination())
+                        || !input.draft().opening().draftRevision().equals(source.draft().opening().draftRevision()))) {
+                    throw AiErrors.error("scope_changed");
+                }
+                if (input.additions() != null) input.additions().retainMedia(item.answer().changes());
+                if (carriesChoice) {
+                    if (!Objects.equals(input.draft().opening().draftRevision(), source.draft().opening().draftRevision())
+                            || !VisualizationChartRevision.applies(input.draft().opening())
+                            || !VisualizationChartRevision.applies(source.draft().opening())
+                            || !Objects.equals(input.draft().opening().targetId(), source.draft().opening().targetId())) {
+                        throw AiErrors.error("scope_changed");
+                    }
+                }
+                pending = item.answer();
+            }
+            exchanges.addFirst(summary);
+            size += required;
+            scopes.addAll(requiredScopes);
+        }
+        if (input.draft().opening().chartChoice() != null) {
+            // Each adjusted chart already carries its original receipt's authorization dependencies.
+            var source = (Input) history.getLast().source().sceneState();
+            scopes.add(source.draft().snapshot());
+            scopes.addAll(source.dialogueScopes());
+            scopes.remove(input.draft().snapshot());
+            if (scopes.size() > 8) throw AiErrors.error("scope_changed");
+        }
+        if ((carriesChoice || revisingPage) && pending == null) throw AiErrors.error("scope_changed");
+        if (exchanges.isEmpty() && selected==null) return current;
+        return new Context(current.resourceId(), current.resourceName(), current.revision(), current.instruction(),
+                current.selectedTables(), current.isCross(), current.editorResource(),
+                new Input(input.draft(), input.metadata(), input.nativeEdit(), input.additions(), json(exchanges),
+                        List.copyOf(scopes), selected, pending, chartOrigin));
+    }
+
+    private Context arrangementDialogue(Context current, Input input, List<CompletedTurn> history) {
+        var opening = input.draft().opening();
+        Plan pending = null;
+        var exchanges = new ArrayDeque<Map<String, String>>();
+        for (var turn : history.reversed()) {
+            var source = ((Input) turn.source().sceneState()).draft().opening();
+            if (!"arrange".equals(source.action()) || !current.resourceId().equals(turn.source().resourceId())
+                    || !input.draft().destination().equals(((Input) turn.source().sceneState()).draft().destination())
+                    || !opening.canvasType().equals(source.canvasType())
+                    || !Objects.equals(opening.draftRevision(), source.draftRevision())
+                    || !Objects.equals(opening.components(), source.components())
+                    || !Objects.equals(opening.dashboardGrid(), source.dashboardGrid())
+                    || !Objects.equals(opening.nativeEdit(), source.nativeEdit())) continue;
+            if ("pending".equals(turn.reference().state()) && turn.answer().equals(opening.plan())) pending = turn.answer();
+            String question = Objects.toString(turn.request(), "");
+            exchanges.addFirst(Map.of("state", turn.reference().state(), "request",
+                    question.substring(0, Math.min(question.length(), 768))));
+        }
+        if (opening.plan() != null && pending == null) throw AiErrors.error("scope_changed");
+        if (exchanges.isEmpty()) return current;
+        var metadata = json(new VisualizationArrangement(opening).context(pending));
+        return new Context(current.resourceId(), current.resourceName(), current.revision(), ARRANGEMENT, null, false,
+                null, new Input(input.draft(), metadata, null, null, json(exchanges), List.of(), null, pending, null));
+    }
+
+    private Plan selectedChart(Context current, Input input, List<CompletedTurn> history, Proof origin) {
+        var draft = input.draft();
+        var open = draft.opening();
+        var previous = history.getLast();
+        if (!open.chartChoice().proof().equals(previous.reference().proof())) throw AiErrors.error("scope_changed");
+        requireChartScope(current, draft, previous);
+        Plan typeReference = null;
+        boolean modifying = VisualizationChartRevision.applies(open);
+        if (modifying ? VisualizationChartRevision.requiresReference(open, previous.answer())
+                : VisualizationChartSelection.requiresTypeReference(open.chartChoice().type(), previous.answer())) {
+            // A return-to-type request can refer only to the actual first receipt of this proposal.
+            // Missing, expired or unrelated receipts cannot silently become a new type permission.
+            if (open.dialogue().size() != 2 || history.size() != 2
+                    || !origin.equals(history.getFirst().reference().proof())
+                    || !origin.equals(open.dialogue().getFirst().proof()) || origin.equals(previous.reference().proof())) {
+                throw AiErrors.error("scope_changed");
+            }
+            requireChartScope(current, draft, history.getFirst());
+            typeReference = history.getFirst().answer();
+        }
+        var plan = modifying
+                ? VisualizationChartRevision.adjust(open, previous.answer(), typeReference, input.additions(), draft.snapshot().datasets())
+                : VisualizationChartSelection.adjust(open, previous.answer(), typeReference, input.additions(), draft.snapshot().datasets());
+        if (plan.changes() != null) {
+            if (input.nativeEdit() != null) input.nativeEdit().validateChanges(plan.changes());
+            else validateStructure(draft, plan.changes());
+        }
+        return plan;
+    }
+
+    private static void requireChartScope(Context current, Draft draft, CompletedTurn previous) {
+        var prior = ((Input) previous.source().sceneState()).draft();
+        var open = draft.opening();
+        var old = prior.opening();
+        if (!"previous".equals(previous.reference().state())
+                || !current.resourceId().equals(previous.source().resourceId()) || !draft.destination().equals(prior.destination())
+                || !open.action().equals(old.action()) || !open.canvasType().equals(old.canvasType())
+                || open.draftRevision() == null || !open.draftRevision().equals(old.draftRevision())
+                || !Objects.equals(open.targetId(), old.targetId()) || !Objects.equals(open.components(), old.components())
+                || !Objects.equals(open.dashboardGrid(), old.dashboardGrid()) || !Objects.equals(open.addableComponents(), old.addableComponents())
+                || !Objects.equals(open.nativeEdit(), old.nativeEdit())) throw AiErrors.error("scope_changed");
+    }
+
+    private Plan selectedFilter(Context current, Input input, CompletedTurn previous) {
+        var old = ((Input)previous.source().sceneState()).draft();
+        var scope = input.draft();
+        var open = scope.opening();
+        var selection = open.filterChoice();
+        if (!selection.proof().equals(previous.reference().proof())
+                || !current.resourceId().equals(previous.source().resourceId()) || !scope.destination().equals(old.destination())
+                || !open.action().equals(old.opening().action()) || !open.canvasType().equals(old.opening().canvasType())) {
+            throw AiErrors.error("scope_changed");
+        }
+        if (selection.componentId() != null) {
+            if (!"applied".equals(previous.reference().state())) throw AiErrors.error("scope_changed");
+            var update = AppliedFilterSelection.resolve(previous.answer(), old.opening(), open, filters(scope));
+            AppliedFilterSelection.validate(update, open, scope.unresolved(), scope.snapshot().datasets());
+            return update;
+        }
+        if (!"previous".equals(previous.reference().state())
+                || open.draftRevision()==null || !open.draftRevision().equals(old.opening().draftRevision())
+                || !Objects.equals(open.components(),old.opening().components())
+                || !Objects.equals(open.dashboardGrid(),old.opening().dashboardGrid())) throw AiErrors.error("scope_changed");
+        var result = filters(scope).selected(previous.answer(),selection);
+        if (input.nativeEdit()!=null) input.nativeEdit().validateChanges(result.changes());
+        else {
+            validateStructure(scope, result.changes());
+            for (var change : result.changes()) {
+                if (NativeChartBindings.ADD_QUERY.equals(change.op())) queryChange(scope, change, true);
+            }
+        }
+        verifyComponentSources(current,result);
+        return deletionLayout(input, result, previous.answer());
+    }
+
+    public boolean hasSelectedDraft(Context context) { return ((Input)context.sceneState()).selectedDraft()!=null; }
+
+    private static NativeFilterSuggestions filters(Draft draft) {
+        return new NativeFilterSuggestions(draft.opening(),draft.snapshot().datasets(),draft.unresolved());
+    }
+
+    public record DataReview(String instruction, String input, java.util.function.Function<String, AiConversationDtos.Result> merge) { }
+
+    public DataReview dataReview(Context context, String question, AiConversationDtos.Result original) {
+        var draft = ((Input) context.sceneState()).draft();
+        var plan = original.visualization();
+        var bindings = VisualizationDataAgent.bindings(draft.opening(), plan, draft.snapshot().datasets());
+        if (bindings.isEmpty()) return null;
+        String input = json(Map.of("request", question, "bindings", bindings));
+        return new DataReview(VisualizationDataAgent.REVIEW, input,
+                answer -> response(context, VisualizationDataAgent.merge(plan, answerObject(answer), bindings.size()),
+                        original.editorId(), original.draftVersion()));
+    }
+
+    public record LayoutFallback(String mode, AiConversationDtos.Result result) { }
+    public record CreationLayout(String instruction, String input, java.util.function.Function<String, AiConversationDtos.Result> merge,
+                                 java.util.function.Supplier<LayoutFallback> fallback) { }
+
+    /** Delegate geometry only after the content response passed the scene's authorization and schema checks. */
+    public CreationLayout creationLayout(Context context, String question, String contentAnswer, AiConversationDtos.Result original) {
+        var open = ((Input) context.sceneState()).draft().opening();
+        var plan = original.visualization();
+        if (!"create".equals(open.action()) || !CreationLayoutAgent.eligible(plan)) return null;
+        if (plan.charts().stream().allMatch(chart -> chart.slot() != null)) return null;
+        var authorRows = CreationLayoutAgent.requirements(answerObject(contentAnswer).path("authorRows"), question, plan);
+        var directory = CreationLayoutAgent.context(open.canvasType(), plan);
+        if (open.plan() != null) directory.put("previousSlots", CreationLayoutAgent.previousSlots(open.plan()));
+        String input = json(Map.of("request", question, "context", directory,
+                "authorRows", authorRows));
+        java.util.function.Function<Plan, AiConversationDtos.Result> deliver = layout -> layout == plan ? original
+                : response(context, layout, original.editorId(), original.draftVersion());
+        return new CreationLayout(CreationLayoutAgent.instruction(authorRows), input,
+                answer -> deliver.apply(CreationLayoutAgent.merge(open.canvasType(), plan, answer, authorRows, question, open.plan())),
+                () -> {
+                    var fallback = CreationLayoutAgent.fallback(open.canvasType(), plan, authorRows);
+                    return new LayoutFallback(fallback.mode(), deliver.apply(fallback.plan()));
+                });
+    }
+
+    private static AiConversationDtos.Result response(Context context, Plan plan, String editorId, String draftVersion) {
+        var input = (Input) context.sceneState();
+        if (input.selectedDraft() == null) plan = deletionLayout(input, plan, input.pending());
+        String text=plan.questions().isEmpty() ? String.join("\n",plan.advice()) : String.join("\n",plan.questions());
+        return new AiConversationDtos.Result("VISUALIZATION_PLAN",text.isEmpty()?plan.name():text,null,context.resourceId(),
+                context.resourceName(),context.revision(),editorId,draftVersion,List.of(),null,plan,null);
+    }
+
+    /** Authorize the existing siblings that the dashboard editor may slide up after a deletion. */
+    private static Plan deletionLayout(Input input, Plan plan, Plan previous) {
+        Draft scope = input.draft();
+        var open = scope.opening();
+        if (!"dashboard".equals(open.canvasType()) || open.dashboardGrid() == null || plan.changes() == null
+                || !plan.questions().isEmpty() || plan.contextReads() != null) return plan;
+        var removed = plan.changes().stream().filter(c -> NativeStructureEdits.DELETE.equals(c.op()))
+                .map(NativeChange::id).collect(Collectors.toSet());
+        if (removed.isEmpty()) return plan;
+
+        var eligible = open.components().stream()
+                .filter(c -> !Boolean.TRUE.equals(c.locked()) && !scope.unresolved().contains(c.id()))
+                .map(io.dataease.api.ai.conversation.AiVisualizationDtos.Component::id).collect(Collectors.toSet());
+        eligible.removeAll(removed);
+        // Refining a pending delete on the same draft may narrow the original grant. Historical
+        // applicable receipts without this capability keep the old behaviour. A prior clarification
+        // has no grant yet, so the first applicable answer uses the current authorization.
+        if (previous != null && previous.changes() != null && previous.questions().isEmpty()
+                && previous.changes().stream().anyMatch(c -> NativeStructureEdits.DELETE.equals(c.op()) && removed.contains(c.id()))) {
+            eligible.retainAll(Objects.requireNonNullElse(previous.deletionMovableIds(), List.of()));
+        }
+        var movable = open.dashboardGrid().items().stream().filter(GridItem::movable).map(GridItem::id)
+                .filter(eligible::contains).filter(id -> input.nativeEdit() == null || input.nativeEdit().writable(id)).toList();
+        return new Plan(plan.name(), plan.layout(), plan.theme(), plan.charts(), plan.queries(), plan.questions(),
+                plan.advice(), plan.fontSize(), plan.placements(), plan.changes(), plan.contextReads(), plan.filterChoices(), movable);
+    }
+
+    @Override public String question(Context context, String text) {
+        // All author descriptions and catalog labels are untrusted data in a user-role message.
+        var input = (Input) context.sceneState();
+        return "{\"context\":" + input.metadata() + (input.dialogue() == null ? "" : ",\"dialogue\":" + input.dialogue())
+                + ",\"request\":" + json(text) + "}";
+    }
+    @Override public boolean continues(Context previous, Context next) {
+        var a = ((Input) previous.sceneState()).draft();
+        var b = ((Input) next.sceneState()).draft();
+        // A receipt-based answer may depend on historical fields beyond the current snapshot. It can
+        // only continue through typed receipts and their dependencies, never through raw transcript copying.
+        return a.opening().dialogue() == null && b.opening().dialogue() == null
+                && Objects.equals(previous.resourceId(), next.resourceId())
+                && a.opening().canvasType().equals(b.opening().canvasType())
+                && a.opening().action().equals(b.opening().action())
+                && Objects.equals(a.opening().targetId(), b.opening().targetId())
+                && !Set.of("check", "layout", "route", "arrange").contains(b.opening().action());
+    }
+    @Override public boolean retainsDialogue(Context previous, Context next) {
+        // Historical model messages use their original short aliases. A changed catalog uses the
+        // explicit previous plan, re-encoded in the current catalog, instead of carrying stale aliases.
+        var old = ((Input) previous.sceneState()).draft();
+        var current = ((Input) next.sceneState()).draft();
+        return !Set.of("route", "arrange").contains(old.opening().action()) && !Set.of("route", "arrange").contains(current.opening().action())
+                && old.aliases().equals(current.aliases());
+    }
+
+    @Override public void authorize(Context context) {
+        Draft scope = ((Input) context.sceneState()).draft();
+        var self = scope.opening();
+        var destination = catalog.destination(self, context.resourceId());
+        if (!scope.destination().equals(destination)) throw AiErrors.error("scope_changed");
+        // Arrangement only projects titles and geometry of the authorized editable canvas.
+        if ("arrange".equals(self.action())) return;
+        authorizeSnapshot(scope.snapshot());
+        for (var historical : ((Input) context.sceneState()).dialogueScopes()) authorizeSnapshot(historical);
+    }
+
+    private void authorizeSnapshot(VisualizationCatalog.Snapshot snapshot) {
+        var ids = snapshot.datasets().stream().map(Dataset::id).toList();
+        if (!snapshot.equals(catalog.read(ids))) throw AiErrors.error("scope_changed");
+    }
+
+    @Override public AiConversationDtos.Result result(Context context, String text, List<AiConversationDtos.Tool> tools,
+                                                        String editorId, String draftVersion) {
+        Draft scope = ((Input) context.sceneState()).draft();
+        if ("route".equals(scope.opening().action())) {
+            return response(context, VisualizationIntentRouter.answer(text, context.resourceName(), scope.opening(), scope.unresolved()), editorId, draftVersion);
+        }
+        if (scope.opening().filterChoice() != null || scope.opening().chartChoice() != null) {
+            var selected = ((Input)context.sceneState()).selectedDraft();
+            if (selected==null) throw AiErrors.error("scope_changed");
+            return response(context,selected,editorId,draftVersion);
+        }
+        try {
+            var object = answerObject(text);
+            if ("check".equals(scope.opening().action())) {
+                var inspector = new VisualizationPageCheck(scope.opening(), scope.snapshot().datasets());
+                return response(context, inspector.answer(object, context.resourceName()), editorId, draftVersion);
+            }
+            if (object.has("readingSuggestions") || object.has("checkFocus") || object.has("layoutSuggestions") || object.has("stylePeerGroups"))
+                throw new InvalidAnswer("Only the read-only page check can return editorial findings.");
+            if ("arrange".equals(scope.opening().action())) {
+                var pending = ((Input) context.sceneState()).pending();
+                var proposal = new VisualizationArrangement(scope.opening()).answer(object, context.resourceName(), pending);
+                return response(context, proposal, editorId, draftVersion);
+            }
+            if (object.has("dataPreparation")) {
+                var preparation = VisualizationDataAgent.preparation(object, context.resourceName(), scope.opening(),
+                        scope.aliases(), scope.snapshot().datasets());
+                return response(context, preparation, editorId, draftVersion);
+            }
+            if (object.has("route")) throw new InvalidAnswer("Only a routing turn may return a route decision.");
+            if (object.has("filterChoices")) throw new InvalidAnswer("Field choices are generated by the editor.");
+            if (object.has("deletionMovableIds")) throw new InvalidAnswer("Deletion layout permissions are assigned by the editor.");
+            var nativeEdit = ((Input) context.sceneState()).nativeEdit();
+            var filtering=filters(scope);
+            normalizeInsertionPlacement(scope.opening(), object);
+            var requirements = VisualizationSourceRequirements.read(object.remove("sourceRequirements"), scope.snapshot().datasets());
+            if (requirements.question() != null) {
+                return response(context, new Plan(context.resourceName(), "keep", "keep", List.of(), List.of(),
+                        List.of(requirements.question()), List.of(), null), editorId, draftVersion);
+            }
+            var blanks = filtering.normalize(object,
+                    nativeEdit == null ? scope.aliases()::get : nativeEdit::datasetForModelAlias,
+                    nativeEdit == null ? java.util.function.Function.identity() : nativeEdit::nativeId);
+            prepareChartBindings(context, object);
+            if (nativeEdit != null) {
+                var proposal = nativeEdit.answer(object, context.resourceName());
+                var pending = ((Input) context.sceneState()).pending();
+                if (VisualizationChartRevision.applies(scope.opening()) && VisualizationChartRevision.lastRevision(pending) != null
+                        && proposal.changes() != null && !proposal.changes().isEmpty() && proposal.questions().isEmpty()) {
+                    var combined = new ArrayList<>(pending.changes());
+                    combined.addAll(proposal.changes());
+                    proposal = VisualizationChartRevision.plan(proposal, nativeEdit.validateChanges(combined));
+                }
+                var plan = filtering.bind(proposal, blanks, ((Input)context.sceneState()).pending());
+                if (plan!=proposal && plan.changes()!=null) nativeEdit.validateChanges(plan.changes());
+                verifyRemovalReferences(context,plan.changes());
+                if (plan.changes() != null && plan.changes().stream().anyMatch(c -> c.values() != null && c.values().containsKey(NativePivotFormulas.PATH)))
+                    pivotFormulas.verify(plan,scope.opening(),context.resourceId(),scope.snapshot().datasets());
+                for (String embedded : NativeCanvasTargets.embedded(plan.changes()))
+                    catalog.verifyCanvasTarget(embedded, scope.opening().canvasType());
+                return response(context, requirements.verify(plan), editorId, draftVersion);
+            }
+            if ("add".equals(scope.opening().action()) && (structural(object.path("op").asText())
+                    || object.hasNonNull("changes"))) {
+                var description = object.has("changes") ? additionEnvelope(object, context.resourceName()) : context.resourceName();
+                var operations = object.has("changes") ? object.get("changes") : JSON.createArrayNode().add(object);
+                if (!operations.isArray() || operations.isEmpty() || operations.size() > 384)
+                    throw new InvalidAnswer("Provide a nonempty, bounded list of structural changes.");
+                var changes = new ArrayList<NativeChange>();
+                for (var operation : operations) {
+                    String op = operation.path("op").asText();
+                    boolean move = "set".equals(op);
+                    if (!operation.isObject() || !structural(op) || operation.size() != (move ? 4 : 3))
+                        throw new InvalidAnswer("Include each addition, deletion or dashboard grid set as a complete native operation.");
+                    var proposed = JSON.treeToValue(operation, NativeChange.class);
+                    if (NativeStructureEdits.DELETE.equals(op) || move) {
+                        if (!operation.path("id").isTextual()) throw new InvalidAnswer("Choose an existing component id for each grid edit or deletion.");
+                        changes.add(proposed);
+                        continue;
+                    }
+                    changes.add(NativeComponentAdditions.OP.equals(proposed.op())
+                            ? ((Input)context.sceneState()).additions().fromModel(proposed,scope.aliases()::get,scope.aliases()::get)
+                            : queryChange(scope, proposed, false));
+                }
+                var arranged = DashboardChartSlots.resolveAuto(scope.opening(), changes, scope.unresolved());
+                arranged = DashboardAdditionGrid.resolveTop(scope.opening(), arranged);
+                validateStructure(scope, arranged);
+                verifyRemovalReferences(context, arranged);
+                var plan = new Plan(description, "keep", "keep", List.of(), List.of(), List.of(), List.of(),
+                        null, null, List.copyOf(arranged), null);
+                var bound = filtering.bind(plan, blanks, ((Input)context.sceneState()).pending());
+                if (bound.changes()!=null) {
+                    validateStructure(scope, bound.changes());
+                    for (var change : bound.changes()) if (NativeChartBindings.ADD_QUERY.equals(change.op())) queryChange(scope,change,true);
+                }
+                return response(context, requirements.verify(bound), editorId, draftVersion);
+            }
+            // Legacy layout proposals supply an intent and the server computes their grid.
+            if (object.hasNonNull("placements") || object.hasNonNull("changes") || object.hasNonNull("contextReads"))
+                throw AiErrors.error("response_invalid");
+            boolean dashboardLayout = DashboardLayoutSuggestion.applies(scope.opening());
+            JsonNode row = dashboardLayout ? object.remove("indicatorRow") : null;
+            decode(object, scope.aliases());
+            var validator = new VisualizationPlanValidator(scope.snapshot().datasets(), scope.opening());
+            var proposed = "create".equals(scope.opening().action())
+                    ? CreationPlanRevision.read(JSON, object, scope.opening().canvasType(), scope.opening().plan())
+                    : JSON.treeToValue(object, Plan.class);
+            if ("add".equals(scope.opening().action()) && items(proposed.charts(), 64).isEmpty()
+                    && items(proposed.queries(), 32).isEmpty() && strings(proposed.questions(), 32, 1000).isEmpty())
+                throw new InvalidAnswer("No executable additions were returned. Return the complete requested batch in changes with authorized chart bindings and native query conditions; descriptions alone cannot be applied.");
+            if ("create".equals(scope.opening().action()) && !VisualizationPlanValidator.validCreationLayout(proposed)) {
+                throw new InvalidAnswer("请返回完整图表和查询方案。每张图的 slot 要有行号 row（1 至 64）和相对宽度 weight（1 至 12）；查询条件共用一个独立行，queries 中的 row（0 至 65）须一致，且不能与图表同行。");
+            }
+            var additions = ((Input)context.sceneState()).additions();
+            // A multi-source response may use the creation schema. Preserve every independent
+            // chart as an authorized native addition instead of reducing it to a single-chart turn.
+            if ("add".equals(scope.opening().action()) && items(proposed.charts(), 64).size() > 1
+                    && items(proposed.queries(), 32).isEmpty() && items(proposed.questions(), 32).isEmpty()
+                    && proposed.charts().stream().map(Chart::datasetId).distinct().count() > 1
+                    && proposed.charts().stream().allMatch(c -> items(c.questions(), 12).isEmpty() && additions.hasChart(c.type())
+                        && items(scope.opening().components(), 128).stream().noneMatch(existing -> existing.id().equals(c.key())))) {
+                if (items(scope.opening().components(), 128).size() + proposed.charts().size() > 128)
+                    throw new InvalidAnswer("Current editor layer is full.");
+                var batch = proposed.charts().stream().map(additions::normalize).toList();
+                var arranged = DashboardChartSlots.resolveAuto(scope.opening(), batch, scope.unresolved());
+                arranged = DashboardAdditionGrid.resolveTop(scope.opening(), arranged);
+                validateStructure(scope, arranged);
+                String title = proposed.name() == null || proposed.name().isBlank() ? context.resourceName() : text(proposed.name(), 100);
+                var nativePlan = new Plan(title, "keep", "keep", List.of(), List.of(), List.of(), List.of(),
+                        null, null, List.copyOf(arranged), null);
+                return response(context, requirements.verify(nativePlan), editorId, draftVersion);
+            }
+            var requested = validator.forRequestedAction(proposed, context.resourceName());
+            if ("add".equals(scope.opening().action()) && requested.charts().size() == 1) {
+                var chart = requested.charts().getFirst();
+                if (!VisualizationPlanValidator.standardChart(chart.type()) && additions.hasChart(chart.type())) {
+                    if (items(proposed.charts(),64).size() != 1 || !items(proposed.queries(),32).isEmpty())
+                        throw new InvalidAnswer("Return all requested additions in one changes array, with their native bindings and query conditions.");
+                    var questions = new ArrayList<>(strings(requested.questions(),32,1000));
+                    questions.addAll(strings(chart.questions(),12,1000));
+                    List<NativeChange> changes = null;
+                    if (questions.isEmpty()) {
+                        if (items(scope.opening().components(),128).size() >= 128) throw new InvalidAnswer("Current editor layer is full.");
+                        changes = List.of(additions.normalize(chart));
+                    }
+                    var fixed = new Plan(text(requested.name(),100),"keep","keep",List.of(),List.of(),List.copyOf(questions),
+                            strings(requested.advice(),64,1000),null,null,changes,null);
+                    return new AiConversationDtos.Result("VISUALIZATION_PLAN",questions.isEmpty() ? fixed.name() : String.join("\n",questions),
+                            null,context.resourceId(),context.resourceName(),context.revision(),editorId,draftVersion,List.of(),null,requirements.verify(fixed),null);
+                }
+            }
+            var plan = validator.review(requested);
+            if (dashboardLayout) {
+                plan = DashboardLayoutSuggestion.resolve(scope.opening(), plan, row == null || row.isNull() ? null : row.asText(), context.resourceName());
+            }
+            if (!scope.unresolved().isEmpty() && Set.of("layout", "check").contains(scope.opening().action())) {
+                var advice = new ArrayList<>(plan.advice().subList(0, Math.min(plan.advice().size(), 63)));
+                String ids = String.join(", ", scope.unresolved().stream().limit(10).toList());
+                if (scope.unresolved().size() > 10) ids += " …";
+                advice.add(io.dataease.i18n.Translator.get("i18n_ai_visualization_unresolved_components", ids));
+                plan = new Plan(plan.name(), plan.layout(), plan.theme(), plan.charts(), plan.queries(),
+                        plan.questions(), List.copyOf(advice), plan.fontSize(), plan.placements());
+            }
+            String summary = plan.questions().isEmpty() ? plan.name() : String.join("\n", plan.questions());
+            return new AiConversationDtos.Result("VISUALIZATION_PLAN", summary, null, context.resourceId(),
+                    context.resourceName(), context.revision(), editorId, draftVersion, List.of(), null, requirements.verify(plan, "create".equals(scope.opening().action())), null);
+        } catch (JsonProcessingException | AiErrors.Failure malformed) {
+            throw AiErrors.error("response_invalid");
+        }
+    }
+
+    private static ObjectNode answerObject(String text) {
+        String content = text.strip();
+        if (content.startsWith("```json\n") && content.endsWith("\n```")) {
+            content = content.substring(8, content.length() - 4);
+        }
+        try {
+            if (JSON.readTree(content) instanceof ObjectNode object) return object;
+        } catch (JsonProcessingException invalid) {
+            throw AiErrors.error("response_invalid");
+        }
+        throw AiErrors.error("response_invalid");
+    }
+
+    /** A top insertion displaces existing dashboard rows. Keep unpositioned additions in native free space. */
+    private static void normalizeInsertionPlacement(Open opening, ObjectNode response) {
+        var route = opening.route();
+        if (route == null || !"add".equals(route.action()) || route.placementIntent() != null
+                || opening.components() == null || opening.components().isEmpty()) return;
+        var operations = response.path("changes").isArray() ? response.path("changes") : List.of(response);
+        for (var operation : operations) {
+            if (addition(operation.path("op").asText()) && operation.get("values") instanceof ObjectNode values
+                    && "top".equals(values.path(NativeStructureEdits.PLACEMENT).textValue())) {
+                values.put(NativeStructureEdits.PLACEMENT, "auto");
+            }
+        }
+    }
+
+    private static void prepareChartBindings(Context context, ObjectNode response) {
+        var input = (Input) context.sceneState();
+        if (!"add".equals(input.draft().opening().action()) && input.nativeEdit() == null) return;
+        var operations = response.path("changes").isArray() ? response.path("changes") : List.of(response);
+        for (var operation : operations) {
+            if (!NativeComponentAdditions.OP.equals(operation.path("op").asText())
+                    || !(operation.path("values") instanceof ObjectNode values) || !"UserView".equals(values.path("/component").asText()))
+                continue;
+            var kind = values.path("/innerType").asText();
+            if (Set.of("rich-text", "picture-group").contains(kind) || !input.additions().dataChart(kind)) continue;
+            var binding = values.path(NativeComponentAdditions.BINDINGS);
+            var empty = values.remove("/empty");
+            if (empty != null && (!empty.isBoolean() || !empty.booleanValue())) {
+                throw new InvalidAnswer("The explicit empty-chart marker must be true.");
+            }
+            var axes = binding.path("axes");
+            if (axes.isObject() && java.util.stream.StreamSupport.stream(axes.spliterator(), false)
+                    .anyMatch(refs -> refs.isArray() && !refs.isEmpty())) {
+                if (Set.of("bar", "line", "pie").contains(kind)
+                        && (axes.path("/xAxis").isEmpty() || axes.path("/yAxis").isEmpty()))
+                    throw new InvalidAnswer("Bind both a verified dimension on /xAxis and a metric on /yAxis for this data chart.");
+                if ("indicator".equals(kind) && axes.path("/yAxis").isEmpty())
+                    throw new InvalidAnswer("Bind a verified metric on /yAxis for this indicator.");
+                continue;
+            }
+            if (empty != null) continue;
+            throw new InvalidAnswer("This data chart has no bound axes. Use the authorized dataset and verified dimensions/measures in /bindings.axes. Follow the requested metric and targets. When there is no suitable data or a named field is unavailable, ask one specific clarifying question.");
+        }
+    }
+
+    /** Accept neutral Plan metadata around an ADD batch; all actual edits must be represented in changes. */
+    private static String additionEnvelope(ObjectNode object, String fallbackName) {
+        var allowed = Set.of("changes", "name", "layout", "theme", "charts", "queries", "questions", "advice",
+                "placements", "contextReads", "fontSize");
+        var keys = new HashSet<String>();
+        object.fieldNames().forEachRemaining(keys::add);
+        boolean neutral = allowed.containsAll(keys) && !object.hasNonNull("fontSize");
+        for (String key : List.of("charts", "queries", "questions", "placements", "contextReads"))
+            neutral &= !object.hasNonNull(key) || object.get(key).isArray() && object.get(key).isEmpty();
+        for (String key : List.of("layout", "theme"))
+            neutral &= !object.hasNonNull(key) || "keep".equals(object.get(key).textValue());
+        if (!neutral) throw new InvalidAnswer("Represent every requested edit in changes. Keep theme/layout unchanged and omit separate charts, queries, questions or placements in a structural batch.");
+        if (object.hasNonNull("advice")) {
+            var advice = object.get("advice");
+            if (!advice.isArray() || advice.size() > 64) throw new InvalidAnswer("Advice must be a list of short strings.");
+            for (var line : advice) {
+                var note = line.isObject() && line.size() == 1 ? line.path("text") : line;
+                if (!note.isTextual() || note.textValue().length() > 1000)
+                    throw new InvalidAnswer("Advice must contain only short text notes.");
+            }
+        }
+        if (!object.hasNonNull("name")) return fallbackName;
+        return text(object.get("name").textValue(), 100);
+    }
+
+    private static NativeChange queryChange(Draft scope, NativeChange proposed, boolean encode) {
+        var components = items(scope.opening().components(), 128);
+        NativeChartBindings.requireQueryAddition(proposed);
+        var chartSources = new HashMap<String, String>();
+        for (var component : components) {
+            if (component.datasetId() != null && !scope.unresolved().contains(component.id()))
+                chartSources.put(component.id(), component.datasetId());
+        }
+        Map<String, String> lookup = scope.aliases();
+        if (encode) {
+            var reverse = new HashMap<String, String>();
+            scope.aliases().forEach((alias, id) -> reverse.put(id, alias));
+            lookup = reverse;
+        }
+        var rows = NativeChartBindings.queryConditions(proposed.values().get(NativeChartBindings.CONDITIONS),
+                lookup::get, lookup::get, id -> chartSources.containsKey(id) ? (String) id : null);
+        var values = new LinkedHashMap<>(proposed.values());
+        values.put(NativeChartBindings.CONDITIONS, rows);
+        if (encode) values.remove(NativeChartBindings.INCLUDE_NEW);
+        var change = new NativeChange(proposed.op(), proposed.scope(), null, values, null, null);
+        return change;
+    }
+
+    public Plan validateApplication(Context context, String action, String canvasType, String resourceId, Plan plan) {
+        return validateApplication(context, action, canvasType, resourceId, plan, null);
+    }
+
+    public Plan validateApplication(Context context, String action, String canvasType, String resourceId, Plan plan, Plan delivered) {
+        Draft scope = ((Input) context.sceneState()).draft();
+        if ("route".equals(scope.opening().action()) || plan != null && (plan.route() != null || plan.dataPreparation() != null))
+            throw AiErrors.error("scope_changed");
+        if (!Objects.equals(plan == null ? null : plan.deletionMovableIds(), delivered == null ? null : delivered.deletionMovableIds()))
+            throw AiErrors.error("scope_changed");
+        if (!Objects.equals(scope.opening().canvasType(), canvasType) || !Objects.equals(context.resourceId(), resourceId)
+                || !Objects.equals(scope.opening().action(), action)) {
+            throw AiErrors.error(context.resourceId().startsWith("new:") ? "forbidden" : "scope_changed");
+        }
+        if ("check".equals(action)) {
+            // The editor verifies the report before applying its own user-selected deterministic fixes.
+            if (delivered == null || !delivered.equals(plan) || delivered.changes() != null
+                    || delivered.placements() != null || delivered.route() != null || !delivered.charts().isEmpty()
+                    || !delivered.queries().isEmpty()) throw AiErrors.error("scope_changed");
+            return delivered;
+        }
+        if ("arrange".equals(action)) {
+            if (delivered == null || !delivered.equals(plan) || delivered.changes() == null || delivered.changes().isEmpty())
+                throw AiErrors.error("scope_changed");
+            return delivered;
+        }
+        if (scope.opening().chartChoice() != null) {
+            var signed = ((Input) context.sceneState()).selectedDraft();
+            if (signed == null || !signed.equals(plan) || !signed.equals(delivered)) throw AiErrors.error("scope_changed");
+            if (signed.changes() == null) return signed;
+        }
+        if (scope.opening().filterChoice() != null && scope.opening().filterChoice().componentId() != null) {
+            var expected = ((Input) context.sceneState()).selectedDraft();
+            if (expected == null || !expected.equals(delivered) || !expected.equals(plan)) throw AiErrors.error("scope_changed");
+            AppliedFilterSelection.validate(expected, scope.opening(), scope.unresolved(), scope.snapshot().datasets());
+            return expected;
+        }
+        if (scope.opening().nativeEdit() != null) {
+            if (delivered == null || delivered.changes() == null || delivered.changes().isEmpty() || !delivered.equals(plan))
+                throw AiErrors.error("scope_changed");
+            if (delivered.changes() != null && delivered.changes().stream().anyMatch(c -> c.values() != null && c.values().containsKey(NativePivotFormulas.PATH)))
+                pivotFormulas.verify(delivered,scope.opening(),context.resourceId(),scope.snapshot().datasets());
+            for (String embedded : NativeCanvasTargets.embedded(delivered.changes())) catalog.verifyCanvasTarget(embedded, canvasType);
+            NativeMaterialSelection.verify(delivered.changes(), ((Input) context.sceneState()).nativeEdit().materialSelector);
+            String subjectId = NativeSubjectTemplates.selected(delivered.changes());
+            if (subjectId != null) {
+                var latest = catalog.subjects().stream().filter(row -> row.id().equals(subjectId)).findFirst().orElse(null);
+                if (!((Input) context.sceneState()).nativeEdit().subjects.matches(subjectId, latest)) throw AiErrors.error("scope_changed");
+            }
+            verifyComponentSources(context, delivered);
+            return delivered;
+        }
+        if ("add".equals(action) && delivered != null && delivered.changes() != null) {
+            if (!delivered.equals(plan) || delivered.changes().isEmpty()
+                    || !delivered.changes().stream().allMatch(change -> structural(change.op()))) throw AiErrors.error("scope_changed");
+            try { validateStructure(scope,delivered.changes()); }
+            catch (InvalidAnswer changed) { throw AiErrors.error("scope_changed"); }
+            verifyComponentSources(context, delivered);
+            return delivered;
+        }
+        if (DashboardLayoutSuggestion.applies(scope.opening())) {
+            if (delivered == null || delivered.placements() == null || !delivered.equals(plan)) throw AiErrors.error("scope_changed");
+            return delivered;
+        }
+        check(plan != null && plan.placements() == null && plan.changes() == null && plan.contextReads() == null);
+        if (CreationPlanRevision.inEditor(scope.opening()) && !plan.equals(delivered)) throw AiErrors.error("scope_changed");
+        var verified = new VisualizationPlanValidator(scope.snapshot().datasets(), scope.opening()).validate(plan, true);
+        if ("create".equals(action)) {
+            for (var chart : verified.charts()) {
+                var layer = chart.slot() == null ? null : chart.slot().overlay();
+                if (layer != null && !CreationLayoutAgent.hasOverlay(delivered, chart.key(), layer))
+                    throw AiErrors.error("scope_changed");
+            }
+        }
+        return verified;
+    }
+
+    private static void validateStructure(Draft scope, List<NativeChange> changes) {
+        var components = items(scope.opening().components(),128);
+        var deletable = components.stream().filter(NativeStructureEdits::canDelete)
+                .map(io.dataease.api.ai.conversation.AiVisualizationDtos.Component::id)
+                .filter(id -> !scope.unresolved().contains(id)).collect(Collectors.toSet());
+        var removed = NativeStructureEdits.check(changes, components.size(), deletable::contains);
+        DashboardAdditionGrid.validate(scope.opening(), scope.unresolved(), changes, removed);
+        if (changes.stream().anyMatch(c -> NativeChartBindings.ADD_QUERY.equals(c.op()))) {
+            var sources = new HashMap<String, String>();
+            for (var c : components) {
+                if (c.datasetId() != null && !scope.unresolved().contains(c.id()) && !removed.contains(c.id())) sources.put(c.id(), c.datasetId());
+            }
+            new NativeChartBindings(scope.snapshot().datasets()).validate(changes, sources, Map.of(), Map.of(), Map.of());
+        }
+    }
+
+    private static boolean structural(String op) {
+        return addition(op) || NativeStructureEdits.DELETE.equals(op) || "set".equals(op);
+    }
+
+    private static boolean addition(String op) {
+        return NativeChartBindings.ADD_QUERY.equals(op) || NativeComponentAdditions.OP.equals(op);
+    }
+
+    private void verifyRemovalReferences(Context context, List<NativeChange> changes) {
+        if (changes == null) return;
+        var removed = changes.stream().filter(change -> NativeStructureEdits.DELETE.equals(change.op()))
+                .map(NativeChange::id).collect(Collectors.toSet());
+        if (removed.isEmpty()) return;
+        var opening = ((Input)context.sceneState()).draft().opening();
+        var candidates = NativeStructureEdits.localMembers(removed,items(opening.components(),128));
+        if (catalog.hasDeletionReferences(context.resourceId(),removed,candidates))
+            throw new InvalidAnswer("A component requested for deletion is still bound to an editor rule. Ask the author to remove the binding before deleting the component.");
+    }
+
+    private void verifyComponentSources(Context context, Plan delivered) {
+        var additions = ((Input)context.sceneState()).additions();
+        try {
+            verifyRemovalReferences(context,delivered.changes());
+            for (var change : delivered.changes())
+                if (NativeComponentAdditions.OP.equals(change.op())) additions.validateReceipt(change);
+        } catch (InvalidAnswer changed) {
+            throw AiErrors.error("scope_changed");
+        }
+    }
+
+    private static String json(Object value) {
+        try { return JSON.writeValueAsString(value); }
+        catch (JsonProcessingException invalid) { throw AiErrors.error("invalid"); }
+    }
+
+    private static void encode(JsonNode data, Map<String, String> aliases) {
+        var ids = new HashMap<String, String>();
+        var fields = new HashMap<String, Map<String, String>>();
+        for (var entry : aliases.entrySet()) {
+            String token = entry.getKey();
+            int at = token.indexOf('F');
+            if (at < 0) ids.put(entry.getValue(), token);
+            else fields.computeIfAbsent(token.substring(0, at), ignored -> new HashMap<>()).put(entry.getValue(), token);
+        }
+        encodeNode(data, null, ids, fields);
+    }
+
+    private static void encodeNode(JsonNode data, String inherited, Map<String, String> ids, Map<String, Map<String, String>> fields) {
+        if (data instanceof ObjectNode o) {
+            String ds = o.hasNonNull("datasetId") ? ids.get(o.path("datasetId").asText()) : inherited;
+            if (ds != null) {
+                if (o.has("datasetId")) o.put("datasetId", ds);
+                var index = fields.getOrDefault(ds, Map.of());
+                if (o.hasNonNull("fieldId")) o.put("fieldId", index.get(o.path("fieldId").asText()));
+                if (o.has("fieldIds")) {
+                    var arr = JSON.createArrayNode();
+                    o.path("fieldIds").forEach(v -> arr.add(index.get(v.asText())));
+                    o.set("fieldIds", arr);
+                }
+            }
+            o.forEach(child -> encodeNode(child, ds, ids, fields));
+        } else if (data.isArray()) data.forEach(child -> encodeNode(child, inherited, ids, fields));
+    }
+    private static void decode(JsonNode node, Map<String, String> aliases) {
+        if (node instanceof ObjectNode obj) {
+            for (String name : List.of("datasetId", "fieldId"))
+                if (obj.hasNonNull(name) && aliases.containsKey(obj.get(name).asText()))
+                    obj.put(name, aliases.get(obj.get(name).asText()));
+        }
+        if (node.isContainerNode()) node.forEach(child -> decode(child, aliases));
+    }
+}

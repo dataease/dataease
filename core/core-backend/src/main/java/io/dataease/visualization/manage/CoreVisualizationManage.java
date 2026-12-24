@@ -485,8 +485,8 @@ public class CoreVisualizationManage {
                 .execute();
     }
 
-    public void copyResource(long sourceId, long targetId) {
-        visualizationResourceStore.copyResource(sourceId, targetId);
+    public void copyResource(long sourceId, long targetId, boolean fromDraft) {
+        visualizationResourceStore.copyResource(sourceId, targetId, fromDraft);
     }
 
     public void dvSnapshotRecover(Long dvId) {

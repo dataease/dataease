@@ -12,6 +12,7 @@ import icon_copy_outlined from '@/assets/svg/icon_copy_outlined.svg'
 import icon_info_colorful from '@/assets/svg/icon_info_colorful.svg'
 import icon_playRound_outlined from '@/assets/svg/icon_play-round_outlined.svg'
 import { useUserStoreWithOut } from '@/store/modules/user'
+import { authoringSqlQuestion } from '@/views/common/ai-visualization/datasetHandoff'
 import type { AiSqlPreview } from '@/api/aiConversation'
 import { isRequestError, type ErrorBody } from '@/config/axios/error'
 import { presentError } from '@/config/axios/errorPresenter'
@@ -74,6 +75,7 @@ const props = defineProps({
   }
 })
 
+const handoffQuestion = inject(authoringSqlQuestion, undefined)
 const { sqlNode } = toRefs(props)
 const { toClipboard } = useClipboard()
 const { t } = useI18n()
@@ -522,6 +524,16 @@ onBeforeRouteLeave(async () => {
 
 const save = () => {
   if (saving.value) return
+  if (
+    handoffQuestion &&
+    (latestPreview.value?.outcome !== 'SUCCESS' ||
+      latestPreview.value.revision !== draftRevision.value ||
+      latestPreview.value.resourceId !== String(sqlNode.value.datasourceId) ||
+      latestPreview.value.isCross !== Boolean(isCross.value))
+  ) {
+    ElMessage.info(t('ai_authoring.run_sql_first'))
+    return
+  }
   if (!sqlNode.value.tableName.trim()) {
     ElMessage.error(t('data_set.cannot_be_empty'))
     return

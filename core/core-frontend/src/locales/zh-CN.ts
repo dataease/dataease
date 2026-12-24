@@ -1,4 +1,7 @@
+import aiAuthoring from './authoring/zh-CN'
+
 export default {
+  ai_authoring: aiAuthoring,
   resource_move: {
     search: '搜索',
     sort: '排序',
@@ -498,6 +501,8 @@ export default {
     seconds: '{value} 秒',
     feature_sql: '数据集 SQL 助手',
     feature_calc: '计算字段助手',
+    feature_visualization_design: '仪表板/大屏制作助手',
+    feature_visualization_read: '仪表板/大屏 AI 解读',
     feature_sql_demo: 'SQL 助手演示',
     feature_assistant_request: 'AI 助手请求'
   },

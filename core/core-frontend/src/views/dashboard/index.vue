@@ -46,6 +46,8 @@ const interactiveStore = interactiveStoreWithOut()
 import { useRequestStoreWithOut } from '@/store/modules/request'
 import { usePermissionStoreWithOut } from '@/store/modules/permission'
 import eventBus from '@/utils/eventBus'
+import { useEditorAuthoring } from '@/views/visualization/ai/useEditorAuthoring'
+import EditorAssistantButton from '@/views/visualization/ai/EditorAssistantButton.vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { checkCanvasChange, findCopyResource } from '@/api/visualization/dataVisualization'
 import CanvasCacheDialog from '@/components/visualization/CanvasCacheDialog.vue'
@@ -96,6 +98,18 @@ const templateLoadError = ref(false)
 const appStore = useAppStoreWithOut()
 const isDataEaseBi = computed(() => appStore.getIsDataEaseBi)
 const { t } = useI18n()
+const AiEditorPanel = defineAsyncComponent(
+  () => import('@/views/visualization/ai/AiEditorPanel.vue')
+)
+const {
+  ready: authoringReady,
+  open: authoringOpen,
+  mounted: authoringMounted,
+  key: authoringKey,
+  resourceId: authoringResourceId,
+  bindUnsavedCanvas,
+  toggle: toggleAuthoring
+} = useEditorAuthoring()
 const renderChartAllLoading = useRenderChartAllLoading()
 const pageLoading = computed(
   () => requestStore.loadingMap[permissionStore.currentPath] || renderChartAllLoading.value
@@ -411,6 +425,7 @@ onMounted(async () => {
     nextTick(() => {
       dvMainStore.createInit('dashboard', null, pid, watermarkBaseInfo, preName)
       if (!load.ready()) return
+      bindUnsavedCanvas(pid, load.isCurrent)
       // 从模板新建
       if (createType === 'template') {
         wsCache.delete('de-template-data')
@@ -505,7 +520,19 @@ onUnmounted(() => {
     v-loading="pageLoading"
     v-if="loadFinish && !mobileConfig && !templateLoadError"
   >
-    <DbToolbar @recoverToPublished="doRecoverToPublished" />
+    <DbToolbar
+      @recoverToPublished="doRecoverToPublished"
+      @open-native-panel="authoringOpen = false"
+    >
+      <template #authoring>
+        <EditorAssistantButton
+          v-if="authoringReady"
+          :expanded="authoringOpen"
+          :controls="authoringMounted ? 'editor-assistant-panel' : undefined"
+          @click="toggleAuthoring"
+        />
+      </template>
+    </DbToolbar>
     <el-container
       class="dv-layout-container"
       :class="{ 'preview-content': editMode === 'preview' }"
@@ -524,9 +551,20 @@ onUnmounted(() => {
           :font-family="canvasStyleData.fontFamily"
         ></de-canvas>
       </main>
+      <AiEditorPanel
+        id="editor-assistant-panel"
+        v-if="authoringMounted"
+        v-show="authoringOpen"
+        :visible="authoringOpen"
+        :key="authoringKey"
+        :resource-id="authoringResourceId"
+        canvas-type="dashboard"
+        @close="authoringOpen = false"
+      />
       <!-- 右侧侧组件列表 -->
       <dv-sidebar
         v-if="otherEditorShow"
+        v-show="!authoringOpen"
         :theme-info="'light'"
         :title="otherEditorTitle"
         :width="420"
@@ -540,7 +578,7 @@ onUnmounted(() => {
         <component v-else :is="currentAttr" :key="curComponent.id" :themes="'light'" />
       </dv-sidebar>
       <dv-sidebar
-        v-show="!curComponent && !batchOptStatus && !hiddenListStatus"
+        v-show="!authoringOpen && !curComponent && !batchOptStatus && !hiddenListStatus"
         :theme-info="'light'"
         :title="t('visualization.dashboard_configuration')"
         :width="420"
@@ -550,7 +588,7 @@ onUnmounted(() => {
       >
         <DbCanvasAttr></DbCanvasAttr>
       </dv-sidebar>
-      <div v-if="viewEditorShow" style="height: 100%">
+      <div v-if="viewEditorShow" v-show="!authoringOpen" style="height: 100%">
         <chart-error v-if="currentChartError" :err-msg="currentChartError" />
         <view-editor
           v-else
@@ -572,6 +610,7 @@ onUnmounted(() => {
       </dv-sidebar>
       <dv-sidebar
         v-if="hiddenListStatus"
+        v-show="!authoringOpen"
         :theme-info="'light'"
         :title="t('visualization.hidden_components')"
         :width="280"

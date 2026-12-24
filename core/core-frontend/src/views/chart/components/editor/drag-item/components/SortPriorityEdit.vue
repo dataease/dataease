@@ -2,7 +2,7 @@
 import icon_drag_outlined from '@/assets/svg/icon_drag_outlined.svg'
 import draggable from 'vuedraggable'
 import { reactive, watch, ref } from 'vue'
-import chartViewManager from '../../../js/panel'
+import { chartSortPriority } from '../../util/sortPriority'
 
 const loading = ref(false)
 
@@ -28,71 +28,7 @@ watch(
 )
 
 const init = () => {
-  const chart = props.chart
-  if (!chart.sortPriority?.length) {
-    state.sortList.splice(0, state.sortList.length)
-  } else {
-    state.sortList.splice(0, state.sortList.length, ...chart.sortPriority)
-  }
-  const chartInstance = chartViewManager.getChartView(chart.render, chart.type)
-  if (chartInstance) {
-    const axis = chartInstance.axis
-    const axisMap = axis?.reduce((p, n) => {
-      let axisArr
-      switch (n) {
-        case 'xAxis':
-          axisArr = chart.xAxis
-          break
-        case 'yAxis':
-          axisArr = chart.yAxis
-          break
-        case 'xAxisExt':
-          axisArr = chart.xAxisExt
-          break
-        case 'yAxisExt':
-          axisArr = chart.yAxisExt
-          break
-        case 'extBubble':
-          axisArr = chart.extBubble
-          break
-        case 'flowMapEndName':
-          axisArr = chart.flowMapEndName
-          break
-        case 'flowMapStartName':
-          axisArr = chart.flowMapStartName
-          break
-        case 'extColor':
-          axisArr = chart.extColor
-          break
-        case 'extStack':
-          axisArr = chart.extStack
-          break
-        case 'drill':
-          axisArr = chart.drillFields
-          break
-        default:
-          break
-      }
-      axisArr?.forEach(ele => {
-        if (!p[ele.id]) {
-          p[ele.id] = ele.chartShowName ?? ele.name
-        }
-      })
-      return p
-    }, {})
-    state.sortList = state.sortList.reduce((p, n) => {
-      if (axisMap[n.id]) {
-        n.name = axisMap[n.id]
-        p.push(n)
-      }
-      return p
-    }, [])
-    Object.entries(axisMap).forEach(([key, value]) => {
-      if (!state.sortList.find(item => item.id === key)) {
-        state.sortList.push({ id: key, name: value })
-      }
-    })
-  }
+  state.sortList = chartSortPriority(props.chart as ChartObj)
 }
 const onUpdate = () => {
   emit('onPriorityChange', state.sortList)

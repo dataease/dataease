@@ -1,0 +1,1151 @@
+package io.dataease.ai.scene.visualization;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
+import org.springframework.core.io.ClassPathResource;
+
+import java.io.IOException;
+import java.net.URI;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.*;
+
+/** A single active native container. Trusted field definitions serve both the prompt and the patch validator. */
+final class NativeVisualEdit {
+    private static final String PAGE = "canvasStyleData", COMPONENT = "componentData", VIEW = "canvasViewInfo";
+    private static final String RESOURCE = "dvInfo";
+    private static boolean pageTarget(String scope) { return PAGE.equals(scope) || RESOURCE.equals(scope); }
+    private static final String GEOMETRY = "geometry";
+    private static final Set<String> GRID = Set.of("/x", "/y", "/sizeX", "/sizeY");
+    private static final Set<String> RECT = Set.of("/style/left", "/style/top", "/style/width", "/style/height");
+    private static final Pattern ARRAY_INDEX = Pattern.compile("/(?:0|[1-9][0-9]{0,3})(?=/|$)");
+    private static final Pattern SERIES_COLOR = Pattern.compile("(/customAttr/basicStyle/(?:seriesColor|subSeriesColor))/([0-9]{1,4})/color");
+    private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z][A-Za-z0-9_-]{0,63}");
+    private static final Pattern HEX = Pattern.compile("#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})");
+    private static final Pattern RGB = Pattern.compile("rgba?\\(\\s*([0-9]{1,3})\\s*,\\s*([0-9]{1,3})\\s*,\\s*([0-9]{1,3})(?:\\s*,\\s*(0(?:\\.\\d+)?|1(?:\\.0+)?|\\.\\d+))?\\s*\\)");
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record FieldDef(String scope, String path, String kind, String group, String description,
+                    List<String> canvasTypes, List<String> componentTypes, List<String> chartTypes,
+                    Double min, Double max, List<String> options) {
+        boolean fits(String canvas, NativeItem item) {
+            return (canvasTypes == null || canvasTypes.contains(canvas))
+                    && (componentTypes == null || item != null && componentTypes.contains(item.kind()))
+                    && (chartTypes == null || item != null && chartTypes.contains(item.chartType()));
+        }
+        boolean rowList() {
+            return "rows".equals(kind) || "groupRows".equals(kind);
+        }
+        boolean accepts(Object value) {
+            return switch (kind) {
+                case "boolean" -> value instanceof Boolean;
+                case "integer", "number" -> value instanceof Number n && Double.isFinite(n.doubleValue())
+                        && (!"integer".equals(kind) || n.doubleValue() == n.intValue())
+                        && (min == null || n.doubleValue() >= min) && (max == null || n.doubleValue() <= max);
+                case "enum" -> value instanceof String s && options != null && options.contains(s);
+                case "color" -> color(value);
+                case "colors" -> value instanceof List<?> list && !list.isEmpty() && list.size() <= 64
+                        && list.stream().allMatch(NativeVisualEdit::color);
+                case "string" -> plain(value);
+                case "richTextSelection" -> NativeRichText.accepts(value);
+                case "areaMappings" -> value instanceof List<?> rows && rows.size() <= 128 && !rows.isEmpty()
+                        && rows.stream().allMatch(row -> row instanceof Map<?,?> m && m.keySet().equals(Set.of("name","value"))
+                        && plain(m.get("name")) && plain(m.get("value")) && !m.get("value").toString().isBlank()
+                        && !Set.of("__proto__","prototype","constructor").contains(m.get("name")));
+                case "resourceName" -> value instanceof String s && plain(s) && !s.isBlank() && s.strip().length() <= 64;
+                case "stringOrNumber" -> plain(value) || finite(value);
+                case "subjectTemplate", "canvasTarget" -> plain(value);
+                case "url", "asset" -> safeLocation(value, "asset".equals(kind));
+                case "numbers" -> value instanceof List<?> list && list.size() <= 128
+                        && list.stream().allMatch(NativeVisualEdit::finite);
+                case "strings", "fieldIds" -> value instanceof List<?> list && list.size() <= 64
+                        && list.stream().allMatch(v -> plain(v) && (options == null || options.contains(v)));
+                case "orderValues" -> value instanceof List<?> list && list.size() <= 128 && list.stream().allMatch(v -> v == null || scalar(v));
+                case "scalarList" -> scalar(value) || value instanceof List<?> list && list.size() <= 128
+                        && list.stream().allMatch(NativeVisualEdit::scalar);
+                case "outerParams", "filterTree" -> value instanceof Map<?, ?>;
+                case "pivotFormulas", "jumps", "linkages", "queryConditions", "rows", "groupRows" -> value instanceof List<?> list && list.size() <= 128;
+                case "bindingsListMap" -> value instanceof Map<?, ?> map && map.size() <= 128
+                        && map.entrySet().stream().allMatch(e -> plain(e.getKey()) && e.getValue() instanceof List<?> list
+                        && list.size() <= 64 && list.stream().allMatch(NativeVisualEdit::plain));
+                case "bindingsMap" -> value instanceof Map<?, ?> map && map.size() <= 128
+                        && map.entrySet().stream().allMatch(entry -> plain(entry.getKey()) && plain(entry.getValue()));
+                default -> false;
+            };
+        }
+    }
+    private static boolean finite(Object value) {
+        return value instanceof Number n && Double.isFinite(n.doubleValue());
+    }
+    private static boolean plain(Object value) {
+        return value instanceof String s && s.length() <= 2048
+                && s.chars().noneMatch(c -> Character.isISOControl(c) && c != '\n' && c != '\t');
+    }
+    private static boolean scalar(Object value) {
+        return plain(value) || finite(value) || value instanceof Boolean;
+    }
+    static boolean safeLocation(Object value, boolean asset) {
+        if (!(value instanceof String s) || s.length() > 2048 || s.indexOf('\\') >= 0 || !s.equals(s.strip())) return false;
+        if (s.isEmpty()) return true;
+        try {
+            URI uri = URI.create(s);
+            if (uri.getScheme() == null) {
+                if (uri.getRawAuthority() != null || s.startsWith("//")) return false;
+                return uri.getPath() != null && (s.startsWith("/") || asset && s.matches("[A-Za-z0-9_-]+/[^:]*"))
+                        && Arrays.stream(uri.getPath().split("/")).noneMatch(".."::equals);
+            }
+            return Set.of("http", "https").contains(uri.getScheme().toLowerCase(Locale.ROOT))
+                    && uri.getHost() != null && uri.getRawUserInfo() == null;
+        } catch (IllegalArgumentException ignored) {
+            return false;
+        }
+    }
+    static boolean color(Object value) {
+        if (!(value instanceof String s) || s.length() > 64) return false;
+        if (HEX.matcher(s).matches() || "transparent".equals(s)) return true;
+        var m = RGB.matcher(s);
+        return m.matches() && (s.startsWith("rgba(") == (m.group(4) != null))
+                && Integer.parseInt(m.group(1)) <= 255 && Integer.parseInt(m.group(2)) <= 255 && Integer.parseInt(m.group(3)) <= 255;
+    }
+    private static boolean chartColor(Object value) {
+        // The native series renderer applies alpha separately and accepts three-channel colors.
+        return value instanceof String s && color(s)
+                && (s.startsWith("rgb(") || s.startsWith("#") && (s.length() == 4 || s.length() == 7));
+    }
+    private static final Map<String, Map<String, FieldDef>> FIELDS = loadFields();
+    static boolean builtinChart(String type) {
+        return FIELDS.get(VIEW).get("/type").options().contains(type);
+    }
+    private static Map<String, Map<String, FieldDef>> loadFields() {
+        var groups = new LinkedHashMap<String, Map<String, FieldDef>>();
+        for (String file : List.of("visual-edit-fields.json", "visual-edit-controls.json", "visual-component-controls.json")) {
+            try (var input = new ClassPathResource("ai/" + file).getInputStream()) {
+                for (var node : JSON.readTree(input).required("fields")) {
+                    FieldDef field = JSON.treeToValue(node, FieldDef.class);
+                    var section = groups.computeIfAbsent(field.scope(), unused -> new LinkedHashMap<>());
+                    if (section.putIfAbsent(field.path(), field) != null)
+                        throw new IllegalStateException("Duplicate native field " + field.scope() + field.path());
+                }
+            } catch (IOException e) {
+                throw new IllegalStateException("Cannot load " + file, e);
+            }
+        }
+        return groups;
+    }
+    private record Target(String scope, String id) { }
+    private record Cell(FieldDef field, Object current) { }
+    private record PaletteKey(Target target, String path) { }
+    private record IndexedPalette(List<Object> colors, BitSet written) { }
+    private final Open open;
+    private final NativeComponentAdditions additions;
+    private static final NativeRead CREATION_BINDINGS = new NativeRead(PAGE, null, "creationBindings");
+    private final NativeChartBindings bindings;
+    private static final AtomicLong NEXT_MODEL_REVISION = new AtomicLong();
+    // This short alias is unique to a live, server-owned context. The execution receipt separately
+    // binds the complete opening snapshot, resource, draft version and user for application.
+    private final String modelRevision = nextModelRevision();
+
+    private static String nextModelRevision() {
+        long sequence = NEXT_MODEL_REVISION.getAndIncrement();
+        var suffix = new StringBuilder();
+        do {
+            // Alphabetic aliases stay readable and avoid provider redaction of long numbers.
+            suffix.append((char) ('a' + sequence % 26));
+            sequence = sequence / 26 - 1;
+        } while (sequence >= 0);
+        return "draft-" + suffix.reverse();
+    }
+
+    private final Map<String, String> modelIds = new HashMap<>();
+    private final Map<String, String> nativeIds = new HashMap<>();
+    private final Map<String, NativeItem> items = new LinkedHashMap<>();
+    private final Map<String, Component> components;
+    private final Map<String, GridItem> grid;
+    private final Set<String> denied;
+    Function<String,String> materialSelector = name -> { throw NativeMaterialSelection.invalid(); };
+    final NativeSubjectTemplates subjects;
+    private final Map<String,Object> outerParams;
+    final NativeCanvasTargets targets;
+    final Map<String,Map<String,Object>> jumpSources = new LinkedHashMap<>();
+    Function<String,Map<String,Object>> describeJumpSource = id -> Map.of();
+    private final String currentResource;
+    private final Map<String, Set<String>> seriesNames;
+    private final Map<Target, Map<String, Cell>> catalog = new LinkedHashMap<>();
+    private final Set<NativeRead> expanded = new LinkedHashSet<>();
+    private final Map<String, NativeMetricDisplay> metricDisplays = new HashMap<>();
+
+    NativeVisualEdit(Open open, List<String> unavailable, Map<String, Set<String>> seriesNames) {
+        this(open, unavailable, seriesNames, List.of());
+    }
+
+    NativeVisualEdit(Open open, List<String> unavailable, Map<String, Set<String>> seriesNames, List<Dataset> sources) {
+        this(open, unavailable, seriesNames, sources, List.of());
+    }
+
+    NativeVisualEdit(Open open, List<String> unavailable, Map<String, Set<String>> seriesNames, List<Dataset> sources,
+                     List<NativeSubjectTemplates.Subject> templates) {
+        this(open, unavailable, seriesNames, sources, templates, new NativeCanvasTargets(List.of()), null);
+    }
+
+    NativeVisualEdit(Open open, List<String> unavailable, Map<String, Set<String>> seriesNames, List<Dataset> sources,
+                     List<NativeSubjectTemplates.Subject> templates, NativeCanvasTargets targets, String currentResource) {
+        this(open, unavailable, seriesNames, sources, templates, targets, currentResource, Map.of());
+    }
+
+    NativeVisualEdit(Open open, List<String> unavailable, Map<String, Set<String>> seriesNames, List<Dataset> sources,
+                     List<NativeSubjectTemplates.Subject> templates, Map<String,Object> outerParams) {
+        this(open, unavailable, seriesNames, sources, templates, new NativeCanvasTargets(List.of()), null, outerParams);
+    }
+
+    NativeVisualEdit(Open open, List<String> unavailable, Map<String, Set<String>> seriesNames, List<Dataset> sources,
+                     List<NativeSubjectTemplates.Subject> templates, NativeCanvasTargets targets, String currentResource,
+                     Map<String,Object> outerParams) {
+        this(open, unavailable, seriesNames, sources, templates, targets, currentResource, outerParams, null);
+    }
+
+    NativeVisualEdit(Open open, List<String> unavailable, Map<String, Set<String>> seriesNames, List<Dataset> sources,
+                     List<NativeSubjectTemplates.Subject> templates, NativeCanvasTargets targets, String currentResource,
+                     Map<String,Object> outerParams, NativeComponentAdditions additions) {
+        this.additions = additions;
+        this.targets = targets;
+        this.currentResource = currentResource;
+        this.outerParams = outerParams;
+        this.subjects = new NativeSubjectTemplates(templates);
+        this.bindings = new NativeChartBindings(sources);
+        this.bindings.externalParameters(outerParams);
+        this.open = open;
+        var edit = open.nativeEdit();
+        check(("layout".equals(open.action()) || VisualizationChartRevision.applies(open)) && edit != null && Set.of("dataV","dashboard").contains(open.canvasType()));
+        text(open.draftRevision(), 160);
+        check(edit.width() > 0 && edit.height() > 0 && Double.isFinite(edit.width()) && Double.isFinite(edit.height()));
+        this.seriesNames = seriesNames;
+        components = open.components() == null ? Map.of() : open.components().stream().collect(Collectors.toMap(Component::id, Function.identity()));
+        var excluded = new HashSet<>(unavailable);
+        for (var item : items(edit.items(), 128)) {
+            if (!"UserView".equals(item.kind()) || seriesNames.containsKey(item.id())) continue;
+            Component component = components.get(item.id());
+            boolean staticMedia = component != null && ("rich-text".equals(item.chartType()) || "picture-group".equals(item.chartType()))
+                    && (component.datasetId() == null || component.datasetId().isBlank())
+                    && (component.fieldIds() == null || component.fieldIds().isEmpty());
+            if (!staticMedia) excluded.add(item.id());
+        }
+        denied = Set.copyOf(excluded);
+        check(open.targetId() == null || open.targetId().isEmpty() || components.containsKey(open.targetId()));
+        if (open.dashboardGrid() != null) {
+            check(open.dashboardGrid().items() != null);
+            unique(items(open.dashboardGrid().items(), 128), GridItem::id);
+        }
+        grid = open.dashboardGrid() == null ? Map.of() : open.dashboardGrid().items().stream()
+                .collect(Collectors.toMap(GridItem::id, Function.identity()));
+        check(VisualizationChartRevision.applies(open) || "dashboard".equals(open.canvasType()) == (open.dashboardGrid() != null));
+        if (open.dashboardGrid() != null) check(open.dashboardGrid().columns() > 0 && grid.keySet().equals(components.keySet()));
+        index(PAGE, null, edit.canvas());
+        index(RESOURCE, null, edit.resource());
+        for (var item : items(edit.items(), 128)) {
+            check(components.containsKey(item.id()) && items.putIfAbsent(item.id(), item) == null);
+            // Long native IDs can resemble personal identifiers to a model provider's redaction layer.
+            String alias = "c" + items.size();
+            modelIds.put(item.id(), alias);
+            nativeIds.put(alias, item.id());
+            check(item.kind() != null && IDENTIFIER.matcher(item.kind()).matches());
+            check(item.chartType() == null || item.chartType().isEmpty() || IDENTIFIER.matcher(item.chartType()).matches());
+            if (item.chartType() != null && !item.chartType().isEmpty()) check(item.chartType().equals(components.get(item.id()).type()));
+            index(COMPONENT, item, item.values());
+            if (grid.containsKey(item.id())) {
+                var g = grid.get(item.id());
+                var geometry = Map.of("/x", g.x(), "/y", g.y(), "/sizeX", g.sizeX(), "/sizeY", g.sizeY());
+                var accepted = catalog.get(new Target(COMPONENT, item.id()));
+                geometry.forEach((path, value) -> accepted.put(path, new Cell(FIELDS.get(COMPONENT).get(path), value)));
+            }
+            index(VIEW, item, item.view());
+        }
+        check(items.keySet().equals(components.keySet()));
+        for (var read : items(open.nativeReads(), 512)) {
+            check(hasGroup(read));
+            expanded.add(read);
+        }
+        for (var item : items.values()) {
+            if (!writable(item.id()) || !seriesNames.containsKey(item.id())) continue;
+            var display = NativeMetricDisplay.from(item, components.get(item.id()), sources, formatValues(item.id()));
+            if (display != null) metricDisplays.put(item.id(), display);
+        }
+    }
+
+    private Map<String,Object> formatValues(String id) {
+        var values = new LinkedHashMap<String,Object>();
+        catalog.getOrDefault(new Target(VIEW, id), Map.of()).forEach((path, cell) -> values.put(path, cell.current()));
+        return values;
+    }
+
+    private void index(String scope, NativeItem item, Map<String, Object> values) {
+        String id = item == null ? null : item.id();
+        var accepted = new LinkedHashMap<String, Cell>();
+        catalog.put(new Target(scope, id), accepted);
+        if (values == null) return;
+        check(values.size() <= 4096);
+        for (var entry : values.entrySet()) {
+            String path = entry.getKey();
+            check(path != null && path.length() <= 160);
+            String pattern = ARRAY_INDEX.matcher(path).replaceAll("/*");
+            if (path.contains("*")) continue;
+            var field = FIELDS.getOrDefault(scope, Map.of()).get(pattern);
+            if (field == null || !field.fits(open.canvasType(), item)) continue;
+            if (VisualizationChartRevision.applies(open) && !VisualizationChartRevision.allowedField(scope, path, field.group())) continue;
+            if (id != null && denied.contains(id) && !(scope.equals(COMPONENT) && GEOMETRY.equals(field.group()))) continue;
+            Object value = entry.getValue();
+            if (NativeRichText.SELECTION.equals(path)) {
+                accepted.put(path, new Cell(field, NativeRichText.isProjection(value) ? value : null));
+                continue;
+            }
+            if (field.rowList() && !NativeVisualRows.indices(value)) continue;
+            // Retain the field as editable even when a legacy value has a different shape.
+            accepted.put(path, new Cell(field, value == null || !field.accepts(value) ? null : value));
+        }
+    }
+
+    private boolean hasGroup(NativeRead read) {
+        if (read == null || read.scope() == null || read.section() == null
+                || read.id() != null && denied.contains(read.id())) return false;
+        if (CREATION_BINDINGS.equals(read)) return !VisualizationChartRevision.applies(open) && additions != null && additions.canAddChart();
+        var fields = catalog.get(new Target(read.scope(), read.id()));
+        return fields != null && fields.values().stream().anyMatch(f -> f.field().group().equals(read.section()));
+    }
+    String dialogueId(String id) {
+        return denied.contains(id) ? null : modelIds.get(id);
+    }
+
+    boolean writable(String id) {
+        var c = components.get(id);
+        return c != null && !denied.contains(id) && !Boolean.TRUE.equals(c.locked());
+    }
+    private boolean restoresEditableState(NativeChange change) {
+        if (denied.contains(change.id()) || !"set".equals(change.op()) || !COMPONENT.equals(change.scope())
+                || change.values() == null || change.values().isEmpty()) return false;
+        return change.values().entrySet().stream().allMatch(entry -> switch (entry.getKey()) {
+            case "/isLock", "/freeze" -> Boolean.FALSE.equals(entry.getValue());
+            case "/isShow" -> Boolean.TRUE.equals(entry.getValue());
+            default -> false;
+        });
+    }
+    private static final Pattern QUERY_DESCRIPTION = Pattern.compile("/propValue/[0-9]+/(name|displayType|multiple|field/id|dataset/id|checkedFieldsMap|defaultValueCheck)");
+
+    boolean interactionSpecialist() {
+        return open.route() != null && "interactions".equals(open.route().specialist());
+    }
+
+    private boolean filterSpecialist() {
+        return open.route() != null && "filters".equals(open.route().specialist());
+    }
+
+    // Send field metadata and native bindings only. No row values, saved defaults or URLs.
+    private Map<String,Object> interactionContext(Map<String,Object> data) {
+        boolean filters = filterSpecialist();
+        var suggestions = new NativeFilterSuggestions(open, bindings.sources(), List.copyOf(denied));
+        var summary = new ArrayList<Map<String,Object>>();
+        var sources = new HashSet<String>();
+        for (var item : items.values()) {
+            if (denied.contains(item.id())) continue;
+            boolean query = "VQuery".equals(item.kind());
+            if (query ? !filters : !"UserView".equals(item.kind())) continue;
+            var component = components.get(item.id());
+            var info = new LinkedHashMap<String,Object>();
+            info.put("id", modelIds.get(item.id()));
+            info.put("kind", item.kind());
+            info.put("locked", !writable(item.id()));
+            if (component.title() != null) info.put("title", optional(component.title(), 100));
+            if (!query) {
+                if (bindings.datasetAlias(component.datasetId()) == null) continue;
+                sources.add(component.datasetId());
+                info.put("datasetId", bindings.datasetAlias(component.datasetId()));
+                info.put("chartType", item.chartType());
+                info.put("axes", bindings.sourceAxes(component));
+                if (filters) info.put("filterTarget", suggestions.eligible(component));
+            }
+            var values = new LinkedHashMap<String,Object>();
+            String scope = query ? COMPONENT : VIEW;
+            catalog.get(new Target(scope, item.id())).forEach((path, cell) -> {
+                if (filters ? !query || !(NativeChartBindings.CONDITIONS.equals(path) || QUERY_DESCRIPTION.matcher(path).matches())
+                        : !NativeJumpRules.INTERACTIONS.contains(path)) return;
+                values.put(path, NativeJumpRules.RULES.equals(path) ? jumpSources.getOrDefault(item.id(), Map.of()).get("rules")
+                        : bindings.convert(scope, path, cell.current(), true, this::dialogueId));
+            });
+            if (!values.isEmpty()) info.put("values", values);
+            summary.add(info);
+        }
+        data.put("items", summary);
+        data.put("bindingSources", bindings.sources().stream().filter(ds -> sources.contains(ds.id())).map(ds ->
+                Map.of("id", bindings.datasetAlias(ds.id()), "name", ds.name(), "fields", ds.fields().stream()
+                        .filter(f -> !filters || NativeChartBindings.queryField(f))
+                        .map(f -> Map.of("id", bindings.fieldAlias(f.id()), "name", f.name(), "role", Objects.toString(f.groupType(), ""),
+                                "type", f.deType(), "agg", f.agg())).toList())).toList());
+        if (!filters && !jumpSources.isEmpty()) {
+            data.put("canvasTargets", targets.directory(open.purpose()));
+            var sourcesByChart = new LinkedHashMap<String,Object>();
+            jumpSources.forEach((id, value) -> sourcesByChart.put(modelIds.get(id), value));
+            data.put("chartJumpSources", sourcesByChart);
+        }
+        if (open.plan() != null && open.plan().changes() != null) {
+            var previous = validateChanges(open.plan().changes());
+            if (!previous.isEmpty()) data.put("previousChanges", previous.stream().map(c -> translate(c, true)).toList());
+        }
+        return data;
+    }
+
+    private void requireInteractionScope(List<NativeChange> proposed) {
+        if (interactionSpecialist()) {
+            NativeJumpRules.requireInteractions(proposed);
+            for (var change : proposed) {
+                if (change.values().get(NativeJumpRules.RULES) instanceof List<?> rules && !rules.isEmpty()) {
+                    var id = change.id();
+                    response(id != null && writable(id) && seriesNames.containsKey(id)
+                            && hasGroup(new NativeRead(VIEW, id, NativeCanvasTargets.GROUP)), "请使用已保存且支持跳转的来源图表。");
+                    // canvasTargets is a shared page picker. A different source may have triggered the read.
+                    // Always verify the actual chart's clickable fields against its own authorized snapshot.
+                    var source = jumpSources.get(id);
+                    if (source == null) source = describeJumpSource.apply(id);
+                    response(source.get("clickFields") instanceof Collection<?> clicks && rules.stream()
+                            .allMatch(row -> row instanceof Map<?,?> rule && clicks.contains(rule.get("source"))),
+                            "请使用实际来源图表的 clickFields 中的字段名称。");
+                }
+                if (!change.values().containsKey("/drillFields")) continue;
+                var component = components.get(change.id());
+                var dataset = bindings.sources().stream().filter(ds -> component != null && ds.id().equals(component.datasetId()))
+                        .findFirst().orElseThrow(() -> new InvalidAnswer("请从当前图表的数据集中选择下钻维度。"));
+                response(change.values().get("/drillFields") instanceof List<?> ids && new HashSet<>(ids).size() == ids.size()
+                        && ids.stream().allMatch(id -> dataset.fields().stream().anyMatch(f -> f.id().equals(id)
+                        && "d".equals(f.groupType()) && !f.agg())), "下钻必须使用当前图表数据集中不重复的维度。");
+            }
+        }
+        if (!filterSpecialist()) return;
+        var suggestions = new NativeFilterSuggestions(open, bindings.sources(), List.copyOf(denied));
+        for (var change : proposed) {
+            boolean addition = NativeChartBindings.ADD_QUERY.equals(change.op());
+            response(COMPONENT.equals(change.scope()) && change.values() != null && (addition
+                    || "set".equals(change.op()) && change.id() != null && items.containsKey(change.id())
+                    && "VQuery".equals(items.get(change.id()).kind()) && change.values().size() == 1)
+                    && change.values().get(NativeChartBindings.CONDITIONS) instanceof List<?> rows && !rows.isEmpty(),
+                    "本轮只可新增或设置有完整字段映射的查询组件，请使用 /conditions。");
+            for (var raw : (List<?>) change.values().get(NativeChartBindings.CONDITIONS)) {
+                if (!(raw instanceof Map<?,?> row) || row.containsKey("index")) continue;
+                response(row.get("targets") instanceof Map<?,?> targets && !targets.isEmpty() && targets.keySet().stream()
+                        .allMatch(id -> components.containsKey(id) && suggestions.eligible(components.get(id))),
+                        "仅可绑定 filterTarget 为 true 的当前图表，每个条件至少指定一个目标。");
+            }
+        }
+    }
+
+    String specialist() {
+        return open.route() == null ? "" : Objects.toString(open.route().specialist(), "");
+    }
+
+    private Map<String,Object> styleValues(String scope, String id) {
+        var values = new LinkedHashMap<String,Object>();
+        catalog.getOrDefault(new Target(scope, id), Map.of()).forEach((path, cell) -> {
+            if (VisualizationPresentation.style(cell.field())) values.put(path, cell.current());
+        });
+        return values;
+    }
+
+    private boolean styleChange(JsonNode change) {
+        String scope = change.path("scope").asText("");
+        if (!Set.of(COMPONENT, VIEW, PAGE).contains(scope)) return false;
+        String id = PAGE.equals(scope) ? null : nativeId(change.path("id").asText(""));
+        if (id == null ? change.has("id") : !writable(id)) return false;
+        if ("formatMetric".equals(change.path("op").asText()))
+            return VIEW.equals(scope) && metricDisplays.containsKey(id);
+        if (!"set".equals(change.path("op").asText()) || !change.path("values").isObject()) return false;
+        var permitted = styleValues(scope, id);
+        var paths = change.path("values").fieldNames();
+        while (paths.hasNext()) if (!permitted.containsKey(paths.next())) return false;
+        return true;
+    }
+
+    private Map<String,Object> presentationContext(Map<String,Object> data) {
+        boolean mobile = "mobile".equals(specialist());
+        var summary = new ArrayList<Map<String,Object>>();
+        if (!mobile) data.put("canvas", styleValues(PAGE, null));
+        else {
+            check("dashboard".equals(open.canvasType()));
+            data.put("columns", 72);
+            data.put("enabled", mobileEnabled());
+        }
+        for (var item : items.values()) {
+            String id = item.id();
+            if (denied.contains(id) || mobile && (item.values() == null || !item.values().containsKey("/mx"))) continue;
+            var c = components.get(id);
+            var info = new LinkedHashMap<String,Object>();
+            info.put("id", modelIds.get(id));
+            info.put("locked", !writable(id));
+            info.put("kind", item.kind());
+            info.put("title", optional(c.title(), 100));
+            if (item.chartType() != null) info.put("chartType", item.chartType());
+            if (mobile) {
+                var position = new LinkedHashMap<String,Object>();
+                for (var path : List.of("/inMobile","/mx","/my","/mSizeX","/mSizeY","/x","/y"))
+                    if (item.values().containsKey(path)) position.put(path, item.values().get(path));
+                info.put("position", position);
+            } else if (writable(id)) {
+                info.put(COMPONENT, styleValues(COMPONENT, id));
+                info.put(VIEW, styleValues(VIEW, id));
+                if (metricDisplays.containsKey(id)) info.put("metricDisplay", metricDisplays.get(id).description());
+                if (item.colorThreshold() != null) info.put("hasThreshold", item.colorThreshold());
+            }
+            summary.add(info);
+        }
+        data.put("items", summary);
+        return data;
+    }
+
+    private boolean mobileEnabled() {
+        var cell = catalog.get(new Target(RESOURCE, null)).get("/mobileLayout");
+        return cell != null && Boolean.TRUE.equals(cell.current());
+    }
+
+    private VisualizationRebinding rebinding() {
+        return new VisualizationRebinding(bindings, items, components, this::writable);
+    }
+
+    Map<String, Object> context() {
+        var data = new LinkedHashMap<String, Object>();
+        data.put("revision", modelRevision);
+        data.put("canvasType", open.canvasType());
+        data.put("selection", Objects.toString(modelIds.get(open.targetId()), ""));
+        data.put("width", open.nativeEdit().width());
+        data.put("height", open.nativeEdit().height());
+        if (open.dashboardGrid() != null) data.put("columns", open.dashboardGrid().columns());
+        if (interactionSpecialist() || filterSpecialist()) return interactionContext(data);
+        if ("rebind".equals(specialist())) return rebinding().context(data, this::dialogueId);
+        if (Set.of("mobile","style").contains(specialist())) return presentationContext(data);
+        var definitions = new LinkedHashSet<FieldDef>();
+        var available = new LinkedHashMap<String, Object>();
+        data.put("canvas", project(new Target(PAGE, null), available, definitions));
+        if (!catalog.get(new Target(RESOURCE, null)).isEmpty()) {
+            data.put("resource", project(new Target(RESOURCE, null), available, definitions));
+        }
+        var summary = new ArrayList<Map<String, Object>>();
+        for (var item : items.values()) {
+            var component = components.get(item.id());
+            var info = new LinkedHashMap<String, Object>();
+            info.put("id", modelIds.get(item.id()));
+            boolean accessible = !denied.contains(item.id());
+            info.put("locked", !writable(item.id()));
+            info.put("deletable", writable(item.id()) && NativeStructureEdits.canDelete(component));
+            info.put("movable", writable(item.id()) && (!grid.containsKey(item.id()) || grid.get(item.id()).movable()));
+            if (accessible) {
+                info.put("kind", item.kind());
+                if ("dataV".equals(open.canvasType()) && NativeScreenLayers.decoration(item.kind())) info.put("decoration", true);
+                var display = metricDisplays.get(item.id());
+                if (display != null) info.put("metricDisplay", display.description());
+                var axes = bindings.sourceAxes(component);
+                if (!axes.isEmpty()) info.put("axes",axes);
+                if ("UserView".equals(item.kind()) && component.hasFixedFilters() != null)
+                    info.put("hasFixedFilters",component.hasFixedFilters());
+                if (item.chartType() != null) info.put("chartType", item.chartType());
+                if (item.colorThreshold() != null && seriesNames.containsKey(item.id())) info.put("colorThreshold", item.colorThreshold());
+                if (component.title() != null) info.put("title", optional(component.title(), 100));
+            }
+            var values = project(new Target(COMPONENT, item.id()), available, definitions);
+            info.put("values", values);
+            var view = project(new Target(VIEW, item.id()), available, definitions);
+            if (!view.isEmpty()) info.put("view", view);
+            if (accessible && item.chartType() != null && seriesNames.containsKey(item.id())
+                    && catalog.get(new Target(VIEW, item.id())).containsKey("/customAttr/basicStyle/colors")) {
+                long overrides = catalog.get(new Target(VIEW, item.id())).keySet().stream()
+                        .filter(path -> SERIES_COLOR.matcher(path).matches()).count();
+                info.put("seriesColorOverrides", overrides);
+            }
+            if (accessible && item.series() != null && seriesNames.containsKey(item.id())) {
+                var series = new LinkedHashMap<String,String>();
+                for (var entry : item.series().entrySet()) {
+                    // A grouped series can contain a row value. Only expose a name already present in authorized field metadata.
+                    if (entry.getKey() != null && SERIES_COLOR.matcher(entry.getKey()).matches() && view.containsKey(entry.getKey())
+                            && entry.getValue() != null && seriesNames.get(item.id()).contains(entry.getValue())) {
+                        series.put(entry.getKey(), text(entry.getValue(), 128));
+                    }
+                }
+                if (!series.isEmpty()) info.put("series",series);
+            }
+            summary.add(info);
+        }
+        data.put("items", summary);
+        var candidates = new NativeFilterSuggestions(open,bindings.sources(),List.copyOf(denied))
+                .modelDirectory(bindings::datasetAlias,bindings::fieldAlias);
+        if (!VisualizationChartRevision.applies(open) && !candidates.isEmpty()) data.put("filterCandidates",candidates);
+        if (additions != null && !VisualizationChartRevision.applies(open)) {
+            var menu = additions.directory();
+            if (!menu.isEmpty()) data.put("addableComponents", menu);
+        }
+        if (VisualizationChartRevision.applies(open) || expanded.contains(CREATION_BINDINGS) || expanded.stream().anyMatch(read -> "bindings".equals(read.section()))) {
+            data.put("bindingSources", bindings.directory());
+            if (expanded.contains(CREATION_BINDINGS) && additions != null) data.put("chartAxisGroups",additions.chartAxisGroups());
+        }
+        if (expanded.contains(NativeOuterParameters.READ)) {
+            data.put("externalParameters",NativeOuterParameters.modelSummary(outerParams,this::dialogueId,bindings::fieldAlias));
+            if (!bindings.externalVariableNames().isEmpty()) data.put("externalDatasetParameters",bindings.externalVariableNames());
+        }
+        if (expanded.contains(NativeSubjectTemplates.READ)) data.put("subjectTemplates", subjects.directory());
+        if (expanded.stream().anyMatch(r -> NativeCanvasTargets.GROUP.equals(r.section()))) {
+            data.put("canvasTargets", targets.directory(open.purpose()));
+            if (!jumpSources.isEmpty()) {
+                var sources = new LinkedHashMap<String,Object>();
+                jumpSources.forEach((id,details) -> sources.put(modelIds.get(id), details));
+                data.put("chartJumpSources", sources);
+            }
+        }
+        data.put("available", available);
+        data.put("fields", definitions);
+        if (!expanded.isEmpty()) data.put("loaded", expanded.stream()
+                .map(r -> new NativeRead(r.scope(), r.id() == null ? null : modelIds.get(r.id()), r.section())).toList());
+        if (open.plan() != null && open.plan().changes() != null) {
+            var previous = validateChanges(open.plan().changes());
+            if (!previous.isEmpty()) data.put("previousChanges", previous.stream()
+                    .map(change -> translate(change, true)).toList());
+        }
+        if (open.layout() != null && !"keep".equals(open.layout())) data.put("layoutPreference", open.layout());
+        if (open.theme() != null && !"keep".equals(open.theme())) data.put("themePreference", open.theme());
+        return data;
+    }
+    @SuppressWarnings("unchecked")
+    private Map<String,Object> project(Target target, Map<String,Object> available, Set<FieldDef> defs) {
+        var fields = catalog.get(target);
+        var values = new LinkedHashMap<String,Object>();
+        var groups = new TreeSet<String>();
+        boolean accessible = target.id() == null || !denied.contains(target.id());
+        fields.forEach((path,cell) -> {
+            String group = cell.field().group();
+            if (GEOMETRY.equals(group) || "chartType".equals(group) || expanded.contains(new NativeRead(target.scope(), target.id(), group))) {
+                boolean location = Set.of("url", "asset", "orderValues").contains(cell.field().kind());
+                if (NativeRichText.SELECTION.equals(path)) {
+                    values.put(path, NativeRichText.excerpt(cell.current()));
+                } else if (NativeRichText.CONTENT.equals(path)) {
+                    values.put(path, null);
+                } else if (NativeJumpRules.RULES.equals(path)) {
+                    // Stored URLs and client-supplied rows never enter the model context.
+                    values.put(path,jumpSources.getOrDefault(target.id(),Map.of()).get("rules"));
+                } else if (NativeCanvasTargets.screenPath(path)) {
+                    values.put(path, cell.current() instanceof String id && targets.target(id) != null ? targets.convert(id, true) : null);
+                } else {
+                    values.put(path, location || NativeSubjectTemplates.PATH.equals(path) || NativeOuterParameters.PATH.equals(path) ? null : bindings.convert(target.scope(), path, cell.current(), true, this::dialogueId));
+                }
+                if (accessible) defs.add(cell.field());
+            } else if (accessible) {
+                groups.add(group);
+            }
+        });
+        if (PAGE.equals(target.scope()) && hasGroup(CREATION_BINDINGS) && !expanded.contains(CREATION_BINDINGS))
+            groups.add(CREATION_BINDINGS.section());
+        if (!groups.isEmpty()) {
+            if (target.id() == null) available.put(target.scope(), groups);
+            else ((Map<String,Object>) available.computeIfAbsent(target.scope(), k -> new LinkedHashMap<>())).put(modelIds.get(target.id()), groups);
+        }
+        return values;
+    }
+
+    String nativeId(String alias) {
+        String id = nativeIds.get(alias);
+        response(id != null, "Choose the exact component identifier from items.");
+        return id;
+    }
+
+    private NativeChange translate(NativeChange change, boolean encode) {
+        if (VisualizationChartRevision.OP.equals(change.op())) {
+            if (!encode) throw VisualizationChartRevision.invalid();
+            var values = change.values();
+            var source = new NativeChange("addComponent", COMPONENT, null, Map.of("/component","UserView",
+                    "/innerType", values.get("/type"), "/bindings", values.get("/bindings")), null, null);
+            var binding = additions.forModel(source, bindings::datasetAlias, bindings::fieldAlias).values().get("/bindings");
+            return new NativeChange(change.op(), VIEW, dialogueId(change.id()),
+                    Map.of("/type", values.get("/type"), "/bindings", binding), null, null);
+        }
+        if (NativeComponentAdditions.OP.equals(change.op())) {
+            response(additions != null, "This editor has no component creation catalog.");
+            return encode ? additions.forModel(change,bindings::datasetAlias,bindings::fieldAlias)
+                    : additions.fromModel(change,bindings::nativeDataset,bindings::nativeField);
+        }
+        Function<String, String> translateId = encode ? modelIds::get : this::nativeId;
+        Map<String, Object> values = null;
+        if (change.values() != null) {
+            var converted = new LinkedHashMap<String, Object>();
+            change.values().forEach((path, value) -> converted.put(path,
+                    encode && NativeRichText.CONTENT.equals(path) ? null
+                            : NativeJumpRules.RULES.equals(path) ? NativeJumpRules.convert(value, targets, encode)
+                            : NativeCanvasTargets.screenPath(path) ? ("".equals(value) ? "" : targets.convert(value, encode))
+                            : PAGE.equals(change.scope()) && NativeSubjectTemplates.PATH.equals(path) ? subjects.convert(value, encode)
+                            : bindings.convert(change.scope(), path, encode ? NativeMaterialSelection.convert(path, value, materialSelector, true) : value, encode, encode ? this::dialogueId : this::nativeId)));
+            if (encode && NativeChartBindings.ADD_QUERY.equals(change.op())) converted.remove(NativeChartBindings.INCLUDE_NEW);
+            values = converted;
+        }
+        return new NativeChange(change.op(), change.scope(), change.id() == null ? null : translateId.apply(change.id()),
+                values, change.relativeTo() == null ? null : translateId.apply(change.relativeTo()), change.place());
+    }
+
+    NativeChange chartForModel(NativeChange candidate) {
+        return translate(candidate, true);
+    }
+
+    String datasetForModelAlias(String alias) {
+        return bindings.nativeDataset(alias);
+    }
+
+    Plan answer(JsonNode node, String name) throws com.fasterxml.jackson.core.JsonProcessingException {
+        response(node.isObject() && node.path("v").isIntegralNumber() && node.path("v").canConvertToInt() && node.path("v").intValue() == 1
+                && node.path("revision").isTextual() && modelRevision.equals(node.path("revision").textValue()),
+                "Return v=1 and revision=\"" + modelRevision + "\".");
+        var status = node.path("status").asText("");
+        if ("rebind".equals(specialist()) && "propose".equals(status)) {
+            var agent = rebinding();
+            var changes = agent.withVerifiedFields(validateChanges(agent.changes(node), true));
+            response(!changes.isEmpty(), "请映射实际绑定的来源，或说明缺少的字段。");
+            return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(), List.of(), null, null, changes, null);
+        }
+        if ("mobile".equals(specialist()) && "propose".equals(status)) {
+            boolean root = items.values().stream().anyMatch(i -> i.values() != null && i.values().containsKey("/inMobile"));
+            var proposed = VisualizationPresentation.mobile(node, items, this::nativeId, this::writable, root);
+            var changes = validateChanges(proposed, true);
+            response(!changes.isEmpty(), "当前手机布局已一致，请返回 unchanged。");
+            return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(), List.of(), null, null, changes, null);
+        }
+        if (Set.of("mobile","style","rebind").contains(specialist()))
+            response(!"needContext".equals(status), "专项仅使用已提供的目录。");
+        String payload = switch (status) {
+            case "propose" -> "changes";
+            case "needContext" -> "reads";
+            case "unchanged" -> "reason";
+            case "clarify" -> "question";
+            default -> throw new InvalidAnswer("Unknown edit status.");
+        };
+        var layers = NativeScreenLayers.read(node, "dataV".equals(open.canvasType()) && "propose".equals(status)
+                && specialist().isEmpty() && !VisualizationChartRevision.applies(open), alias -> {
+            String id = nativeIds.get(alias);
+            return id == null || denied.contains(id) ? null : id;
+        });
+        response(node.size() == (layers.explicit() ? 5 : 4) && node.hasNonNull(payload),
+                "Use v, revision, status and the corresponding payload. Only explicit screen overlays may add overlayPairs.");
+        var body = node.get(payload);
+        List<NativeChange> changes = null;
+        List<NativeRead> reads = null;
+        List<String> questions = List.of(), advice = List.of();
+        if (status.equals("propose")) {
+            if ("style".equals(specialist())) body = VisualizationPresentation.styleChanges(body, this::styleChange);
+            response(body.isArray() && !body.isEmpty() && body.size() <= 384, "Provide a nonempty, bounded changes list.");
+            var proposed = new ArrayList<NativeChange>();
+            String formattedUnit = null;
+            // An explicit chart/layer name takes priority regardless of operation order.
+            var renamed = new HashSet<String>();
+            for (JsonNode n : body) {
+                if ("set".equals(n.path("op").asText())
+                        && (n.path("values").has("/title") || n.path("values").has("/name")))
+                    renamed.add(n.path("id").asText());
+            }
+            for (JsonNode n : body) {
+                if ("formatMetric".equals(n.path("op").asText())) {
+                    response(n.size() == (n.has("keepTitle") ? 5 : 4) && VIEW.equals(n.path("scope").asText())
+                                    && (!n.has("keepTitle") || n.get("keepTitle").isBoolean()),
+                            "Use formatMetric on a chart with metricDisplay. Optional keepTitle must be boolean.");
+                    String id = nativeId(n.path("id").asText());
+                    var display = metricDisplays.get(id);
+                    response(display != null, "Choose a chart with metricDisplay, or read the chart's native formatter groups.");
+                    var format = NativeNumberFormat.read(n.path("values"));
+                    formattedUnit = format.displayUnit();
+                    var cells = formatValues(id);
+                    if (n.path("keepTitle").asBoolean() || renamed.contains(n.path("id").asText())) cells.remove("/title");
+                    proposed.add(display.change(items.get(id), components.get(id), cells, format));
+                    continue;
+                }
+                if (NativeComponentAdditions.OP.equals(n.path("op").asText())) {
+                    response(n.size() == 3, "Use only op, scope and values to add a component.");
+                    proposed.add(translate(JSON.treeToValue(n, NativeChange.class), false));
+                    continue;
+                }
+                if (NativeChartBindings.ADD_QUERY.equals(n.path("op").asText())) {
+                    response(n.size() == 3, "Use only op, scope and values for a new query component.");
+                    var addition = JSON.treeToValue(n, NativeChange.class);
+                    NativeChartBindings.requireQueryAddition(addition);
+                    proposed.add(translate(addition, false));
+                    continue;
+                }
+                if (NativeStructureEdits.DELETE.equals(n.path("op").asText())) {
+                    response(n.isObject() && n.size() == 3 && COMPONENT.equals(n.path("scope").asText()) && n.path("id").isTextual(),
+                            "Use only op=delete, scope=componentData and the current deletable component id.");
+                    proposed.add(translate(JSON.treeToValue(n, NativeChange.class), false));
+                    continue;
+                }
+                boolean set = n.path("op").asText().equals("set");
+                response(n.isObject() && n.path("scope").isTextual() && n.path("op").isTextual()
+                        && (pageTarget(n.path("scope").asText()) ? !n.has("id") : n.path("id").isTextual()), "Invalid edit target.");
+                response(set ? n.path("values").isObject() && n.size() == (n.has("id") ? 4 : 3)
+                        : n.size() == 5 && n.path("relativeTo").isTextual() && n.path("place").isTextual(), "Invalid edit shape.");
+                proposed.add(translate(JSON.treeToValue(n, NativeChange.class), false));
+            }
+            requireInteractionScope(proposed);
+            changes = validateChanges(DashboardAdditionGrid.resolveTop(open, proposed), true, layers);
+            if (changes.isEmpty() && formattedUnit != null && proposed.size() == 1) {
+                var chart = components.get(proposed.getFirst().id());
+                var message = io.dataease.i18n.Translator.get("i18n_ai_unit_unchanged", chart.title(), formattedUnit);
+                return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(), List.of(message), null, null, List.of(), null);
+            }
+            response(!changes.isEmpty(), "No field or layer actually changed. Supply the required edits or return unchanged with the current value.");
+        } else if (status.equals("needContext")) {
+            response(body.isArray() && !body.isEmpty() && body.size() <= 512,"Request specific available groups.");
+            var requested = new LinkedHashSet<NativeRead>();
+            for (JsonNode n : body) {
+                response(n.isObject() && n.path("scope").isTextual() && n.path("section").isTextual()
+                        && (pageTarget(n.path("scope").asText()) ? n.size() == 2 : n.size() == 3 && n.path("id").isTextual()),
+                        "Use scope, section and the component ID for each requested instance.");
+                var read = new NativeRead(n.path("scope").textValue(), n.has("id") ? nativeId(n.path("id").textValue()) : null,
+                        n.path("section").textValue());
+                response(hasGroup(read), "Choose a section and target from available.");
+                if (!GEOMETRY.equals(read.section()) && !expanded.contains(read)) requested.add(read);
+            }
+            if (interactionSpecialist() || filterSpecialist())
+                response(interactionSpecialist() && requested.stream().allMatch(r -> VIEW.equals(r.scope()) && NativeCanvasTargets.GROUP.equals(r.section())),
+                        "筛选和联动字段已提供，仅跳转可补读具体图表的 canvasTargets。");
+            response(!requested.isEmpty(), "Requested groups are already loaded. Use their current values to answer.");
+            reads = List.copyOf(requested);
+        } else {
+            response(body.isTextual(), "Return a plain-text reason or question.");
+            String message = text(body.textValue(), 1000);
+            if (status.equals("clarify")) questions = List.of(message);
+            else {
+                advice = List.of(message);
+                changes = List.of();
+            }
+        }
+        return new Plan(name, "keep", "keep", List.of(), List.of(), questions, advice, null, null, changes, reads);
+    }
+
+    private static void response(boolean ok, String diagnostic) {
+        if (!ok) throw new InvalidAnswer(diagnostic);
+    }
+    List<NativeChange> validateChanges(List<NativeChange> proposed) {
+        return validateChanges(proposed, false);
+    }
+
+    private List<NativeChange> validateChanges(List<NativeChange> proposed, boolean modelOutput) {
+        // Previously delivered plans have already passed geometric validation and are compared to the signed receipt.
+        return validateChanges(proposed, modelOutput, modelOutput ? new NativeScreenLayers() : null);
+    }
+
+    private List<NativeChange> validateChanges(List<NativeChange> proposed, boolean modelOutput, NativeScreenLayers layers) {
+        response(proposed.size() <= 384, "Too many changes.");
+        for (var change : proposed) {
+            response(change != null && change.op() != null, "Missing operation.");
+            VisualizationChartRevision.requireEdit(open, change, modelOutput);
+            if (VisualizationChartRevision.applies(open) && change.values().containsKey("/type")) {
+                response(change.values().get("/type") instanceof String type && additions != null && additions.dataChart(type)
+                        && !Set.of("rich-text", "picture-group").contains(type), "Choose an available data chart type.");
+            }
+        }
+        if (proposed.stream().anyMatch(c -> VisualizationChartRevision.OP.equals(c.op()))) {
+            var ordered = new ArrayList<NativeChange>();
+            var segment = new ArrayList<NativeChange>();
+            for (var change : proposed) {
+                if (VisualizationChartRevision.OP.equals(change.op())) {
+                    ordered.addAll(validateChanges(segment, false));
+                    segment.clear();
+                    VisualizationChartRevision.validate(change, open, additions);
+                    ordered.add(change);
+                } else {
+                    segment.add(change);
+                }
+            }
+            ordered.addAll(validateChanges(segment, false));
+            return ordered;
+        }
+        var materials = new HashMap<String,String>();
+        var writes = new LinkedHashMap<Target, Map<String,Object>>();
+        var indexedPalettes = new HashMap<PaletteKey, IndexedPalette>();
+        var order = new ArrayList<>(items.keySet());
+        var result = new ArrayList<NativeChange>();
+        int total = 0;
+        var removed = NativeStructureEdits.check(proposed,items.size(),id -> writable(id) && NativeStructureEdits.canDelete(components.get(id)));
+        order.removeAll(removed);
+        for (var change : proposed) {
+            response(change != null && change.scope() != null, "Missing target.");
+            if (NativeStructureEdits.DELETE.equals(change.op())) {
+                result.add(change);
+                continue;
+            }
+            if (NativeComponentAdditions.OP.equals(change.op())) {
+                response(additions != null, "The editor cannot add another component here.");
+                additions.validateReceipt(change);
+                result.add(change);
+                continue;
+            }
+            if (NativeChartBindings.ADD_QUERY.equals(change.op())) {
+                NativeChartBindings.requireQueryAddition(change);
+                // Validate stored proposals as well as freshly decoded model output.
+                response(bindings.convert(COMPONENT, NativeChartBindings.CONDITIONS,
+                        change.values().get(NativeChartBindings.CONDITIONS), true, this::dialogueId) != null,
+                        "Use authorized query fields and chart targets.");
+                result.add(change);
+                continue;
+            }
+            var target = new Target(change.scope(), change.id());
+            var allowed = catalog.get(target);
+            response(allowed != null && (target.id() == null || writable(target.id()) || restoresEditableState(change)), "Target is outside the editable scope or locked.");
+            if ("reorder".equals(change.op())) {
+                int from = order.indexOf(change.id());
+                int pivot = order.indexOf(change.relativeTo());
+                response(COMPONENT.equals(change.scope()) && from >= 0 && pivot >= 0 && from != pivot
+                        && !denied.contains(change.relativeTo()) && change.values() == null && change.place() != null
+                        && Set.of("before","after").contains(change.place()), "Reorder requires two known siblings and a before/after position.");
+                order.remove(from);
+                int dest = order.indexOf(change.relativeTo()) + ("after".equals(change.place()) ? 1 : 0);
+                order.add(dest, change.id());
+                if (from != dest) result.add(change);
+                continue;
+            }
+            response("set".equals(change.op()) && change.values() != null && !change.values().isEmpty()
+                    && change.relativeTo() == null && change.place() == null, "Use a set operation with one or more fields.");
+            var next = writes.computeIfAbsent(target, ignored -> {
+                var values = new LinkedHashMap<String,Object>();
+                result.add(new NativeChange("set", target.scope(), target.id(), values, null, null));
+                return values;
+            });
+            for (var entry : change.values().entrySet()) {
+                response(++total <= 2048, "Too many field updates.");
+                var path = entry.getKey();
+                response(path != null && path.startsWith("/") && path.length() <= 160, "Use a declared field path.");
+                var cell = allowed.get(path);
+                if (cell == null && writePaletteIndex(target, allowed, path, entry.getValue(), next, indexedPalettes)) continue;
+                response(cell != null, "Field is unavailable on this target. Read its declared sections.");
+                if (NativeSubjectTemplates.PATH.equals(path)) subjects.convert(entry.getValue(), true);
+                if (NativeOuterParameters.PATH.equals(path)) NativeOuterParameters.validateSnapshot(outerParams,entry.getValue());
+                if (NativeCanvasTargets.screenPath(path) && !"".equals(entry.getValue())) {
+                    var targetPage = entry.getValue() instanceof String id ? targets.target(id) : null;
+                    response(targetPage != null && open.canvasType().equals(targetPage.type()) && !targetPage.id().equals(currentResource),
+                            "Select a different accessible page of the same canvas type for this embedded page.");
+                }
+                Object selectedValue = NativeMaterialSelection.convert(path, entry.getValue(), name -> materials.computeIfAbsent(name,materialSelector), false);
+                if (modelOutput && path.endsWith("/unit") && allowed.containsKey(path + "Language")) {
+                    selectedValue = NativeNumberFormat.divisor(selectedValue);
+                }
+                response(cell.field().accepts(selectedValue) || selectedValue != entry.getValue() && NativeMaterialSelection.resolved(selectedValue), "Invalid value for " + path + ". Use its declared type and range.");
+                if (NativeRichText.SELECTION.equals(path))
+                    response(NativeRichText.matches(cell.current(), selectedValue),
+                            "Select exact editable text. Use its occurrence (starting at 1) when it appears more than once.");
+                if ("colors".equals(cell.field().kind())) {
+                    response(!indexedPalettes.containsKey(new PaletteKey(target, path)), "Use either the palette array or its indices, never both.");
+                    var palette = (List<?>) entry.getValue();
+                    var existing = cell.current() instanceof List<?> list ? list : List.of();
+                    for (int index = 0; index < palette.size(); index++) {
+                        // A receipt may preserve an untouched legacy color when a different entry changed.
+                        response(chartColor(palette.get(index)) || index < existing.size() && Objects.equals(palette.get(index), existing.get(index)),
+                                "New palette colors require three-channel RGB or three/six-digit hex.");
+                    }
+                }
+                if (SERIES_COLOR.matcher(path).matches())
+                    response(chartColor(entry.getValue()), "Series colors require three-channel RGB or three/six-digit hex.");
+                var fixed = change.id() == null ? null : grid.get(change.id());
+                response(fixed == null || fixed.movable() || !COMPONENT.equals(change.scope()) || !GRID.contains(path),
+                        "Grid item " + modelIds.get(change.id()) + " is fixed.");
+                Object value = cell.field().rowList() ? NativeVisualRows.normalize(path, cell.current(), selectedValue)
+                        : normalized(selectedValue);
+                response(next.putIfAbsent(path, value) == null, "Set each target field once.");
+            }
+        }
+        var chartSources = new HashMap<String, String>();
+        var originalFilters = new HashMap<String, Object>();
+        var chartTypes = new HashMap<String, String>();
+        var conditionValues = new HashMap<String, Map<String, Object>>();
+        for (var item : items.values()) {
+            if (denied.contains(item.id()) || removed.contains(item.id())) continue;
+            if ("UserView".equals(item.kind())) {
+                chartSources.put(item.id(), components.get(item.id()).datasetId());
+                chartTypes.put(item.id(), item.chartType());
+                if (item.view() != null) originalFilters.put(item.id(), item.view().get("/customFilter"));
+            }
+            if ("VQuery".equals(item.kind()) && item.values() != null) conditionValues.put(item.id(), item.values());
+        }
+        NativeJumpRules.separate(result);
+        bindings.validate(result, chartSources, chartTypes, conditionValues, originalFilters);
+        NativeMobileLayout.validate(items.values().stream().filter(item -> !removed.contains(item.id())).toList(), result);
+        validateGeometry(writes, removed, result, layers, order);
+        // Finish all indexed writes before comparing against the draft and binding the native receipt.
+        for (var entry : writes.entrySet()) {
+            var cells = catalog.get(entry.getKey());
+            normalizeUnitSuffixes(entry.getValue(), cells, modelOutput);
+            var paths = entry.getValue().keySet();
+            response(!(paths.contains(NativeRichText.SELECTION) && paths.contains(NativeRichText.CONTENT)),
+                    "Apply a rich text selection or replace the entire document in this revision.");
+            for (String path : paths) {
+                if (cells.get(path).field().rowList() && paths.stream().anyMatch(p -> p.startsWith(path + "/")))
+                    throw NativeVisualRows.invalid();
+            }
+            // A newly enabled item is appended automatically unless the complete mobile rectangle survives.
+            boolean addingMobile = Boolean.TRUE.equals(entry.getValue().get("/inMobile"))
+                    && Boolean.FALSE.equals(cells.get("/inMobile").current());
+            entry.getValue().entrySet().removeIf(field -> !NativeJumpRules.RULES.equals(field.getKey())
+                    && !(addingMobile && Set.of("/mx","/my","/mSizeX","/mSizeY").contains(field.getKey()))
+                    && Objects.equals(normalized(cells.get(field.getKey()).current()), field.getValue()));
+        }
+        return result.stream().filter(change -> change.values() == null || !change.values().isEmpty()).toList();
+    }
+
+    private static void normalizeUnitSuffixes(Map<String, Object> changes, Map<String, Cell> cells, boolean modelOutput) {
+        var groups = new HashSet<String>();
+        for (String path : changes.keySet()) {
+            if (path.endsWith("/unit") || path.endsWith("/unitLanguage") || path.endsWith("/suffix"))
+                groups.add(path.substring(0, path.lastIndexOf('/') + 1));
+        }
+        for (String root : groups) {
+            String unit = root + "unit", language = root + "unitLanguage", suffix = root + "suffix";
+            if (!cells.containsKey(unit) || !cells.containsKey(language) || !cells.containsKey(suffix)) continue;
+            var type = cells.get(root + "type");
+            if (type != null && "percent".equals(changes.getOrDefault(root + "type", type.current()))) continue;
+            Object scale = changes.getOrDefault(unit, cells.get(unit).current());
+            Object lang = changes.getOrDefault(language, cells.get(language).current());
+            Object raw = changes.getOrDefault(suffix, cells.get(suffix).current());
+            String value = raw instanceof String text ? text : "";
+            String base = NativeNumberFormat.baseSuffix(scale, lang, value);
+            boolean duplicate = !base.equals(value);
+            if (duplicate) {
+                // Normalize before issuing the preview, never when verifying a delivered proposal.
+                response(modelOutput && cells.get(suffix).field().accepts(base), "Use a suffix without a repeated unit magnitude.");
+                changes.put(suffix, base);
+            }
+            // Keep a chosen Chinese scale when the same chart is opened in an English UI.
+            String explicit = root + "explicitUnitLanguage";
+            if (modelOutput && (duplicate || changes.containsKey(unit) || changes.containsKey(language))
+                    && ("ch".equals(lang) || lang == null) && scale != null && NativeNumberFormat.divisor(scale) > 1
+                    && cells.containsKey(explicit) && cells.get(explicit).field().accepts(true))
+                changes.putIfAbsent(explicit, true);
+        }
+    }
+
+    private boolean writePaletteIndex(Target target, Map<String, Cell> allowed, String path, Object value,
+                                      Map<String,Object> writes, Map<PaletteKey,IndexedPalette> palettes) {
+        int slash = path.lastIndexOf('/');
+        String parent = path.substring(0, slash);
+        var cell = allowed.get(parent);
+        if (cell == null || !"colors".equals(cell.field().kind())) return false;
+        String segment = path.substring(slash + 1);
+        response(segment.matches("0|[1-9][0-9]?") && cell.current() instanceof List<?>,
+                "Use a zero-based index from the existing palette, or set the whole palette array.");
+        int index = Integer.parseInt(segment);
+        var original = (List<?>) cell.current();
+        response(index < original.size(), "Palette index is outside its existing array. Use an existing index or set the whole array.");
+        response(chartColor(value), "Palette entries require three-channel RGB or three/six-digit hex.");
+        var key = new PaletteKey(target, parent);
+        var palette = palettes.get(key);
+        if (palette == null) {
+            response(!writes.containsKey(parent), "Use either the palette array or its indices, never both.");
+            palette = new IndexedPalette(new ArrayList<>(original), new BitSet(original.size()));
+            palettes.put(key, palette);
+            writes.put(parent, palette.colors());
+        }
+        response(!palette.written().get(index), "Set each palette index once per target.");
+        palette.written().set(index);
+        palette.colors().set(index, value);
+        return true;
+    }
+    private static Object normalized(Object value) {
+        if (value instanceof Number n && n.doubleValue() == Math.rint(n.doubleValue())
+                && n.doubleValue() >= Integer.MIN_VALUE && n.doubleValue() <= Integer.MAX_VALUE) return n.intValue();
+        return value;
+    }
+    private void validateGeometry(Map<Target, Map<String,Object>> writes, Set<String> removed, List<NativeChange> operations,
+                                  NativeScreenLayers layers, List<String> order) {
+        if (open.dashboardGrid() != null) {
+            var affected = new ArrayList<GridItem>();
+            var explicit = new LinkedHashSet<String>();
+            for (var item : open.dashboardGrid().items()) {
+                if (removed.contains(item.id())) continue;
+                var changes = writes.getOrDefault(new Target(COMPONENT, item.id()), Map.of());
+                if (!Collections.disjoint(changes.keySet(), GRID)) explicit.add(item.id());
+                affected.add(new GridItem(item.id(), coordinate(changes, "/x", item.x()), coordinate(changes, "/y", item.y()),
+                        coordinate(changes, "/sizeX", item.sizeX()), coordinate(changes, "/sizeY", item.sizeY()),
+                        item.movable() && writable(item.id()), item.indicator()));
+            }
+            if (operations.stream().anyMatch(DashboardAdditionGrid::exact)) {
+                DashboardAdditionGrid.verifyRectangles(open.dashboardGrid().columns(), affected, operations, id -> modelIds.getOrDefault(id, "new component"));
+            } else if (!explicit.isEmpty() || !removed.isEmpty() || operations.stream().anyMatch(c ->
+                    NativeComponentAdditions.OP.equals(c.op()) || NativeChartBindings.ADD_QUERY.equals(c.op()))) {
+                var proposal = new DashboardGrid(open.dashboardGrid().columns(), affected);
+                try { DashboardGridLayout.resolve(proposal, "keep", List.of()); }
+                catch (DashboardGridLayout.Conflict conflict) { throw gridDiagnostic(proposal, explicit, conflict); }
+            }
+            return;
+        }
+        response(operations.stream().noneMatch(DashboardAdditionGrid::exact), "Exact grid placement requires a dashboardGrid.");
+        var page = writes.getOrDefault(new Target(PAGE,null), Map.of());
+        double width = ((Number)page.getOrDefault("/width",open.nativeEdit().width())).doubleValue();
+        double height = ((Number)page.getOrDefault("/height",open.nativeEdit().height())).doubleValue();
+        boolean resize = width != open.nativeEdit().width() || height != open.nativeEdit().height();
+        if (!resize && (layers == null || !layers.explicit()) && writes.entrySet().stream()
+                .noneMatch(e -> COMPONENT.equals(e.getKey().scope()) && !Collections.disjoint(e.getValue().keySet(), RECT))) return;
+        var before = new LinkedHashMap<String,VisualizationArrangement.Rect>();
+        var after = new LinkedHashMap<String,VisualizationArrangement.Rect>();
+        for (var item : items.values()) {
+            String id = item.id();
+            if (removed.contains(id)) continue;
+            var target = new Target(COMPONENT, id);
+            var change = writes.getOrDefault(target, Map.of());
+            var original = rectangle(target, Map.of());
+            var next = rectangle(target, change);
+            if (resize || !Collections.disjoint(change.keySet(), RECT)) {
+                response(next != null && next.width() > 0 && next.height() > 0 && next.x() >= 0 && next.y() >= 0
+                                && next.x() + next.width() <= width + 1e-6 && next.y() + next.height() <= height + 1e-6,
+                        "Screen item " + modelIds.get(id) + " is outside the current design area.");
+            }
+            if (layers == null || next == null) continue;
+            if (!NativeScreenLayers.decoration(item.kind())) for (var other : after.entrySet()) {
+                String sibling = other.getKey();
+                if (NativeScreenLayers.decoration(items.get(sibling).kind()) || layers.allows(id, sibling)) continue;
+                response(NativeScreenLayers.safe(original, before.get(sibling), next, other.getValue()),
+                        "大屏组件 " + modelIds.get(id) + " 与 " + modelIds.get(sibling)
+                                + " 会新增内容遮挡。请分开摆放，只有作者明确要求叠放时才提供 overlayPairs。");
+            }
+            before.put(id, original);
+            after.put(id, next);
+        }
+        if (layers != null) layers.order(order, after, this::writable, Function.identity(), operations);
+    }
+
+    private VisualizationArrangement.Rect rectangle(Target target, Map<String,Object> changes) {
+        var values = new HashMap<String,Double>();
+        for (String path : RECT) {
+            var cell = catalog.get(target).get(path);
+            var value = changes.getOrDefault(path, cell == null ? null : cell.current());
+            if (!(value instanceof Number n) || !Double.isFinite(n.doubleValue())) return null;
+            values.put(path, n.doubleValue());
+        }
+        return new VisualizationArrangement.Rect(values.get("/style/left"), values.get("/style/top"),
+                values.get("/style/width"), values.get("/style/height"));
+    }
+    private InvalidAnswer gridDiagnostic(DashboardGrid proposal, Set<String> explicit, DashboardGridLayout.Conflict conflict) {
+        String targets = conflict.ids().stream().map(modelIds::get).collect(Collectors.joining(", "));
+        String reason = "Grid " + conflict.reason() + " for " + targets + ". ";
+        if (!"overlap".equals(conflict.reason())) {
+            return new InvalidAnswer(reason + "Return the whole corrected proposal within the grid bounds.");
+        }
+        List<DashboardPlacement> shifted;
+        try { shifted = DashboardGridLayout.shiftBlockers(proposal, explicit); }
+        catch (DashboardGridLayout.Conflict unsatisfied) {
+            return new InvalidAnswer(reason + "Keeping all proposed and locked rectangles leaves a conflict. Review which "
+                    + "positions the author actually requested. If they cannot coexist, explain the constraint and clarify.");
+        }
+        String retain = proposal.items().stream().filter(item -> explicit.contains(item.id()))
+                .map(item -> modelIds.get(item.id()) + "=[" + item.x() + "," + item.y() + "," + item.sizeX() + "," + item.sizeY() + "]")
+                .collect(Collectors.joining(", "));
+        String additional = shifted.stream().map(item -> modelIds.get(item.id()) + " /y=" + item.y())
+                .collect(Collectors.joining(", "));
+        return new InvalidAnswer(reason + "A validated disjoint candidate preserves these proposed [x,y,sizeX,sizeY] rectangles: "
+                + retain + ". Also set componentData " + additional + ". All other rectangles stay in place. "
+                + "Check this candidate against the author's request, then return a complete proposal preserving the requested "
+                + "layout and style, or clarify a genuine conflict. Do not discard a requested move to avoid an overlap.");
+    }
+
+    private static int coordinate(Map<String,Object> values, String path, int current) {
+        return ((Number)values.getOrDefault(path,current)).intValue();
+    }
+}
