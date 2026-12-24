@@ -550,6 +550,8 @@ public class DatasetSqlCompiler {
         SQLObj tableObj;
         String tableAlias = String.format(SQLConstants.TABLE_ALIAS_PREFIX, index);
         if (StringUtils.equalsIgnoreCase(currentDs.getType(), DatasetTableTypeConstants.DATASET_TABLE_DB)) {
+            // 与 Excel/API 分支一致：物理表必须存在于当前数据源，防止客户端传入非法表名造成 SQL 注入。
+            datasetCacheManage.validateTable(currentDs.getDatasourceId(), infoDTO.getTable());
             tableObj = SQLObj.builder().tableSchema(tableSchema).tableName(infoDTO.getTable()).tableAlias(tableAlias).build();
         } else if (StringUtils.equalsIgnoreCase(currentDs.getType(), DatasetTableTypeConstants.DATASET_TABLE_SQL)) {
             Provider provider = ProviderFactory.getProvider(dsMap.entrySet().iterator().next().getValue().getType());
