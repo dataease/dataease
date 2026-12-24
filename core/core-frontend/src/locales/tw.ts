@@ -1926,7 +1926,7 @@ export default {
     user_name_pattern_error: "只允許數字字母以及{'@'}._-且必須數字或字母開頭",
     initial_password_policy: '系統啟用「停用初始密碼」時，新密碼不能與系統初始密碼相同。',
     pwd_pattern_error:
-      '密碼須為 8 至 20 個字元，且須包含大寫字母、小寫字母、數字及特殊字元各至少一個',
+      '密碼須為 8 至 35 個字元，且須包含大寫字母、小寫字母、數字及特殊字元各至少一個',
     special_characters_are_not_supported: '不允許特殊字元',
     phone_format: '請填入正確格式手機號碼',
     email_format_is_incorrect: '請填寫正確格式信箱',
@@ -6772,7 +6772,7 @@ export default {
   },
   setting_mfa: {
     identity_verified_notice: '身份已驗證。請設定新密碼，然後重新登入。',
-    new_password_rule: '8–20 位，須包含大小寫字母、數字和特殊字符，並與目前密碼不同。',
+    new_password_rule: '8–35 位，須包含大小寫字母、數字和特殊字符，並與目前密碼不同。',
     confirm_new_password: '確認新密碼',
     save_new_password: '儲存新密碼',
     mfa_timeout_title: '身份驗證已逾時',

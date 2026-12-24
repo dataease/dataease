@@ -259,7 +259,7 @@ const passwordRules: FormRules = {
     { required: true, message: t('system.the_new_password'), trigger: 'blur' },
     {
       pattern:
-        /^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[~!@#$%^&*()_+\-={}|":<>?`[\];',.\/])[a-zA-Z0-9~!@#$%^&*()_+\-={}|":<>?`[\];',.\/]{8,20}$/,
+        /^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[~!@#$%^&*()_+\-={}|":<>?`[\];',.\/])[a-zA-Z0-9~!@#$%^&*()_+\-={}|":<>?`[\];',.\/]{8,35}$/,
       message: t('user.pwd_pattern_error'),
       trigger: 'blur'
     }

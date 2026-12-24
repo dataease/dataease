@@ -2120,7 +2120,7 @@ export default {
     initial_password_policy:
       'When the initial password is disabled, your new password must be different from it.',
     pwd_pattern_error:
-      '6-20 characters and at least one uppercase letter, lowercase letter, number, special character',
+      '8-35 characters and at least one uppercase letter, lowercase letter, number, special character',
     special_characters_are_not_supported: 'Special characters are not allowed',
     phone_format: 'Please fill in the correct format of the mobile phone number',
     email_format_is_incorrect: 'Please fill in the correct format of the email address',
@@ -7191,7 +7191,7 @@ export default {
   setting_mfa: {
     identity_verified_notice: 'Identity verified. Set a new password, then sign in again.',
     new_password_rule:
-      'Use 8–20 characters with uppercase and lowercase letters, numbers and special characters. The password must differ from your current password.',
+      'Use 8–35 characters with uppercase and lowercase letters, numbers and special characters. The password must differ from your current password.',
     confirm_new_password: 'Confirm new password',
     save_new_password: 'Save new password',
     mfa_timeout_title: 'Identity verification timed out',
