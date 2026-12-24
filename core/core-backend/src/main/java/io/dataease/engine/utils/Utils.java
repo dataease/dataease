@@ -15,6 +15,7 @@ import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.util.CollectionUtils;
 
+import java.math.BigDecimal;
 import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -111,8 +112,7 @@ public class Utils {
                     if (fieldIds.contains(ele.getKey())) {
                         DEException.throwException("Illegal calc param id");
                     }
-                    validateCalcParamValue(ele.getValue());
-                    String value = ele.getValue();
+                    String value = validateCalcParamValue(ele.getValue());
                     // 负值不能与公式中的减号组成 SQL 注释。
                     originField = originField.replace("[" + ele.getKey() + "]",
                             value.startsWith("-") ? "(" + value + ")" : value);
@@ -522,25 +522,32 @@ public class Utils {
                         || !param.getId().matches("(?:params_)?-?[0-9]{1,20}")) {
                     DEException.throwException("Illegal calc param id");
                 }
-                validateCalcParamValue(param.getValue());
-                map.put(param.getId(), param.getValue());
+                map.put(param.getId(), validateCalcParamValue(param.getValue()));
             }
         }
         if (ObjectUtils.isNotEmpty(chartParam)) {
             for (CalParam param : chartParam) {
                 if (param != null && map.containsKey(param.getId())) {
-                    validateCalcParamValue(param.getValue());
-                    map.put(param.getId(), param.getValue());
+                    map.put(param.getId(), validateCalcParamValue(param.getValue()));
                 }
             }
         }
         return map;
     }
 
-    private static void validateCalcParamValue(String value) {
-        if (value == null || !value.matches("^-?\\d+(\\.\\d+)?$|^\\d{4}-\\d{2}-\\d{2}([ T]\\d{2}:\\d{2}(:\\d{2})?)?$")) {
+    private static String validateCalcParamValue(String value) {
+        if (value == null || !value.matches("^-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?$|^\\d{4}-\\d{2}-\\d{2}([ T]\\d{2}:\\d{2}(:\\d{2})?)?$")) {
             DEException.throwException("Illegal calc param value");
         }
+        // Keep dates unchanged and canonicalize numeric literals without expanding large exponents.
+        if (value.matches("-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?")) {
+            try {
+                return new BigDecimal(value).toString();
+            } catch (NumberFormatException e) {
+                DEException.throwException("Illegal calc param value");
+            }
+        }
+        return value;
     }
 
     private static DsTypeDTO getDs(PluginManageApi pluginManage, String type) {
