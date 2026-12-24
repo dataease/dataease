@@ -1,3 +1,4 @@
+import { mobileAttr } from '@/custom-component/metric-board/model'
 import { hasErrorContract } from '@/config/axios/error'
 import { canvasRestoredChannel, checkCanvasRevision } from '@/api/visualization/canvasRevision'
 import { saveWithConflict } from '@/utils/canvasSaveConflict'
@@ -851,7 +852,10 @@ export function initCanvasDataMobile(dvId, params, callBack) {
           const viewInfo = canvasViewInfoPreview[key]
           if (viewInfo.configError) return
           const { customAttrMobile, customStyleMobile } = viewInfo
-          viewInfo['customAttr'] = customAttrMobile || viewInfo['customAttr']
+          viewInfo['customAttr'] =
+            viewInfo.type === 'metric-board'
+              ? mobileAttr(viewInfo.customAttr, customAttrMobile)
+              : customAttrMobile || viewInfo['customAttr']
           viewInfo['customStyle'] = customStyleMobile || viewInfo['customStyle']
         })
       }

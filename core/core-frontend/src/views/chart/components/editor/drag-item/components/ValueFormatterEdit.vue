@@ -1,6 +1,6 @@
 <script lang="tsx" setup>
 import { useI18n } from '@/hooks/web/useI18n'
-import { nextTick, reactive, toRefs, watch } from 'vue'
+import { computed, nextTick, reactive, toRefs, watch } from 'vue'
 import { ElForm } from 'element-plus-secondary'
 import {
   isEnLocal,
@@ -43,6 +43,12 @@ const props = defineProps({
 })
 
 const { formatterItem } = toRefs(props)
+const metric = computed(() =>
+  props.chart.type === 'metric-board' ? formatterItem.value.metricBoard : undefined
+)
+const showAffixes = computed(
+  () => !metric.value || formatterItem.value.formatterCfg.type !== 'percent'
+)
 
 const state = reactive({
   typeList: formatterType,
@@ -166,16 +172,27 @@ watch(() => formatterItem.value.formatterCfg, getExampleValue, { deep: true })
         </el-row>
       </template>
 
-      <el-form-item :label="t('chart.value_formatter_suffix')">
-        <el-input
-          :effect="themes"
-          v-model="formatterItem.formatterCfg.suffix"
-          clearable
-          maxlength="30"
-          :placeholder="t('commons.input_content')"
-          @change="changeFormatter"
-        />
-      </el-form-item>
+      <div v-if="showAffixes" :class="{ 'metric-affixes': metric }">
+        <el-form-item v-if="metric" :label="t('chart.mb.prefix')">
+          <el-input
+            v-model="metric.prefix"
+            :effect="themes"
+            clearable
+            maxlength="8"
+            :placeholder="t('commons.input_content')"
+          />
+        </el-form-item>
+        <el-form-item :label="t('chart.value_formatter_suffix')">
+          <el-input
+            :effect="themes"
+            v-model="formatterItem.formatterCfg.suffix"
+            clearable
+            maxlength="30"
+            :placeholder="t('commons.input_content')"
+            @change="changeFormatter"
+          />
+        </el-form-item>
+      </div>
 
       <el-form-item>
         <el-checkbox
@@ -186,9 +203,26 @@ watch(() => formatterItem.value.formatterCfg, getExampleValue, { deep: true })
         />
       </el-form-item>
 
-      <div style="line-height: 22px">
+      <el-form-item v-if="metric" :label="t('chart.mb.note')">
+        <el-input
+          v-model="metric.note"
+          type="textarea"
+          :effect="themes"
+          :rows="3"
+          maxlength="80"
+          show-word-limit
+          resize="none"
+          :placeholder="t('commons.input_content')"
+        />
+        <span class="metric-note-hint">{{ t('chart.mb.noteHint') }}</span>
+      </el-form-item>
+
+      <div style="line-height: 22px" :class="{ 'metric-example': metric }">
         <span class="formatter-example-label">{{ t('chart.value_formatter_example') }}</span>
-        <span style="margin-left: 12px">{{ examplePrefix }}{{ state.exampleResult }}</span>
+        <span style="margin-left: 12px"
+          >{{ metric && showAffixes ? metric.prefix : examplePrefix
+          }}{{ state.exampleResult }}</span
+        >
       </div>
     </component>
   </div>
@@ -306,6 +340,35 @@ watch(() => formatterItem.value.formatterCfg, getExampleValue, { deep: true })
     font-style: normal;
     font-size: var(--formatter-font-size) !important;
     font-weight: 400 !important;
+  }
+}
+
+.metric-affixes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.metric-note-hint {
+  margin-top: 5px;
+  color: var(--formatter-secondary-text);
+  font-size: 12px;
+  line-height: 18px;
+}
+.metric-example {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: var(--ed-fill-color-light, #f5f7fa);
+  padding: 10px 14px;
+  border-radius: 6px;
+  .formatter-example-label {
+    flex: none;
+  }
+  span:last-child {
+    overflow-wrap: anywhere;
+    text-align: right;
+    font-size: 16px;
+    font-weight: 600;
   }
 }
 

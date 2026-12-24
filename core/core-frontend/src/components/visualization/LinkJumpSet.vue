@@ -919,7 +919,9 @@ const init = viewItem => {
       JSON.stringify(chartDetails.drillFields)
     checkJumpStr = checkAllAxisStr
   } else if (
-    ['table-normal', 'table-info', 'table-pivot', 'indicator'].includes(chartDetails.type)
+    ['table-normal', 'table-info', 'table-pivot', 'indicator', 'metric-board'].includes(
+      chartDetails.type
+    )
   ) {
     checkJumpStr =
       checkAllAxisStr + JSON.stringify(chartDetails.yAxis) + JSON.stringify(chartDetails.yAxisExt)

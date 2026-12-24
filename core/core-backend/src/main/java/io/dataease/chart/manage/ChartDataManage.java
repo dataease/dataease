@@ -5,6 +5,7 @@ import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.api.permissions.dataset.dto.DataSetRowPermissionsTreeDTO;
 import io.dataease.chart.charts.ChartHandlerManager;
+import io.dataease.chart.charts.impl.numeric.MetricBoardHandler;
 import io.dataease.chart.constant.ChartConstants;
 import io.dataease.constant.AuthEnum;
 import io.dataease.constant.BusiResourceEnum;
@@ -193,6 +194,11 @@ public class ChartDataManage {
         customFilter = chartFilterTreeService.charReplace(customFilter);
 
         QuerySource source = prepareQuerySource(dataset.table(), request);
+        if (handler instanceof MetricBoardHandler board) {
+            // 各时间窗口独立构造查询，始终叠加同一份服务端行权限
+            return board.query(view, axes, filters, customFilter, dataset.permittedFieldIds(), source.sqlMap(),
+                    source.provider(), (batch, tree) -> buildChartSqlMeta(view, source, dataset, batch, tree));
+        }
         SQLMeta sqlMeta = buildChartSqlMeta(view, source, dataset, filters, customFilter);
         if (BooleanUtils.isTrue(view.getIsPlugin())) {
             String querySql = buildPluginQuerySql(view, source, sqlMeta, dataset.allFields(), xAxis, yAxis);

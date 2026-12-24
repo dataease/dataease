@@ -17,7 +17,7 @@ export function editableChartTypes() {
 }
 
 export function changeEditorChartType(
-  component: { innerType?: string },
+  component: { innerType?: string; metricBoardImages?: Record<string, string> },
   chart: ChartObj,
   type: string,
   render: string,
@@ -27,6 +27,7 @@ export function changeEditorChartType(
   if (!config) return false
   if (chart.type !== type) {
     chartViewManager.getChartView(chart.render, chart.type)?.onTypeLeave?.(chart)
+    if (chart.type === 'metric-board') delete component.metricBoardImages
   }
   if (config.isPlugin) {
     chart.isPlugin = true
@@ -76,7 +77,7 @@ export function changeEditorChartType(
 }
 
 export function applyAuthoringChartType(
-  component: { innerType?: string },
+  component: { innerType?: string; metricBoardImages?: Record<string, string> },
   chart: ChartObj,
   type: string
 ) {

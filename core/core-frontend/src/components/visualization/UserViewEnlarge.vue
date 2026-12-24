@@ -382,8 +382,13 @@ const dataDetailsOpt = () => {
     const mix = sourceViewType.value.includes('chart-mix')
     const side = mix ? activeName.value : 'left'
     const component = side === 'left' ? chartComponentDetails : chartComponentDetails2
+    // 明细表只按 xAxis 匹配格式，看板的本期和对比列使用接口返回的独立字段键
+    const detailView =
+      sourceViewType.value === 'metric-board'
+        ? { ...viewInfo.value, xAxis: viewDataInfo.fields.map(f => ({ ...f, hide: false })) }
+        : viewInfo.value
     component.value?.renderChartFromDialog(
-      viewInfo.value,
+      detailView,
       mix ? viewDataInfo[side] : viewDataInfo,
       detailSorts?.[side]
     )

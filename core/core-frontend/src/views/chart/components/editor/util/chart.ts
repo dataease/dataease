@@ -1411,6 +1411,12 @@ export const DEFAULT_MAP = {
   lineAnimateTrailLength: 0.1
 }
 
+/**
+ * 仅过滤新建和切换候选，保留已保存视图的类型解析
+ */
+export const selectableCharts = <T extends { value: string; hidden?: unknown }>(items: T[]) =>
+  items.filter(item => item.value !== 'metric-board' || item.hidden !== true)
+
 export const CHART_TYPE_CONFIGS = [
   {
     category: 'quota',
@@ -1437,6 +1443,14 @@ export const CHART_TYPE_CONFIGS = [
         value: 'indicator',
         title: t('chart.chart_indicator'),
         icon: 'indicator'
+      },
+      {
+        render: 'custom',
+        category: 'quota',
+        value: 'metric-board',
+        title: t('chart.metric_board'),
+        icon: 'metric-board',
+        hidden: false
       }
     ]
   },

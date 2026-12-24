@@ -102,7 +102,12 @@ public class ChartDataServer implements ChartDataApi {
                 chartDataManage.encodeData(dto);
                 return dto;
             }
-        }  catch (Exception e) {
+        } catch (Exception e) {
+            // 指标看板的已知业务提示不附加技术堆栈
+            if (e instanceof DEException de && de.getCode() == ResultCode.DATA_IS_WRONG.code()
+                    && StringUtils.startsWith(de.getMessageKey(), "metric_board.")) {
+                throw de;
+            }
             DEException.throwException(ResultCode.DATA_IS_WRONG.code(), e.getMessage() + "\n\n" + ExceptionUtils.getStackTrace(e));
         }
         return null;

@@ -386,7 +386,7 @@ const getLinkageFieldProps = chart => {
   if (chart?.type?.includes('chart-mix')) {
     props.push('extBubble')
   }
-  if (['table-normal', 'indicator'].includes(chart?.type)) {
+  if (['table-normal', 'indicator', 'metric-board'].includes(chart?.type)) {
     props.push('yAxis')
   }
   if (chart?.type === 'flow-map') {

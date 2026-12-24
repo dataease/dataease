@@ -2,6 +2,7 @@
  * 图表设置
  */
 declare interface ChartAttr {
+  metricBoard?: import('@/custom-component/metric-board/model').BoardAttr
   /**
    * 基础样式设置
    */
