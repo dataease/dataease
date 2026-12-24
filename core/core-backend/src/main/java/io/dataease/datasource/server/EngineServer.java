@@ -1,4 +1,5 @@
 package io.dataease.datasource.server;
+import io.dataease.extensions.datasource.plugin.PooledDatasourceProvider;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.utils.*;
 
@@ -76,7 +77,12 @@ public class EngineServer implements EngineApi {
                 return;
             }
             try {
-                calciteProvider.update(datasourceDTO);
+                Provider provider = ProviderFactory.getProvider(datasourceDTO.getType());
+                if (provider instanceof PooledDatasourceProvider pooled) {
+                    pooled.rebuildPool(datasourceDTO);
+                }else {
+                    calciteProvider.update(datasourceDTO);
+                }
                 CoreDeEngine current = coreDeEngineRepository.findById(coreDeEngine.getId()).orElse(null);
                 if (current != null && java.util.Objects.equals(current.getUpdateTime(), revision)) {
                     current.setStatus("success");
