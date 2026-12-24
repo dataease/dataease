@@ -101,7 +101,8 @@ public class AiVisualizationScene implements AiConversationScene {
                     && selection.proof()!=null && selection.proof().equals(initial.dialogue().getLast().proof())
                     && (applied ? "applied" : "previous").equals(initial.dialogue().getLast().state()));
         }
-        var destination = catalog.destination(action, initial.canvasType(), request.resourceId());
+        if (CreationPlanRevision.inEditor(initial)) CreationPlanRevision.requireBlankEditor(initial);
+        var destination = catalog.destination(initial, request.resourceId());
         if ("check".equals(action)) {
             var snapshot = catalog.candidates(initial);
             var check = new VisualizationPageCheck(initial, snapshot.datasets());
@@ -376,7 +377,8 @@ public class AiVisualizationScene implements AiConversationScene {
             }
         }
         boolean carriesChoice = VisualizationChartRevision.lastRevision(input.draft().opening().plan()) != null;
-        if (carriesChoice && history.isEmpty()) throw AiErrors.error("scope_changed");
+        boolean revisingPage = CreationPlanRevision.inEditor(input.draft().opening()) && input.draft().opening().plan() != null;
+        if ((carriesChoice || revisingPage) && history.isEmpty()) throw AiErrors.error("scope_changed");
         if (history.isEmpty()) return current;
         Plan pending = null;
         var exchanges = new ArrayDeque<Map<String, Object>>();
@@ -406,6 +408,11 @@ public class AiVisualizationScene implements AiConversationScene {
             }
             if (size + required > 8192) break;
             if ("pending".equals(item.reference().state()) && item.answer().equals(input.draft.opening().plan())) {
+                if (revisingPage && (!CreationPlanRevision.inEditor(source.draft().opening())
+                        || !input.draft().destination().equals(source.draft().destination())
+                        || !input.draft().opening().draftRevision().equals(source.draft().opening().draftRevision()))) {
+                    throw AiErrors.error("scope_changed");
+                }
                 if (input.additions() != null) input.additions().retainMedia(item.answer().changes());
                 if (carriesChoice) {
                     if (!Objects.equals(input.draft().opening().draftRevision(), source.draft().opening().draftRevision())
@@ -429,7 +436,7 @@ public class AiVisualizationScene implements AiConversationScene {
             scopes.remove(input.draft().snapshot());
             if (scopes.size() > 8) throw AiErrors.error("scope_changed");
         }
-        if (carriesChoice && pending == null) throw AiErrors.error("scope_changed");
+        if ((carriesChoice || revisingPage) && pending == null) throw AiErrors.error("scope_changed");
         if (exchanges.isEmpty() && selected==null) return current;
         return new Context(current.resourceId(), current.resourceName(), current.revision(), current.instruction(),
                 current.selectedTables(), current.isCross(), current.editorResource(),
@@ -646,7 +653,7 @@ public class AiVisualizationScene implements AiConversationScene {
     @Override public void authorize(Context context) {
         Draft scope = ((Input) context.sceneState()).draft();
         var self = scope.opening();
-        var destination = catalog.destination(self.action(), self.canvasType(), context.resourceId());
+        var destination = catalog.destination(self, context.resourceId());
         if (!scope.destination().equals(destination)) throw AiErrors.error("scope_changed");
         // Arrangement only projects titles and geometry of the authorized editable canvas.
         if ("arrange".equals(self.action())) return;
@@ -1000,6 +1007,7 @@ public class AiVisualizationScene implements AiConversationScene {
             return delivered;
         }
         check(plan != null && plan.placements() == null && plan.changes() == null && plan.contextReads() == null);
+        if (CreationPlanRevision.inEditor(scope.opening()) && !plan.equals(delivered)) throw AiErrors.error("scope_changed");
         var verified = new VisualizationPlanValidator(scope.snapshot().datasets(), scope.opening()).validate(plan, true);
         if ("create".equals(action)) {
             for (var chart : verified.charts()) {

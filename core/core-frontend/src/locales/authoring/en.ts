@@ -252,7 +252,12 @@ export default {
     home_text:
       'Use this conversation to add or change a chart, adjust the layout and style, or check the page.',
     home_notice:
-      'Preview each suggestion and the affected items before applying it. To create a whole page with AI, use Create in the resource list.',
+      'On a blank canvas, describe the entire page. Preview the result before applying it to the canvas.',
+    input_page: 'Describe the whole page or add a single component',
+    starter_dashboard:
+      'Create a sales dashboard with KPIs, trends, regional comparisons and a region filter',
+    starter_screen:
+      'Create a sales screen with KPIs, trends, regional comparisons and a region filter',
     starter_home_1: 'Add a monthly sales chart',
     starter_home_2: 'Use a teal theme for this page',
     starter_add_1: 'Compare monthly sales year over year',

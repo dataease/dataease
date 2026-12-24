@@ -45,7 +45,8 @@ final class VisualizationDialogue {
             }
             return Map.of("action", "arrange", "state", reference.state(), "request", text(request, Map.of(), 768));
         }
-        if (!Set.of("add", "modify", "layout", "check").contains(previous.action())) return Map.of();
+        boolean createdPage = CreationPlanRevision.inEditor(previous);
+        if (!createdPage && !Set.of("add", "modify", "layout", "check").contains(previous.action())) return Map.of();
         var oldItems = visible(previous, oldDenied, oldEdit);
         var items = visible(current, denied, edit);
         // A successfully applied chart edit can legitimately replace the type, dataset or bound fields.
@@ -102,9 +103,10 @@ final class VisualizationDialogue {
             details.add(detail);
         }
         if (answer.placements() != null) answer.placements().forEach(p -> targets.add(p.id()));
-        if (answer.charts() != null) answer.charts().stream().map(Chart::key).filter(items::containsKey).forEach(targets::add);
+        // Whole-page chart keys are proposal-local. Applied targets use the native IDs allocated by the editor.
+        if (!createdPage && answer.charts() != null) answer.charts().stream().map(Chart::key).filter(items::containsKey).forEach(targets::add);
         if ("applied".equals(reference.state()) && reference.targetIds() != null
-                && ("add".equals(previous.action()) || "check".equals(previous.action()))) targets.addAll(reference.targetIds());
+                && (createdPage || "add".equals(previous.action()) || "check".equals(previous.action()))) targets.addAll(reference.targetIds());
         if ("applied".equals(reference.state()) && reference.targetIds() != null && answer.changes() != null
                 && answer.changes().stream().anyMatch(change -> NativeChartBindings.ADD_QUERY.equals(change.op())
                         || NativeComponentAdditions.OP.equals(change.op()))) {

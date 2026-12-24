@@ -22,6 +22,14 @@ const chartRevision = ref(0)
 const renderer = ref<HTMLElement>()
 let requestId: number | undefined
 let renderFailed = false
+let wrappersReady = false
+const awaitingData = new Set<string>()
+
+function notifyReady() {
+  if (requestId === undefined || !wrappersReady || renderFailed || awaitingData.size) return
+  wrappersReady = false
+  window.parent.postMessage({ type: previewRendered, requestId }, location.origin)
+}
 
 function notifyFailure() {
   renderFailed = true
@@ -47,11 +55,14 @@ provide(chartDataLoaderKey, (view, request) => {
   return load.then(
     result => {
       // Native charts also surface backend failures as resolved nonzero result codes.
-      if (requested === requestId && result?.code && result.code !== 0) notifyFailure()
+      if (requested === requestId && (!request || request.isCurrent())) {
+        if (result?.code && result.code !== 0) notifyFailure()
+        else if (awaitingData.delete(String(view.id))) notifyReady()
+      }
       return result
     },
     error => {
-      if (requested === requestId) notifyFailure()
+      if (requested === requestId && (!request || request.isCurrent())) notifyFailure()
       throw error
     }
   )
@@ -94,12 +105,22 @@ async function receive(event: MessageEvent) {
   const requested: number | undefined = event.data.requestId
   requestId = requested
   renderFailed = false
+  wrappersReady = false
+  awaitingData.clear()
   const next: NativePreviewScene = event.data.scene
   if (!next?.canvas || !Array.isArray(next.canvas.componentData)) {
     if (requested !== undefined) notifyFailure()
     return
   }
   try {
+    // New whole pages need a successful native query for each bound chart. The
+    // query bar itself is a control and has no chart query of its own.
+    if (next.waitForChartData) {
+      for (const item of next.canvas.componentData) {
+        if (item.component === 'UserView' && !Object.hasOwn(next.cachedData ?? {}, item.id))
+          awaitingData.add(String(item.id))
+      }
+    }
     loadScene(next)
     if (requested === undefined) return
     await nextTick()
@@ -117,7 +138,8 @@ async function receive(event: MessageEvent) {
       notifyFailure()
       return
     }
-    window.parent.postMessage({ type: previewRendered, requestId: requested }, location.origin)
+    wrappersReady = true
+    notifyReady()
   } catch (error) {
     if (requested === undefined) throw error
     if (requested === requestId) notifyFailure()
@@ -144,6 +166,7 @@ function loadScene(next: NativePreviewScene) {
   // Moving rectangles alone keeps mounted charts and their current data.
   const prior = scene.value
   if (
+    next.waitForChartData ||
     !prior ||
     prior.canvasId !== next.canvasId ||
     !isEqual(prior.canvas.canvasStyleData, next.canvas.canvasStyleData) ||

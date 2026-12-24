@@ -206,16 +206,26 @@ public class VisualizationCatalog {
         return fields(visible, page).datasets();
     }
 
+    Destination destination(Open request, String resource) {
+        // A whole-page editor proposal targets an editable canvas, never a wizard destination folder.
+        if (CreationPlanRevision.inEditor(request)) return destination(request.canvasType(), resource, false);
+        return destination(request.action(), request.canvasType(), resource);
+    }
+
     Destination destination(String action, String type, String resource) {
-        if (!Set.of("dashboard", "dataV").contains(Objects.toString(type, ""))
-                || !Set.of("create", "add", "modify", "layout", "check", "route", "arrange").contains(Objects.toString(action, "")))
+        if (!Set.of("create", "add", "modify", "layout", "check", "route", "arrange").contains(Objects.toString(action, "")))
             throw AiErrors.error("invalid");
+        return destination(type, resource, "create".equals(action));
+    }
+
+    private Destination destination(String type, String resource, boolean folder) {
+        if (!Set.of("dashboard", "dataV").contains(Objects.toString(type, ""))) throw AiErrors.error("invalid");
         var editor = UNSAVED_CANVAS.matcher(Objects.toString(resource, ""));
         boolean unsaved = editor.matches();
-        if (unsaved && "create".equals(action)) throw AiErrors.error("forbidden");
+        if (unsaved && folder) throw AiErrors.error("forbidden");
         long id = id(unsaved ? editor.group(1) : resource);
         try {
-            if (unsaved || "create".equals(action)) {
+            if (unsaved || folder) {
                 BusiResourceEnum kind = "dashboard".equals(type) ? BusiResourceEnum.PANEL : BusiResourceEnum.SCREEN;
                 Long org = destinations.checkCreationDestination(kind, id);
                 return new Destination(type, type + "/" + resource + "/" + org);

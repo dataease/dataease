@@ -34,6 +34,7 @@ const props = defineProps<{
   focusId?: string
   fullPage?: boolean
   requireRendered?: boolean
+  waitForChartData?: boolean
 }>()
 const emit = defineEmits<{
   rendered: [canvas: NativeCanvasSnapshot]
@@ -146,6 +147,7 @@ function sendScene(target: Window, requestId?: number) {
     }
   }
   const scene: NativePreviewScene = {
+    waitForChartData: props.waitForChartData,
     canvas: { componentData, canvasViewInfo, canvasStyleData },
     canvasId: props.canvasId,
     chartFilters,
@@ -218,6 +220,7 @@ watch(
     () => props.canvasId,
     () => props.canvasType,
     () => props.requireRendered,
+    () => props.waitForChartData,
     () => props.grid?.columns,
     () => props.cell?.width,
     () => props.cell?.height,

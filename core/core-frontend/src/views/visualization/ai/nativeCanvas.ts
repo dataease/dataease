@@ -83,6 +83,7 @@ export function isAuthoringDataChart(component?: NativeComponent | null, view?: 
 interface MaterializeOptions {
   componentIds?: Record<string, string>
   canvasStyleData?: NativeCanvasSnapshot['canvasStyleData']
+  columns?: number
 }
 
 /** Only approved fields survive hydration. Calculated expressions stay inside the native view. */
@@ -517,7 +518,7 @@ export function materializePage(
     target,
     canvasStyleData.width,
     canvasStyleData.height,
-    18 * canvasStyleData.dashboard.matrixBase
+    options.columns ?? 18 * canvasStyleData.dashboard.matrixBase
   )
   if (!positions) fail('layout_limit')
   const byId = new Map(componentData.map(c => [c.id, c]))
@@ -537,6 +538,44 @@ export function materializePage(
     return c
   })
   return { componentData: ordered, canvasStyleData, canvasViewInfo, componentIds }
+}
+
+// Assemble once, keeping the editor's resolution and the component identities of a pending page.
+// Both the isolated preview and the editor consume this exact change.
+export function prepareEditorPage(
+  plan: AuthoringPlan,
+  catalog: AuthoringDataset[],
+  target: AuthoringCanvasType,
+  current: NativeCanvasSnapshot,
+  options: Pick<EditorChangeTarget, 'canvasId' | 'dashboardGrid' | 'gridCell'>,
+  componentIds?: Record<string, string>
+): ReturnType<typeof prepareEditorChange> {
+  if (options.canvasId !== 'canvas-main' || current.componentData.length) return fail('outdated')
+  const page = materializePage(plan, catalog, target, {
+    canvasStyleData: current.canvasStyleData,
+    columns: options.dashboardGrid?.columns,
+    componentIds
+  })
+  if (target === 'dashboard') {
+    const { dashboardGrid, gridCell } = options
+    if (
+      !gridCell ||
+      !dashboardGrid ||
+      !validDashboardGrid(page.componentData, dashboardGrid.columns)
+    )
+      return fail('invalid_layout')
+    for (const item of page.componentData) syncShapeItemStyle(item, gridCell.width, gridCell.height)
+    rememberVerifiedGrid(page.canvasStyleData, options.canvasId, page.componentData)
+  }
+  return {
+    ...current,
+    ...page,
+    affectedIds: page.componentData.map(item => item.id),
+    skippedIds: [],
+    removedIds: [],
+    calcIds: undefined,
+    refresh: 'calcData'
+  }
 }
 
 interface CanvasScope {

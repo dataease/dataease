@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.Open;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Plan;
 
 import java.util.Set;
@@ -13,6 +14,18 @@ final class CreationPlanRevision {
     private static final Set<String> PRESENTATION = Set.of("name", "layout", "theme", "fontSize", "advice");
 
     private CreationPlanRevision() { }
+
+    /** Editor turns use typed receipts (an empty list on the first turn). The directory wizard uses session continuation. */
+    static boolean inEditor(Open open) {
+        return "create".equals(open.action()) && open.dialogue() != null;
+    }
+
+    static void requireBlankEditor(Open open) {
+        VisualizationPlanValidator.text(open.draftRevision(), 160);
+        VisualizationPlanValidator.check(open.components() != null && open.components().isEmpty()
+                && open.targetId() == null && open.nativeEdit() == null && open.dashboardGrid() == null
+                && open.addableComponents() == null && open.route() == null);
+    }
 
     static Plan read(ObjectMapper mapper, ObjectNode answer, String target, Plan prior) throws JsonProcessingException {
         var requested = answer.remove("reflow");

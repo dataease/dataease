@@ -469,7 +469,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
     private List<AiVisualizationScene.CompletedTurn> visualizationTurns(AiAccess.Identity owner, Open request) {
         var entries = request.visualization().dialogue();
-        if (entries.size() > 6 || !Set.of("add", "modify", "layout", "check", "route", "arrange").contains(request.visualization().action()))
+        if (entries.size() > 6 || !Set.of("create", "add", "modify", "layout", "check", "route", "arrange").contains(request.visualization().action()))
             throw AiErrors.error("invalid");
         var answers = new ArrayList<AiVisualizationScene.CompletedTurn>();
         var seen = new HashSet<String>();

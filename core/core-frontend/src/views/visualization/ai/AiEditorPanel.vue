@@ -39,6 +39,7 @@ import {
   hydrateAuthoringCatalog,
   isAuthoringDataChart,
   prepareEditorChange,
+  prepareEditorPage,
   previewScreenPalette,
   type ScreenPalette,
   type NativeCanvasSnapshot
@@ -364,6 +365,7 @@ const hasMovableItems = computed(() =>
 const fixIds = ref<string[]>([])
 const keyFor = (task: EditorAction) => actions.find(a => a.id === task)!.label
 const currentTask = computed(() => (explicitAction.value || latest.value ? action.value : 'home'))
+const emptyRoot = computed(() => canvasId.value === 'canvas-main' && !store.componentData.length)
 const targetLabel = computed(() =>
   currentTask.value === 'modify'
     ? editTarget.value?.name ||
@@ -375,23 +377,34 @@ const targetLabel = computed(() =>
         count: scopedItems().filter(isDataChart).length
       })
 )
-const inputHint = computed(() =>
-  t('editor.input_' + (currentTask.value === 'home' ? 'add' : action.value))
-)
+const inputHint = computed(() => {
+  if (emptyRoot.value && !explicitAction.value) {
+    if (latest.value?.ctx.action === 'create') return t('editor.input_modify')
+    if (currentTask.value === 'home') return t('editor.input_page')
+  }
+  return t('editor.input_' + (currentTask.value === 'home' ? 'add' : action.value))
+})
 const canSend = computed(() => !!input.value.trim() && !busy.value && !applying.value)
 function update() {
   turns.value = [...turns.value]
 }
-function scrollToActive() {
+function scrollToActive(selector = '[data-active]') {
   void nextTick(() => {
     const body = panelBody.value
-    const target = body?.querySelector<HTMLElement>('[data-active]')
+    const target = body?.querySelector<HTMLElement>(selector)
     if (body && target)
       body.scrollTop += target.getBoundingClientRect().top - body.getBoundingClientRect().top - 16
   })
 }
+function starter(index: number) {
+  if (index === 2 && currentTask.value === 'home' && emptyRoot.value)
+    return t(
+      props.canvasType === 'dashboard' ? 'editor.starter_dashboard' : 'editor.starter_screen'
+    )
+  return t('editor.starter_' + currentTask.value + '_' + index)
+}
 function useStarter(index: number) {
-  input.value = t('editor.starter_' + currentTask.value + '_' + index)
+  input.value = starter(index)
   composer.value?.focus()
 }
 function sendOnEnter(event: KeyboardEvent) {
@@ -493,6 +506,7 @@ function attachDialogue(ctx: VisualizationContext, answered?: Turn, targetCanvas
       (turn.change && filterFieldsPending(turn))
     )
       pending = undefined
+    else if (turn.ctx.action === 'create' && ctx.action !== 'route') pending = undefined
     else if (turn.change || (!ctx.nativeEdit && turn.plan.charts.length)) pending = turn
     else if (!turn.plan.questions.length) pending = undefined
   }
@@ -708,6 +722,8 @@ function insertedComponents(turn: Turn) {
   )
 }
 function proposalLabel(turn: Turn) {
+  if (turn.ctx.action === 'create')
+    return t(props.canvasType === 'dashboard' ? 'create_dashboard' : 'create_screen')
   if (turn.route?.specialist) return t('editor.specialist_' + turn.route.specialist)
   if (turn.ctx.presetOnly && turn.ctx.layout) return t(turn.ctx.layout)
   if (turn.ctx.filterChoice?.componentId) return t('editor.refined_filter')
@@ -732,6 +748,7 @@ function singleAddedChart(turn: Turn) {
   if (
     !plan ||
     !change ||
+    turn.ctx.action === 'create' ||
     turn.route?.action === 'create' ||
     turn.route?.rearrange ||
     turn.route?.review ||
@@ -872,6 +889,66 @@ function stop() {
     update()
   }
 }
+
+// A pending whole page is not in the live editor yet. Follow-ups must refer to its
+// verified plan, rather than asking the router to edit an empty component list.
+async function generatePage(turn: Turn, isCurrent: () => boolean, revisePage: boolean) {
+  const history = revisePage
+    ? recentDialogue().filter(
+        item => item.ctx.action === 'create' && !item.applied && matchesEditor(item)
+      )
+    : []
+  const previous = history.filter(item => item.change).at(-1)
+  const ctx: VisualizationContext = {
+    action: 'create',
+    canvasType: props.canvasType,
+    resourceId: props.resourceId,
+    draftRevision: turn.ctx.draftRevision,
+    components: [],
+    ...(dataset.value && { datasetIds: [dataset.value] }),
+    dialogue: history.map(item => ({
+      proof: item.proof,
+      state: item === previous ? 'pending' : 'previous'
+    })),
+    plan: previous?.plan
+  }
+  turn.ctx = ctx
+  turn.scope = t('editor.page')
+  update()
+  // Catalog lookup uses the editor's resource scope. The wizard's create catalog uses a folder.
+  turn.catalog = await loadCatalog({ ...ctx, action: 'add' }, isCurrent)
+  if (!isCurrent()) return
+  const { plan, proof } = await conversation.generate(ctx, turn.input)
+  if (!isCurrent()) {
+    void conversation.release(proof.sessionId)
+    return
+  }
+  turn.plan = plan
+  turn.proof = proof
+  if (
+    plan.questions.length ||
+    plan.charts.some(chart => chart.questions?.length) ||
+    !plan.charts.length
+  )
+    return
+  turn.catalog = await hydrateAuthoringCatalog(plan, turn.catalog)
+  if (!isCurrent()) return
+  if (!fresh(turn) || !sameConfig(snapshot(), turn.version, ctx)) throw Error(t('outdated'))
+  if (props.canvasType === 'dashboard') {
+    turn.previewGrid = describeDashboardGrid([], {}, store.pcMatrixCount.x, true)
+    turn.gridCell = dashboardCell(turn.canvasId)
+  }
+  turn.change = prepareEditorPage(
+    plan,
+    turn.catalog,
+    props.canvasType,
+    turn.version,
+    { canvasId: turn.canvasId, dashboardGrid: turn.previewGrid, gridCell: turn.gridCell },
+    previous?.change?.componentIds
+  )
+  turn.queryBindings = changedQueryBindings([], turn.change.componentData)
+}
+
 async function generate(
   preset?: string,
   automatic = false,
@@ -913,6 +990,13 @@ async function generate(
   )
     return
   const requestedAction = explicitAction.value ? action.value : undefined
+  const revisePage =
+    emptyRoot.value &&
+    !requestedAction &&
+    !question &&
+    previous?.ctx.action === 'create' &&
+    !previous.applied &&
+    matchesEditor(previous)
   const initial: VisualizationContext = {
     resourceId: props.resourceId,
     canvasType: props.canvasType,
@@ -947,7 +1031,7 @@ async function generate(
     const isCurrent = () => seq === run && latest.value === turn && !turn.error
     if (question) {
       turn.route = question.route
-    } else if (!target && !arrange && requestedAction !== 'check') {
+    } else if (!revisePage && !target && !arrange && requestedAction !== 'check') {
       const selectedIds = store.curBatchOptComponents.map(String)
       const directory = authoringRouteDirectory(
         turn.version,
@@ -995,6 +1079,15 @@ async function generate(
       if (arrange) explicitAction.value = 'layout'
       else if (explicitAction.value === 'layout') explicitAction.value = undefined
       turn.canvasId = targetLayer
+    }
+    if (emptyRoot.value && !question && (revisePage || turn.route?.action === 'create')) {
+      // Keep the existing composer and proposal card. A page never goes through direct insertion.
+      explicitAction.value = undefined
+      action.value = turn.action = 'add'
+      await generatePage(turn, isCurrent, revisePage)
+      if (turn.route?.review && turn.change && isCurrent())
+        await reviewPendingChange(turn, turn.change, isCurrent)
+      return
     }
     const task = turn.action
     if (task === 'check') turn.canvasId = 'canvas-main'
@@ -1173,6 +1266,8 @@ async function generate(
     if (seq === run) requesting.value = undefined
     recentDialogue()
     update()
+    if (seq === run && fresh(turn) && turn.ctx.action === 'create' && turn.change && !turn.error)
+      scrollToActive('article[data-active] .proposal-card, article[data-active] .draft-review')
   }
 }
 function pageCheckIssues(
@@ -2149,7 +2244,11 @@ function confirmFilterFields(turn: Turn) {
   void generate(t('editor.use_filter_field', { name: names }), false, { question: turn, fields })
 }
 function requiresPagePreview(turn: Turn) {
-  return !!turn.route?.rearrange || ['style', 'rebind'].includes(turn.route?.specialist ?? '')
+  return (
+    turn.ctx.action === 'create' ||
+    !!turn.route?.rearrange ||
+    ['style', 'rebind'].includes(turn.route?.specialist ?? '')
+  )
 }
 
 function batchPreviewState(turn: Turn, canvas: NativeCanvasSnapshot, rendered: boolean) {
@@ -2275,6 +2374,11 @@ async function apply(turn: Turn, copy = false) {
       ? turn.plan
       : await conversation.verify(turn.ctx, turn.plan, turn.proof)
     if (
+      turn.ctx.action === 'create' &&
+      (!isEqual(validated, turn.plan) || store.componentData.length)
+    )
+      throw Error(t('outdated'))
+    if (
       turn.plan.changes &&
       (!isEqual(validated.changes, turn.plan.changes) ||
         !isEqual(validated.deletionMovableIds, turn.plan.deletionMovableIds))
@@ -2361,7 +2465,7 @@ async function apply(turn: Turn, copy = false) {
     history.snapshotCatchToStore()
     if (history.snapshotIndex < 0) history.recordSnapshot('before-ai-authoring')
     const removed = next.removedIds ?? removedIds(turn.plan)
-    const addedId = insertedComponents(turn)[0]?.id
+    const addedId = turn.ctx.action === 'create' ? undefined : insertedComponents(turn)[0]?.id
     if (
       turn.previewGrid &&
       (removed.length ||
@@ -2433,7 +2537,7 @@ async function apply(turn: Turn, copy = false) {
     }
     if (turn.route?.specialist === 'rebind' && next.linkage)
       store.setNowPanelTrackInfo(next.linkage)
-    const id = addedId ?? (turn.action === 'add' ? next.affectedIds[0] : wasSelected)
+    const id = addedId ?? (turn.ctx.action === 'add' ? next.affectedIds[0] : wasSelected)
     const list = canvasItems(store.componentData, selectionScope) || []
     const index = list.findIndex(c => String(c.id) === id)
     if (index >= 0) store.setCurComponent({ component: list[index], index })
@@ -2803,6 +2907,7 @@ function chartDiff(turn: Turn, id: string) {
             <AiNativeInsertionPreview
               full-page
               require-rendered
+              :wait-for-chart-data="turn.ctx.action === 'create'"
               :canvas="turn.change"
               canvas-id="canvas-main"
               :canvas-type="canvasType"
@@ -2915,20 +3020,28 @@ function chartDiff(turn: Turn, id: string) {
                 <div>
                   <span>{{
                     t(
-                      turn.action === 'add' && !addsNative(turn.plan)
+                      turn.ctx.action === 'create'
+                        ? 'editor.arrange_preview'
+                        : turn.action === 'add' && !addsNative(turn.plan)
                         ? 'editor.chart_preview'
                         : 'editor.change_preview'
                     )
                   }}</span>
                   <h3>
-                    {{ turn.plan?.charts[0]?.title || proposalLabel(turn) }}
+                    {{
+                      turn.ctx.action === 'create'
+                        ? turn.plan?.name
+                        : turn.plan?.charts[0]?.title || proposalLabel(turn)
+                    }}
                   </h3>
                 </div>
                 <span v-if="fresh(turn) && !turn.error" class="tag">{{ t('editor.pending') }}</span>
               </div>
               <p class="proposal-scope">
                 {{ turn.scope
-                }}<template v-if="turn.plan?.charts[0]">
+                }}<template v-if="turn.ctx.action === 'create'">
+                  · {{ t('result_count', { count: turn.change.componentData.length }) }}</template
+                ><template v-else-if="turn.plan?.charts[0]">
                   ·
                   {{
                     turn.catalog.find(d => d.id === turn.plan?.charts[0]?.datasetId)?.name
@@ -2971,6 +3084,7 @@ function chartDiff(turn: Turn, id: string) {
                 "
                 :full-page="requiresPagePreview(turn) || !!turn.route?.review"
                 :require-rendered="requiresPagePreview(turn)"
+                :wait-for-chart-data="turn.ctx.action === 'create'"
                 @rendered="canvas => batchPreviewState(turn, canvas, true)"
                 @unavailable="canvas => batchPreviewState(turn, canvas, false)"
                 :canvas="turn.change"
@@ -3043,6 +3157,7 @@ function chartDiff(turn: Turn, id: string) {
               </template>
               <div
                 v-if="
+                  turn.ctx.action !== 'create' &&
                   !turn.route?.rearrange &&
                   !turn.route?.review &&
                   (turn.action === 'modify' || turn.action === 'add') &&
@@ -3168,7 +3283,9 @@ function chartDiff(turn: Turn, id: string) {
                         ? t('editor.copy_draft')
                         : t(
                             'editor.' +
-                              (turn.action === 'modify' && !turn.ctx.nativeEdit
+                              (turn.ctx.action === 'create'
+                                ? 'apply_existing'
+                                : turn.action === 'modify' && !turn.ctx.nativeEdit
                                 ? 'modify_apply'
                                 : !removedIds(turn.plan).length &&
                                   (turn.action === 'add' || addsNative(turn.plan))
@@ -3192,7 +3309,7 @@ function chartDiff(turn: Turn, id: string) {
       </div>
       <div v-if="!turns.length && currentTask !== 'check'" class="task-starters">
         <button v-for="i in [1, 2]" :key="i" type="button" @click="useStarter(i)">
-          {{ t('editor.starter_' + currentTask + '_' + i) }}
+          {{ starter(i) }}
         </button>
       </div>
       <section v-if="currentTask === 'home'" class="task-body home">
