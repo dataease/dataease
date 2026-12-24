@@ -43,7 +43,6 @@ import {
 import {
   copyResource,
   deleteLogic,
-  ResourceOrFolder,
   queryShareBaseApi,
   updateBase
 } from '@/api/visualization/dataVisualization'
@@ -57,7 +56,7 @@ import { BusiTreeNode, BusiTreeRequest } from '@/models/tree/TreeNode'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import { storeToRefs } from 'pinia'
-import DvHandleMore from '@/components/handle-more/src/DvHandleMore.vue'
+import DvHandleMore, { type Menu } from '@/components/handle-more/src/DvHandleMore.vue'
 import { type InnerInteractive, interactiveStoreWithOut } from '@/store/modules/interactive'
 import { useShareStoreWithOut } from '@/store/modules/share'
 const shareStore = useShareStoreWithOut()
@@ -124,28 +123,28 @@ const { filterNode: filterResourceNode, applyFilter } = useResourceTreeSearch(
 const resourceGroupOpt = ref()
 const resourceCreateOpt = ref()
 const returnMounted = ref(false)
+const folderMenuList: Menu[] = [
+  {
+    label: t('visualization.move_to'), //'移动到'
+    command: 'move',
+    svgName: dvMove
+  },
+  {
+    label: t('visualization.rename'), //'重命名'
+    command: 'rename',
+    svgName: dvRename
+  },
+  {
+    label: t('visualization.delete'), // 删除
+    command: 'delete',
+    svgName: dvDelete,
+    divided: true
+  }
+]
 const state = reactive({
   curSortType: 'time_desc',
   resourceTree: [] as BusiTreeNode[],
   originResourceTree: [] as BusiTreeNode[],
-  folderMenuList: [
-    {
-      label: t('visualization.move_to'), //'移动到'
-      command: 'move',
-      svgName: dvMove
-    },
-    {
-      label: t('visualization.rename'), //'重命名'
-      command: 'rename',
-      svgName: dvRename
-    },
-    {
-      label: t('visualization.delete'), // 删除
-      command: 'delete',
-      svgName: dvDelete,
-      divided: true
-    }
-  ],
   sortType: [
     {
       label: t('visualization.time_asc'), //'按时间升序'
@@ -235,7 +234,7 @@ const { handleDrop, allowDrop, handleDragStart } = treeDraggbleChart(
 
 const allowDrag = () => false
 
-const menuListWithCopy = [
+const menuListWithCopy: Menu[] = [
   {
     label: t('visualization.cancel_publish'), //取消发布
     command: 'cancelPublish',
@@ -420,7 +419,7 @@ const copyLoading = ref(false)
 const openType = wsCache.get('open-backend') === '1' ? '_self' : '_blank'
 const emit = defineEmits(['nodeClick'])
 
-const operation = (cmd: string, data: BusiTreeNode, nodeType: string) => {
+const operation = (cmd: string, data: BusiTreeNode, nodeType: 'folder' | 'leaf') => {
   if (cmd === 'move') {
     moveDialog.value?.open(curCanvasType.value as MoveKind, data, state.originResourceTree)
     return
@@ -467,8 +466,8 @@ const operation = (cmd: string, data: BusiTreeNode, nodeType: string) => {
     resourceEdit(data.id)
   } else if (cmd === 'copy') {
     const targetPid = findParentIdByChildIdRecursive(state.resourceTree, data.id)
-    const params: ResourceOrFolder = {
-      nodeType: nodeType as 'folder' | 'leaf',
+    const params = {
+      nodeType,
       name: data.name + '-copy',
       type: curCanvasType.value,
       id: data.id,
@@ -485,7 +484,7 @@ const operation = (cmd: string, data: BusiTreeNode, nodeType: string) => {
             : `#/dashboard?opt=copy&pid=${params.pid}&resourceId=${data.data}`
         if (isEmbedded.value) {
           embeddedStore.clearState()
-          embeddedStore.setPid(params.pid as string)
+          embeddedStore.setPid(String(params.pid))
           embeddedStore.setOpt('copy')
           if (curCanvasType.value === 'dataV') {
             embeddedStore.setDvId(data.data)
@@ -959,7 +958,7 @@ defineExpose({
                 :any-manage="anyManage"
                 :disabled-move="!canOfferMove(data, !appStore.getXpackValid)"
                 :resource-type="curCanvasType"
-                :menu-list="data.leaf ? menuListWithCopy : state.folderMenuList"
+                :menu-list="data.leaf ? menuListWithCopy : folderMenuList"
               ></dv-handle-more>
             </div>
           </span>
