@@ -8,68 +8,70 @@ import org.apache.calcite.sql.parser.SqlParser;
 import org.apache.calcite.sql.dialect.PostgresqlSqlDialect;
 
 /**
- * 跨源日期维度格式化回归。
- * PostgreSQL 没有 TO_CHAR(date, varchar) 重载；原始日期列直接 DE_DATE_FORMAT 会译成
- * TO_CHAR(date_col, '...') 导致执行失败。修复后跨源 date/time 先转 TIMESTAMP 再格式化。
+ * 日期维度格式化回归。
+ * Kingbase 没有可用的 TO_CHAR(date, varchar) 重载，且 TIMESTAMP 类型会被解析成 rowversion；
+ * 因此 Kingbase 的 date/time 用 DE_STR_TO_DATE(CONCAT(...)) 转成时间后再格式化，
+ * 并用 CASE WHEN ... IS NULL THEN NULL ELSE ... END 保留 NULL 语义。
  */
 public class Dimension2SQLObjDateRegression {
 
     public static void main(String[] args) throws Exception {
-        assertCrossDateWrapped();
-        assertCrossTimestampDirect();
-        assertDirectUnchanged();
-        assertPostgresDateWrapped();
-        assertPostgresExtractedDateWrapped();
-        System.out.println("PASS: dimension date format avoids TO_CHAR(date, varchar)");
+        assertKingbaseDateWrapped();
+        assertKingbaseExtractedDateWrapped();
+        assertKingbaseTimeWrapped();
+        assertPgNotWrapped();
+        assertSqlServerNoTimestampCast();
+        System.out.println("PASS: dimension date format preserves NULL and avoids TO_CHAR(date, varchar)");
     }
 
-    private static void assertCrossDateWrapped() throws Exception {
-        SQLObj obj = getXFields("date", true);
+    private static void assertKingbaseDateWrapped() throws Exception {
+        SQLObj obj = getXFields("date", false, "kingbase", null);
         assertEquals(
-                "DE_CAST_DATE_FORMAT(DE_STR_TO_DATE(CONCAT(`col`, ' 00:00:00'),'yyyy-MM-dd HH:mm:ss'),'yyyy-MM-dd HH:mm:ss','yyyy-MM-dd')",
-                obj.getFieldName(), "cross date expression");
+                "CASE WHEN `col` IS NULL THEN NULL ELSE DE_CAST_DATE_FORMAT(DE_STR_TO_DATE(CONCAT(`col`, ' 00:00:00'),'yyyy-MM-dd HH:mm:ss'),'yyyy-MM-dd HH:mm:ss','yyyy-MM-dd') END",
+                obj.getFieldName(), "kingbase date expression");
         String pg = toPostgres("SELECT " + obj.getFieldName() + " AS x FROM t");
-        assertContains(pg, "TO_TIMESTAMP(concat(", "date column must be converted to timestamp before TO_CHAR");
+        assertContains(pg, "CASE WHEN \"col\" IS NULL THEN NULL ELSE TO_CHAR(TO_TIMESTAMP(concat(col, ' 00:00:00')", "date column must keep NULL via CASE WHEN");
+        assertNotContains(obj.getFieldName(), "CAST(`col` AS TIMESTAMP)", "kingbase must not use CAST AS TIMESTAMP");
     }
 
-    private static void assertCrossTimestampDirect() throws Exception {
-        SQLObj obj = getXFields("timestamp", true);
+    private static void assertKingbaseExtractedDateWrapped() throws Exception {
+        SQLObj obj = getXFields("date", false, "kingbase", DeTypeConstants.DE_TIME);
         assertEquals(
-                "DE_CAST_DATE_FORMAT(`col`,'yyyy-MM-dd HH:mm:ss','yyyy-MM-dd')",
-                obj.getFieldName(), "cross timestamp expression");
+                "CASE WHEN `col` IS NULL THEN NULL ELSE DE_CAST_DATE_FORMAT(DE_STR_TO_DATE(CONCAT(`col`, ' 00:00:00'),'yyyy-MM-dd HH:mm:ss'),'yyyy-MM-dd HH:mm:ss','yyyy-MM-dd') END",
+                obj.getFieldName(), "kingbase extracted date expression");
         String pg = toPostgres("SELECT " + obj.getFieldName() + " AS x FROM t");
-        assertContains(pg, "TO_CHAR(\"col\", 'YYYY-MM-DD')", "timestamp column keeps direct TO_CHAR");
+        assertContains(pg, "CASE WHEN \"col\" IS NULL THEN NULL ELSE TO_CHAR(TO_TIMESTAMP(concat(col, ' 00:00:00')", "extracted date column must keep NULL via CASE WHEN");
     }
 
-    private static void assertDirectUnchanged() throws Exception {
-        SQLObj obj = getXFields("date", false, null);
-        assertEquals("DE_DATE_FORMAT(`col`,'yyyy-MM-dd')", obj.getFieldName(), "non-cross non-pg date expression");
-    }
-
-    private static void assertPostgresDateWrapped() throws Exception {
-        SQLObj obj = getXFields("date", false, "pg", null);
+    private static void assertKingbaseTimeWrapped() throws Exception {
+        ChartViewFieldDTO field = new ChartViewFieldDTO();
+        field.setDeType(DeTypeConstants.DE_TIME);
+        field.setDeExtractType(DeTypeConstants.DE_TIME);
+        field.setType("time");
+        field.setDateStyle("H_m_s");
+        field.setDatePattern("date_sub");
+        SQLObj obj = Dimension2SQLObj.getXFields(field, "`col`", "f_ax_1", false, "kingbase");
         assertEquals(
-                "DE_CAST_DATE_FORMAT(DE_STR_TO_DATE(CONCAT(`col`, ' 00:00:00'),'yyyy-MM-dd HH:mm:ss'),'yyyy-MM-dd HH:mm:ss','yyyy-MM-dd')",
-                obj.getFieldName(), "non-cross postgres date expression");
+                "CASE WHEN `col` IS NULL THEN NULL ELSE DE_CAST_DATE_FORMAT(DE_STR_TO_DATE(CONCAT('1970-01-01 ', `col`),'yyyy-MM-dd HH:mm:ss'),'yyyy-MM-dd HH:mm:ss','HH:mm:ss') END",
+                obj.getFieldName(), "kingbase time expression");
         String pg = toPostgres("SELECT " + obj.getFieldName() + " AS x FROM t");
-        assertContains(pg, "TO_TIMESTAMP(concat(", "postgres date column must be converted to timestamp before TO_CHAR");
+        assertContains(pg, "CASE WHEN \"col\" IS NULL THEN NULL ELSE TO_CHAR(TO_TIMESTAMP(concat('1970-01-01 ', col)", "time column must keep NULL via CASE WHEN");
     }
 
-    private static void assertPostgresExtractedDateWrapped() throws Exception {
+    private static void assertPgNotWrapped() {
         SQLObj obj = getXFields("date", false, "pg", DeTypeConstants.DE_TIME);
         assertEquals(
-                "DE_CAST_DATE_FORMAT(DE_STR_TO_DATE(CONCAT(`col`, ' 00:00:00'),'yyyy-MM-dd HH:mm:ss'),'yyyy-MM-dd HH:mm:ss','yyyy-MM-dd')",
-                obj.getFieldName(), "non-cross postgres extracted date expression");
-        String pg = toPostgres("SELECT " + obj.getFieldName() + " AS x FROM t");
-        assertContains(pg, "TO_TIMESTAMP(concat(", "extracted postgres date column must be converted to timestamp before TO_CHAR");
+                "DE_CAST_DATE_FORMAT(`col`,'yyyy-MM-dd HH:mm:ss','yyyy-MM-dd')",
+                obj.getFieldName(), "pg date expression should not be wrapped");
+        assertNotContains(obj.getFieldName(), "TIMESTAMP", "pg must not use explicit TIMESTAMP cast");
     }
 
-    private static SQLObj getXFields(String type, boolean isCross) {
-        return getXFields(type, isCross, null, null);
-    }
-
-    private static SQLObj getXFields(String type, boolean isCross, String dsType) {
-        return getXFields(type, isCross, dsType, null);
+    private static void assertSqlServerNoTimestampCast() {
+        SQLObj obj = getXFields("date", true, "sqlServer", DeTypeConstants.DE_TIME);
+        assertEquals(
+                "DE_CAST_DATE_FORMAT(`col`,'yyyy-MM-dd HH:mm:ss','yyyy-MM-dd')",
+                obj.getFieldName(), "sql server date expression must not cast to TIMESTAMP");
+        assertNotContains(obj.getFieldName(), "TIMESTAMP", "sql server must not use TIMESTAMP type");
     }
 
     private static SQLObj getXFields(String type, boolean isCross, String dsType, Integer deExtractType) {
@@ -97,6 +99,12 @@ public class Dimension2SQLObjDateRegression {
     private static void assertContains(String text, String expected, String message) {
         if (text == null || !text.contains(expected)) {
             throw new AssertionError(message + ": <" + text + "> does not contain <" + expected + ">");
+        }
+    }
+
+    private static void assertNotContains(String text, String unexpected, String message) {
+        if (text != null && text.contains(unexpected)) {
+            throw new AssertionError(message + ": <" + text + "> should not contain <" + unexpected + ">");
         }
     }
 }
