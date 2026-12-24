@@ -1130,9 +1130,11 @@ export const dvMainStore = defineStore('dataVisualization', {
       const affectedTargetIds = new Set<string>()
       let applied = false
       const checkQDList = [...data.dimensionList, ...data.quotaList]
-      // 仅箱线图联动维度支持精确空值条件，跳转和指标沿用原有规则
-      const boxPlotDimensions =
-        data.option === 'linkage' && this.canvasViewInfo[viewId]?.type === 'box-plot'
+      // 仅对能区分原始空值的联动维度使用精确条件，旧缓存、跳转和指标沿用原有规则
+      const exactDimensions =
+        data.option === 'linkage' &&
+        (this.canvasViewInfo[viewId]?.type === 'box-plot' ||
+          (this.canvasViewInfo[viewId]?.type === 'metric-board' && data.exactMember))
           ? data.dimensionList
           : []
       const customFilterInfo = data.customFilter
@@ -1147,7 +1149,7 @@ export const dvMainStore = defineStore('dataVisualization', {
           affectedTargetIds,
           viewId,
           customFilterInfo,
-          boxPlotDimensions
+          exactDimensions
         )
         applied ||= targetApplied
       })
@@ -1522,7 +1524,7 @@ export const dvMainStore = defineStore('dataVisualization', {
       affectedTargetIds: Set<string>,
       viewId,
       customFilter?,
-      boxPlotDimensions = []
+      exactDimensions = []
     ) {
       const previousFilters = element.linkageFilters || []
       // 每个来源只替换自己的条件，表格和指标过滤沿用同样的规则。
@@ -1560,8 +1562,8 @@ export const dvMainStore = defineStore('dataVisualization', {
               const targetFieldId = targetInfoArray[1] // 目标图表列ID
               let condition
               // 原始 NULL 优先于日期转换结果，不将空分组解释为清除过滤
-              const boxPlotDimension = boxPlotDimensions.includes(QDItem)
-              if (boxPlotDimension && QDItem.value === null) {
+              const exactDimension = exactDimensions.includes(QDItem)
+              if (exactDimension && QDItem.value === null) {
                 condition = {
                   fieldId: targetFieldId,
                   operator: 'null',
@@ -1578,7 +1580,7 @@ export const dvMainStore = defineStore('dataVisualization', {
                   viewIds: [targetViewId],
                   sourceViewId: viewId
                 }
-              } else if (hasValue || (boxPlotDimension && QDItem.value === '')) {
+              } else if (hasValue || (exactDimension && QDItem.value === '')) {
                 condition = {
                   fieldId: targetFieldId,
                   operator: 'eq',

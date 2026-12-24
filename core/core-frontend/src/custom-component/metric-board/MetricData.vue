@@ -9,6 +9,7 @@ import { useI18n } from '@/hooks/web/useI18n'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import { getAxisFieldError } from '@/views/chart/components/js/panel/common/axis'
 import {
+  metricDateField,
   groupsOf,
   flatten,
   moveMetric,
@@ -201,7 +202,7 @@ const visible = ref(false)
 const draft = ref<Comparison>()
 const active = ref(0)
 const tabs = computed(() => orderedComparisons(draft.value.items))
-const dates = computed(() => props.dates.filter(f => f.deType === 1 && !f['desensitized']))
+const dates = computed(() => props.dates.filter(f => metricDateField(f)))
 
 function save(field: Axis, config?: Comparison) {
   const metric = field.metricBoard

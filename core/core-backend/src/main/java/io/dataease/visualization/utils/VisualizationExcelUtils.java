@@ -122,6 +122,7 @@ public class VisualizationExcelUtils {
         Map<Workbook, CellStyle> numericStyleCache = new HashMap<>();
         Map<Workbook, CellStyle> integerStyleCache = new HashMap<>();
 
+        Map<String, CellStyle> percentStyles = new HashMap<>();
         sheets.forEach(sheet -> {
 
             List<List<String>> details = sheet.getData();
@@ -155,7 +156,14 @@ public class VisualizationExcelUtils {
                             // with DataType
                             if (i > 0 && (fieldTypes.get(j).equals(DeTypeConstants.DE_INT) || fieldTypes.get(j).equals(DeTypeConstants.DE_FLOAT)) && StringUtils.isNotEmpty(rowData.get(j))) {
                                 BigDecimal decimal = new BigDecimal(rowData.get(j)).stripTrailingZeros();
-                                if (decimal.scale() <= 0) {
+                                String format = sheet.getPercentFormats() == null ? null : sheet.getPercentFormats().get(j);
+                                if (format != null) {
+                                    cell.setCellStyle(percentStyles.computeIfAbsent(format, percent -> {
+                                        CellStyle style = wb.createCellStyle();
+                                        style.setDataFormat(wb.createDataFormat().getFormat(percent));
+                                        return style;
+                                    }));
+                                } else if (decimal.scale() <= 0) {
                                     cell.setCellStyle(getIntegerCellStyle(wb, integerStyleCache));
                                 } else {
                                     cell.setCellStyle(getNumericCellStyle(wb, numericStyleCache));

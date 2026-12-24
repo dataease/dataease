@@ -26,6 +26,7 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.function.BiFunction;
@@ -235,9 +236,7 @@ public class MetricBoardHandler extends DefaultChartHandler {
                 continue;
             }
             // 更换数据集后未找到唯一日期字段时，保留对比配置，等待编辑者重选
-            if (comparison.timeFieldId() != null) {
-                resolve(allowed, comparison.timeFieldId(), true);
-            }
+            var date = comparison.timeFieldId() == null ? null : resolve(allowed, comparison.timeFieldId(), true);
             var types = new HashSet<String>();
             require(comparison.grain() != null && comparison.items() != null && !comparison.items().isEmpty() && comparison.items().size() <= 2);
             for (var item : comparison.items()) {
@@ -246,7 +245,7 @@ public class MetricBoardHandler extends DefaultChartHandler {
                 var unit = item.type().startsWith("year") ? ChronoUnit.YEARS
                         : item.type().startsWith("month") ? ChronoUnit.MONTHS : ChronoUnit.DAYS;
                 var output = column(metrics.get(i), metric, item);
-                if (comparison.timeFieldId() == null) {
+                if (date == null || "time".equalsIgnoreCase(date.getType()) || "year".equalsIgnoreCase(date.getType())) {
                     reasons.computeIfAbsent("all", k -> new HashMap<>()).put(output.getDataeaseName(), "reselectDate");
                     continue;
                 }
@@ -329,9 +328,17 @@ public class MetricBoardHandler extends DefaultChartHandler {
             }
             // 同一字段、同一筛选范围只查询一次边界，所有维度成员和对比类型共用
             Long fieldId = entryBatch.getKey().fieldId();
-            var range = batch.window().prepare(minimum -> boundaries.computeIfAbsent(fieldId, id ->
-                    Optional.ofNullable(boundary(view, axes, resolve(allowed, id, true), minimum,
-                            meta.apply(filters, tree), sqlMap, provider))).orElse(null));
+            var range = batch.window().prepare(minimum -> {
+                var value = boundaries.computeIfAbsent(fieldId, id ->
+                        Optional.ofNullable(boundary(view, axes, resolve(allowed, id, true), minimum,
+                                meta.apply(filters, tree), sqlMap, provider))).orElse(null);
+                if (value != null && !value.isBlank() && calendarDate(value) == null) {
+                    var common = reasons.computeIfAbsent("all", k -> new HashMap<>());
+                    batch.columns().forEach(col -> common.put(columns.get(col.output()).getDataeaseName(), "reselectDate"));
+                    return null;
+                }
+                return value;
+            });
             boolean dateGroup = dimension != null && batch.window().groupsByDate(dimension.getId());
             var matchedMembers = dateGroup && !view.getIsExcelExport() ? new String[rows.size()] : null;
             if (!view.getIsExcelExport()) {
@@ -396,6 +403,10 @@ public class MetricBoardHandler extends DefaultChartHandler {
         }
         var data = ChartDataBuild.transTableNormal(columns, view, rows, Map.of());
         data.put("sourceFields", List.of());
+        if (!view.getIsExcelExport() && dimension != null) {
+            // 每个维度成员只有一行，保留原始 NULL 的位置，避免从展示空串反推成员
+            data.put("metricBoardNullRow", byKey.getOrDefault(null, -1));
+        }
         if (!details.isEmpty()) {
             data.put("metricBoardComparisonDetails", details);
         }
@@ -436,15 +447,23 @@ public class MetricBoardHandler extends DefaultChartHandler {
             var selected = entry.getValue().metrics();
             String grain = key.grain();
             var trendFilters = new ArrayList<>(filters);
+            boolean year = "year".equalsIgnoreCase(time.getType());
+            if ("time".equalsIgnoreCase(time.getType()) || year && !"y".equals(grain)) {
+                data.put("metricBoardInvalidDate", true);
+                continue;
+            }
             boolean hasDates = true;
             if (key.recent() != null) {
                 // 相同时间字段即使统计粒度不同，也共用筛选后可见成员的最新日期
                 var latest = latestDates.computeIfAbsent(key.fieldId(), id -> Optional.ofNullable(
                         boundary(view, axes, time, false, withMembers(meta.apply(filters), plan.members()),
                                 sqlMap, provider))).orElse(null);
-                hasDates = latest != null && !latest.isBlank();
+                var range = trendRange(time, latest, grain, key.recent());
+                hasDates = range != null;
                 if (hasDates) {
-                    trendFilters.add(trendRange(time, latest, grain, key.recent()));
+                    trendFilters.add(range);
+                } else if (latest != null && !latest.isBlank()) {
+                    data.put("metricBoardInvalidDate", true);
                 }
             }
             time.setDateStyle(grain);
@@ -482,7 +501,26 @@ public class MetricBoardHandler extends DefaultChartHandler {
      * 以最新数据所在的自然周期为第一个周期，仅给趋势查询追加时间交集
      */
     private static ChartExtFilterDTO trendRange(ChartViewFieldDTO time, String latest, String grain, int count) {
-        var last = LocalDate.parse(latest.substring(0, 10));
+        if (latest == null) {
+            return null;
+        }
+        var range = new ChartExtFilterDTO();
+        range.setFieldId(time.getId().toString());
+        range.setDatasetTableField(FieldUtil.transFields(List.of(time)).getFirst());
+        range.setOperator("between");
+        if ("year".equalsIgnoreCase(time.getType())) {
+            // 原生 YEAR 使用年份范围，不经过日期时间戳转换
+            if (!latest.matches("[0-9]{4}") || "0000".equals(latest)) {
+                return null;
+            }
+            range.getDatasetTableField().setDeType(0);
+            range.setValue(List.of(String.format(Locale.ROOT, "%04d", Math.max(1, Integer.parseInt(latest) - count + 1)), latest));
+            return range;
+        }
+        var last = calendarDate(latest);
+        if (last == null) {
+            return null;
+        }
         var start = switch (grain) {
             case "y" -> last.withDayOfYear(1).minusYears(count - 1L);
             case "y_M" -> last.withDayOfMonth(1).minusMonths(count - 1L);
@@ -493,13 +531,21 @@ public class MetricBoardHandler extends DefaultChartHandler {
         if (start.getYear() < 1) {
             start = LocalDate.of(1, 1, 1);
         }
-        var range = new ChartExtFilterDTO();
-        range.setFieldId(time.getId().toString());
-        range.setDatasetTableField(FieldUtil.transFields(List.of(time)).getFirst());
-        range.setOperator("between");
         range.setValue(List.of(String.valueOf(start.atStartOfDay(zone).toInstant().toEpochMilli()),
                 String.valueOf(last.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1)));
         return range;
+    }
+
+    private static LocalDate calendarDate(String value) {
+        if (value == null || value.length() < 10) {
+            return null;
+        }
+        try {
+            var date = LocalDate.parse(value.substring(0, 10));
+            return date.getYear() > 0 ? date : null;
+        } catch (DateTimeParseException ignored) {
+            return null;
+        }
     }
 
     private static boolean includes(Trend trend, Metric metric, String mode) {

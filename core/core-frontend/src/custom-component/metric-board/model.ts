@@ -2,6 +2,19 @@ import type { Field } from '@/api/chart'
 import { cloneDeep } from 'lodash-es'
 import type { CSSProperties } from 'vue'
 
+type MetricDateField = { deType: number; type?: string; desensitized?: boolean }
+
+export const isYearField = (field?: MetricDateField) => field?.type?.toLowerCase() === 'year'
+
+export function metricDateField(field: MetricDateField, annual = false) {
+  return (
+    field.deType === 1 &&
+    !field.desensitized &&
+    field.type?.toLowerCase() !== 'time' &&
+    (annual || !isYearField(field))
+  )
+}
+
 export const periods = {
   y: ['year_mom'],
   y_M: ['month_mom', 'year_yoy'],
@@ -400,9 +413,10 @@ export const saveMobileAttr = (attr: ChartAttr) => {
  * 仅在编辑者切换数据集时迁移日期引用。未匹配或匹配不唯一时保留对比项，等待重新选择
  */
 export function remapMetricDates(chart: ChartObj, previous: Field[], next: Field[]) {
-  const dates = next.filter(f => f.deType === 1 && !f.desensitized)
+  const calendarDates = next.filter(f => metricDateField(f))
   let missing = false
-  function remap(id: string) {
+  function remap(id: string, annual = false) {
+    const dates = annual ? next.filter(f => metricDateField(f, true)) : calendarDates
     if (!id || dates.some(f => String(f.id) === String(id))) return id
     const from = previous.find(f => String(f.id) === String(id))
     const matches = from?.name
@@ -420,7 +434,7 @@ export function remapMetricDates(chart: ChartObj, previous: Field[], next: Field
   const { trend, secondaryTrend } = board
   function lostDate(time?: TrendTime) {
     if (!time?.timeFieldId) return false
-    time.timeFieldId = remap(time.timeFieldId)
+    time.timeFieldId = remap(time.timeFieldId, time.grain === 'y')
     return !time.timeFieldId
   }
   const lostMain = lostDate(trend)

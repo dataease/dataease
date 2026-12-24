@@ -126,7 +126,13 @@ public class CoreVisualizationExportManage {
     }
 
     private ExcelSheetModel exportSingleData(Map<String, Object> chart, String title, boolean displayHeader, boolean filterHidden) {
+        return exportSingleData(chart, title, displayHeader, filterHidden, false);
+    }
+
+    private ExcelSheetModel exportSingleData(Map<String, Object> chart, String title, boolean displayHeader,
+                                            boolean filterHidden, boolean metricBoard) {
         ExcelSheetModel result = new ExcelSheetModel();
+        Map<Integer, String> percentFormats = new HashMap<>();
         Object objectFields = chart.get("fields");
         List<ChartViewFieldDTO> fields = (List<ChartViewFieldDTO>) objectFields;
         List<String> heads = new ArrayList<>();
@@ -147,6 +153,11 @@ public class CoreVisualizationExportManage {
                     if (deType == null) {
                         field.setDeType(DeTypeConstants.DE_STRING);
                         deType = DeTypeConstants.DE_STRING;
+                    }
+                    var formatter = field.getFormatterCfg();
+                    if (metricBoard && formatter != null && "percent".equals(formatter.getType())) {
+                        int decimals = formatter.getDecimalCount() == null ? 0 : Math.min(15, formatter.getDecimalCount());
+                        percentFormats.put(fieldTypes.size(), decimals > 0 ? "0." + "0".repeat(decimals) + "%" : "0%");
                     }
                     fieldTypes.add((int) deType);
                 }
@@ -176,6 +187,7 @@ public class CoreVisualizationExportManage {
         result.setHeads(heads);
         result.setData(details);
         result.setFiledTypes(fieldTypes);
+        result.setPercentFormats(percentFormats);
         result.setSheetName(title);
         return result;
     }
@@ -205,7 +217,7 @@ public class CoreVisualizationExportManage {
         boolean leftExist = ObjectUtils.isNotEmpty(chart.get("left"));
         boolean rightExist = ObjectUtils.isNotEmpty(chart.get("right"));
         if (!leftExist && !rightExist) {
-            ExcelSheetModel sheetModel = exportSingleData(chart, title, displayHeader, filterHidden);
+            ExcelSheetModel sheetModel = exportSingleData(chart, title, displayHeader, filterHidden, "metric-board".equals(type));
             resultList.add(sheetModel);
             return resultList;
         }

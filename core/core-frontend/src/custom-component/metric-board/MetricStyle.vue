@@ -10,6 +10,8 @@ import { iconColorFor, iconColorMode, iconPalette, useMetricPrimaryColor } from 
 import { COLOR_CASES } from '@/views/chart/components/editor/util/chart'
 import CollapseSwitchItem from '@/components/collapse-switch-item/src/CollapseSwitchItem.vue'
 import {
+  metricDateField,
+  isYearField,
   styleFields,
   boardStyle,
   orderedComparisons,
@@ -106,7 +108,10 @@ function setTrendStyle(key: string, value: unknown) {
   else local[key] = value
   emit('render')
 }
-const dateFields = computed(() => props.dates.filter(f => f.deType === 1 && !f['desensitized']))
+const dateFields = computed(() => props.dates.filter(f => metricDateField(f, true)))
+const yearOnly = computed(() =>
+  isYearField(dateFields.value.find(f => String(f.id) === String(trend.value.timeFieldId)))
+)
 const sections = ref(['metrics'])
 const active = ref<string[]>([])
 const defaultTarget = (): string => scope.value
@@ -299,6 +304,7 @@ function updateTrend(patch: Partial<TrendSelection>) {
     )
     const shared = compared.size === 1 && options.find(f => compared.has(f.id))
     trend.value.timeFieldId = shared ? shared.id : options.length === 1 ? options[0].id : undefined
+    if (yearOnly.value) trend.value.grain = 'y'
   }
   if ((patch.enabled != null || selection.value.enabled) && trend.value.timeFieldId) emit('query')
   else emit('render')
@@ -1013,7 +1019,7 @@ const palettes = computed(() => [
                   :disabled="followMain"
                   v-model="trend.timeFieldId"
                   :placeholder="tr('time')"
-                  @change="emit('query')"
+                  @change="changeTrendQuery(yearOnly ? { grain: 'y' } : {})"
                   ><el-option
                     v-for="f in dateFields"
                     :key="f.id"
@@ -1037,6 +1043,7 @@ const palettes = computed(() => [
                 >
                   <el-option
                     v-for="(caption, key) in trendGrains"
+                    :disabled="yearOnly && key !== 'y'"
                     :key="key"
                     :value="key"
                     :label="tr(caption)"
