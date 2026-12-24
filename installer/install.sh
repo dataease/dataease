@@ -620,25 +620,29 @@ function install_docker_compose() {
 
 function load_de_images() {
    log_title "加载 DataEase 镜像"
-   cd ${CURRENT_DIR}
+   cd "$CURRENT_DIR" || exit 1
 
-   for i in $(docker images --format '{{.Repository}}:{{.Tag}}' | grep dataease); do
-      current_images[${#current_images[@]}]=${i##*/}
-   done
-
-   # 加载镜像
    if [[ -d images ]]; then
-      for i in $(ls images); do
+      local archive image current_images
+      current_images=$(docker images --format '{{.Repository}}:{{.Tag}}' | awk -F/ '/dataease/ {print $NF}')
+      for archive in images/*.tar.gz images/*.tar; do
+         [[ -f "$archive" ]] || continue
+         image=${archive##*/}
+         image=${image%.gz}
+         image=${image%.tar}
          # 使用外部数据库时，跳过内置 MySQL 镜像
-         if [[ "${DE_EXTERNAL_DB}" != "false" ]] && [[ "${i,,}" == *mysql* ]]; then
-            log_content "使用外部数据库，跳过内置 MySQL 镜像 ${i}"
+         if [[ "${DE_EXTERNAL_DB}" != "false" ]] && [[ "${image,,}" == *mysql* ]]; then
+            log_content "使用外部数据库，跳过内置 MySQL 镜像 ${image}"
             continue
          fi
-         if [[ "${current_images[@]}"  =~ "${i%.tar.gz}" ]]; then
-            log_content "已存在镜像 ${i%.tar.gz}"
+         if grep -Fxq -- "$image" <<< "$current_images"; then
+            log_content "已存在镜像 ${image}"
          else
-            log_content "加载镜像 ${i%.tar.gz}"
-            docker load -i images/$i >/dev/null 2>&1 | tee -a ${CURRENT_DIR}/install.log
+            log_content "加载镜像 ${image}"
+            docker load -i "$archive" >> "$CURRENT_DIR/install.log" 2>&1 || {
+               log_content "[错误] 加载镜像 ${image} 失败"
+               exit 1
+            }
          fi
       done
    else
@@ -736,10 +740,11 @@ function main() {
    prepare_system_settings
    install_docker
    install_docker_compose
-   load_de_images
+   # 首装也先加载包内配套镜像，再由通用加载逻辑跳过同名同版本镜像。
    if [[ "$INSTALL_TYPE" != "upgrade" ]]; then
       sync_auth_prepare_images "$CURRENT_DIR" || exit 1
    fi
+   load_de_images
    set_de_service
    start_de_service || exit 1
 }
