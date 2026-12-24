@@ -96,7 +96,7 @@
 
 ### SCORE
 
-`SCORE(lable number)`
+`SCORE(label number)`
 
 ### SESSIONTIMEZONE
 

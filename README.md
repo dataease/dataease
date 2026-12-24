@@ -61,7 +61,7 @@ bash install.sh
 # 密码: DataEase@123456
 ```
 
-你也可以通过 [1Panel 应用商店](https://dataease.io/docs/v2/installation/1panel_installation/) 快速部署 DataEase。
+你也可以通过 [1Panel 应用商店](https://docs.fit2cloud.com/dataease/installation/1panel_installation/) 快速部署 DataEase。
 
 如你有更多问题，可以查看在线文档，或者通过论坛与我们交流。
 

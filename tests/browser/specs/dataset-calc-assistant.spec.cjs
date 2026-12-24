@@ -85,7 +85,9 @@ async function backend(page, options = {}) {
 test("a previewed formula changes only the drawer draft and keeps explicit field properties", async ({
   page,
 }) => {
-  const state = await backend(page);
+  const state = await backend(page, {
+    text: "已生成差额。下一步核对哪个字段？\n1. 订单编号\n2. 商品编号",
+  });
   await page.goto("/?dependency=1");
   await page.getByRole("button", { name: "新建计算字段", exact: true }).click();
   const drawer = page.locator(".calc-field-drawer");
@@ -97,6 +99,9 @@ test("a previewed formula changes only the drawer draft and keeps explicit field
   await drawer.locator("textarea").fill("逐行生成差额");
   await drawer.getByRole("button", { name: "发送", exact: true }).click();
   await expect(drawer.getByText("预览校验通过", { exact: true })).toBeVisible();
+  await expect(
+    drawer.getByRole("button", { name: /^2\.\s*商品编号$/ })
+  ).toBeEnabled();
   expect(state.opens[0].scene).toBe("dataset-calc-field");
   expect(
     state.opens[0].calcField.dataset.allFields.map((f) => f.name)
@@ -187,72 +192,12 @@ test("an aggregate placeholder explains chart verification and allows explicit a
   expect(await page.evaluate(() => window.saved)).toBeUndefined();
 });
 
-test("an unverified plugin formula can be applied to the draft and manually validated", async ({
-  page,
-}) => {
-  const expression = "MONTH([orders_id])";
-  const boundExpression = "MONTH([orders1])";
-  const validation = "MANUAL_VALIDATION_REQUIRED";
-  const label = "公式尚未校验。应用到草稿后，请点击「校验」。";
-  const state = await backend(page, {
-    expression,
-    boundExpression,
-    validation,
-    events: [
-      {
-        type: "TOOL",
-        sequence: 1,
-        tool: {
-          callId: "proposal",
-          name: "propose_calc_field",
-          status: "SUCCEEDED",
-          parameters: { expression },
-          outcome: validation,
-        },
-      },
-    ],
-  });
-  await page.goto("/");
-  await page.getByRole("button", { name: "新建计算字段", exact: true }).click();
-  const drawer = page.locator(".calc-field-drawer");
-  await drawer.getByRole("button", { name: "计算字段助手" }).click();
-  await ask(drawer.getByRole("complementary"), "生成月份公式");
-  await expect(drawer.locator(".suggestion-heading")).toContainText(label);
-  await drawer.locator(".assistant-process > summary").click();
-  await expect(drawer.locator(".tool-step > summary")).toContainText(label);
-  await expect(drawer.getByText("预览校验通过", { exact: true })).toHaveCount(
-    0
-  );
-  await expect(drawer.locator(".cm-content")).toHaveText("");
-  await drawer.getByRole("button", { name: "应用到当前草稿" }).click();
-  await expect(drawer.locator(".cm-content")).toHaveText(expression);
-  expect(state.checks).toBe(1);
-  const manualPreviews = () =>
-    page.evaluate(() =>
-      (window.previewRequests ?? []).filter((request) => request.previewFieldId)
-    );
-  expect(await manualPreviews()).toHaveLength(0);
-  await page.evaluate(() => {
-    window.manualPreviewValidation = "DETAIL_PASS";
-  });
-  await drawer.getByRole("button", { name: "校验", exact: true }).click();
-  await expect(page.getByText("字段表达式校验成功")).toBeVisible();
-  const [preview] = await manualPreviews();
-  expect(
-    preview.allFields.find((f) => f.id === preview.previewFieldId).originName
-  ).toBe(boundExpression);
-  expect(await page.evaluate(() => window.saved)).toBeUndefined();
-});
-
 test("an unsaved SQL node supplies its output fields for a formula draft", async ({
   page,
 }) => {
   const query = "SELECT id FROM orders";
   const expression = "[id] + 1";
-  const state = await backend(page, {
-    expression,
-    validation: "MANUAL_VALIDATION_REQUIRED",
-  });
+  const state = await backend(page, { expression });
   const sqlPreviews = [];
   page.on("request", (request) => {
     if (new URL(request.url()).pathname.endsWith("/previewSql"))
@@ -343,9 +288,7 @@ test("an unsaved SQL node supplies its output fields for a formula draft", async
       token: "fixture-sql-output",
     },
   });
-  await expect(drawer.locator(".suggestion-heading")).toContainText(
-    "公式尚未校验。应用到草稿后，请点击「校验」。"
-  );
+  await expect(drawer.locator(".suggestion-meta")).toHaveText("预览校验通过");
   await drawer.getByRole("button", { name: "应用到当前草稿" }).click();
   await expect(drawer.locator(".cm-content")).toHaveText(expression);
   expect(state.checks).toBe(1);
@@ -416,8 +359,10 @@ for (const [language, newField, label] of [
 ]) {
   test("empty preview can be applied in " + language, async ({ page }) => {
     const expression = "[orders_id] - [items_id]";
+    const boundExpression = "[orders1] - [items1]";
     const state = await backend(page, {
       expression,
+      boundExpression,
       validation: "NO_PREVIEW_ROWS",
       events: [
         {
@@ -441,19 +386,28 @@ for (const [language, newField, label] of [
       .fill("Generate a formula");
     await page.getByTestId("dataset-sql-assistant-send").click();
     const drawer = page.locator(".calc-field-drawer");
-    await expect(drawer.locator(".suggestion-heading")).toContainText(label);
-    await drawer.locator(".assistant-process > summary").click();
+    await expect(drawer.locator(".suggestion-meta")).toHaveText(label);
+    await drawer.locator(".assistant-process > button").click();
     await expect(drawer.locator(".tool-step > summary")).toContainText(label);
     await expect(drawer.locator(".assistant-failure")).toHaveCount(0);
     await drawer.locator(".suggestion-actions button").first().click();
     await expect(drawer.locator(".cm-content")).toHaveText(expression);
     expect(state.checks).toBe(1);
     if (language === "zh-CN") {
+      const manualPreviews = () =>
+        page.evaluate(() =>
+          (window.previewRequests ?? []).filter((request) => request.previewFieldId)
+        );
+      expect(await manualPreviews()).toHaveLength(0);
       await page.evaluate(() => {
         window.manualPreviewValidation = "NO_PREVIEW_ROWS";
       });
       await drawer.getByRole("button", { name: "校验", exact: true }).click();
       await expect(page.locator(".ed-message")).toContainText(label);
+      const [preview] = await manualPreviews();
+      expect(
+        preview.allFields.find((f) => f.id === preview.previewFieldId).originName
+      ).toBe(boundExpression);
       await drawer.getByTestId("dataset-sql-assistant-reference").click();
       await ask(drawer.getByRole("complementary"), "解释这个公式");
       expect(state.opens[1].sql).toBe(expression);
@@ -461,6 +415,40 @@ for (const [language, newField, label] of [
     }
   });
 }
+
+test("a failed draft recheck never directs the author to a missing suggestion", async ({
+  page,
+  context,
+}) => {
+  await backend(page);
+  await page.route("**/executions/e1/events?*", (route) =>
+    route.fulfill({
+      json: {
+        sessionId: "s1",
+        executionId: "e1",
+        diagnosticId: "e1",
+        contextVersion: "v1",
+        status: "FAILED",
+        recovery: { stepKind: "TOOL" },
+        cursor: 1,
+        events: [{ sequence: 1, type: "FAILED", error: "invalid_formula" }],
+      },
+    })
+  );
+  const panel = await openAssistant(page, "计算字段助手");
+  await page.locator(".calc-field-drawer .cm-content").fill("[orders_id] +");
+  await ask(panel, "复核当前公式");
+  const failure = panel.getByRole("alert");
+  const action = "这条建议无法应用到草稿。";
+  await expect(failure).toContainText("公式或字段设置未通过校验。");
+  await expect(failure).not.toContainText(action);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await failure.getByText("诊断详情", { exact: true }).click();
+  await failure.getByRole("button", { name: "复制诊断信息" }).click();
+  const diagnostic = () => page.evaluate(() => navigator.clipboard.readText());
+  await expect.poll(diagnostic).toContain("执行编号（用于查询 AI 执行审计）：e1");
+  expect(await diagnostic()).not.toContain(action);
+});
 
 test("legacy empty preview failure retains its original application status", async ({
   page,
@@ -496,8 +484,11 @@ test("failed formulas support authorized copy and follow-up while manual validat
   await drawer.locator("textarea").fill("生成公式");
   await drawer.getByRole("button", { name: "发送", exact: true }).click();
   await expect(
-    drawer.getByText("请检查字段引用、函数和公式语法。")
+    drawer.getByText("公式或字段设置未通过校验。")
   ).toBeVisible();
+  await expect(drawer.getByRole("alert")).toContainText(
+    "这条建议无法应用到草稿。"
+  );
   await expect(drawer.locator("blockquote")).toHaveText("请检查字段名称。");
   await expect(
     drawer
@@ -649,15 +640,12 @@ test("the assistant can use a saved dataset whose source is absent from the auth
   await expect(drawer.getByText("预览校验通过", { exact: true })).toBeVisible();
   expect(state.opens[0]).toMatchObject({
     resourceId: "source",
-    calcField: { dataset: { id: "dataset" } },
+    calcField: { dataset: { id: "dataset", pid: "0" } },
   });
 });
 
-test("the assistant can use a new dataset before its first save", async ({
-  page,
-}) => {
-  const state = await backend(page);
-  await page.goto("/?create=1");
+async function openNewDatasetAssistant(page, query = "") {
+  await page.goto("/?create=1" + query);
   const source = page
     .locator(".table-list .list-item_primary")
     .filter({ hasText: /^orders$/ });
@@ -671,11 +659,30 @@ test("the assistant can use a new dataset before its first save", async ({
   await page.getByRole("button", { name: "新建计算字段", exact: true }).click();
   const drawer = page.locator(".calc-field-drawer");
   await drawer.getByRole("button", { name: "计算字段助手" }).click();
-  await ask(drawer.getByRole("complementary"), "生成订单公式");
-  await expect(drawer.getByText("预览校验通过", { exact: true })).toBeVisible();
-  expect(state.opens[0].resourceId).toBe("source");
-  expect(state.opens[0].calcField.dataset.id).toBeNull();
-  expect(await page.evaluate(() => window.saved)).toBeUndefined();
+  return drawer.getByRole("complementary");
+}
+
+for (const [query, pid] of [["", "folder"], ["&pid=0", "0"], ["&pid=42", "42"]]) {
+  test(`new dataset assistant submits the correct folder for ${query || "datasource entry"}`, async ({ page }) => {
+    const state = await backend(page);
+    const panel = await openNewDatasetAssistant(page, query);
+    await ask(panel, "生成订单公式");
+    await expect(panel.getByText("预览校验通过", { exact: true })).toBeVisible();
+    expect(state.opens[0]).toMatchObject({
+      resourceId: "source",
+      calcField: { dataset: { id: null, pid } },
+    });
+    expect(await page.evaluate(() => window.saved)).toBeUndefined();
+  });
+}
+
+test("no writable dataset folder keeps the question without starting AI", async ({ page }) => {
+  const state = await backend(page);
+  const panel = await openNewDatasetAssistant(page, "&noCreationFolder=1");
+  await ask(panel, "生成订单公式");
+  await expect(panel.getByText(/请联系管理员授予数据集目录的管理权限/)).toBeVisible();
+  await expect(panel.getByRole("textbox")).toHaveValue("生成订单公式");
+  expect(state.opens).toHaveLength(0);
 });
 
 test("a saved source with revoked read permission is denied when the user asks", async ({
@@ -702,6 +709,43 @@ test("a saved source with revoked read permission is denied when the user asks",
   await expect(drawer.locator(".cm-content")).toHaveText("");
 });
 
+for (const [subject, messageKey, message] of [
+  [
+    "join",
+    "i18n_ai_calc_join_invalid",
+    "助手无法核实表关联。请检查关联方式和两侧的关联字段后重试。",
+  ],
+  [
+    "custom date format",
+    "i18n_ai_calc_date_format_invalid",
+    "助手不支持当前字段的日期格式，请检查日期格式后重试。",
+  ],
+]) {
+  test(
+    `a rejected ${subject} restores the question without reopening the conversation`,
+    async ({ page }) => {
+      await page.clock.install();
+      const state = await backend(page, {
+        openError: {
+          status: 400,
+          body: {
+            category: "VALIDATION",
+            messageKey,
+            msg: message,
+            retryable: false,
+          },
+        },
+      });
+      const panel = await openAssistant(page, "计算字段助手");
+      await ask(panel, "生成订单差额公式");
+      await expect(panel.getByRole("alert")).toContainText(message);
+      await expect(panel.getByRole("textbox")).toHaveValue("生成订单差额公式");
+      await page.clock.fastForward(3000);
+      expect(state.opens).toHaveLength(1);
+    }
+  );
+}
+
 test("AI availability controls the calculated field entry for an otherwise supported dataset", async ({
   page,
 }) => {
@@ -727,7 +771,7 @@ for (const search of ["nonMysql", "cross=1&sqlNode"]) {
       const sql = search.includes("sqlNode");
       const message = sql
         ? "请重新取得自定义 SQL 节点的输出字段或先保存节点，再使用计算字段助手。"
-        : "当前执行方言暂不支持计算字段自动校验。请在计算字段编辑器中手动校验。";
+        : "当前执行方言暂不支持计算字段自动校验。";
       const state = await backend(page, {
         openError: {
           status: 400,

@@ -5,6 +5,7 @@ services:
       TZ: Asia/Shanghai
       DE_SYNC_AUTH_ENABLED: ${DE_SYNC_AUTH_ENABLED:-false}
       DE_SYNC_AUTH_SECRET: ${DE_SYNC_AUTH_SECRET:-}
+      DE_ADMIN_PWD: ${DE_ADMIN_PWD:-}
       JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:-} -XX:-UseBASE64Intrinsics"
     image: registry.cn-qingdao.aliyuncs.com/dataease/dataease:DE_TAG
     stop_signal: SIGTERM

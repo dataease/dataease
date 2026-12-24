@@ -14,7 +14,7 @@ import { queryTargetVisualizationJumpInfo } from '@/api/visualization/linkJump'
 import type { SpreadsheetRuntimeOptions } from '../../../types/mode'
 import type { SpreadsheetFilterConfig } from '../../../types/plugin'
 import type { SpreadsheetJumpField, SpreadsheetLinkageFilter } from '../../../types/link-jump'
-import { getSpreadsheetPreviewParams } from '../../../utils/preview-params'
+import { getSpreadsheetPreviewContext } from '../../../utils/preview-params'
 import { applySpreadsheetQueryParamsToFilterConfig } from '../../DataEaseFilterPlugin/utils/query-params'
 import { normalizeSpreadsheetFilterTextSearchClauses } from '../../DataEaseFilterPlugin/utils/filter-condition-rules'
 import { DetailTableInstanceService } from '../../DataEaseDetailTablePlugin/services/detail-table-instance.service'
@@ -37,7 +37,8 @@ export class SpreadsheetLinkJumpService extends Disposable {
 
   initialize({ mode, spreadsheetId }: SpreadsheetRuntimeOptions): void {
     if (mode !== 'preview' || spreadsheetId == null || spreadsheetId === '') return
-    const encoded = getSpreadsheetPreviewParams(spreadsheetId).get('jumpInfoParam')
+    const { query } = getSpreadsheetPreviewContext(spreadsheetId)
+    const encoded = query.get('jumpInfoParam')
     if (!encoded) return
     const controller = new AbortController()
     this.abortController = controller

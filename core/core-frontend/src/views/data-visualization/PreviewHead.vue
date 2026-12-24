@@ -16,13 +16,14 @@ import { useAppStoreWithOut } from '@/store/modules/app'
 import DvDetailInfo from '@/views/common/DvDetailInfo.vue'
 import { useEmbedded } from '@/store/modules/embedded'
 import { storeApi, storeStatusApi } from '@/api/visualization/dataVisualization'
-import { ref, watch, computed, defineAsyncComponent } from 'vue'
+import { ref, watch, computed, defineAsyncComponent, onMounted, onBeforeUnmount } from 'vue'
 import ShareVisualHead from '@/views/share/share/ShareVisualHead.vue'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import { useShareStoreWithOut } from '@/store/modules/share'
 import { exportPermission } from '@/utils/utils'
 import { useCache } from '@/hooks/web/useCache'
 import { isDesktop } from '@/utils/ModelUtil'
+import { canvasRestoredChannel } from '@/api/visualization/canvasRevision'
 const AiReading = defineAsyncComponent(() => import('@/views/visualization/ai/AiReading.vue'))
 const OpenHandler = defineAsyncComponent(
   () => import('@/views/component/embedded-iframe/OpenHandler.vue')
@@ -59,6 +60,16 @@ const exportPermissions = computed(() =>
 const reload = () => {
   emit('reload', dvInfo.value.id)
 }
+
+let restoreChannel: BroadcastChannel | undefined
+onMounted(() => {
+  if (typeof BroadcastChannel === 'undefined') return
+  restoreChannel = new BroadcastChannel(canvasRestoredChannel)
+  restoreChannel.onmessage = event => {
+    if (event.data === String(dvInfo.value.id)) reload()
+  }
+})
+onBeforeUnmount(() => restoreChannel?.close())
 
 const download = type => {
   emit('download', type)
@@ -124,12 +135,12 @@ const initOpenHandler = newWindow => {
       {{ t('visualization.publish_update_tips') }}
     </div>
     <el-tooltip
+      v-if="dvInfo.status !== 0"
       effect="dark"
       :content="favorited ? t('visualization.cancel_store') : t('visualization.store')"
       placement="top"
     >
       <el-icon
-        v-if="dvInfo.status !== 0"
         class="custom-icon hover-icon"
         @click="executeStore"
         :style="{ color: favorited ? '#FFC60A' : '#646A73' }"

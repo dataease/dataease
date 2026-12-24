@@ -13,6 +13,9 @@ import iconSearch from '@/assets/svg/icon_search-outline_outlined.svg'
 import iconRefresh from '@/assets/svg/icon_refresh_outlined.svg'
 
 type SourceField = Field & { description?: string; dataeaseName?: string }
+const props = defineProps<{
+  datasetPid?: string | number
+}>()
 const { t } = useI18n()
 const visible = ref(false)
 const table = ref<Table>()
@@ -71,7 +74,8 @@ const load = async () => {
           }
         ],
         allFields: fields.value,
-        isCross: false
+        isCross: false,
+        pid: props.datasetPid || undefined
       },
       previewRequest
     ).finally(previewRequest.finish)

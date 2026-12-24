@@ -45,7 +45,7 @@ public final class H2DialectRegression {
                 return engine;
             }
         }, null);
-        var sql = new AiDatasetSqlScene(metadata, dialects, new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), null);
+        var sql = new AiDatasetSqlScene(metadata, dialects, new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), null, DatasetSqlPreviewRegression.assistantPreview());
         var fixture = new CalcFieldRegression();
         // Permission and draft preview are fixture boundaries. Execute the returned expression on H2 below.
         fixture.previewMode = "calc-column-policy";
@@ -87,10 +87,7 @@ public final class H2DialectRegression {
                                 + bucket + ") SELECT period, SUM(total) OVER (ORDER BY period) AS running FROM monthly ORDER BY period";
                         turn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
                         var result = JSON.readTree(turn.execute("propose_sql", Map.of("sql", query), () -> {}, Long.MAX_VALUE));
-                        require("NOT_RUN".equals(result.path("status").asText()), result.toString());
-                        var unproved = JSON.readTree(turn.execute("propose_sql", Map.of("sql", query.replace("\"sold\"", "\"missing_date\"")),
-                                () -> {}, Long.MAX_VALUE));
-                        require("column_unchecked".equals(unproved.path("code").asText()), unproved.toString());
+                        require("PREVIEW_PASS".equals(result.path("status").asText()), result.toString());
                         var values = new ArrayList<String>();
                         try (var rows = statement.executeQuery(query)) {
                             while (rows.next()) values.add(rows.getDate(1) + "=" + rows.getBigDecimal(2));

@@ -34,5 +34,21 @@ public final class RegisteredTableHistoryRegression {
             boolean matched = "FOUND".equals(result.get("lookup"));
             if (matched != read.contains("ORDER_ID")) throw new AssertionError(result);
         }
+        var steps = history.answers().getFirst().steps();
+        var completed = new EditorDialogue.Exchange("orders", "Which orders?", Map.of("status", "COMPLETED"));
+        history.complete("answer", steps, completed);
+        if (!history.previousReadTables(context).equals(List.of("REL_ORDERS"))) throw new AssertionError("Missing canonical table");
+        for (var changed : List.of(
+                new AiConversationScene.Context("other", context.resourceName(), context.revision(), ""),
+                new AiConversationScene.Context(context.resourceId(), context.resourceName(), "another-revision", ""),
+                new AiConversationScene.Context(context.resourceId(), context.resourceName(), context.revision(), "", null, !context.isCross()))) {
+            if (!history.previousReadTables(changed).isEmpty()) throw new AssertionError("Table crossed its original target");
+        }
+        history.record("later", context, List.of());
+        history.complete("later", steps, new EditorDialogue.Exchange("orders", "", Map.of("status", "CANCELLED")));
+        if (!history.previousReadTables(context).isEmpty()) throw new AssertionError("Interrupted answer promoted an earlier table");
+        history.complete("later", List.of(new AiConversationScene.HistoricalStep(1, "miss", fields, "SUCCEEDED",
+                parameters, "{\"status\":\"NO_MATCH\"}", null)), completed);
+        if (!history.previousReadTables(context).isEmpty()) throw new AssertionError("Missing field read promoted an earlier table");
     }
 }

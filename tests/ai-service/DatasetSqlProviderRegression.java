@@ -92,7 +92,7 @@ public final class DatasetSqlProviderRegression {
                     @Override public Datasource authorize(Scope scope) { return resolve(scope.resourceId()); }
                     @Override protected PhysicalTableCatalog openCatalog(long id) { return provider.openCatalog(schema, (name, label) -> true); }
                 };
-                var scene = new AiDatasetSqlScene(metadata, new AiQueryDialect(new EngineManage(), null), new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(java.util.List.of()));
+                var scene = new AiDatasetSqlScene(metadata, new AiQueryDialect(new EngineManage(), null), new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()), DatasetSqlRelationRegression.registry(java.util.List.of()), DatasetSqlPreviewRegression.assistantPreview());
                 var turn = scene.beginTurn(scene.resolve("11", ""));
                 var candidates = turn.execute("search_physical_tables", Map.of("terms", "Channel"), () -> {}, Long.MAX_VALUE);
                 if (!candidates.contains("ZZ_Channel_Live") || !candidates.contains("ZZ_Channel_Archive") || pool.catalogs != 0 || pool.types != 0)
@@ -149,7 +149,7 @@ public final class DatasetSqlProviderRegression {
         String sql = "SELECT `CHANNEL_ID` FROM `ZZ_Channel_Live`";
         var verdict = ToolConversationRegression.JSON.readTree(
                 turn.execute("propose_sql", Map.of("sql", sql), () -> {}, Long.MAX_VALUE));
-        if (!"NOT_RUN".equals(verdict.path("status").asText())
+        if (!"PREVIEW_PASS".equals(verdict.path("status").asText())
                 || !"CHANNEL_ID".equals(verdict.at("/references/ZZ_Channel_Live/0").asText()))
             throw new AssertionError("Expected a verified Calcite proposal: " + verdict);
         try (var query = calcite.createStatement();

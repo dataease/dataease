@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { getHighlightSegments } from '@/utils/utils'
 import APIDs from "@/assets/svg/API-ds.svg";
 import ExcelDs from "@/assets/svg/Excel-ds.svg";
@@ -14,6 +15,7 @@ import dvDashboardSpine from "@/assets/svg/dv-dashboard-spine.svg";
 import dvFolder from "@/assets/svg/dv-folder.svg";
 import dvScreenSpine from "@/assets/svg/dv-screen-spine.svg";
 import icon_dataset from "@/assets/svg/icon_dataset.svg";
+import icon_spreadsheet from '@/assets/svg/icon_spreadsheet.svg'
 import icon_searchOutline_outlined from "@/assets/svg/icon_search-outline_outlined.svg";
 import impalaDs from "@/assets/svg/impala-ds.svg";
 import mariadbDs from "@/assets/svg/mariadb-ds.svg";
@@ -359,25 +361,23 @@ const loadTree = async (type: number, selectFirst = true) => {
   if (selectFirst) nextTick(() => selectFirstSubject());
 };
 const hideSysMenu = () => {
-  const hiddenMenuIds = ["7"];
+  const hiddenMenuIds = ['7']
   if (selectedRoleTypeCode.value === 0) {
-    hiddenMenuIds.push("13", "62", "63");
+    hiddenMenuIds.push('13', '62', '63')
   }
-  const traverse = (nodes) => {
-    nodes.forEach((row) => {
-      if (hiddenMenuIds.includes(row["id"])) {
-        row["dataHidden"] = true;
-        row["children"]?.forEach((kid) => {
-          kid["dataHidden"] = true;
-        });
+  const traverse = (nodes, parentHidden = false) => {
+    nodes.forEach(row => {
+      const hidden = parentHidden || hiddenMenuIds.includes(row['id'])
+      if (hidden) {
+        row['dataHidden'] = true
       }
       if (row.children?.length) {
-        traverse(row.children);
+        traverse(row.children, hidden)
       }
-    });
-  };
-  traverse(state.tableData);
-};
+    })
+  }
+  traverse(state.tableData)
+}
 const getSubjectType = () => (activeName.value === "user" ? 0 : 1);
 
 const loadPermission = async (type: number) => {
@@ -1265,8 +1265,9 @@ defineExpose({
           >
             <template #empty>
               <empty-background
+                v-if="!resourceKeyword"
                 :description="t('data_set.no_data')"
-                img-type="tree"
+                img-type="none"
               />
             </template>
             <vxe-column
@@ -1316,6 +1317,11 @@ defineExpose({
                     <Icon name="icon_dataset"
                       ><icon_dataset class="svg-icon"
                     /></Icon>
+                  </el-icon>
+                  <el-icon
+                    v-else-if="activeAuth === 'resource' && selectedResourceType === 'spreadsheet'"
+                  >
+                    <Icon name="icon_spreadsheet"><icon_spreadsheet class="svg-icon" /></Icon>
                   </el-icon>
                   <el-icon
                     v-else-if="
@@ -1444,7 +1450,7 @@ defineExpose({
         >
           <empty-background
             :description="t('data_set.relevant_content_found')"
-            img-type="tree"
+            img-type="no-results"
           />
         </div>
       </div>
@@ -1490,6 +1496,10 @@ defineExpose({
     height: calc(100% - 109px);
     width: 100%;
     padding: 0 16px;
+
+    :deep(.ed-tree__empty-text) {
+      color: var(--N600, #646a73);
+    }
 
     .subject-tree-node.is-active {
       background-color: var(--ed-color-primary-1a, rgba(51, 112, 255, 0.1));

@@ -157,6 +157,13 @@ public class ChartDataServer implements ChartDataApi {
     @DeLinkPermit("#p0.dvId")
     @Override
     public void innerExportDetails(ChartExcelRequest request, HttpServletResponse response) throws Exception {
+        doExportDetails(request, response, false);
+    }
+
+    private void doExportDetails(ChartExcelRequest request, HttpServletResponse response, boolean datasetAllowed) throws Exception {
+        if ("dataset".equalsIgnoreCase(request.getDownloadType()) && !datasetAllowed) {
+            DEException.throwException("Raw dataset export is only permitted via innerExportDataSetDetails with export_detail permission");
+        }
         shareVisitorPermissionManage.require(io.dataease.share.manage.ShareVisitorPermissionManage.EXPORT_DATA);
         HttpServletRequest httpServletRequest = ((ServletRequestAttributes) RequestContextHolder.getRequestAttributes()).getRequest();
         String linkToken = httpServletRequest.getHeader(AuthConstant.LINK_TOKEN_KEY);
@@ -198,20 +205,23 @@ public class ChartDataServer implements ChartDataApi {
 
                     request.getViewInfo().getChartExtRequest().setPageSize(Long.valueOf(extractPageSize));
                     ChartViewDTO chartViewDTO = findExcelData(request);
-                    for (long i = 1; i < chartViewDTO.getTotalPage() + 1; i++) {
+                    // 循环内还会再次调用 findExcelData，它会重新计算并覆盖 view 的 totalPage。
+                    // 这里用局部变量保存归一后的页数，避免 0 行数据时循环体和表头写出被跳过。
+                    long totalPage = chartViewDTO != null ? Math.max(chartViewDTO.getTotalPage(), 1L) : 1L;
+                    for (long i = 1; i < totalPage + 1; i++) {
                         request.getViewInfo().getChartExtRequest().setGoPage(i);
                         ChartViewDTO pageDto = findExcelData(request);
                         details.addAll(request.getDetails());
 
                         if (summaryEnabled) {
                             excelExportContentService.accumulatePageStats(summaryAcc, request.getDetails(), allExportColumns, summaryConfig);
-                            if (i == chartViewDTO.getTotalPage() && pageDto.getData() != null && pageDto.getData().get("customSumResult") != null) {
+                            if (i == totalPage && pageDto.getData() != null && pageDto.getData().get("customSumResult") != null) {
                                 customSumResult = (Map<String, BigDecimal>) pageDto.getData().get("customSumResult");
                             }
                         }
 
-                        if ((details.size() + extractPageSize) > sheetLimit || i == chartViewDTO.getTotalPage()) {
-                            boolean hasSummaryRow = i == chartViewDTO.getTotalPage() && summaryEnabled && summaryAcc.totalCount > 0;
+                        if ((details.size() + extractPageSize) > sheetLimit || i == totalPage) {
+                            boolean hasSummaryRow = i == totalPage && summaryEnabled && summaryAcc.totalCount > 0;
                             if (hasSummaryRow) {
                                 Object[] totalRow = excelExportContentService.buildSummaryRow(allExportColumns, summaryConfig, summaryAcc, customSumResult);
                                 details.add(totalRow);
@@ -284,7 +294,11 @@ public class ChartDataServer implements ChartDataApi {
     @DeLinkPermit("#p0.dvId")
     @Override
     public void innerExportDataSetDetails(ChartExcelRequest request, HttpServletResponse response) throws Exception {
-        this.innerExportDetails(request, response);
+        HttpServletRequest httpServletRequest = ((ServletRequestAttributes) RequestContextHolder.getRequestAttributes()).getRequest();
+        if (StringUtils.isNotEmpty(httpServletRequest.getHeader(AuthConstant.LINK_TOKEN_KEY))) {
+            DEException.throwException(Translator.get("i18n_share_raw_export_denied"));
+        }
+        doExportDetails(request, response, true);
     }
 
 }

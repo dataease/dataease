@@ -3,7 +3,8 @@ import request from '@/config/axios'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useEmbedded } from '@/store/modules/embedded'
 import { findOuterParams } from '../../../api/outer-params'
-import { getSpreadsheetPreviewParams } from '../../../utils/preview-params'
+import { getSpreadsheetPreviewContext } from '../../../utils/preview-params'
+import { parseSpreadsheetJumpParams } from '../../DataEaseLinkJumpPlugin/utils/jump-params'
 
 const parseParams = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -33,11 +34,13 @@ export const loadSpreadsheetOuterParams = async (
   spreadsheetId: string | number,
   signal: AbortSignal
 ) => {
-  const query = getSpreadsheetPreviewParams(spreadsheetId)
-  if (query.get('ignoreParams') === 'true') return undefined
+  const { query, isStandalonePreview } = getSpreadsheetPreviewContext(spreadsheetId)
+  const jump = query.get('jumpInfoParam')
+  const jumpParams = jump ? parseSpreadsheetJumpParams(jump).queryParams : undefined
+  if (query.get('ignoreParams') === 'true' && !Object.keys(jumpParams || {}).length)
+    return undefined
   const config = await findOuterParams(String(spreadsheetId), signal)
-  if (!config.checked) return undefined
-
+  if (!config.checked || !config.outerParamsInfoArray.some(param => param.checked)) return undefined
   const embeddedStore = useEmbedded()
   let attachParams: Record<string, unknown> = {}
   try {
@@ -67,5 +70,5 @@ export const loadSpreadsheetOuterParams = async (
       outerParamsVersion: 'v1'
     })
   }
-  return { config, attachParams }
+  return { config, attachParams, jumpParams, useDefaults: isStandalonePreview }
 }

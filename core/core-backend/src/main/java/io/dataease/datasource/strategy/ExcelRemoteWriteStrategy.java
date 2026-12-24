@@ -57,11 +57,7 @@ public class ExcelRemoteWriteStrategy implements DatasourceWriteStrategy {
         Long taskId = task.getId();
         Long datasourceId = task.getDsId();
         receipt.record(() -> datasourceTaskServer.deleteCreatedTask(taskId, datasourceId));
-        boolean immediate = StringUtils.equalsIgnoreCase(task.getSyncRate(),
-                DatasourceTaskServer.ScheduleType.RIGHTNOW.toString());
-        if (!immediate) {
-            datasourceSyncManage.addScheduleForCreate(task, receipt);
-        }
+        receipt.afterCommit(() -> datasourceSyncManage.addScheduleForCreate(task));
         orchestrator.mark(executionId, "SCHEDULE", DatasourceSaveOrchestrator.STATUS_PENDING, null);
     }
 
@@ -180,7 +176,7 @@ public class ExcelRemoteWriteStrategy implements DatasourceWriteStrategy {
         coreDatasourceTask.setName(coreDatasource.getName() + "-task");
         coreDatasourceTask.setDsId(coreDatasource.getId());
         if (StringUtils.equalsIgnoreCase(coreDatasourceTask.getSyncRate(), DatasourceTaskServer.ScheduleType.RIGHTNOW.toString())) {
-            coreDatasourceTask.setStartTime(System.currentTimeMillis() + 2 * 1000);
+            coreDatasourceTask.setStartTime(System.currentTimeMillis() - 20 * 1000);
             coreDatasourceTask.setCron(null);
         } else {
             if (coreDatasourceTask.getStartTime() == null) {

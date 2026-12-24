@@ -9,8 +9,9 @@ import io.dataease.ai.security.credential.AiSecrets;
 import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.security.identity.AiIdentityScope;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.api.ai.config.AiConfigDtos.AiLengthLimit;
 
-import io.dataease.api.ai.config.AiConfigDtos.*;
+import static io.dataease.api.ai.config.AiConfigDtos.*;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.utils.IDUtils;
 import jakarta.annotation.Resource;
@@ -40,6 +41,9 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
     @Resource private AiAdmission admission;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.beans.factory.ObjectProvider<AiTaskManage> taskLifecycle;
+    public AiTaskManage.SdkSlot admitSdk(io.dataease.api.ai.runtime.AiExecutionContext context) {
+        return taskLifecycle.getObject().admitSdk(context);
+    }
     private void disabled(Long organization, String reason) {
         if (taskLifecycle != null) taskLifecycle.getObject().policyDisabled(organization, reason);
     }
@@ -47,22 +51,42 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
     public CoreAiSetting setting() {
         return settings.findById(1L).orElseThrow(() -> AiErrors.error("configuration_unavailable"));
     }
+    public Long currentUsageEpoch() {
+        return settings.currentUsageEpoch();
+    }
     public Settings querySettings() {
         AiAccess.Identity identity = access.configurationIdentity();
         CoreAiSetting s = setting();
         AiAdmission.State state = admission.state(s);
-        var result = new Settings(s.getEnabled(), s.getDefaultModelId(), s.getAllowSamples(), s.getRequestTimeoutSeconds(),
-                s.getMaxInputChars(), s.getMaxOutputTokens(), s.getInteractiveConcurrency(), s.getBackgroundConcurrency(),
-                s.getRevision(), s.getRowVersion(), s.getRevision(), state.revision(), state.name(), identity.deployment().organizations(), taskScheduling(s), new Recovery(s.getRecoveryStepRetries(), s.getRecoveryAttemptRetries(), s.getRecoveryInitialDelayMillis()), new Retention(s.getAuditRetentionDays(), s.getDeliveryRetentionDays()), s.getMaxModelRequests());
+        var result = new Settings(s.getEnabled(), s.getDefaultModelId(), s.getAllowSamples(), LEGACY_TIMEOUT,
+                s.getMaxInputChars(), s.getMaxOutputTokens(), LEGACY_INTERACTIVE, LEGACY_BACKGROUND,
+                s.getRevision(), s.getRowVersion(), s.getRevision(), state.revision(), state.name(), identity.deployment().organizations(),
+                taskScheduling(s), new Recovery(s.getRecoveryStepRetries(), s.getRecoveryAttemptRetries(), s.getRecoveryInitialDelayMillis()),
+                new Retention(s.getAuditRetentionDays(), s.getDeliveryRetentionDays()), s.getMaxModelRequests(),
+                s.getModelIdleTimeoutSeconds(), s.getInteractiveTimeoutSeconds(), s.getBackgroundTimeoutSeconds(), s.getInteractiveMaxWaitSeconds(),
+                new AiLengthLimit(s.getMaxInputChars(), s.getMaxInputUnit()).display(),
+                new AiLengthLimit(s.getMaxOutputTokens(), s.getMaxOutputUnit()).display(),
+                s.getInteractiveConcurrency(), CALL_LIMIT_DEFAULTS);
         access.verify(identity, true);
         return result;
     }
     private TaskScheduling taskScheduling(CoreAiSetting s) {
         return new TaskScheduling(s.getTaskMaxRunning(), s.getTaskMaxQueued(), s.getTaskMaxQueuedPerUser(), s.getTaskMaxWaitSeconds());
     }
+    private static AiLengthLimit resolveLength(String text, Integer numeric, int previous, String previousUnit) {
+        var saved = new AiLengthLimit(previous, previousUnit);
+        boolean changed = numeric != null && numeric != previous;
+        // Older pages echo the previous unit text even when editing only the integer.
+        if (changed && (text == null || saved.display().equals(text.strip()))) return new AiLengthLimit(numeric, null);
+        if (text == null) return saved;
+        var parsed = AiLengthLimit.parse(text, numeric);
+        if (parsed == null) throw AiErrors.error("invalid");
+        return parsed;
+    }
     public Settings saveSettings(SettingsChange c) {
         access.configuration(); validate(c);
-        if (c.backgroundConcurrency() > c.interactiveConcurrency()) throw AiErrors.error("invalid");
+        if (c.requestTimeoutSeconds() != LEGACY_TIMEOUT || c.interactiveConcurrency() != LEGACY_INTERACTIVE
+                || c.backgroundConcurrency() != LEGACY_BACKGROUND) throw AiErrors.error("legacy_limits");
         requireOwnTransaction();
         String owner = admission.beginUpdate(setting());
         try {
@@ -85,9 +109,16 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 if (Boolean.TRUE.equals(s.getEnabled()) && !c.enabled()) s.setUsageEpoch(Math.addExact(s.getUsageEpoch(), 1L));
                 s.setEnabled(c.enabled()); s.setDefaultModelId(c.defaultModelId()); s.setAllowSamples(c.allowSamples());
                 if (c.maxModelRequests() != null) s.setMaxModelRequests(c.maxModelRequests().intValueExact());
-                s.setRequestTimeoutSeconds(c.requestTimeoutSeconds()); s.setMaxInputChars(c.maxInputChars());
-                s.setMaxOutputTokens(c.maxOutputTokens()); s.setInteractiveConcurrency(c.interactiveConcurrency());
-                s.setBackgroundConcurrency(c.backgroundConcurrency()); s.setRevision(s.getRevision() + 1);
+                var input = resolveLength(c.maxInputCharsText(), c.inputChars(), s.getMaxInputChars(), s.getMaxInputUnit());
+                var output = resolveLength(c.maxOutputTokensText(), c.outputTokens(), s.getMaxOutputTokens(), s.getMaxOutputUnit());
+                s.setMaxInputChars(input.value()); s.setMaxInputUnit(input.unit());
+                s.setMaxOutputTokens(output.value()); s.setMaxOutputUnit(output.unit());
+                if (c.modelIdleTimeoutSeconds() != null) s.setModelIdleTimeoutSeconds(c.modelIdleTimeoutSeconds());
+                if (c.interactiveTimeoutSeconds() != null) s.setInteractiveTimeoutSeconds(c.interactiveTimeoutSeconds());
+                if (c.backgroundTimeoutSeconds() != null) s.setBackgroundTimeoutSeconds(c.backgroundTimeoutSeconds());
+                if (c.interactiveMaxWaitSeconds() != null) s.setInteractiveMaxWaitSeconds(c.interactiveMaxWaitSeconds());
+                if (c.interactiveMaxRunning() != null) s.setInteractiveConcurrency(c.interactiveMaxRunning());
+                s.setRevision(s.getRevision() + 1);
                 if (c.recovery() != null) {
                     s.setRecoveryStepRetries(c.recovery().stepRetries()); s.setRecoveryAttemptRetries(c.recovery().attemptRetries());
                     s.setRecoveryInitialDelayMillis(c.recovery().initialDelayMillis());
@@ -125,15 +156,30 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
         access.verify(identity, true);
         return draft;
     }
+    private CoreAiModel findLive(Long id) {
+        return id == null ? null : models.findById(id).filter(model -> model.getDeletedAt() == null).orElse(null);
+    }
     public CoreAiModel live(Long id) {
-        CoreAiModel model = id == null ? null : models.findById(id).orElse(null);
-        if (model == null || model.getDeletedAt() != null) throw AiErrors.error("model_unavailable");
+        CoreAiModel model = findLive(id);
+        if (model == null) throw AiErrors.error("model_unavailable");
         return model;
     }
     public CoreAiModel available(Long id) {
-        CoreAiModel m = live(id);
-        if (!Boolean.TRUE.equals(m.getEnabled()) || !Objects.equals(m.getConfigRevision(), m.getValidatedRevision())) throw AiErrors.error("model_unavailable");
-        return m;
+        CoreAiModel model = live(id);
+        if (unavailableReason(model) != null) throw AiErrors.error("model_unavailable");
+        return model;
+    }
+    public CoreAiModel executionModel(Long id) {
+        if (id == null) throw AiErrors.modelConflict("model_not_configured");
+        CoreAiModel model = findLive(id);
+        String reason = unavailableReason(model);
+        if (reason != null) throw AiErrors.modelConflict(reason);
+        return model;
+    }
+    private String unavailableReason(CoreAiModel model) {
+        if (model == null) return "model_unavailable";
+        if (!Boolean.TRUE.equals(model.getEnabled())) return "model_disabled";
+        return Objects.equals(model.getConfigRevision(), model.getValidatedRevision()) ? null : "model_unverified";
     }
     public Page<Model> list(String search, int page, int size) {
         AiAccess.Identity identity = access.configurationIdentity();
@@ -336,7 +382,7 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 if (Objects.equals(id, s.getDefaultModelId())) throw AiErrors.error("referenced");
                 if (references(id) != 0) throw AiErrors.error(access.mode().organizations() ? "referenced" : "historical_referenced");
                 m.setDeletedAt(System.currentTimeMillis()); m.setEnabled(false); m.setKeyEnvelope(null);
-                m.setName("[deleted]"); m.setNameKey("deleted:" + id); m.setBaseUrl("deleted"); m.setModelIdentifier("deleted");
+                m.setNameKey(CoreAiModel.retiredNameKey(id)); m.setBaseUrl("deleted");
                 m.setProcessingNote(null); m.setProcessingLocation("UNKNOWN"); m.setValidatedRevision(null); m.setLastTestTime(null); m.setLastTestStatus("UNTESTED"); m.setLastTestErrorCode(null);
             } else {
                 if (a.enabled() == null) throw AiErrors.error("invalid");
@@ -384,7 +430,7 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
     }
     public void batch(OrgBatch batch) {
         access.configuration();
-        if (!access.mode().organizations()) throw AiErrors.error("unsupported");
+        if (!access.mode().organizations()) throw AiErrors.unsupported("organization_configuration_unavailable");
         validate(batch);
 
         if (batch.organizations().stream().map(ExpectedOrg::id).distinct().count() != batch.organizations().size()) throw AiErrors.error("invalid");

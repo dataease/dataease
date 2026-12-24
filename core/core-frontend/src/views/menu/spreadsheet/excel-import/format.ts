@@ -1,6 +1,7 @@
 import { HorizontalAlign, TextDecoration, VerticalAlign, WrapStrategy } from '@univerjs/core'
-import type { IStyleData } from '@univerjs/core'
+import type { IBorderData, IStyleData } from '@univerjs/core'
 import type { Color, Style } from 'exceljs'
+import { borderSides, univerBorderStyles } from '../utils/excel-border'
 
 const themeSlots = [
   'lt1',
@@ -80,7 +81,7 @@ export function createStyleConverter(theme?: string) {
   return (source: Partial<Style>): IStyleData | undefined => {
     if (!source || cache.has(source)) return source && cache.get(source)
     const style: IStyleData = {}
-    const { font, fill, alignment, numFmt } = source
+    const { font, fill, border, alignment, numFmt } = source
     if (font) {
       if (font.name) style.ff = font.name
       if (font.size) style.fs = font.size
@@ -97,6 +98,19 @@ export function createStyleConverter(theme?: string) {
     if (fill?.type === 'pattern' && fill.pattern === 'solid') {
       const background = colorFromExcel(fill.fgColor, palette)
       if (background) style.bg = background
+    }
+    if (border) {
+      const bd: IBorderData = {}
+      for (const [side, excelSide] of borderSides) {
+        const line = border[excelSide]
+        if (!line?.style) continue
+        const lineStyle = univerBorderStyles.get(line.style)
+        if (!lineStyle) continue
+        // Excel 自动色或省略颜色的边框按黑色显示，不给未设置线型的边补线。
+        const color = colorFromExcel(line.color, palette) ?? { rgb: '#000000' }
+        bd[side] = { s: lineStyle, cl: color }
+      }
+      if (Object.keys(bd).length) style.bd = bd
     }
     if (numFmt && numFmt.toLowerCase() !== 'general') style.n = { pattern: numFmt }
     if (alignment?.horizontal && horizontal[alignment.horizontal])

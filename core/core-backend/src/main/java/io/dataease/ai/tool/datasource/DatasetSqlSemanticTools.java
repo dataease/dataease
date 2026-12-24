@@ -9,10 +9,12 @@ import org.springframework.stereotype.Component;
 
 import java.util.*;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /** Search the local registration before inspecting a selected table's current physical structure. */
 @Component
 public class DatasetSqlSemanticTools {
+    private static final int SEARCH_LIMIT = 6;
     private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
     private static final String TABLE_NOT_FOUND = AiToolProtocol.result(Map.of(
             "status", "NO_MATCH", "code", "table_not_found", "nextTool", "search_physical_tables"));
@@ -32,10 +34,11 @@ public class DatasetSqlSemanticTools {
             active.run();
             if (structure == null) return TABLE_NOT_FOUND;
             var evidence = inspect(scope, structure.table(), structure);
-            scope.recordChecked(structure, true, List.of());
             var projection = JSON.<com.fasterxml.jackson.databind.node.ObjectNode>valueToTree(evidence);
-            projection.set("namespaceParts", JSON.valueToTree(scope.executionNamespace(structure.table())));
-            return AiToolProtocol.result(projection);
+            projection.set("namespaceParts", JSON.valueToTree(scope.executionNamespace()));
+            String result = AiToolProtocol.result(projection);
+            scope.recordChecked(structure, true, List.of());
+            return result;
         });
     }
 
@@ -50,10 +53,11 @@ public class DatasetSqlSemanticTools {
             active.run();
             if (physical == null) return TABLE_NOT_FOUND;
             var selected = inspect(scope, physical.table(), physical).fields();
-            scope.recordChecked(physical, false, names);
             var found = selected.stream().map(FieldEvidence::name).collect(Collectors.toSet());
-            return AiToolProtocol.result(Map.of("source", "CURRENT_READ", "table", physical.table(), "fields", selected,
-                    "namespaceParts", scope.executionNamespace(physical.table()), "absentFields", names.stream().filter(n -> !found.contains(n)).toList()));
+            String result = AiToolProtocol.result(Map.of("source", "CURRENT_READ", "table", physical.table(), "fields", selected,
+                    "namespaceParts", scope.executionNamespace(), "absentFields", names.stream().filter(n -> !found.contains(n)).toList()));
+            scope.recordChecked(physical, false, names);
+            return result;
         });
     }
 
@@ -82,7 +86,11 @@ public class DatasetSqlSemanticTools {
                 registration != null ? registration.grain() : null, fields);
     }
 
-    private record Match(String table, List<String> matchedTerms, boolean exact) {}
+    private record Match(String table, List<String> matchedTerms, boolean exact) {
+        boolean nameContains(String term) {
+            return table.toLowerCase(Locale.ROOT).replace('_', ' ').contains(term.toLowerCase(Locale.ROOT).replace('_', ' '));
+        }
+    }
 
     public AiTool<AiDatasourceTools.Scope> search() {
         var definition = AiTool.readOnly("tools/dataset-sql.md", "search_registered_tables", "terms");
@@ -91,13 +99,17 @@ public class DatasetSqlSemanticTools {
             var id = Long.valueOf(scope.resourceId());
             var terms = Arrays.stream(args.get("terms").split("[,，]")).map(String::strip)
                     .filter(s -> !s.isEmpty()).distinct().limit(12).toList();
+            var search = new AiDatasourceTools.TableSearch(definition.name(), terms);
+            var repeated = scope.repeatedSearch(search);
+            if (repeated != null && repeated.current(scope)) return repeated.result();
             var fields = registry.registeredFields(id).stream().collect(Collectors.groupingBy(FieldSemantic::tableName));
             var matches = new ArrayList<Match>();
+            int matched = 0, previouslyReturned = 0;
             for (var table : registry.list(id).tables()) {
                 active.run();
                 if (!table.active() || !table.available()) continue;
                 var labels = new ArrayList<String>();
-                Collections.addAll(labels, table.tableName(), table.physicalLabel());
+                Collections.addAll(labels, table.tableName(), table.tableName().replace('_', ' '), table.physicalLabel());
                 Collections.addAll(labels, table.description(), table.grain());
                 for (var field : fields.getOrDefault(table.tableName(), List.of())) {
                     Collections.addAll(labels, field.fieldName(), field.physicalComment());
@@ -106,13 +118,37 @@ public class DatasetSqlSemanticTools {
                 }
                 var found = terms.stream().filter(term -> labels.stream().filter(Objects::nonNull)
                         .anyMatch(label -> label.toLowerCase(Locale.ROOT).contains(term.toLowerCase(Locale.ROOT)))).toList();
-                if (!found.isEmpty()) matches.add(new Match(table.tableName(), found, terms.contains(table.tableName())));
+                if (found.isEmpty()) continue;
+                matched++;
+                if (scope.isCandidate(table.tableName())) {
+                    previouslyReturned++;
+                } else if (repeated == null) {
+                    matches.add(new Match(table.tableName(), found, terms.contains(table.tableName())));
+                }
             }
             matches.sort(Comparator.comparing(Match::exact).reversed()
                     .thenComparing(Comparator.comparingInt((Match m) -> m.matchedTerms().size()).reversed())
                     .thenComparing(Match::table));
+            var selected = candidates(matches, terms);
+            boolean more = matched > previouslyReturned + selected.size();
             metadata.authorize(scope);
-            return AiToolProtocol.result(Map.of("tables", matches.stream().limit(6).toList(), "more", matches.size() > 6));
+            String result = result(selected, previouslyReturned, more);
+            scope.recordSearch(search, selected.stream().map(Match::table).toList(),
+                    result(List.of(), previouslyReturned + selected.size(), more), more);
+            return result;
         });
+    }
+
+    private static String result(List<Match> tables, int previous, boolean more) {
+        return AiToolProtocol.result(Map.of("tables", tables, "previouslyReturned", previous, "more", more));
+    }
+
+    private static List<Match> candidates(List<Match> ranked, List<String> terms) {
+        if (ranked.size() <= SEARCH_LIMIT) return ranked;
+        // A common field can match every spelling. Reserve a table-name hit for each clue when possible.
+        var leaders = terms.stream().flatMap(term -> ranked.stream()
+                .filter(match -> match.matchedTerms().contains(term))
+                .min(Comparator.comparing(match -> !match.nameContains(term))).stream());
+        return Stream.concat(leaders, ranked.stream()).distinct().limit(SEARCH_LIMIT).toList();
     }
 }

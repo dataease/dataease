@@ -34,6 +34,7 @@ public class DatasetDataServer implements DatasetDataApi {
 
     @Override
     public Map<String, Object> previewData(DatasetGroupInfoDTO datasetGroupInfoDTO) throws Exception {
+        datasetDataManage.checkPreviewDataPermission(datasetGroupInfoDTO);
         return datasetDataManage.previewDataWithLimit(datasetGroupInfoDTO, 0, 100, false, true);
     }
 
@@ -101,11 +102,6 @@ public class DatasetDataServer implements DatasetDataApi {
             LogUtil.error(e);
             return null;
         }
-    }
-
-    @Override
-    public Long getDatasetCount(DatasetGroupInfoDTO datasetGroupInfoDTO) throws Exception {
-        return datasetDataManage.getDatasetTotal(datasetGroupInfoDTO.getId());
     }
 
     @Override

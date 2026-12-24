@@ -25,9 +25,20 @@ export function parseToolResult(value?: string): unknown {
   }
 }
 
-export function toolOutcome(tool: AiConversationTool): string | undefined {
+export function isTableOutsideTask(result: unknown): boolean {
+  return (
+    result !== null &&
+    typeof result === 'object' &&
+    'code' in result &&
+    result.code === 'table_outside_task'
+  )
+}
+
+export function toolOutcome(
+  tool: AiConversationTool,
+  result = parseToolResult(tool.result)
+): string | undefined {
   if (tool.outcome != null) return tool.outcome
-  const result = parseToolResult(tool.result)
   if (
     result &&
     typeof result === 'object' &&
@@ -35,6 +46,18 @@ export function toolOutcome(tool: AiConversationTool): string | undefined {
     typeof result.status === 'string'
   )
     return result.status
+}
+
+export function sqlValidationKey(validation?: string | null, reason?: unknown) {
+  const skipped = reason === 'parameters_skipped'
+  switch (validation) {
+    case 'PREVIEW_PASS':
+      return skipped ? 'sql_preview_pass_parameters_skipped' : 'sql_preview_pass'
+    case 'NO_PREVIEW_ROWS':
+      return skipped ? 'sql_preview_empty_parameters_skipped' : 'sql_preview_empty'
+    case 'NOT_RUN':
+      return 'unrun_sql'
+  }
 }
 
 export function hasFormulaProposal(process: AnswerProcess): boolean {
@@ -47,7 +70,6 @@ export function hasFormulaProposal(process: AnswerProcess): boolean {
       'DETAIL_PASS',
       'NO_PREVIEW_ROWS',
       'AGGREGATE_PLACEHOLDER',
-      'MANUAL_VALIDATION_REQUIRED',
       'INVALID',
       'PREVIEW_FAILED'
     ].includes(toolOutcome(proposal) ?? '')

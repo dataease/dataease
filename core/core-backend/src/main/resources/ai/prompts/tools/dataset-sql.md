@@ -2,12 +2,11 @@
 
 ## read_sql_guide
 
-读取 SQL 编辑器的通用规则和指定场景的示例。查询当前执行方言的函数与语法时，用 list_dialect_topics 定位专题。
+读取 DataEase 的 SQL 规则和场景示例。
 
 ## read_sql_guide.topic
 
-按自然年月汇总用 monthly。
-明细取列用 projection，其他聚合用 aggregate，同源关联用 join，筛选参数或系统变量用 parameters。
+按自然年月汇总用 monthly，有 date 时可直接参考其中的方言写法。明细取列用 projection，其他聚合用 aggregate，同源关联用 join，筛选参数或系统变量用 parameters。
 
 ## unsupported
 
@@ -15,23 +14,23 @@
 
 ## search_registered_tables
 
-按物理名、备注或已登记的业务说明，在当前数据源已登记的表中寻找候选。选中候选后用 get_table_fields 核对字段。
+按物理名、备注或已登记的业务说明，在当前数据源已登记的表中寻找候选。可用 get_table_fields 比较本轮返回的候选。
 
 ## search_registered_tables.terms
 
-本轮问题涉及的确切表名和有区分度的业务词，用英文逗号分隔。
+业务词、可能的物理名、译名或纠正后的拼写，用英文逗号分隔，最多 12 项。
 
 ## search_physical_tables
 
-查过已登记的表仍找不到业务对象时，按业务词和可能的物理名检索物理表目录。再核对候选表的字段以确认用途。此步只读表名与备注。
+按名称、译名或同义词检索物理表名和备注。CLARIFY_SEARCH_TERM 表示只有通用词，尚未查目录，请提取更具体的业务线索。
 
 ## search_physical_tables.terms
 
-用英文逗号分隔业务词或物理名，最多 12 项，合计最多 512 个字符。
+业务词、可能的物理名、译名或同义词，用英文逗号分隔，最多 12 项，合计最多 512 个字符。
 
 ## get_table_fields
 
-读取指定表的实时字段。业务口径依据已登记的业务名称、说明或明确的取值与含义。物理备注和别名可用来挑选候选字段。
+读取或刷新整表结构。按业务名称或不确定的拼写找字段时，用实际列名、注释和登记说明辨认。
 
 ## get_table_fields.table
 
@@ -39,7 +38,7 @@
 
 ## get_named_table_fields
 
-刷新已知物理列的元数据。需要根据拼写或业务含义辨认字段时，使用 get_table_fields 查看整表结构。
+核对或刷新已知的物理列。absentFields 只表示该拼写不存在。
 
 ## get_named_table_fields.table
 
@@ -63,15 +62,11 @@
 
 ## propose_sql
 
-提交一条完整的只读查询作为编辑器建议，由作者决定是否应用、运行或保存。
+提交单条只读 SELECT 或 WITH。已知物理列名无需逐列预读，无表查询可直接提交。服务端按编辑器运行逻辑尽可能预览一行，返回校验反馈，不返回数据行。
 
 ## propose_sql.sql
 
 要提交给作者的完整 SQL。
-
-## propose_sql.invalid
-
-请提交一条以 SELECT 或 WITH 开头的完整只读查询。
 
 ## propose_sql.read_query
 
@@ -79,19 +74,44 @@
 
 ## propose_sql.parse
 
-当前执行模式无法完整解析这条查询。请简化写法并重新核对引用。
+服务端无法从查询中确认只读性或物理表范围。请简化写法并重新核对引用。
 
 ## propose_sql.native_syntax
 
-建议使用了与当前执行方言不兼容的函数或语法。请查阅当前方言的对应写法。
+本次查询执行失败。结合 databaseError、当前方言和已核对的字段诊断。VALIDATION 本身不说明具体原因。
 
-## propose_sql.explanation_only
+## propose_sql.preview_failed
 
-作者请求解释。系统会按当前草稿结构或所问概念给出说明，本轮无需提交 SQL 建议。
+本次预览失败。reason 为 CONNECTION 表示连接失败，TIMEOUT 表示预览超时，READ_ONLY_SETUP 表示连接未能恢复到可查询状态，FAILED 表示原因未明。仅凭这些信息无法判断 SQL 正误，有查询相关的证据时再改写。
+
+## preview.unavailable
+
+当前执行路径未能提供有效的单行预览，未生成建议卡。
+
+## cross.execution
+
+跨源预览按 Calcite 语法重建 SQL，可能添加反引号、表前缀、分页和首列排序，实际下推语句取决于执行器。
+
+区分候选本身与执行时的改写。候选有误时按诊断修正重验。如果引擎拒绝系统添加的部分，改写候选中的引号未必能改变下推语句。没有可行修正时说明报错、已尝试的修正和当前跨源限制。
+
+## propose_sql.parameters_invalid
+
+核对参数写法后重新提交。每个 $DE_PARAM{...} 条件至少包含一个 $[参数名] 或 $f2cde[系统变量]。使用非空参数名和 systemVariableNames 中的系统变量显示名。采用可选条件时，把所有系统变量都写在对应的条件块内。旧式 ${参数名} 与 $DE_PARAM{...} 分开使用。
+
+## sqlserver.ordering
+
+作者要求排序、取前 N 行或分页时，注意 SQL Server 会拒绝 DataEase 派生表中单独的 ORDER BY。
+
+- 提交前按当前版本核对方言专题，缺少时用 read_dialect_guide 读取。保留全部匹配行并排序看 query，取前 N 行或分页看 pagination。
+- 调用 propose_sql 时设 followUp=true。卡片生成后说明内层排序保留全部匹配行还是选取其中哪些行，以及编辑器预览顺序由最外层查询决定，图表展示顺序由图表排序决定。
+
+## propose_sql.sqlserver_order_by
+
+SQL Server 拒绝了派生表中的 ORDER BY。复用本轮 query 专题，尚未取得时用 read_dialect_guide 读取。按当前版本修正排序，保留作者要求的结果范围，用 propose_sql 重新提交。
 
 ## propose_sql.unsupported_shape
 
-当前执行模式无法静态核对这种查询结构、函数或语法。可以说明受限部分，或改用能核对的写法。
+当前执行模式无法确认这种结构的只读性或物理表范围。可以说明受限部分，或改用能核对的写法。
 
 ## propose_sql.identifier
 
@@ -99,28 +119,20 @@
 
 ## propose_sql.namespace
 
-物理表的限定名必须匹配当前节点核对的命名空间。跨源模式由 DataEase 绑定节点的数据源，SQL 中使用该源内的表原名。
+表的限定名与当前节点不符，或省略后无法确认目标库或 schema。若 reason 为 CONNECTION（数据源连接失败）或 TIMEOUT（核对超时），请说明核对未完成，不要推断表名有误或越权。重新提交时，在 FROM 或 JOIN 中使用 expectedTableReference 给出的完整表引用，保留其中的定界符。
 
 ## propose_sql.table_unchecked
 
-建议引用了本轮尚未核对的物理表。请在当前节点的数据源内按需核对相关表。
+请在当前数据源内确认目标表及其权限，必要时搜索候选表或刷新元数据。
 
 ## propose_sql.column_unchecked
 
-建议中有列无法映射到本轮核对的物理字段或已定义的查询别名。请核对原名、大小写和作用域。
+查询引擎未找到引用的列。请按需读取字段，检查原名、大小写、别名和作用域。
 
 ## propose_sql.ambiguous
 
 当前元数据或查询作用域无法唯一识别引用。请确认对象或明确引用限定。
 
-## propose_sql.wildcard_scope
-
-通配符的完整字段范围尚未核对。请核对完整表结构或改为显式投影。
-
 ## propose_sql.table_outside_task
 
-只能用作者本轮提到的词检索，或核对作者指定、当前草稿使用、或由本轮原词唯一匹配的表。未确定对象时请作者提供确切表名或更具体的业务名称。
-
-## propose_sql.preview_unconfirmed
-
-这次预览缺少可用于修正的事实或该工具超出本次诊断范围。请根据已确认的预览状态说明缺项。仅核对原数据源中涉及的表字段，作者可在编辑器手动运行。
+请核对物理表原名。可直接读取作者本轮点名、sqlBasis 引用、本轮检索返回的表，也可以按作者的续答读取 previousReadTables 中对应的表。仍缺少相关候选时，再在当前数据源用业务词或译名查找。

@@ -60,6 +60,13 @@ public class CoreAiTaskAttempt {
     @Comment("error_code")
     private String errorCode;
     @JdbcTypeCode(SqlTypes.LONGVARCHAR)
+    @Column(name = "audit_diagnostics", length = 131072)
+    @Comment("Safe failure context for recovery of the administrator audit")
+    private String auditDiagnostics;
+    @Column(name = "audit_retention_days")
+    @Comment("Audit retention frozen at task acceptance")
+    private Integer auditRetentionDays;
+    @JdbcTypeCode(SqlTypes.LONGVARCHAR)
     @Column(name = "result_json", length = 1048576)
     @Comment("result_json")
     private String resultJson;

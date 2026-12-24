@@ -140,6 +140,7 @@
                   :width="280"
                   popper-class="reset-secret-popover"
                   :virtual-ref="scope.row.buttonRef"
+                  virtual-triggering
                   trigger="click"
                   :ref="
                     el => {
@@ -212,7 +213,11 @@
     </div>
   </div>
   <div v-else class="org-table__content">
-    <el-empty class="embedded-empty" :image="nothingNone" :description="t('system.no_application')">
+    <el-empty
+      class="embedded-empty"
+      :image="emptyStateIcons['no-data']"
+      :description="t('system.no_application')"
+    >
       <el-button type="primary" @click="addHandler">{{
         t('system.create_embedded_application')
       }}</el-button>
@@ -244,7 +249,7 @@ import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
 import { ref, reactive, unref } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
-import nothingNone from '@/assets/img/nothing-none.png'
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import request from '@/config/axios'
 import GridTable from '@/components/grid-table/src/GridTable.vue'
 import SettingTableToolbar from '@/views/system/common/SettingTableToolbar.vue'

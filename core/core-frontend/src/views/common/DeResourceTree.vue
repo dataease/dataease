@@ -802,13 +802,23 @@ defineExpose({
       </el-input>
       <el-dropdown @command="handleSortTypeChange" trigger="click">
         <el-icon class="filter-icon-span">
-          <el-tooltip :offset="16" effect="dark" :content="sortTypeTip" placement="top">
-            <Icon v-if="state.curSortType.includes('asc')" name="dv-sort-asc" class="opt-icon"
-              ><dvSortAsc class="svg-icon opt-icon"
-            /></Icon>
+          <el-tooltip
+            v-if="state.curSortType.includes('asc')"
+            :offset="16"
+            effect="dark"
+            :content="sortTypeTip"
+            placement="top"
+          >
+            <Icon name="dv-sort-asc" class="opt-icon"><dvSortAsc class="svg-icon opt-icon" /></Icon>
           </el-tooltip>
-          <el-tooltip :offset="16" effect="dark" :content="sortTypeTip" placement="top">
-            <Icon v-if="state.curSortType.includes('desc')" name="dv-sort-desc" class="opt-icon"
+          <el-tooltip
+            v-if="state.curSortType.includes('desc')"
+            :offset="16"
+            effect="dark"
+            :content="sortTypeTip"
+            placement="top"
+          >
+            <Icon name="dv-sort-desc" class="opt-icon"
               ><dvSortDesc class="svg-icon opt-icon"
             /></Icon>
           </el-tooltip>

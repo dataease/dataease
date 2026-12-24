@@ -95,6 +95,7 @@ import SheetTabs from '@/views/visualized/data/datasource/SheetTabs.vue'
 import BaseInfoItem from '@/views/visualized/data/datasource/BaseInfoItem.vue'
 import DatasourceRelation from '@/views/visualized/data/datasource/DatasourceRelation.vue'
 import DatasourceSemantic from '@/views/visualized/data/datasource/DatasourceSemantic.vue'
+import { provideMetadataAiTasks } from '@/views/visualized/data/datasource/metadataAiTasks'
 import BaseInfoContent from '@/views/visualized/data/datasource/BaseInfoContent.vue'
 import type { BusiTreeNode, BusiTreeRequest } from '@/models/tree/TreeNode'
 import { useMoveLine } from '@/hooks/web/useMoveLine'
@@ -114,6 +115,7 @@ const DatasourceDataFillingInfo = defineAsyncComponent(
 const DsCategoryHandler = defineAsyncComponent(
   () => import('@/views/component/plugins-handler/DsCategoryHandler.vue')
 )
+provideMetadataAiTasks()
 const route = useRoute()
 const interactiveStore = interactiveStoreWithOut()
 interface Field {
@@ -429,6 +431,24 @@ const recordResultText = row => {
   if (row?.taskStatus === 'UnderExecution') return t('dataset.underway')
   return row?.taskStatus || '-'
 }
+
+const recordFailureText = computed(() => {
+  const info = recordDetail.value?.info
+  if (!info) return t('data_source.append_failed')
+  const details = String(info)
+    .split(/\r?\n|\/n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .map(line => {
+      const syncFailed = line.match(/^failed to sync datatable:\s*[^,]*,\s*([\s\S]*)$/i)
+      if (syncFailed) return syncFailed[1].trim()
+      const appendFailed = line.match(/^append uploaded excel failed:\s*([\s\S]*)$/i)
+      if (appendFailed) return appendFailed[1].trim()
+      return ''
+    })
+    .filter(Boolean)
+  return details.length ? details.join('\n') : t('data_source.append_failed')
+})
 
 const pluginDs = ref([])
 const loadDsPlugin = data => {
@@ -1707,12 +1727,16 @@ const getMenuList = (val: boolean, data?: any) => {
                 width="108"
               >
                 <template #default="scope">
-                  <el-tooltip effect="dark" :content="t('data_set.a_new_dataset')" placement="top">
+                  <el-tooltip
+                    v-if="nodeInfo.weight >= 2"
+                    effect="dark"
+                    :content="t('data_set.a_new_dataset')"
+                    placement="top"
+                  >
                     <el-button
                       @click.stop="createDataset(scope.row.tableName)"
                       text
                       v-permission="['dataset']"
-                      v-if="nodeInfo.weight >= 2"
                     >
                       <template #icon>
                         <Icon name="icon_dataset_outlined"
@@ -2090,15 +2114,6 @@ const getMenuList = (val: boolean, data?: any) => {
                   </BaseInfoItem>
                 </el-col>
               </el-row>
-              <div v-if="nodeInfo.type === 'ExcelRemote'" class="update-policy">
-                <span>{{ t('data_source.append_policy_text') }}</span>
-                <el-button link class="view-mapping" @click="editDatasource()">
-                  {{ t('data_source.view_field_mapping') }}
-                </el-button>
-                <span class="muted">{{
-                  t('data_source.rule_version', { version: remoteAppendRuleVersion })
-                }}</span>
-              </div>
             </template>
             <div class="update-actions">
               <el-button
@@ -2133,7 +2148,10 @@ const getMenuList = (val: boolean, data?: any) => {
         </template>
       </template>
       <template v-else-if="mounted">
-        <empty-background :description="t('data_source.on_the_left')" img-type="select" />
+        <empty-background
+          :description="t('data_source.on_the_left')"
+          img-type="select-left-resource"
+        />
       </template>
     </div>
     <EditorDatasource @refresh="refresh" ref="datasourceEditor"></EditorDatasource>
@@ -2335,7 +2353,7 @@ const getMenuList = (val: boolean, data?: any) => {
           <span>
             {{
               recordDetail?.taskStatus === 'Error' || recordDetail?.taskStatus === 'Warning'
-                ? recordDetail?.info || t('data_source.append_failed')
+                ? recordFailureText
                 : t('data_source.append_detail_success')
             }}
           </span>

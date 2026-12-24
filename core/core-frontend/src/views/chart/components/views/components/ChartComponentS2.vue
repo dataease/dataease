@@ -16,6 +16,10 @@ import {
 } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useChartDataLoader, useChartQueryFailure } from '@/hooks/web/useChartDataLoader'
+import {
+  bindDetailSort,
+  type DetailSortState
+} from '@/views/chart/components/js/panel/common/detailSort'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { provideChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
 import {
@@ -255,7 +259,9 @@ const resolveRenderChart = () => {
   renderChartResolvers = []
   resolvers.forEach(resolve => resolve())
 }
-const renderChartFromDialog = (viewInfo: Chart, chartDataInfo) => {
+let detailSort: DetailSortState | undefined
+const renderChartFromDialog = (viewInfo: Chart, chartDataInfo, sort?: DetailSortState) => {
+  detailSort = sort
   chartData.value = normalizeChartData(chartDataInfo)
   return renderChart(viewInfo, false)
 }
@@ -377,6 +383,9 @@ const debounceRender = debounce(() => {
       }
       sheet.on(S2Event.LAYOUT_CELL_RENDER, markSvgCellBackground)
       sheet.on(S2Event.LAYOUT_AFTER_REAL_DATA_CELL_RENDER, markDataCellBackgrounds)
+    }
+    if (myChart && detailSort) {
+      bindDetailSort(myChart, actualChart.data.fields, detailSort)
     }
     myChart?.render()
     chartRuntime.instance = myChart

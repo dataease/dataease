@@ -15,6 +15,7 @@ import { resolveDynamicTimeDefault } from './time-filter'
 import {
   filterSpreadsheetOuterParamTree,
   matchesSpreadsheetOuterParamOption,
+  matchesSpreadsheetSelectOption,
   type SpreadsheetOuterParamTreeNode
 } from './outer-param-options'
 
@@ -176,7 +177,7 @@ const resolveSelectFirstItem = async (condition: SpreadsheetFilterCondition): Pr
       return (
         value !== undefined &&
         value !== null &&
-        matchesSpreadsheetOuterParamOption(row[displayId], condition.optionFilter)
+        matchesSpreadsheetSelectOption(value, row[displayId], condition)
       )
     })
     return first ? String(first[queryId]) : getSpreadsheetFilterEmptyValue(condition)

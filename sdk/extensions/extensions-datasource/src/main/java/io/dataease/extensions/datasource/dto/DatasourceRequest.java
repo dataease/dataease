@@ -1,5 +1,7 @@
 package io.dataease.extensions.datasource.dto;
 
+import java.util.Locale;
+
 import lombok.Data;
 import org.springframework.util.StringUtils;
 
@@ -16,6 +18,9 @@ public class DatasourceRequest implements Serializable {
     /** Optional server-side deadline for an automatic preview. */
     @com.fasterxml.jackson.annotation.JsonIgnore
     private Long executionDeadline;
+    /** A formula preview must return the editor's entire authorized projection. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private transient Integer expectedPreviewColumns;
     @com.fasterxml.jackson.annotation.JsonIgnore
     private boolean retainSqlFailureCause;
     protected String query;
@@ -46,7 +51,7 @@ public class DatasourceRequest implements Serializable {
     }
 
     private String rebuildSqlWithFragment(String sql) {
-        if (!sql.toLowerCase().startsWith("with")) {
+        if (!sql.toLowerCase(Locale.ROOT).startsWith("with")) {
             Matcher matcher = this.WITH_SQL_FRAGMENT.matcher(sql);
             if (matcher.find()) {
                 String withFragment = matcher.group();
@@ -57,8 +62,8 @@ public class DatasourceRequest implements Serializable {
                         withFragment = withFragment.substring(0, lastSelectIndex);
                     }
 
-                    sql = withFragment + " " + sql;
-                    sql = sql.replaceAll(" {2,}", " ");
+                    // Consecutive spaces inside quoted names and literals are significant.
+                    sql = withFragment.stripTrailing() + " " + sql;
                 }
             }
         }

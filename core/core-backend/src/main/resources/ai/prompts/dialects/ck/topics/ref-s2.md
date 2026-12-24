@@ -80,4 +80,4 @@
 
 * 一个包含两个值的元组：
 
-示例 `SELECT s2ToGeo(4704772434919038107) AS s2Coodrinates`
+示例 `SELECT s2ToGeo(4704772434919038107) AS s2Coordinates`

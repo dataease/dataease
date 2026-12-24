@@ -1,14 +1,20 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { uuid } from 'vue-uuid'
+import useClipboard from 'vue-clipboard3'
+import { isMetadataRunning, useMetadataAiTasks } from './metadataAiTasks'
+import { errorBody, isRequestError } from '@/config/axios/error'
+import { aiFailureKey, rejectedAdmission } from '@/api/aiService'
 import { ElMessage } from 'element-plus-secondary'
 import { listDatasourceTables } from '@/api/datasource'
 import {
   getMetadataAiTask,
-  submitMetadataAiTask,
   type MetadataAiKind,
   type MetadataAiTask
 } from '@/api/datasourceMetadataAi'
 import { useI18n } from '@/hooks/web/useI18n'
+import { useMetadataAiResult } from './metadataAiResult'
 
 const props = defineProps<{
   datasourceId: string
@@ -18,16 +24,33 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ refresh: [] }>()
 const { t: tr } = useI18n('datasourceMetadata')
+const { t } = useI18n()
+const { toClipboard } = useClipboard()
+const tasks = useMetadataAiTasks()
 const open = ref(false)
+const checking = ref(false)
+const submissionError = ref<{ reason: string; rejected: boolean; diagnosticId?: string }>()
+// Keep a refused selection only until the same scope can reopen and validate it.
+let pendingSelection: string[] | undefined
+const copyNumber = async (id: string) => {
+  try {
+    await toClipboard(id)
+    ElMessage.success(t('data_set.copied_successfully'))
+  } catch {
+    ElMessage.warning(t('ai_conversation.copy_failed'))
+  }
+}
 const taskLoading = ref(false)
 const tablesLoading = ref(false)
 const submitting = ref(false)
 const busy = computed(() => taskLoading.value || tablesLoading.value || submitting.value)
-const failed = ref(false)
+const loadError = ref('')
 const task = ref<MetadataAiTask | null>(null)
 const selected = ref<string[]>([])
 const options = ref<{ tableName: string; name?: string | null }[]>([])
 const title = computed(() => tr(props.kind === 'RELATION' ? 'discover' : 'complete'))
+const statusLabel = (status?: MetadataAiTask['status']) =>
+  tr(status === 'FAILED' && props.kind !== 'RELATION' ? 'aiSemanticFailed' : 'aiStatus' + status)
 const tableComment = (table: { tableName: string; name?: string | null }) =>
   table.name?.trim() && table.name !== table.tableName ? table.name : '-'
 const selectionLimit = 30
@@ -55,92 +78,180 @@ const toggleAll = () => {
   ).slice(0, selectionLimit)
 }
 const min = computed(() => (props.kind === 'RELATION' ? 2 : 1))
-const running = computed(() => task.value?.status === 'QUEUED' || task.value?.status === 'RUNNING')
+const running = computed(() => isMetadataRunning(task.value))
 const refreshKey = ref(0)
 let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
-const finish = (data: MetadataAiTask | null) => {
-  emit('refresh')
-  if (!data) return
-  const message =
-    tr('aiStatus' + data.status) +
-    '：' +
-    (data.status === 'SUCCESS' && data.written === 0 && data.skipped === 0
-      ? tr('aiNoResults')
-      : tr(props.kind === 'RELATION' ? 'aiRelationResult' : 'aiSemanticResult', { ...data }))
-  ElMessage({
-    message: data.errorMessage ? `${message} · ${data.errorMessage} (${data.errorCode})` : message,
-    type:
-      data.status === 'FAILED'
-        ? 'error'
-        : ['PARTIAL', 'CANCELLED'].includes(data.status)
-        ? 'warning'
-        : 'success',
-    showClose: true,
-    duration: 6000
-  })
+const result = useMetadataAiResult()
+const current = (key: number) => key === generation && tasks.sameIdentity()
+
+const explainFailure = (error: unknown) => {
+  const response = isRequestError(error) ? error.response : undefined
+  const { messageKey } = errorBody(response?.data)
+  const code =
+    typeof messageKey === 'string' && messageKey.startsWith('i18n_ai_')
+      ? messageKey.slice('i18n_ai_'.length)
+      : ''
+  const restricted =
+    response?.status === 401 ||
+    response?.status === 403 ||
+    ['forbidden', 'permission_unconfirmed', 'disabled', 'organization_disabled'].includes(code)
+  const key = aiFailureKey(code)
+  const reason =
+    code === 'forbidden'
+      ? t('ai_conversation.operation_forbidden')
+      : key !== 'test_failed'
+      ? t('ai_service.' + key)
+      : restricted
+      ? t('ai_conversation.access_denied')
+      : ''
+  return { code, restricted, reason }
 }
-const poll = (key: number) => {
+
+const clearProtected = () => {
   clearTimeout(timer)
-  timer = setTimeout(async () => {
-    try {
-      const { data } = await getMetadataAiTask(props.datasourceId, props.kind, task.value?.id)
-      if (key !== generation) return
-      task.value = data
-      if (running.value) poll(key)
-      else finish(data)
-    } catch {
-      if (key === generation) poll(key)
-    }
-  }, 1800)
+  selected.value = []
+  options.value = []
+  search.value = ''
+  task.value = null
 }
 
-watch(
-  [() => props.datasourceId, () => props.kind, refreshKey],
-  async (_, __, onCleanup) => {
-    const key = ++generation
-    onCleanup(() => {
-      ++generation
-      clearTimeout(timer)
-    })
-    submitting.value = false
-    taskLoading.value = true
-    failed.value = false
-    task.value = null
-    try {
-      const { data } = await getMetadataAiTask(props.datasourceId, props.kind)
-      if (key !== generation) return
-      task.value = data
-      if (running.value) poll(key)
-    } catch {
-      if (key === generation) failed.value = true
-    } finally {
-      if (key === generation) taskLoading.value = false
-    }
-  },
-  { immediate: true }
-)
+const readFailed = (error: unknown) => {
+  const { code, restricted, reason } = explainFailure(error)
+  if (restricted) {
+    clearProtected()
+    if (code !== 'permission_unconfirmed') pendingSelection = undefined
+    submissionError.value = undefined
+  }
+  loadError.value = reason || tr('loadFailed')
+}
 
-watch([open, refreshKey], async ([visible], _, onCleanup) => {
+const display = (data: MetadataAiTask | null, refresh = false) => {
+  clearTimeout(timer)
+  if (submitting.value) open.value = false
+  submitting.value = false
+  checking.value = false
+  task.value = data
+  if (refresh) emit('refresh')
+  if (data?.refreshAt && !running.value) {
+    const key = generation
+    const delay = Math.min(2147483647, Math.max(1000, data.refreshAt - Date.now()))
+    timer = setTimeout(() => {
+      if (!current(key)) return
+      // Expiry must not race a table permission check or reset its failure.
+      if (tablesLoading.value || loadError.value) task.value = null
+      else void loadTask()
+    }, delay)
+  }
+}
+
+const drawer = {
+  display,
+  pending(confirming: boolean) {
+    submitting.value = true
+    checking.value = confirming
+  },
+  failed(error: unknown, submission: boolean) {
+    if (!submission) {
+      task.value = null
+      readFailed(error)
+      return
+    }
+    submitting.value = false
+    checking.value = false
+    const receipt = rejectedAdmission(error)
+    const { code, restricted, reason } = explainFailure(error)
+    if (code === 'permission_unconfirmed' || (receipt && !open.value)) {
+      pendingSelection = code === 'forbidden' ? [] : selected.value
+    }
+    if (restricted) {
+      clearProtected()
+      loadError.value = reason
+    }
+    submissionError.value = {
+      rejected: !!receipt,
+      reason: reason || (receipt ? t('ai_conversation.unknown_failure') : tr('aiUnconfirmed')),
+      diagnosticId: receipt?.diagnosticId
+    }
+    if (!open.value) ElMessage.error(submissionError.value.reason)
+    else if (!restricted && !options.value.length) {
+      // A reattached drawer may have opened while the original receipt was still pending.
+      pendingSelection = selected.value
+      refreshKey.value++
+    }
+  }
+}
+
+const loadTask = async () => {
+  const key = ++generation
+  clearTimeout(timer)
+  task.value = null
+  loadError.value = ''
+  if (tasks.resume(props, drawer)) {
+    taskLoading.value = false
+    return
+  }
+  taskLoading.value = true
+  try {
+    const { data } = await getMetadataAiTask(props.datasourceId, props.kind)
+    if (!current(key)) return
+    if (data && isMetadataRunning(data)) void tasks.track(props, drawer, data)
+    else display(data)
+  } catch (error) {
+    if (current(key)) readFailed(error)
+  } finally {
+    if (current(key)) taskLoading.value = false
+  }
+}
+
+const scopeChanged = () => {
+  tasks.detach(drawer)
+  open.value = false
+  submitting.value = false
+  checking.value = false
+  submissionError.value = undefined
+  pendingSelection = undefined
+  clearProtected()
+  void loadTask()
+}
+watch([() => props.datasourceId, () => props.kind, tasks.owner], scopeChanged, { flush: 'sync' })
+onBeforeUnmount(() => {
+  ++generation
+  clearTimeout(timer)
+  tasks.detach(drawer)
+})
+void loadTask()
+
+watch([open, refreshKey, running], async ([visible, , active], [, , wasActive], onCleanup) => {
   let cancelled = false
   onCleanup(() => {
     cancelled = true
     tablesLoading.value = false
   })
-  if (!visible) return
+  if (!visible || submitting.value || active || !tasks.sameIdentity()) return
+  if (!pendingSelection) submissionError.value = undefined
   selected.value = []
   search.value = ''
   options.value = []
+  // Opening during a run keeps its poll alive. Once it ends the poll already supplied the status.
+  if (!wasActive) await loadTask()
+  if (cancelled || running.value || loadError.value || !tasks.sameIdentity()) return
   tablesLoading.value = true
-  failed.value = false
   try {
-    if (props.kind === 'RELATION') {
-      const { data } = await listDatasourceTables({ datasourceId: props.datasourceId })
-      if (!cancelled) options.value = data
-    } else options.value = props.semanticTables ?? []
-  } catch {
-    if (!cancelled) failed.value = true
+    const tables =
+      props.kind === 'RELATION'
+        ? (await listDatasourceTables({ datasourceId: props.datasourceId }, true)).data
+        : props.semanticTables ?? []
+    if (cancelled || loadError.value || !tasks.sameIdentity()) return
+    options.value = tables
+    if (pendingSelection) {
+      const available = new Set(options.value.map(table => table.tableName))
+      selected.value = pendingSelection.filter(name => available.has(name))
+      pendingSelection = undefined
+    }
+  } catch (error) {
+    if (!cancelled && !loadError.value && tasks.sameIdentity()) readFailed(error)
   } finally {
     if (!cancelled) tablesLoading.value = false
   }
@@ -149,32 +260,29 @@ watch([open, refreshKey], async ([visible], _, onCleanup) => {
 const submit = async () => {
   if (
     busy.value ||
+    loadError.value ||
     running.value ||
+    !tasks.sameIdentity() ||
     selected.value.length < min.value ||
     selected.value.length > selectionLimit
   )
     return
-  const key = generation
-  submitting.value = true
-  try {
-    const { data } = await submitMetadataAiTask(props.datasourceId, props.kind, selected.value)
-    if (key !== generation) return
-    task.value = data
-    open.value = false
-    if (running.value) poll(key)
-    else finish(data)
-  } catch {
-    // The shared interceptor displays request errors.
-  } finally {
-    if (key === generation) submitting.value = false
-  }
+  ++generation
+  clearTimeout(timer)
+  submissionError.value = undefined
+  await tasks.track(props, drawer, { tables: selected.value, submissionKey: uuid.v4() })
 }
 </script>
 
 <template>
-  <el-tooltip :content="tr('aiTaskRunning', { name: title })" :disabled="!running">
+  <el-tooltip
+    :content="
+      task?.status === 'QUEUED' ? tr('aiStatusQUEUED') : tr('aiTaskRunning', { name: title })
+    "
+    :disabled="!running"
+  >
     <span class="metadata-ai-trigger"
-      ><el-button type="primary" :disabled="busy || running" @click="open = true">{{
+      ><el-button type="primary" :disabled="busy && !checking" @click="open = true">{{
         title
       }}</el-button></span
     >
@@ -194,24 +302,40 @@ const submit = async () => {
         <div v-if="datasourceName" class="metadata-ai-subtitle">{{ datasourceName }}</div>
       </div>
     </template>
-    <div v-loading="busy" class="metadata-ai-content">
-      <el-alert
-        v-if="task?.errorMessage && !running"
-        :title="tr('aiStatus' + task.status)"
-        :description="`${task.errorMessage} (${task.errorCode})`"
-        type="warning"
-        :closable="false"
-        show-icon
-      />
-      <details v-if="task?.stackTrace && !running" class="metadata-ai-error-trace">
-        <summary>{{ tr('aiStackTrace') }}</summary>
-        <pre>{{ task.stackTrace }}</pre>
-      </details>
-      <template v-if="failed">
-        <p>{{ tr('loadFailed') }}</p>
+    <div v-loading="busy && !checking" class="metadata-ai-content">
+      <el-alert v-if="checking" :title="tr('aiChecking')" type="info" :closable="false" show-icon />
+      <div v-else-if="submissionError" role="alert" class="metadata-ai-result">
+        <strong v-if="submissionError.rejected">{{ tr('aiRejected') }}</strong>
+        <p>{{ submissionError.reason }}</p>
+        <template v-if="submissionError.diagnosticId">
+          <span>{{ tr('aiDiagnosticRequest') }} {{ submissionError.diagnosticId }}</span>
+          <el-button text @click="copyNumber(submissionError.diagnosticId)">{{
+            t('ai_conversation.copy_number')
+          }}</el-button>
+        </template>
+      </div>
+      <div v-else-if="task" class="metadata-ai-result">
+        <strong>{{
+          running ? statusLabel(task.status) : tr('aiLatest') + ' · ' + statusLabel(task.status)
+        }}</strong>
+        <p v-if="!running">{{ result.message(kind, task) }}</p>
+        <ul
+          v-if="task.metadata && (task.metadata.details.length || task.metadata.unprocessed.length)"
+        >
+          <li v-for="(line, index) in result.details(task.metadata)" :key="index">{{ line }}</li>
+        </ul>
+        <template v-if="task.diagnosticId">
+          <span>{{ tr('aiDiagnosticExecution') }} {{ task.diagnosticId }}</span>
+          <el-button text @click="copyNumber(task.diagnosticId)">{{
+            t('ai_conversation.copy_number')
+          }}</el-button>
+        </template>
+      </div>
+      <template v-if="loadError">
+        <p v-if="submissionError?.reason !== loadError">{{ loadError }}</p>
         <el-button @click="refreshKey++">{{ tr('retry') }}</el-button>
       </template>
-      <section v-else-if="!busy" class="metadata-ai-selection">
+      <section v-else-if="!busy && !running" class="metadata-ai-selection">
         <h3 class="metadata-ai-heading">{{ tr('aiSelectTables') }}</h3>
         <div class="metadata-ai-selection-bar">
           <p>
@@ -272,6 +396,7 @@ const submit = async () => {
         </div>
         <el-empty
           v-else
+          :image="emptyStateIcons[options.length ? 'no-results' : 'no-data']"
           :description="tr(options.length ? 'noMatchingPhysicalTables' : 'aiNoTables')"
         />
       </section>
@@ -279,7 +404,7 @@ const submit = async () => {
     <template #footer>
       <el-button @click="open = false">{{ tr('aiClose') }}</el-button>
       <el-button
-        v-if="!failed"
+        v-if="!loadError && !running"
         type="primary"
         :loading="busy"
         :disabled="selected.length < min"
@@ -297,30 +422,41 @@ const submit = async () => {
   margin-bottom: 12px;
 }
 
-.metadata-ai-error-trace {
+.metadata-ai-result {
   flex-shrink: 0;
-  margin: 12px 0;
-}
-
-.metadata-ai-error-trace pre {
-  max-height: 240px;
-  overflow: auto;
-  white-space: pre-wrap;
+  max-height: 40%;
+  margin-bottom: 12px;
+  overflow-y: auto;
   overflow-wrap: anywhere;
+
+  ul {
+    margin: 6px 0;
+    padding-inline-start: 20px;
+  }
+
+  li {
+    margin: 4px 0;
+  }
+
+  p {
+    margin: 6px 0;
+  }
 }
 
 .metadata-ai-trigger {
   display: inline-flex;
 }
 
-.metadata-ai-content,
-.metadata-ai-selection {
+.metadata-ai-content {
+  display: flex;
+  flex-direction: column;
   height: 100%;
 }
 
 .metadata-ai-selection {
   display: flex;
   flex-direction: column;
+  min-height: 0;
 }
 
 .metadata-ai-heading,

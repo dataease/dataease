@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import folder from '@/assets/svg/dv-folder.svg'
 import newFolder from '@/assets/svg/dv-new-folder.svg'
@@ -22,6 +23,7 @@ import {
   type MaterialContext
 } from '@/api/material'
 import { authenticatedImageUrl } from '@/utils/resourceImages'
+import { imageMaxFileSizeMb } from '@/utils/imageUploadLimit'
 import { useI18n } from '@/hooks/web/useI18n'
 import FileSaver from 'file-saver'
 import MaterialUploadDialog from '@/components/material/MaterialUploadDialog.vue'
@@ -30,6 +32,7 @@ import SettingSplitLayout from '@/views/system/common/SettingSplitLayout.vue'
 withDefaults(defineProps<{ themes?: EditorTheme }>(), { themes: 'light' })
 
 const { t } = useI18n()
+const fileHint = computed(() => t('material.file_hint', [imageMaxFileSizeMb.value]))
 const context: MaterialContext = {}
 const canManage = ref(false)
 const source = ref('custom')
@@ -418,6 +421,9 @@ onBeforeUnmount(() => gridObserver?.disconnect())
                 </el-dropdown>
               </div>
             </div>
+            <p v-if="!filteredCategories.length" class="category-empty">
+              {{ t('data_set.no_data') }}
+            </p>
           </el-scrollbar>
         </aside>
       </template>
@@ -521,6 +527,7 @@ onBeforeUnmount(() => gridObserver?.disconnect())
           <el-empty
             v-if="!loading && !items.length"
             class="material-empty"
+            :image="emptyStateIcons['no-data']"
             :description="t('material.empty')"
           />
         </div>
@@ -548,9 +555,7 @@ onBeforeUnmount(() => gridObserver?.disconnect())
               {{ t('user.clear_button') }}
             </el-button>
           </div>
-          <span class="material-hint" :title="t('material.file_hint')">{{
-            t('material.file_hint')
-          }}</span>
+          <span class="material-hint" :title="fileHint">{{ fileHint }}</span>
         </footer>
       </main>
     </SettingSplitLayout>
@@ -678,6 +683,12 @@ onBeforeUnmount(() => gridObserver?.disconnect())
   padding: 0 8px;
   border-radius: 4px;
   cursor: pointer;
+}
+.category-empty {
+  margin: 24px 0;
+  text-align: center;
+  font-size: 14px;
+  color: var(--N600, #646a73);
 }
 .category-node.active {
   color: var(--ed-color-primary);

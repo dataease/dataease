@@ -216,6 +216,11 @@ public interface DatasourceApi {
     @DePermit({"#p0.datasourceId+':read'"})
     ExcelAppendBatchResult validateAppend(@RequestBody ExcelAppendConfirmRequest request) throws DEException;
 
+    @PostMapping("/append/validate/source")
+    @Operation(summary = "远程 Excel 源文件基础预检（类型/长度/重复列名，全量不写入）")
+    @DePermit
+    ExcelAppendBatchResult validateSourceFile(@RequestBody ExcelSourceValidateRequest request) throws DEException;
+
     @GetMapping("/append/errors/{batchId}")
     @Operation(summary = "Excel 追加错误明细下载")
     @DePermit

@@ -52,32 +52,32 @@ public final class HttpRegression {
             Connection connection=new Connection(1L,1,"OPENAI_COMPATIBLE","http://127.0.0.1:"+server.getAddress().getPort()+"/prefix/v1","synthetic-key","allowed");
             Prompt prompt=AiPromptPolicy.constrain(new Prompt("hello"),"allowed",4096,1000,json);
             if(!transport.discover(connection,settings,System.currentTimeMillis()+3000,()->{}).equals(java.util.List.of("allowed")))throw new AssertionError("model discovery prefix");
-            var response=transport.call(connection,settings,prompt,false,System.currentTimeMillis()+3000,()->{});
+            var response=transport.call(connection,settings,prompt,System.currentTimeMillis()+3000,()->{});
             if(!"OK".equals(response.getResult().getOutput().getText()))throw new AssertionError("native response");
             var sent=json.readTree(body.get());
             if(!"allowed".equals(sent.path("model").asText())||sent.path("n").asInt()!=1||sent.path("max_tokens").asInt()!=4096)throw new AssertionError("wire budget/model");
             if(sent.has("tools")&&!sent.path("tools").isEmpty())throw new AssertionError("tools unexpectedly sent");
             mode.set(1);int before=requests.get();
-            try{transport.call(connection,settings,prompt,false,System.currentTimeMillis()+3000,()->{});throw new AssertionError("500 accepted");}catch(AiErrors.Failure expected){}
+            try{transport.call(connection,settings,prompt,System.currentTimeMillis()+3000,()->{});throw new AssertionError("500 accepted");}catch(AiErrors.Failure expected){}
             if(requests.get()!=before+1)throw new AssertionError("hidden retry");
             mode.set(5);
-            expect("upstream_failed",()->transport.call(connection,settings,prompt,false,System.currentTimeMillis()+3000,()->{}));
+            expect("upstream_failed",()->transport.call(connection,settings,prompt,System.currentTimeMillis()+3000,()->{}));
             expect("upstream_failed",()->transport.discover(connection,settings,System.currentTimeMillis()+3000,()->{}));
             if(redirected.get()!=0)throw new AssertionError("redirect followed or credentials forwarded");
             mode.set(6);
-            expect("provider_authentication",()->transport.call(connection,settings,prompt,false,System.currentTimeMillis()+3000,()->{}));
+            expect("provider_authentication",()->transport.call(connection,settings,prompt,System.currentTimeMillis()+3000,()->{}));
             networkFailures(admission,json,settings,prompt);
             before=requests.get();
-            try{transport.call(connection,settings,prompt,false,System.currentTimeMillis()+3000,()->{throw AiErrors.error("forbidden");});throw new AssertionError("revoked maintenance sent");}catch(AiErrors.Failure expected){}
+            try{transport.call(connection,settings,prompt,System.currentTimeMillis()+3000,()->{throw AiErrors.error("forbidden");});throw new AssertionError("revoked maintenance sent");}catch(AiErrors.Failure expected){}
             if(requests.get()!=before)throw new AssertionError("denied request reached HTTP");
             Prompt sensitive=AiPromptPolicy.constrain(new Prompt("synthetic-private-marker-do-not-log"),"allowed",4096,1000,json);
             for(int malformed: new int[]{3,4}){
                 mode.set(malformed);
-                try{transport.call(connection,settings,sensitive,false,System.currentTimeMillis()+3000,()->{});throw new AssertionError("malformed response accepted");}catch(AiErrors.Failure expected){}
+                try{transport.call(connection,settings,sensitive,System.currentTimeMillis()+3000,()->{});throw new AssertionError("malformed response accepted");}catch(AiErrors.Failure expected){}
             }
             if(logs.list.stream().anyMatch(event->event.getFormattedMessage().contains("synthetic-private-marker-do-not-log") || event.getFormattedMessage().contains("synthetic-key")))throw new AssertionError("prompt or key leaked into logs");
             mode.set(2);long started=System.currentTimeMillis();
-            expect("timeout",()->transport.call(connection,settings,prompt,false,started+100,()->{}));
+            expect("timeout",()->transport.call(connection,settings,prompt,started+100,()->{}));
             if(System.currentTimeMillis()-started>900)throw new AssertionError("hard deadline");
             PoolRegression.run(admission, settings);
             System.out.println("PASS AI actual HTTP discovery/generation on configured local custom port, gateway prefix, no redirects/retries, DNS/connection/TLS/authentication/timeout errors, no prompt logging and deadline");
@@ -93,7 +93,7 @@ public final class HttpRegression {
         },admission,json);
         try {
             Connection connection=new Connection(1L,1,"OPENAI_COMPATIBLE","http://model.invalid:8000/v1","synthetic-key","allowed");
-            expect("dns_failed",()->dns.call(connection,settings,prompt,false,System.currentTimeMillis()+3000,()->{}));
+            expect("dns_failed",()->dns.call(connection,settings,prompt,System.currentTimeMillis()+3000,()->{}));
         } finally { dns.close(); }
         int closedPort;
         try(var socket=new java.net.ServerSocket(0,0,InetAddress.getByName("127.0.0.1"))) { closedPort=socket.getLocalPort(); }
@@ -102,7 +102,7 @@ public final class HttpRegression {
         com.sun.net.httpserver.HttpsServer tls=null;
         try {
             Connection connection=new Connection(1L,1,"OPENAI_COMPATIBLE","http://127.0.0.1:"+closedPort+"/v1","synthetic-key","allowed");
-            expect("connection_failed",()->network.call(connection,settings,prompt,false,System.currentTimeMillis()+3000,()->{}));
+            expect("connection_failed",()->network.call(connection,settings,prompt,System.currentTimeMillis()+3000,()->{}));
             // 临时自签名证书仅用于本机测试，验证默认客户端不会跳过证书校验。
             var keyStore=directory.resolve("server.p12");
             var process=new ProcessBuilder(java.nio.file.Path.of(System.getProperty("java.home"),"bin","keytool").toString(),
@@ -120,7 +120,7 @@ public final class HttpRegression {
             tls.setHttpsConfigurator(new com.sun.net.httpserver.HttpsConfigurator(context));
             tls.createContext("/v1/chat/completions",exchange->{throw new AssertionError("untrusted TLS certificate accepted");});tls.start();
             Connection secure=new Connection(1L,1,"OPENAI_COMPATIBLE","https://127.0.0.1:"+tls.getAddress().getPort()+"/v1","synthetic-key","allowed");
-            expect("tls_failed",()->network.call(secure,settings,prompt,false,System.currentTimeMillis()+3000,()->{}));
+            expect("tls_failed",()->network.call(secure,settings,prompt,System.currentTimeMillis()+3000,()->{}));
         } finally {
             if(tls!=null)tls.stop(0);network.close();
             try(var files=java.nio.file.Files.walk(directory)) {for(var file:files.sorted(java.util.Comparator.reverseOrder()).toList())java.nio.file.Files.deleteIfExists(file);}

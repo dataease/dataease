@@ -46,7 +46,6 @@ public class LocalResourceMoveCoordinator implements ResourceMoveCoordinator {
         businessMove.accept(plan);
         if (!plan.noop()) {
             provider.apply(command, plan);
-            guard.markChanged();
         }
     }
 }

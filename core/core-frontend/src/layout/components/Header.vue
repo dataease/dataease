@@ -155,8 +155,8 @@ onMounted(() => {
       <HeaderMenuItem v-for="menu in routers" :key="menu.path" :menu="menu"></HeaderMenuItem>
     </el-menu>
     <div class="operate-setting" v-if="!desktop">
-      <el-tooltip offset="6" effect="dark" content="SQLBot" placement="bottom">
-        <el-icon style="margin: 0 10px" class="ai-icon copilot-icon" v-if="sqlbotEnabled">
+      <el-tooltip v-if="sqlbotEnabled" offset="6" effect="dark" content="SQLBot" placement="bottom">
+        <el-icon style="margin: 0 10px" class="ai-icon copilot-icon">
           <Icon name="copilot"><logo_sqlbot @click="handleSqlbotClick" class="svg-icon" /></Icon>
         </el-icon>
       </el-tooltip>
@@ -178,6 +178,7 @@ onMounted(() => {
       />
       <ToolboxCfg v-if="showToolbox" />
       <TopDoc v-if="appearanceStore.getShowDoc" />
+      <i v-else style="width: 10px; height: 24px"></i>
       <el-tooltip
         v-if="showMsg"
         effect="dark"

@@ -118,7 +118,10 @@ public class AiStructureMutexScene implements AiConversationScene {
         return List.of(inspect.definition());
     }
     @Override public String execute(Context context, String name, Map<String, String> arguments, Runnable active, long deadline) {
-        if (!inspect.definition().name().equals(name) || !arguments.isEmpty()) throw AiErrors.error("unsupported");
+        if (!inspect.definition().name().equals(name))
+            throw AiErrors.diagnostic("tool_configuration_invalid", "TOOL", null, "not_implemented");
+        if (!arguments.isEmpty())
+            throw AiErrors.diagnostic("tool_configuration_invalid", "TOOL", null, "parameter_mismatch");
         authorize(context); active.run();
         String result = structures(base(context), context.selectedTables(), active, deadline);
         authorize(context); active.run(); return result;

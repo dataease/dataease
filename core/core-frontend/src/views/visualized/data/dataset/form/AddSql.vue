@@ -1,7 +1,7 @@
 <script lang="tsx" setup>
-import referencePlay from '@/assets/svg/reference-play.svg'
-import referenceSetting1 from '@/assets/svg/reference-setting.svg'
-import icon_preferences_outlined from '@/assets/svg/icon_preferences_outlined.svg'
+import icon_sql_preferences_outlined from '@/assets/svg/icon_sql_preferences_outlined.svg'
+import icon_sql_admin_outlined from '@/assets/svg/icon_sql_admin_outlined.svg'
+import icon_play_outlined from '@/assets/svg/icon_play_outlined.svg'
 import icon_close_outlined from '@/assets/svg/icon_close_outlined.svg'
 import icon_right_outlined from '@/assets/svg/icon_right_outlined.svg'
 import icon_left_outlined from '@/assets/svg/icon_left_outlined.svg'
@@ -33,6 +33,7 @@ import {
   Ref
 } from 'vue'
 import { debounce } from 'lodash-es'
+import { onBeforeRouteLeave } from 'vue-router_2'
 import { useI18n } from '@/hooks/web/useI18n'
 import { Base64 } from 'js-base64'
 import useClipboard from 'vue-clipboard3'
@@ -81,7 +82,7 @@ const { t } = useI18n()
 const activeName = ref('')
 const myCm = ref()
 const codeCom = ref()
-const assistantWidth = ref(360)
+const assistantWidth = ref(420)
 const assistantHost = ref<HTMLDivElement>()
 const draftRevision = ref(0)
 const targetRevision = ref(0)
@@ -122,16 +123,7 @@ const state = reactive({
 })
 
 const datasourceTableData = shallowRef([])
-const datasetIsCross = inject<Ref<boolean>>('isCross')
-const confirmExecutionMode = inject<(isCrossMode: boolean) => boolean | Promise<boolean>>(
-  'confirmDatasetExecutionMode'
-)
-const draftIsCross = ref<boolean>()
-const isCross = computed(() => draftIsCross.value ?? datasetIsCross.value)
-const changeExecutionMode = (mode: string | number | boolean) => {
-  draftIsCross.value = Boolean(mode)
-  setFlag()
-}
+const isCross = inject<Ref<boolean>>('isCross')
 const singleValData = inject<Ref>('singleVal')
 const currentDsId = inject<Ref>('currentDsId')
 
@@ -290,12 +282,18 @@ watch(
   },
   { flush: 'sync' }
 )
-const systemVariableNames = computed<string[]>(() =>
-  !desktop && showSystemParams.value
-    ? [...builtInList.value, ...fieldFormList.value].map(variable => variable.name)
-    : []
-)
+const systemVariables = computed(() => {
+  const variables =
+    !desktop && showSystemParams.value ? [...builtInList.value, ...fieldFormList.value] : []
+  return {
+    names: variables.map(variable => variable.name),
+    ids: Object.fromEntries(
+      variables.filter(({ id }) => id != null).map(({ name, id }) => [name, String(id)])
+    )
+  }
+})
 onMounted(async () => {
+  window.addEventListener('beforeunload', handleBeforeUnload)
   dsChange(sqlNode.value.datasourceId)
   if (!desktop) await handleSearchVariableApi()
   if (!myCm.value) return
@@ -306,6 +304,8 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
+  window.removeEventListener('beforeunload', handleBeforeUnload)
   codeCom.value?.destroy()
 })
 
@@ -316,13 +316,16 @@ const tableTreeProps = {
   isLeaf: data => data.nodeType === 'field'
 }
 
-const syncTableTreeData = () => {
-  tableTreeData.value = datasourceTableData.value.map(table => ({
+const buildTableTreeData = () =>
+  datasourceTableData.value.map(table => ({
     ...table,
     key: table.tableName,
     label: table.tableName,
     nodeType: 'table'
   }))
+
+const syncTableTreeData = () => {
+  tableTreeData.value = buildTableTreeData()
 }
 
 watch(datasourceTableData, syncTableTreeData, { immediate: true })
@@ -330,7 +333,8 @@ watch(datasourceTableData, syncTableTreeData, { immediate: true })
 const loadTableFields = (node, resolve) => {
   const table = node.data
   if (!table?.tableName) {
-    resolve([])
+    // 懒加载树挂载时以根节点调用 load 且不读取 data，搜索无结果后重新挂载需在此返回表列表
+    resolve(node.level === 0 ? buildTableTreeData() : [])
     return
   }
   getTableField({
@@ -361,8 +365,9 @@ const handleTableTreeNodeClick = data => {
 }
 
 // 复制提示的 reference 只在 hover 时参与布局，鼠标移出节点时主动关闭，
-// 并在关闭动画期间保持图标可见，避免 tooltip 被重新定位到页面左上角
-const copyTipOpenName = ref('')
+// 并在关闭动画期间保持图标可见，避免 tooltip 被重新定位到页面左上角。
+// 滚动时可能同时存在多个正在关闭的提示，需要按节点分别保留图标可见状态。
+const copyTipOpenKeys = ref(new Set<string>())
 const copyTooltipRefs = new Map<string, { hide: () => void }>()
 
 const setCopyTooltipRef = (key: string) => (instance: { hide: () => void } | null) => {
@@ -374,28 +379,28 @@ const setCopyTooltipRef = (key: string) => (instance: { hide: () => void } | nul
 }
 
 const openCopyTip = (key: string) => {
-  copyTipOpenName.value = key
+  copyTipOpenKeys.value.add(key)
 }
 
 const closeCopyTip = (key: string) => {
-  if (copyTipOpenName.value === key) {
-    copyTipOpenName.value = ''
-  }
+  copyTipOpenKeys.value.delete(key)
 }
 
 const hideCopyTooltip = (key: string) => {
   copyTooltipRefs.get(key)?.hide()
 }
 
-const resourceLabel = computed(() => {
+const selectedDatasource = computed(() => {
   const pending: DataSource[] = [...state.dataSourceList]
   while (pending.length) {
     const item = pending.pop()!
-    if (String(item.id) === String(sqlNode.value.datasourceId)) return item.name
+    if (String(item.id) === String(sqlNode.value.datasourceId)) return item
     if (item.children) pending.push(...item.children)
   }
-  return ''
+  return undefined
 })
+const resourceLabel = computed(() => selectedDatasource.value?.name ?? '')
+const dialect = computed(() => (isCross.value ? 'calcite' : selectedDatasource.value?.type))
 const getDatasource = () => {
   getDatasourceList().then(res => {
     const _list = (res as unknown as DataSource[]) || []
@@ -480,13 +485,45 @@ const emits = defineEmits(['close', 'save'])
 
 let changeFlag = false
 const changeFlagCode = ref(false)
+const saving = ref(false)
+let disposed = false
+let sql = ''
 const setFlag = () => {
   changeFlag = true
   changeFlagCode.value = true
 }
-let sql = ''
+
+const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+  if (!saving.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+const confirmClose = async (): Promise<boolean> => {
+  try {
+    await ElMessageBox.confirm(t('data_set.saving_close_confirm'), {
+      confirmButtonText: t('dataset.confirm'),
+      cancelButtonText: t('common.cancel'),
+      confirmButtonType: 'primary',
+      type: 'warning',
+      autofocus: false,
+      showClose: false
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
+onBeforeRouteLeave(async () => {
+  if (!saving.value) return true
+  if (!(await confirmClose())) return false
+  close()
+  return true
+})
 
 const save = () => {
+  if (saving.value) return
   if (
     handoffQuestion &&
     (latestPreview.value?.outcome !== 'SUCCESS' ||
@@ -506,26 +543,29 @@ const save = () => {
     return
   }
   parseVariable()
-  sql = setNameIdTrans('name', 'id', codeCom.value.state.doc.toString())
+  const executedSql = setNameIdTrans('name', 'id', codeCom.value.state.doc.toString())
   sqlNode.value.changeFlag = true
-  if (!sql.trim()) {
+  if (!executedSql.trim()) {
     ElMessage.error(t('data_set.cannot_be_empty_de'))
     return
   }
-  sqlNode.value.sql = Base64.encode(sql)
-  if (draftIsCross.value !== undefined) datasetIsCross.value = draftIsCross.value
+  sqlNode.value.sql = Base64.encode(executedSql)
+  saving.value = true
   emits(
     'save',
     {
       ...sqlNode.value,
-      sql: Base64.encode(sql),
+      sql: Base64.encode(executedSql),
       sqlVariableDetails: JSON.stringify(state.variables)
     },
-    () => {
-      ElMessage.success(t('common.save_success'))
+    (success = true) => {
+      saving.value = false
+      if (!success) return
+      sql = executedSql
+      changeFlag = false
+      if (!disposed) ElMessage.success(t('common.save_success'))
     }
   )
-  changeFlag = false
 }
 
 const close = () => {
@@ -538,6 +578,15 @@ const close = () => {
 }
 
 const handleClose = () => {
+  if (saving.value) {
+    confirmClose().then(confirmed => {
+      if (!confirmed) return
+      close()
+      changeFlag = false
+      changeFlagCode.value = false
+    })
+    return
+  }
   let sqlNew = setNameIdTrans('name', 'id', codeCom.value.state.doc.toString())
 
   if (changeFlag || sql !== sqlNew || !sqlNew.trim()) {
@@ -602,11 +651,15 @@ watch(
 onBeforeUnmount(invalidatePreview)
 
 const getSQLPreview = async () => {
+  const sql = readDraft()
+  if (!sql.trim()) {
+    ElMessage.error(t('data_set.cannot_be_empty_de'))
+    return
+  }
   if (!validateVariableNames()) return
   parseVariable()
   const generation = feedbackGeneration
   const sequence = ++previewSequence
-  const sql = readDraft()
   const snapshot = {
     sql,
     executedSql: setNameIdTrans('name', 'id', sql),
@@ -833,10 +886,13 @@ const mousedownDrag = () => {
       <DatasetEditorAssistant
         v-if="assistantHost && codeCom"
         :host="assistantHost"
+        :editor-host="codeCom.dom.parentElement"
         :editor-reserve="220 + (showLeft ? LeftWidth : 0)"
         @resize="assistantWidth = $event"
         :is-cross="isCross"
-        :system-variable-names="systemVariableNames"
+        :sql-variable-details="JSON.stringify(state.variables)"
+        :system-variable-names="systemVariables.names"
+        :system-variable-ids="systemVariables.ids"
         :resource-id="String(sqlNode.datasourceId ?? '')"
         :read-draft="readDraft"
         :preview="latestPreview"
@@ -844,33 +900,41 @@ const mousedownDrag = () => {
         :draft-revision="draftRevision"
         :target-revision="targetRevision"
         :resource-label="resourceLabel"
+        :dialect="dialect"
         @apply="replaceDraft"
       />
-      <el-button @click="getSQLPreview" text style="color: #1f2329">
+      <el-button @click="referenceSetting()" secondary>
         <template #icon>
           <el-icon>
-            <Icon name="reference-play"><referencePlay class="svg-icon" /></Icon>
-          </el-icon>
-        </template>
-        {{ t('data_set.run') }}
-      </el-button>
-      <el-button @click="referenceSetting()" style="color: #1f2329" text>
-        <template #icon>
-          <el-icon>
-            <Icon name="reference-setting"><referenceSetting1 class="svg-icon" /></Icon>
+            <Icon name="icon_sql_preferences_outlined"
+              ><icon_sql_preferences_outlined class="svg-icon"
+            /></Icon>
           </el-icon>
         </template>
         {{ t('data_set.parameter_settings') }}
       </el-button>
-      <el-button v-if="!desktop && showSystemParams" @click="sysParams" class="system-text_bg" text>
+      <el-button v-if="!desktop && showSystemParams" @click="sysParams" secondary>
         <template #icon>
           <el-icon>
-            <Icon><icon_preferences_outlined class="svg-icon" /></Icon>
+            <Icon name="icon_sql_admin_outlined"><icon_sql_admin_outlined class="svg-icon" /></Icon>
           </el-icon>
         </template>
         {{ t('auth.sysParams') }}
       </el-button>
-      <el-button :disabled="!changeFlagCode" @click="save" type="primary">
+      <el-button @click="getSQLPreview" secondary>
+        <template #icon>
+          <el-icon>
+            <Icon name="icon_play_outlined"><icon_play_outlined class="svg-icon" /></Icon>
+          </el-icon>
+        </template>
+        {{ t('data_set.run') }}
+      </el-button>
+      <el-button
+        :disabled="!changeFlagCode || saving"
+        :loading="saving"
+        @click="save"
+        type="primary"
+      >
         {{ t('data_set.save') }}</el-button
       >
       <el-divider direction="vertical" />
@@ -918,15 +982,6 @@ const mousedownDrag = () => {
           :props="treeProps"
           :data="state.dataSourceList"
           :render-after-expand="false"
-        />
-        <el-switch
-          v-if="!singleValData && confirmExecutionMode"
-          :model-value="isCross"
-          :before-change="() => confirmExecutionMode(!isCross)"
-          :aria-label="t('ai_conversation.execution_mode')"
-          :active-text="t('common.cross_source')"
-          :inactive-text="t('common.single_source')"
-          @change="changeExecutionMode"
         />
         <p class="select-ds table-num">
           {{ t('datasource.data_table')
@@ -978,7 +1033,7 @@ const mousedownDrag = () => {
               class="table-tree-node"
               :class="{
                 active: activeName === data.tableName,
-                'copy-tip-open': copyTipOpenName === data.key
+                'copy-tip-open': copyTipOpenKeys.has(data.key)
               }"
               :title="data.tableName"
               @mouseleave="hideCopyTooltip(data.key)"
@@ -993,7 +1048,7 @@ const mousedownDrag = () => {
                   effect="dark"
                   :content="t('common.copy')"
                   placement="top"
-                  @show="openCopyTip(data.key)"
+                  @before-show="openCopyTip(data.key)"
                   @hide="closeCopyTip(data.key)"
                 >
                   <el-icon class="hover-icon" @click.stop="copyInfo(data.tableName)">
@@ -1005,7 +1060,7 @@ const mousedownDrag = () => {
             <div
               v-else
               class="table-tree-field"
-              :class="{ 'copy-tip-open': copyTipOpenName === data.key }"
+              :class="{ 'copy-tip-open': copyTipOpenKeys.has(data.key) }"
               :title="data.field.description || data.field.originName"
               @mouseleave="hideCopyTooltip(data.key)"
             >
@@ -1025,7 +1080,7 @@ const mousedownDrag = () => {
                   effect="dark"
                   :content="t('common.copy')"
                   placement="top"
-                  @show="openCopyTip(data.key)"
+                  @before-show="openCopyTip(data.key)"
                   @hide="closeCopyTip(data.key)"
                 >
                   <el-icon class="hover-icon" @click.stop="copyInfo(data.field.originName)">
@@ -1045,6 +1100,8 @@ const mousedownDrag = () => {
     >
       <code-mirror
         @change="onDraftChange"
+        preview-kind="sql"
+        :dialect="dialect"
         :height="`${dragHeight}px`"
         dom-id="sql-editor"
         :regexp="/\$f2cde\[(.*?)\]/g"
@@ -1428,10 +1485,13 @@ const mousedownDrag = () => {
     height: 100%;
     width: 240px;
     float: left;
+    display: flex;
+    flex-direction: column;
     font-family: var(--de-custom_font, 'PingFang');
     border-right: 1px solid rgba(31, 35, 41, 0.15);
 
     .table-list-top {
+      flex: none;
       padding: 16px;
       padding-bottom: 0;
     }
@@ -1502,7 +1562,8 @@ const mousedownDrag = () => {
     }
 
     .table-checkbox-list {
-      height: calc(100% - 190px);
+      flex: 1;
+      min-height: 0;
       overflow-y: auto;
       padding: 0 8px;
 
@@ -1827,29 +1888,12 @@ const mousedownDrag = () => {
       margin: 0 10px 0 16px;
     }
 
-    .is-text:not(.system-text_bg):hover {
-      background: rgba(31, 35, 41, 0.1);
+    .assistant-toggle + .ed-button {
+      margin-left: 0;
     }
 
-    .system-text_bg {
-      color: #1f2329;
-      &:hover {
-        background: #1f23291a;
-      }
-
-      &:active {
-        background: #1f232933;
-      }
-
-      &:focus {
-        background: var(--ed-color-primary-1a, #3370ff1a);
-        color: var(--ed-color-primary, #3370ff);
-      }
-
-      &:focus:hover {
-        color: var(--ed-color-primary, #3370ff);
-        background: var(--ed-color-primary-33, #3370ff33);
-      }
+    .is-text:not(.system-text_bg):hover {
+      background: rgba(31, 35, 41, 0.1);
     }
   }
 }

@@ -14,6 +14,30 @@ const isValue = (value: unknown): boolean =>
   typeof value === 'boolean' ||
   (typeof value === 'number' && Number.isFinite(value))
 
+const isSpreadsheetTreePaths = (value: unknown): value is string[][] =>
+  Array.isArray(value) &&
+  value.every(
+    path => Array.isArray(path) && path.length && path.every(level => typeof level === 'string')
+  )
+
+export const getSpreadsheetJumpParam = (
+  params: SpreadsheetJumpParams['queryParams'],
+  id: string
+) => {
+  const item = params?.[id]
+  if (item == null) return undefined
+  if (
+    typeof item !== 'object' ||
+    typeof item.operator !== 'string' ||
+    !Array.isArray(item.value) ||
+    !item.value.every(v => v == null || isValue(v)) ||
+    (item.treePaths !== undefined && !isSpreadsheetTreePaths(item.treePaths))
+  ) {
+    throw invalidJumpParams()
+  }
+  return item
+}
+
 const isField = (value: unknown): value is SpreadsheetJumpField => {
   if (!value || typeof value !== 'object') return false
   const field = value as SpreadsheetJumpField
@@ -52,7 +76,11 @@ export const parseSpreadsheetJumpParams = (encoded: string): SpreadsheetJumpPara
     !Array.isArray(params.dimensionList) ||
     !Array.isArray(params.quotaList) ||
     !params.dimensionList.every(isField) ||
-    !params.quotaList.every(isField)
+    !params.quotaList.every(isField) ||
+    (params.queryParams !== undefined &&
+      (!params.queryParams ||
+        typeof params.queryParams !== 'object' ||
+        Array.isArray(params.queryParams)))
   )
     throw invalidJumpParams()
   // shortcut: 分组自定义筛选需按实例字段副本重写整棵条件树，支持前明确拒绝，不能降级成等值取数。

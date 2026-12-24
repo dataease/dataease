@@ -7,6 +7,7 @@ import com.auth0.jwt.interfaces.Verification;
 import io.dataease.api.chart.request.ChartExcelRequest;
 import io.dataease.api.dataset.dto.DataSetExportRequest;
 import io.dataease.api.export.BaseExportApi;
+import io.dataease.api.spreadsheet.SpreadsheetExportService;
 import io.dataease.api.spreadsheet.dto.SpreadsheetExportRequest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.auth0.jwt.interfaces.DecodedJWT;
@@ -16,6 +17,7 @@ import io.dataease.constant.LogST;
 import io.dataease.dao.auto.entity.CoreExportTask;
 import io.dataease.dataset.manage.*;
 import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.datasource.dao.auto.repository.QrtzSchedulerStateRepository;
 import io.dataease.datasource.manage.DatabaseTimeManage;
 import io.dataease.qrtz.dao.auto.repo.entity.QrtzSchedulerState;
@@ -57,6 +59,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.io.IOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -100,6 +103,8 @@ public class ExportCenterManage implements BaseExportApi {
     private boolean isRecoveringOrphanExportTasks = false;
     @Autowired(required = false)
     private DataFillingApi dataFillingApi = null;
+    @Autowired(required = false)
+    private SpreadsheetExportService spreadsheetExportService;
 
     private DataFillingApi getDataFillingApi() {
         return dataFillingApi;
@@ -197,9 +202,9 @@ public class ExportCenterManage implements BaseExportApi {
         pager.getContent().forEach(exportTask -> {
             if (status.equalsIgnoreCase("ALL") || status.equalsIgnoreCase(exportTask.getExportStatus())) {
                 setExportFromAbsName(exportTask);
-            }
-            if (status.equalsIgnoreCase("ALL") || status.equalsIgnoreCase(exportTask.getExportStatus())) {
-                proxy().setOrg(exportTask);
+                if (exportTask.getExportFrom() != null) {
+                    proxy().setOrg(exportTask);
+                }
             }
         });
         return new PageResult<>(pager.getContent(), pager.getTotalElements(), pageable);
@@ -247,16 +252,28 @@ public class ExportCenterManage implements BaseExportApi {
             exportTaskDTO.setExportFromName(String.join("/", finalFullName));
         }
         if (exportTaskDTO.getExportFromType().equalsIgnoreCase("data_filling")) {
-            List<String> fullName = new ArrayList<>();
-            if (LicenseUtil.licenseValid() && getDataFillingApi() != null) {
-                getDataFillingApi().geFullName(exportTaskDTO.getExportFrom(), fullName);
-            } else {
+            if (!LicenseUtil.licenseValid() || getDataFillingApi() == null) {
                 exportTaskDTO.setExportFromName(exportTaskDTO.getFileName());
                 return;
             }
-            Collections.reverse(fullName);
-            List<String> finalFullName = fullName;
-            exportTaskDTO.setExportFromName(String.join("/", finalFullName));
+            List<String> fullName = new ArrayList<>();
+            if (exportTaskDTO.getExportFrom() != null) {
+                getDataFillingApi().geFullName(exportTaskDTO.getExportFrom(), fullName);
+            }
+            // 表单删除后无法再查询目录，保留导出时的表单名。
+            exportTaskDTO.setExportFromName(fullName.isEmpty()
+                    ? ExportCenterDownLoadManage.savedDataFillingName(exportTaskDTO)
+                    : String.join("/", fullName.reversed()));
+        }
+        if (SpreadsheetTaskParameters.TYPE.equalsIgnoreCase(exportTaskDTO.getExportFromType())) {
+            if (!LicenseUtil.licenseValid() || spreadsheetExportService == null) {
+                return;
+            }
+            // 仅完整路径覆盖任务保存的原名，资源删除或失去读取权限时仍能识别历史记录。
+            List<String> fullName = spreadsheetExportService.getExportPathNames(exportTaskDTO.getExportFrom());
+            if (!fullName.isEmpty()) {
+                exportTaskDTO.setExportFromName(String.join("/", fullName.reversed()));
+            }
         }
         if (exportTaskDTO.getExportFromType().equalsIgnoreCase("log")) {
             exportTaskDTO.setExportFromName("操作日志");
@@ -284,14 +301,32 @@ public class ExportCenterManage implements BaseExportApi {
         task.setExportProgress("0");
         task.setExportTime(System.currentTimeMillis());
         task.setExportMachineName(hostName());
-        try {
-            task.setParams(SpreadsheetTaskParameters.freeze(objectMapper, resourceName, request));
-        } catch (java.io.IOException e) {
-            throw DEException.getException("无法保存电子表格导出参数");
-        }
+        saveSpreadsheetSnapshot(task, resourceName, request);
         coreExportTaskRepository.saveAndFlush(task);
         scheduleSpreadsheetTask(task);
         return task.getId();
+    }
+
+    private void saveSpreadsheetSnapshot(CoreExportTask task, String resourceName, SpreadsheetExportRequest request) {
+        try {
+            Path file = SpreadsheetTaskParameters.requestFile(exportData_path, task.getId());
+            Path directory = file.getParent();
+            Files.createDirectories(resolveExportBasePath());
+            // 只接管新建的任务目录。写入失败或事务回滚时清理，重试沿用原文件。
+            Files.createDirectory(directory);
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status == STATUS_ROLLED_BACK) {
+                        deleteExportTaskDirectory(directory);
+                    }
+                }
+            });
+            task.setParams(SpreadsheetTaskParameters.freezeToFile(objectMapper, resourceName, request, file));
+        } catch (IOException e) {
+            LogUtil.error("Failed to save spreadsheet export snapshot {} ({})", task.getId(), e.getClass().getSimpleName());
+            throw DEException.of(ErrorCategory.INTERNAL, "i18n_spreadsheet_export_snapshot_write");
+        }
     }
 
     private void scheduleSpreadsheetTask(CoreExportTask task) {

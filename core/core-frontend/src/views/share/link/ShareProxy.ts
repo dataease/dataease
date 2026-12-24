@@ -81,7 +81,7 @@ class ShareProxy {
     const inIframe = isInIframe()
     const ticket = this.getTicket()
     const param = { uuid, ciphertext: null, inIframe, ticket }
-    const ciphertext = wsCache.get(`link-${uuid}`)
+    const ciphertext = wsCache.get(`link-v2-${uuid}`)
     if (ciphertext) {
       param['ciphertext'] = ciphertext
     }

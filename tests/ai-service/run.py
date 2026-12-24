@@ -18,6 +18,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--model-save', action='store_true', help='optional model testing and persisted validation state on isolated H2')
     parser.add_argument('--model-limits', action='store_true', help='model defaults and optional per-request length limits')
+    parser.add_argument('--pool-capacity', action='store_true', help='check management probes with 200 concurrent business requests on one provider route')
     parser.add_argument('--conversation-socket', action='store_true', help='real authenticated HTTP and platform STOMP with a paced model')
     parser.add_argument('--conversation', action='store_true', help='complete public conversation protocol regression')
     parser.add_argument('--community', action='store_true', help='community admin model access and frozen enterprise policies')
@@ -145,13 +146,24 @@ def main():
             'sdk/api/api-base/src/main/java/io/dataease/api/dataset/dto/SqlOutputFields.java',
             'sdk/api/api-base/src/main/java/io/dataease/api/dataset/dto/PreviewSqlDTO.java',
             'sdk/api/api-base/src/main/java/io/dataease/api/dataset/union/DatasetGroupInfoDTO.java',
+            'core/core-backend/src/main/java/io/dataease/dataset/server/DatasetTreeServer.java',
             'sdk/api/api-base/src/main/java/io/dataease/api/dataset/union/UnionDTO.java',
             'core/core-backend/src/main/java/io/dataease/dataset/server/DatasetDataServer.java',
             'core/core-backend/src/main/java/io/dataease/dataset/manage/DatasetDataManage.java',
+            'core/core-backend/src/main/java/io/dataease/dataset/manage/DatasetSqlCompiler.java',
+            'core/core-backend/src/main/java/io/dataease/commons/utils/SqlVariableHandleResult.java',
+            'core/core-backend/src/main/java/io/dataease/commons/utils/SqlparserUtils.java',
+            'core/core-backend/src/main/java/io/dataease/commons/utils/DeSqlparserUtils.java',
+            'core/core-backend/src/main/java/io/dataease/dataset/utils/SqlUtils.java',
+            'core/core-backend/src/main/java/io/dataease/engine/calc/CalcFieldValidator.java',
+            'core/core-backend/src/main/java/io/dataease/engine/utils/SqlExpressionGuard.java',
             'core/core-backend/src/main/java/io/dataease/engine/trans/EsNumericField.java',
             'core/core-backend/src/main/java/io/dataease/engine/trans/Field2SQLObj.java',
+            'core/core-backend/src/main/java/io/dataease/engine/trans/Table2SQLObj.java',
             'core/core-backend/src/main/java/io/dataease/engine/trans/Order2SQLObj.java',
             'core/core-backend/src/main/java/io/dataease/engine/trans/WhereTree2Str.java',
+            'core/core-backend/src/main/java/io/dataease/engine/trans/CustomWhere2Str.java',
+            'core/core-backend/src/main/java/io/dataease/engine/trans/ExtWhere2Str.java',
             'core/core-backend/src/main/java/io/dataease/engine/utils/Utils.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/vo/DatasourceConfiguration.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/vo/XpackPluginsDatasourceVO.java',
@@ -160,6 +172,8 @@ def main():
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/vo/DatasourceAiTopicCatalog.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/api/PluginManageApi.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/factory/ProviderFactory.java',
+            'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/provider/Provider.java',
+            'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/dto/DatasourceSchemaDTO.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/plugin/DataEaseDatasourcePlugin.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/plugin/DatasourcePluginInfoLoader.java',
             'sdk/common/src/main/java/io/dataease/result/ResultCode.java',
@@ -174,6 +188,7 @@ def main():
             'sdk/common/src/main/java/io/dataease/exception/GlobalExceptionHandler.java',
             'sdk/common/src/main/java/io/dataease/result/ResultMessage.java',
             'sdk/common/src/main/java/io/dataease/utils/ServletUtils.java',
+            'sdk/common/src/main/java/io/dataease/utils/HttpClientUtil.java',
             'sdk/common/src/main/java/io/dataease/constant/AuthResourceEnum.java',
             'sdk/common/src/main/java/io/dataease/result/ResultCode.java',
             'sdk/common/src/main/java/io/dataease/exception/DEException.java',
@@ -193,7 +208,9 @@ def main():
             'core/core-backend/src/main/java/io/dataease/datasource/dao/auto/repository/CoreDatasourceTableSemanticRepository.java',
             'core/core-backend/src/main/java/io/dataease/datasource/server/DatasourceMetadataSource.java',
             'core/core-backend/src/main/java/io/dataease/datasource/server/DatasourceServer.java',
+            'core/core-backend/src/main/java/io/dataease/datasource/security/JdbcUrlSecurityPolicy.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/PhysicalTableCatalog.java',
+            'core/core-backend/src/main/java/io/dataease/datasource/provider/SqlPreviewRequest.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/EngineProvider.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/DatasourceExecutionVersion.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/EsProvider.java',
@@ -208,11 +225,15 @@ def main():
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiKeyringInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiTaskInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiAuditInit.java',
+            'core/core-backend/src/main/java/io/dataease/listener/sql/AiAuditDatasetInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiAuditRequestInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiRetentionInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiAuditRecoveryInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiAuditEvidenceInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiAuditExecutionMetadataInit.java',
+            'core/core-backend/src/main/java/io/dataease/listener/sql/AiCallLimitsInit.java',
+            'core/core-backend/src/main/java/io/dataease/listener/sql/AiAuditQueueTimeInit.java',
+            'core/core-backend/src/main/java/io/dataease/listener/sql/AiTaskAuditDiagnosticsInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiSettingsDefaultsInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiModelRequestLimitInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiTaskDeliveryInit.java',
@@ -233,6 +254,7 @@ def main():
                 'de-xpack/xpack-permissions/src/main/java/io/dataease/xpack/permissions/ai/authorization/AiAuthorizationService.java',
                 'de-xpack/xpack-permissions/src/main/java/io/dataease/xpack/permissions/auth/manage/RoleAuthManage.java',
                 'de-xpack/xpack-permissions/src/main/java/io/dataease/xpack/permissions/auth/manage/UserAuthManage.java',
+                'de-xpack/xpack-permissions/src/main/java/io/dataease/xpack/permissions/auth/manage/ApiAuthManage.java',
                 'de-xpack/xpack-permissions/src/main/java/io/dataease/xpack/permissions/auth/manage/InteractiveAuthManage.java',
                 'de-xpack/xpack-permissions/src/main/java/io/dataease/xpack/permissions/user/manage/RoleManage.java',
                 'de-xpack/xpack-permissions/src/main/java/io/dataease/xpack/permissions/auth/manage/MenuPermissionManage.java',
@@ -315,6 +337,8 @@ def main():
         commands = [['javac', '-parameters', '-encoding', 'UTF-8', '-processor', 'lombok.launch.AnnotationProcessorHider$AnnotationProcessor',
                      '-cp', classpath, '-d', str(classes), *map(str, sources)],
                     [*java, '-cp', classpath, *(['io.dataease.ai.TaskStructureNodeRegression'] if args.task_structure_nodes else ['io.dataease.ai.TaskProgressRegression', 'mutex'] if args.task_structure else ['io.dataease.ai.TaskProgressRegression', args.progress_case, str(args.progress_frames), str(args.progress_delay_ms), str(args.progress_private_chars), args.progress_delay_scope] if args.task_progress else ['io.dataease.ai.TaskMigrationRegression'] if args.task_upgrade else ['io.dataease.ai.RecoverySchemaRegression'] if args.recovery_schema else ['io.dataease.ai.TaskClusterRegression'] if args.task_policy or args.task_scheduling or args.task_idle or args.task_mutex or args.disabled_errors or args.conflict_errors else ['io.dataease.ai.Regression'])]]
+        if args.pool_capacity:
+            commands[1] = [*java, '-cp', classpath, 'io.dataease.ai.PoolRegression']
         if args.metadata_tasks:
             commands[1] = [*java, '-cp', classpath, 'io.dataease.ai.TaskProgressRegression', 'metadata']
         if args.metadata_audit:
@@ -322,6 +346,7 @@ def main():
         if args.recovery_tools:
             fixtures = work / 'dialect-fixtures'
             fixtures.mkdir()
+            commands.append([*java, '-cp', classpath, 'io.dataease.ai.AssistantSqlQueryRegression'])
             commands.append([*java, '-cp', classpath, 'io.dataease.datasource.manage.SemanticRefreshRegression'])
             commands.append([*java, '-cp', str(fixtures) + os.pathsep + classpath,
                              'io.dataease.ai.dialect.DialectReferenceRegression', str(fixtures)])

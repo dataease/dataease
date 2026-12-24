@@ -16,44 +16,61 @@ test("switch from a suggestion to the edited SQL and keep that exact basis on th
   ]);
   const panel = await openAssistant(page, "SQL 助手");
   await ask(panel, "生成月度汇总");
-  const source = panel.getByRole("combobox", { name: "本轮引用来源" });
-  await source.selectOption(
-    { label: "建议 #1 · 生成月度汇总" },
-    { timeout: 4000 }
+  const reference = panel.locator("footer.composer .assistant-reference");
+  const input = panel.getByRole("textbox");
+  const followUp = button(panel, "基于此建议追问");
+  await expect(reference).toHaveCount(0);
+  await followUp.click();
+  await expect(input).toBeFocused();
+  await expect(reference).toContainText("建议 #1 · 生成月度汇总");
+  const editor = page.locator(
+    ".sql-drawer-fullscreen:visible .editor-placeholder"
   );
-  const editor = page.locator(".sql-drawer-fullscreen:visible .cm-content");
+  const draft = editor.locator(".cm-content");
   const sql =
     "SELECT\n" +
     Array.from({ length: 24 }, (_, i) => "  order_id AS col_" + i).join(",\n") +
     "\nFROM orders";
-  await editor.fill(sql);
-  await source.selectOption({ label: "编辑器当前 SQL" });
-  await button(panel, "查看 SQL").press("Enter");
-  expect(await panel.locator("footer pre").textContent()).toBe(sql);
-  await ask(panel, "解释这次修改");
-  const basis = panel
-    .getByRole("article")
-    .nth(1)
-    .locator("details")
-    .filter({ hasText: "生成依据" });
+  await draft.fill(sql);
+  await button(editor, "引用到助手").click();
+  await expect(input).toBeFocused();
+  await expect(button(reference, "查看 SQL")).toHaveText("编辑器当前 SQL");
+  await expect(reference).not.toContainText("SELECT");
+  await button(reference, "查看 SQL").press("Enter");
+  expect(await reference.locator(".reference-detail pre").textContent()).toBe(
+    sql
+  );
+  await expect(reference.getByRole("button", { name: /定位到/ })).toHaveCount(0);
+  await ask(panel, "从头写，解释这次修改");
+  await expect(reference).toHaveCount(0);
+  const answer = panel.getByRole("article").nth(1);
+  const basis = answer.locator("details").filter({ hasText: "生成依据" });
   const snapshot = basis.locator("pre");
   await expect(snapshot).toBeHidden();
   await basis.locator("summary").press("Enter");
-  await expect(basis.getByText(/Fixture MySQL/)).toBeVisible();
+  await expect(answer.getByText(/Fixture MySQL/)).toBeVisible();
   await snapshot.focus();
   await expect(snapshot).toBeFocused();
   await snapshot.press("End");
   await expect.poll(() => snapshot.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-  await editor.fill("SELECT 42");
+  await draft.fill("SELECT 42");
   expect(await snapshot.textContent()).toBe(sql);
   expect(openings[1].sql).toBe(sql);
-  await source.selectOption({ label: "不引用 SQL" });
-  await expect(button(panel, "查看 SQL")).toBeHidden();
-  await ask(panel, "请解释表结构");
-  expect(openings[2]).toMatchObject({ sql: "", previousSessionId: "s2" });
+  await input.fill("参考上一版的思路解释表结构");
+  await followUp.click();
+  await button(reference, "取消引用").click();
+  await expect(reference).toHaveCount(0);
+  await expect(input).toHaveValue("参考上一版的思路解释表结构");
+  await button(panel, "发送").click();
+  await expect(panel.getByText("已另写")).toBeVisible();
+  expect(openings[2]).toMatchObject({
+    sql: "SELECT 42",
+    previousSessionId: "s2",
+  });
+  expect(openings[2].suggestionReference).toBeUndefined();
 });
 
-test("a long SQL question identifies the same suggestion in the card, source menu and preview", async ({
+test("a long SQL question identifies the same suggestion on its card and in the composer", async ({
   page,
 }) => {
   const question =
@@ -65,7 +82,7 @@ test("a long SQL question identifies the same suggestion in the card, source men
       sql: "SELECT order_id\n  FROM orders",
       text: "已生成查询。",
     },
-    { type: "EXPLANATION", text: "后续说明。\n".repeat(90) },
+    { type: "EXPLANATION", text: "后续说明。\n".repeat(90) + "\n说明结束。" },
   ]);
   const panel = await openAssistant(page, "SQL 助手");
   await ask(panel, question);
@@ -73,29 +90,70 @@ test("a long SQL question identifies the same suggestion in the card, source men
   await expect(first.getByText(caption, { exact: true })).toBeVisible({
     timeout: 3000,
   });
-  const sources = panel.getByRole("combobox", { name: "本轮引用来源" });
-  await sources.selectOption({ label: "不引用 SQL" });
   await ask(panel, "说明字段");
+  const second = panel.getByRole("article").nth(1);
+  await expect(second).toContainText("说明结束。");
+  await expect(button(second, "基于此建议追问")).toHaveCount(0);
   const original = first.getByText(question, { exact: true });
   await panel.getByRole("textbox").fill("还要分组");
-  await sources.selectOption({ label: caption });
-  await expect(sources.getByRole("option", { name: /^建议 #2/ })).toHaveCount(
-    0
+  await button(first, "基于此建议追问").click();
+  const reference = panel.locator("footer.composer .assistant-reference");
+  await expect(button(reference, "查看 SQL")).toContainText(caption);
+  await button(reference, "查看 SQL").click();
+  expect(await reference.locator(".reference-detail pre").textContent()).toBe(
+    "SELECT order_id\n  FROM orders"
   );
-  await button(panel, "查看 SQL").click();
-  const footer = panel.locator(".composer");
-  await expect(footer.getByRole("strong")).toHaveText(caption);
+  await second.getByText("说明结束。", { exact: true }).scrollIntoViewIfNeeded();
   await expect(original).not.toBeInViewport();
-  await footer.getByRole("button", { name: /定位到建议 #1/ }).click();
+  await reference.getByRole("button", { name: /定位到建议 #1/ }).click();
   await expect(original).toBeInViewport({ ratio: 1 });
   await expect(panel.getByRole("textbox")).toHaveValue("还要分组");
-  await expect(sources).toHaveValue("1");
+  await expect(reference).toContainText(caption);
 });
 
-for (const [assistant, view, editorSelector] of [
-  ["SQL 助手", "查看 SQL", ".sql-drawer-fullscreen:visible .cm-content"],
-  ["计算字段助手", "查看公式", ".calc-field-drawer .cm-content"],
+for (const [assistant, content, editorSelector] of [
+  ["SQL 助手", " SQL", ".sql-drawer-fullscreen:visible .editor-placeholder"],
+  ["计算字段助手", "公式", ".calc-field-drawer .editor-placeholder"],
 ]) {
+  test(
+    assistant + " keeps the draft button below code while open and enabled",
+    async ({ page }) => {
+      await serveAnswers(page, []);
+      const panel = await openAssistant(page, assistant);
+      const editor = page.locator(editorSelector);
+      const cite = button(editor, "引用到助手");
+      await editor.locator(".cm-content").fill("1 +\n".repeat(60) + "0");
+      await expect(cite).toBeInViewport({ ratio: 1 });
+      const [area, scroller, action] = await Promise.all(
+        [editor, editor.locator(".cm-scroller"), cite].map((el) =>
+          el.boundingBox()
+        )
+      );
+      const codeBottom = scroller.y + scroller.height;
+      const editorBottom = area.y + area.height;
+      expect(Math.abs(editorBottom - codeBottom - 36)).toBeLessThanOrEqual(1);
+      expect(action.y).toBeGreaterThanOrEqual(codeBottom);
+      expect(action.y + action.height).toBeLessThanOrEqual(editorBottom);
+      expect(action.x).toBeGreaterThan(area.x + area.width / 2);
+      expect(action.x + action.width).toBeLessThanOrEqual(area.x + area.width);
+
+      const toggle = button(page, assistant);
+      await toggle.click();
+      await expect(panel).toBeHidden();
+      await expect(cite).toHaveCount(0);
+      await toggle.click();
+      await expect(cite).toBeVisible();
+      await panel.getByRole("textbox").fill("解释当前内容");
+      await page.route("**/fixture-api/ai/availability", (route) =>
+        route.fulfill({ json: { available: false, reason: "disabled" } })
+      );
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(panel.getByRole("status")).toContainText("AI 服务已关闭");
+      await expect(button(panel, "发送")).toBeDisabled();
+      await expect(cite).toHaveCount(0);
+    }
+  );
+
   test(
     assistant +
       " keeps the reference controls on one line and long code readable in both palettes",
@@ -109,29 +167,40 @@ for (const [assistant, view, editorSelector] of [
           (_, i) => "coalesce(field_" + i + ", 0) +"
         ).join("\n") +
         "\n  0";
-      await page.locator(editorSelector).fill(code);
-      const source = panel.getByRole("combobox", { name: "本轮引用来源" });
-      const inspect = button(panel, view);
-      const label = panel.getByText("本轮引用", { exact: true });
+      const editor = page.locator(editorSelector);
+      await editor.locator(".cm-content").fill(code);
+      const reference = panel.locator("footer.composer .assistant-reference");
+      const cite = button(editor, "引用到助手");
+      await expect(panel.getByRole("combobox")).toHaveCount(0);
+      await expect(reference).toHaveCount(0);
+      await cite.click();
+      await expect(panel.getByRole("textbox")).toBeFocused();
+      await expect(cite).toBeHidden();
+      const inspect = button(reference, "查看" + content);
+      const cancel = button(reference, "取消引用");
+      await expect(inspect).toContainText("编辑器当前" + content);
+      await expect(reference).not.toContainText("coalesce");
       const grip = panel.getByRole("separator", { name: "调整助手宽度" });
       for (const width of [1440, 800]) {
         if (width === 800) await grip.press("Home");
         await page.setViewportSize({ width, height: 780 });
         if (width === 1440) await grip.press("End");
-        else await expect(panel).toHaveCSS("width", "288px");
-        const [left, center, right] = await Promise.all(
-          [label, source, inspect].map((el) => el.boundingBox())
+        else
+          await expect
+            .poll(async () => (await panel.boundingBox()).width)
+            .toBeLessThan(width / 2);
+        const [left, right] = await Promise.all(
+          [inspect, cancel].map((el) => el.boundingBox())
         );
-        for (const el of [left, right])
-          expect(
-            Math.abs(el.y + el.height / 2 - (center.y + center.height / 2))
-          ).toBeLessThan(2);
-        expect(left.x + left.width).toBeLessThanOrEqual(center.x);
-        expect(center.x + center.width).toBeLessThanOrEqual(right.x);
+        expect(
+          Math.abs(left.y + left.height / 2 - (right.y + right.height / 2))
+        ).toBeLessThan(2);
+        expect(left.x + left.width).toBeLessThanOrEqual(right.x);
         await expect(inspect).toBeInViewport({ ratio: 1 });
+        await expect(cancel).toBeInViewport({ ratio: 1 });
       }
       await inspect.click();
-      const full = panel.locator(".composer pre");
+      const full = reference.locator(".reference-detail pre");
       expect(await full.textContent()).toBe(code);
       expect(
         await full.evaluate((el) => el.scrollHeight > el.clientHeight)
@@ -156,7 +225,9 @@ for (const [assistant, view, editorSelector] of [
             return 0.2126 * r + 0.7152 * g + 0.0722 * b;
           };
           const fg = luminance(getComputedStyle(pre).color),
-            bg = luminance(getComputedStyle(pre.parentElement).backgroundColor);
+            bg = luminance(
+              getComputedStyle(pre.closest(".assistant-reference")).backgroundColor
+            );
           return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
         });
       expect(await contrast()).toBeGreaterThanOrEqual(4.5);
@@ -168,11 +239,17 @@ for (const [assistant, view, editorSelector] of [
       });
       expect(await contrast()).toBeGreaterThanOrEqual(4.5);
       await expect(panel.getByRole("textbox")).toBeInViewport({ ratio: 1 });
+      await full.press("Escape");
+      await expect(full).toBeHidden();
+      await expect(inspect).toBeFocused();
+      await cancel.click();
+      await expect(reference).toHaveCount(0);
+      await expect(cite).toBeVisible();
     }
   );
 }
 
-test("select the last manual SQL preview with its success or failure status", async ({
+test("editing SQL excludes stale successful and failed previews from automatic context", async ({
   page,
 }) => {
   const openings = await serveAnswers(page, [
@@ -202,29 +279,19 @@ test("select the last manual SQL preview with its success or failure status", as
   const panel = await openAssistant(page, "SQL 助手");
   const drawer = page.locator(".sql-drawer-fullscreen:visible");
   const draft = drawer.locator(".cm-content");
-  const source = panel.getByRole("combobox", { name: "本轮引用来源" });
-  for (const [i, label] of [
-    "上次预览的 SQL · 成功",
-    "上次预览的 SQL · 失败",
-  ].entries()) {
-    await draft.fill(sql[i]);
+  for (const [i, query] of sql.entries()) {
+    await draft.fill(query);
     await button(drawer, "运行").click();
-    await expect(
-      source.getByRole("option", { name: label, exact: true })
-    ).toBeAttached();
+    if (i === 0)
+      await expect(drawer.locator(".table-scroll")).toContainText("row-secret");
+    else
+      await expect(page.getByText(/Unknown column 'missing_column'/)).toBeVisible();
     await draft.fill("SELECT 3");
-    await source.selectOption({ label });
-    await expect(panel.locator(".composer")).toContainText("结果行不进入对话");
-    await button(panel, "查看 SQL").click();
-    expect(await panel.locator(".composer pre").textContent()).toBe(sql[i]);
-    await expect(
-      panel.locator(".composer").getByRole("button", { name: /定位到/ })
-    ).toHaveCount(0);
+    await expect(panel.locator(".assistant-reference")).toHaveCount(0);
     await ask(panel, "解释依据");
-    expect(openings[i]).toMatchObject({
-      sql: sql[i],
-      preview: { outcome: i === 0 ? "SUCCESS" : "FAILED" },
-    });
+    await expect(panel.getByRole("article").nth(i)).toContainText("已完成");
+    expect(openings[i].sql).toBe("SELECT 3");
+    expect(openings[i].preview).toBeUndefined();
     expect(JSON.stringify(openings[i])).not.toContain("row-secret");
   }
 });

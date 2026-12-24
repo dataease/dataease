@@ -165,7 +165,7 @@ public class AiConversationSocket implements AiConversationSubscriptionApi {
                 send(client, body);
                 client.after = page.cursor();
                 client.lastDelivery = now;
-                if (!"RUNNING".equals(page.status())) remove(client);
+                if (!"RUNNING".equals(page.status()) && !"QUEUED".equals(page.status())) remove(client);
             } catch (Exception unavailable) {
                 // No protected body or diagnostic is sent after authority or the originating route disappears.
                 try { send(client, JSON.writeValueAsBytes(Map.of("denied", true))); }

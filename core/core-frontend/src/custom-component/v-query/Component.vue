@@ -11,9 +11,10 @@ import { ElMessage } from 'element-plus-secondary'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import QueryConditionConfiguration from './QueryConditionConfiguration.vue'
 import type { ComponentInfo } from '@/api/chart'
-import { mixColor } from '@/utils/color'
+import { colorStringToHex, mixColor } from '@/utils/color'
 import { DynamicTimeError, evaluateRuntimeDynamicDefault } from './dynamic-default-time'
 import { normalizeFixedTimeConfig } from './fixed-time-value'
+import { resolveConditionDisplayName } from './condition-display-name'
 import { infoFormat, splitConditionValues } from './options'
 import {
   onBeforeUnmount,
@@ -197,6 +198,21 @@ const tagColor = computed(() => {
   return '#f0f2f5'
 })
 
+const tagTextColor = computed(() => {
+  if (customStyle.text) return customStyle.text
+  const background = customStyle.background
+  if (!background) return ''
+  const hexColor = background.startsWith('#') ? background : colorStringToHex(background)
+  if (!hexColor) return ''
+  const raw = hexColor.slice(1)
+  const hex = raw.length === 3 ? [...raw].map(char => char + char).join('') : raw.slice(0, 6)
+  const r = parseInt(hex.slice(0, 2), 16)
+  const g = parseInt(hex.slice(2, 4), 16)
+  const b = parseInt(hex.slice(4, 6), 16)
+  if ([r, g, b].some(Number.isNaN)) return ''
+  return (r * 299 + g * 587 + b * 114) / 1000 < 140 ? '#ffffff' : ''
+})
+
 const btnPlainStyle = computed(() => {
   const style = {
     backgroundColor: 'transparent',
@@ -310,6 +326,9 @@ watch(
 const list = ref([])
 let oldList = []
 let isResetData = false
+const getConditionDisplayName = (condition, conditionList = list.value) => {
+  return resolveConditionDisplayName(condition, conditionList, t('v_query.unnamed'))
+}
 watch(
   () => props.element.propValue,
   value => {
@@ -334,7 +353,29 @@ const onComponentClick = () => {
 
 const { emitter } = useEmitt()
 const unMountSelect = shallowRef([])
+// Dynamic defaults are resolved when the query component is actually rendered: a
+// canvas load alone does not trigger the chart first-load path that resolves them.
+const initializeDynamicTimeDefaults = () => {
+  if (view.value?.configError) return
+  const baseline = new Date()
+  ;(element.value.propValue || []).forEach(next => {
+    if (
+      !next.defaultValueCheck ||
+      ![1, 7].includes(+next.displayType) ||
+      next.timeType !== 'dynamic'
+    )
+      return
+    try {
+      const value = evaluateRuntimeDynamicDefault(next, baseline)
+      next.defaultValue = value
+      next.selectValue = Array.isArray(value) ? [...value] : value
+    } catch {
+      // Legacy or invalid rules keep the saved value instead of breaking the canvas.
+    }
+  })
+}
 onBeforeMount(() => {
+  initializeDynamicTimeDefaults()
   unMountSelect.value = list.value.map(ele => ele.id)
   ;(props.element.cascade || []).forEach(ele => {
     ele.forEach(item => {
@@ -348,7 +389,9 @@ const releaseSelect = id => {
 }
 
 const fillRequireVal = arr => {
-  element.value.propValue?.forEach(next => {
+  const conditionList = element.value.propValue
+  if (!Array.isArray(conditionList)) return
+  conditionList.forEach(next => {
     if (arr.some(itx => next.checkedFields.includes(itx)) && next.required) {
       if (next.displayType === '8') {
         const {
@@ -403,12 +446,14 @@ const fillRequireVal = arr => {
 const queryDataForId = id => {
   let requiredName = ''
   let numName = ''
-  const emitterList = (element.value.propValue || [])
+  const conditionList = element.value.propValue || []
+  const resolveName = condition => getConditionDisplayName(condition, conditionList)
+  const emitterList = conditionList
     .filter(ele => ele.id === id)
     .reduce((pre, next) => {
       if (next.required) {
         if (!next.defaultValueCheck) {
-          requiredName = next.name
+          requiredName = resolveName(next)
         }
 
         if (next.displayType === '8') {
@@ -426,13 +471,13 @@ const queryDataForId = id => {
               conditionSeparatorCustom
             ).length
               ? ''
-              : next.name
+              : resolveName(next)
           } else if (conditionType === 0) {
-            requiredName = conditionValueF === '' ? next.name : ''
+            requiredName = conditionValueF === '' ? resolveName(next) : ''
           } else {
             requiredName =
               [conditionValueF || '', conditionValueS || ''].filter(ele => ele !== '').length < 2
-                ? next.name
+                ? resolveName(next)
                 : ''
           }
         } else if (next.displayType === '22') {
@@ -440,13 +485,13 @@ const queryDataForId = id => {
             (next.numValueStart !== 0 && !next.numValueStart) ||
             (next.numValueEnd !== 0 && !next.numValueEnd)
           ) {
-            requiredName = next.name
+            requiredName = resolveName(next)
           }
         } else if (
           (Array.isArray(next.selectValue) && !next.selectValue.length) ||
           (next.selectValue !== 0 && !next.selectValue)
         ) {
-          requiredName = next.name
+          requiredName = resolveName(next)
         }
       }
 
@@ -456,13 +501,13 @@ const queryDataForId = id => {
           !isNaN(next.numValueStart) &&
           next.numValueEnd < next.numValueStart
         ) {
-          numName = next.name
+          numName = resolveName(next)
         }
         if (
           [next.numValueEnd, next.numValueStart].filter(itx => ![null, undefined, ''].includes(itx))
             .length === 1
         ) {
-          requiredName = next.name
+          requiredName = resolveName(next)
         }
       }
 
@@ -494,7 +539,8 @@ const getQueryConditionWidth = () => {
 
 const getCascadeList = () => {
   const { propValue, cascade = [] } = props.element
-  const defaultValueFirstItemMap = propValue.reduce((pre, next) => {
+  const conditionList = Array.isArray(propValue) ? propValue : []
+  const defaultValueFirstItemMap = conditionList.reduce((pre, next) => {
     pre[next.id] = next.defaultValueFirstItem
     return pre
   }, {})
@@ -521,7 +567,9 @@ const isConfirmSearchNoRequiredName = id => {
   if (componentWithSure.value) return
   let requiredName = ''
   let numName = ''
-  const emitterList = (element.value.propValue || [])
+  const conditionList = element.value.propValue || []
+  const resolveName = condition => getConditionDisplayName(condition, conditionList)
+  const emitterList = conditionList
     .filter(ele => ele.id === id)
     .reduce((pre, next) => {
       if (next.displayType === '22') {
@@ -530,13 +578,13 @@ const isConfirmSearchNoRequiredName = id => {
           !isNaN(next.numValueStart) &&
           next.numValueEnd < next.numValueStart
         ) {
-          numName = next.name
+          numName = resolveName(next)
         }
         if (
           [next.numValueEnd, next.numValueStart].filter(itx => ![null, undefined, ''].includes(itx))
             .length === 1
         ) {
-          requiredName = next.name
+          requiredName = resolveName(next)
         }
       }
 
@@ -839,10 +887,12 @@ const queryData = () => {
   if (view.value?.configError) return
   let requiredName = ''
   let numName = ''
-  const emitterList = (element.value.propValue || []).reduce((pre, next) => {
+  const conditionList = element.value.propValue || []
+  const resolveName = condition => getConditionDisplayName(condition, conditionList)
+  const emitterList = conditionList.reduce((pre, next) => {
     if (next.required) {
       if (!next.defaultValueCheck) {
-        requiredName = next.name
+        requiredName = resolveName(next)
       }
 
       if (next.displayType === '8') {
@@ -860,13 +910,13 @@ const queryData = () => {
             conditionSeparatorCustom
           ).length
             ? ''
-            : next.name
+            : resolveName(next)
         } else if (conditionType === 0) {
-          requiredName = conditionValueF === '' ? next.name : ''
+          requiredName = conditionValueF === '' ? resolveName(next) : ''
         } else {
           requiredName =
             [conditionValueF || '', conditionValueS || ''].filter(ele => ele !== '').length < 2
-              ? next.name
+              ? resolveName(next)
               : ''
         }
       } else if (next.displayType === '22') {
@@ -874,13 +924,13 @@ const queryData = () => {
           (next.numValueEnd !== 0 && !next.numValueEnd) ||
           (next.numValueStart !== 0 && !next.numValueStart)
         ) {
-          requiredName = next.name
+          requiredName = resolveName(next)
         }
       } else if (
         (Array.isArray(next.selectValue) && !next.selectValue.length) ||
         (next.selectValue !== 0 && !next.selectValue)
       ) {
-        requiredName = next.name
+        requiredName = resolveName(next)
       }
     }
 
@@ -890,13 +940,13 @@ const queryData = () => {
         !isNaN(next.numValueStart) &&
         next.numValueEnd < next.numValueStart
       ) {
-        numName = next.name
+        numName = resolveName(next)
       }
       if (
         [next.numValueEnd, next.numValueStart].filter(itx => ![null, undefined, ''].includes(itx))
           .length === 1
       ) {
-        requiredName = next.name
+        requiredName = resolveName(next)
       }
     }
     const keyList = getKeyList(next)
@@ -984,6 +1034,7 @@ const autoStyle = computed(() => {
   <div
     v-else
     class="v-query-container"
+    :class="{ 'custom-tag-text': !!tagTextColor }"
     ref="vQueryRef"
     :style="autoStyle"
     @keydown.stop
@@ -1161,6 +1212,18 @@ const autoStyle = computed(() => {
 
   :deep(.ed-tag) {
     --ed-tag-font-size: v-bind(boxWidth);
+  }
+
+  &.custom-tag-text {
+    :deep(.ed-select__selection .ed-tag) {
+      --ed-tag-text-color: v-bind(tagTextColor) !important;
+    }
+
+    :deep(.ed-select__selection .ed-tag .ed-tag__content),
+    :deep(.ed-select__selection .ed-tag .ed-tag__close),
+    :deep(.ed-select__selection .ed-tag .ed-select__tags-text) {
+      color: v-bind(tagTextColor) !important;
+    }
   }
 
   :deep(.ed-select-v2),

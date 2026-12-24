@@ -7,6 +7,7 @@ import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.dto.TableField;
 import org.apache.commons.lang3.StringUtils;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -97,6 +98,26 @@ public abstract class EngineProvider {
     public abstract String dropView(String name);
 
     public abstract String replaceTable(String name, CoreDeEngine engine);
+
+    /** 换表的一步；inverse 为空表示该步无法补偿。 */
+    public record TableSwitchStep(String forward, String inverse) { }
+
+    /**
+     * 返回按顺序执行的换表步骤。默认返回空，调用方回退到 {@link #replaceTable(String, CoreDeEngine)} 的旧路径。
+     * 步骤中不应包含对旧表数据的不可逆 DROP；旧表在切换提交成功后由调用方延迟清理。
+     */
+    public List<TableSwitchStep> switchSteps(String name, CoreDeEngine engine) {
+        return Collections.emptyList();
+    }
+
+    /**
+     * 该方言的 DDL 是否能随 JDBC 事务一起回滚。H2 的 DDL 隐式提交、MySQL/Oracle/DM/StarRocks 同理，
+     * rollback 不能撤销已执行的换表步骤，需要在回滚后按 inverse 补偿；PostgreSQL/SQL Server 等
+     * 支持事务性 DDL，回滚成功后不应重复补偿。
+     */
+    public boolean transactionalDdl() {
+        return false;
+    }
 
     /** 换表失败后的补偿 SQL；返回 null 表示该方言不提供自动恢复。 */
     public String restoreTable(String name, CoreDeEngine engine) {

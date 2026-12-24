@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_delete_trash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
 import icon_refresh_outlined from '@/assets/svg/icon_refresh_outlined.svg'
 import icon_describe_outlined from '@/assets/svg/icon_describe_outlined.svg'
-import { computed, h, onMounted, ref, watch } from 'vue'
+import { computed, h, nextTick, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import FixedSizeList from 'element-plus-secondary/es/components/virtual-list/src/components/fixed-size-list.mjs'
 import { timestampFormatDate } from '@/views/visualized/data/dataset/form/util'
@@ -56,6 +57,16 @@ const activeTables = computed(() => semantics.value.tables.filter(table => table
 const currentTable = computed(() =>
   activeTables.value.find(table => table.tableName === selectedTable.value)
 )
+const descriptionRef = ref<HTMLElement>()
+const descriptionExpanded = ref(false)
+const descriptionOverflowing = ref(false)
+const syncDescriptionOverflow = () => {
+  descriptionExpanded.value = false
+  nextTick(() => {
+    const el = descriptionRef.value
+    descriptionOverflowing.value = !!el && el.scrollHeight > el.clientHeight + 1
+  })
+}
 const activeTableNames = computed(() => new Set(activeTables.value.map(table => table.tableName)))
 const membershipOptions = computed(() => {
   const options = new Map(tables.value.map(table => [table.tableName, table]))
@@ -159,11 +170,14 @@ const completedCount = computed(
         field.valueReferences?.length
     ).length
 )
-const refreshSemantics = async () => {
+// Returning to a running task can start a refresh before the initial list request settles.
+let listRequest = 0
+const refreshSemantics = async (request: number) => {
   const [{ data }, { data: relations }] = await Promise.all([
     getDatasourceSemantics(props.datasourceId),
     listDatasourceRelations(props.datasourceId)
   ])
+  if (request !== listRequest) return
   const counts = new Map<string, number>()
   for (const relation of relations) {
     for (const table of new Set([relation.leftTable, relation.rightTable])) {
@@ -176,14 +190,15 @@ const refreshSemantics = async () => {
 }
 
 const load = async () => {
+  const request = ++listRequest
   loading.value = true
   loadFailed.value = false
   try {
-    await refreshSemantics()
+    await refreshSemantics(request)
   } catch {
-    loadFailed.value = true
+    if (request === listRequest) loadFailed.value = true
   } finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 
@@ -322,6 +337,7 @@ const fieldColumns = computed(() => [
   ...(props.canManage ? [{ key: 'actions', title: tr('actions'), width: 180 }] : [])
 ])
 const fieldsVisible = ref(false)
+watch([currentTable, fieldsVisible], syncDescriptionOverflow)
 const currentPage = ref(1)
 const pageSize = ref(10)
 const tableSearch = ref('')
@@ -375,7 +391,11 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
 
 <template>
   <section v-loading="loading" class="metadata-panel metadata-semantic-panel">
-    <el-empty v-if="loadFailed" :description="tr('loadFailed')">
+    <el-empty
+      v-if="loadFailed"
+      :image="emptyStateIcons['load-failed']"
+      :description="tr('loadFailed')"
+    >
       <el-button @click="load">{{ tr('retry') }}</el-button>
     </el-empty>
     <template v-else>
@@ -445,12 +465,20 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
               ></template
             >
           </el-table-column>
-          <el-table-column
-            prop="description"
-            :label="tr('description')"
-            min-width="240"
-            show-overflow-tooltip
-          />
+          <el-table-column prop="description" :label="tr('description')" min-width="240">
+            <template #default="{ row }"
+              ><el-tooltip
+                effect="dark"
+                placement="top"
+                popper-class="metadata-content-tooltip"
+                :disabled="!row.description?.trim()"
+                ><template #content
+                  ><div class="metadata-tooltip-scroll">{{ row.description }}</div></template
+                >
+                <div class="metadata-list-description">{{ row.description }}</div></el-tooltip
+              ></template
+            >
+          </el-table-column>
           <el-table-column :label="tr('semanticSource')" min-width="110"
             ><template #default="{ row }"
               ><el-tag
@@ -554,9 +582,24 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
             }}</span>
           </div>
           <div class="metadata-secondary metadata-section">{{ tr('description') }}</div>
-          <div class="metadata-label metadata-description">
+          <div
+            ref="descriptionRef"
+            class="metadata-label metadata-description"
+            :class="{ 'metadata-description-collapsed': !descriptionExpanded }"
+          >
             {{ currentTable.description || tr('noDescription') }}
           </div>
+          <el-button
+            v-if="descriptionOverflowing"
+            class="metadata-description-toggle"
+            link
+            type="primary"
+            :aria-expanded="descriptionExpanded"
+            @click="descriptionExpanded = !descriptionExpanded"
+            >{{
+              descriptionExpanded ? tr('collapseDescription') : tr('expandDescription')
+            }}</el-button
+          >
           <div class="metadata-secondary metadata-section">
             <el-tag
               :type="
@@ -579,6 +622,8 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
               }}
             </el-tag>
           </div>
+        </div>
+        <div class="metadata-field-header">
           <div class="metadata-heading metadata-field-heading">
             <strong class="metadata-label"
               >{{ tr('fieldSemantics') }} {{ detail ? fields.length : '' }}</strong
@@ -595,7 +640,12 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
           </div>
         </div>
         <div v-loading="detailLoading" class="metadata-virtual-list">
-          <el-empty v-if="detailFailed" :description="tr('loadFailed')" :image-size="64">
+          <el-empty
+            v-if="detailFailed"
+            :image="emptyStateIcons['load-failed']"
+            :description="tr('loadFailed')"
+            :image-size="64"
+          >
             <el-button @click="loadDetail">{{ tr('retry') }}</el-button>
           </el-empty>
           <el-auto-resizer v-else-if="detail">
@@ -627,8 +677,12 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
                     effect="dark"
                     placement="top"
                     popper-class="metadata-content-tooltip"
-                    :content="row.businessName || tr('incomplete')"
-                    ><div class="metadata-description">
+                    ><template #content
+                      ><div class="metadata-tooltip-scroll">
+                        {{ row.businessName || tr('incomplete') }}
+                      </div></template
+                    >
+                    <div class="metadata-description">
                       <div v-if="row.businessName?.trim()">{{ row.businessName }}</div>
                       <div v-else class="metadata-physical-comment">{{ tr('incomplete') }}</div>
                     </div></el-tooltip
@@ -638,12 +692,16 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
                     effect="dark"
                     placement="top"
                     popper-class="metadata-content-tooltip"
-                    :content="
-                      [row.description, row.aliases ? tr('aliases') + ' · ' + row.aliases : '']
-                        .filter(Boolean)
-                        .join('\n')
-                    "
-                    ><div class="metadata-description">
+                    ><template #content
+                      ><div class="metadata-tooltip-scroll">
+                        {{
+                          [row.description, row.aliases ? tr('aliases') + ' · ' + row.aliases : '']
+                            .filter(Boolean)
+                            .join('\n')
+                        }}
+                      </div></template
+                    >
+                    <div class="metadata-description">
                       <div v-if="row.description?.trim()">{{ row.description }}</div>
                       <div v-if="row.aliases" class="metadata-secondary">
                         {{ tr('aliases') }} · {{ row.aliases }}
@@ -655,14 +713,18 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
                     effect="dark"
                     placement="top"
                     popper-class="metadata-content-tooltip"
-                    :content="
-                      (row.valueReferences ?? [])
-                        .map(item =>
-                          item.meaning ? `${item.value} → ${item.meaning}` : item.value
-                        )
-                        .join('、') || '-'
-                    "
-                    ><div
+                    ><template #content
+                      ><div class="metadata-tooltip-scroll">
+                        {{
+                          (row.valueReferences ?? [])
+                            .map(item =>
+                              item.meaning ? `${item.value} → ${item.meaning}` : item.value
+                            )
+                            .join('、') || '-'
+                        }}
+                      </div></template
+                    >
+                    <div
                       class="metadata-description"
                       :class="{ 'metadata-empty-reference': !row.valueReferences?.length }"
                     >
@@ -720,7 +782,11 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
                   </template>
                 </template>
                 <template #empty>
-                  <el-empty :description="tr('noFields')" :image-size="64" />
+                  <el-empty
+                    :image="emptyStateIcons['no-data']"
+                    :description="tr('noFields')"
+                    :image-size="64"
+                  />
                 </template>
               </el-table-v2>
             </template>
@@ -831,6 +897,7 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
         </div>
         <el-empty
           v-else
+          :image="emptyStateIcons[membershipOptions.length ? 'no-results' : 'no-data']"
           :image-size="72"
           :description="
             tr(membershipOptions.length ? 'noMatchingPhysicalTables' : 'noPhysicalTables')
@@ -1021,8 +1088,27 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
 
 .metadata-overview {
   flex-shrink: 0;
-  max-height: 65%;
+  max-height: 40%;
   overflow: auto;
+
+  > .metadata-description {
+    line-height: 22px;
+  }
+}
+
+.metadata-description-collapsed {
+  max-height: 66px;
+  overflow: hidden;
+}
+
+.metadata-description-toggle {
+  height: 22px;
+  padding: 0;
+  margin-top: 4px;
+}
+
+.metadata-field-header {
+  flex-shrink: 0;
 }
 
 .metadata-virtual-list {

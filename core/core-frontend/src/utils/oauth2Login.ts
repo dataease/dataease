@@ -12,7 +12,7 @@ interface PendingAuthorization {
   expiresAt: number
 }
 
-interface Authorization {
+export interface Authorization {
   state: string
   authEndpoint: string
   clientId: string
@@ -21,6 +21,28 @@ interface Authorization {
   codeKey?: string
   codeChallenge?: string
   codeChallengeMethod?: string
+}
+
+export const normalizeOauth2CodeKey = (key?: string) => (key && key !== 'null' ? key : 'code')
+
+export const oauth2AuthorizationUrl = (data: Authorization) => {
+  const url = new URL(data.authEndpoint)
+  if (!['https:', 'http:'].includes(url.protocol)) throw new Error('Invalid OAuth2 endpoint')
+  url.searchParams.set('response_type', 'code')
+  url.searchParams.set('client_id', data.clientId)
+  // Accept legacy encoded separators without double-encoding them in URLSearchParams.
+  url.searchParams.set('scope', data.scope.replace(/%20/g, ' '))
+  url.searchParams.set('state', data.state)
+  url.searchParams.set('redirect_uri', data.redirectUri)
+  if (data.codeChallenge) {
+    if (data.codeChallengeMethod !== 'S256') throw new Error('Invalid PKCE method')
+    url.searchParams.set('code_challenge', data.codeChallenge)
+    url.searchParams.set('code_challenge_method', 'S256')
+  } else {
+    url.searchParams.delete('code_challenge')
+    url.searchParams.delete('code_challenge_method')
+  }
+  return url.toString()
 }
 
 const pending = (state: string): PendingAuthorization | null => {
@@ -51,31 +73,16 @@ export const prepareOauth2Login = async (): Promise<string> => {
     const res = await request.get({ url: '/oauth2/auth', headers })
     const data = res.data as Authorization
     if (!data || !STATE.test(data.state)) throw new Error('Invalid OAuth2 authorization')
-    const url = new URL(data.authEndpoint)
-    if (!['https:', 'http:'].includes(url.protocol)) throw new Error('Invalid OAuth2 endpoint')
-    url.searchParams.set('response_type', 'code')
-    url.searchParams.set('client_id', data.clientId)
-    // Accept legacy encoded separators without double-encoding them in URLSearchParams.
-    url.searchParams.set('scope', data.scope.replace(/%20/g, ' '))
-    url.searchParams.set('state', data.state)
-    url.searchParams.set('redirect_uri', data.redirectUri)
-    if (data.codeChallenge) {
-      if (data.codeChallengeMethod !== 'S256') throw new Error('Invalid PKCE method')
-      url.searchParams.set('code_challenge', data.codeChallenge)
-      url.searchParams.set('code_challenge_method', 'S256')
-    } else {
-      url.searchParams.delete('code_challenge')
-      url.searchParams.delete('code_challenge_method')
-    }
+    const url = oauth2AuthorizationUrl(data)
     localStorage.setItem(
       PREFIX + data.state,
       JSON.stringify({
         headers,
-        codeKey: data.codeKey && data.codeKey !== 'null' ? data.codeKey : 'code',
+        codeKey: normalizeOauth2CodeKey(data.codeKey),
         expiresAt: Date.now() + TTL
       } satisfies PendingAuthorization)
     )
-    return url.toString()
+    return url
   } catch (error) {
     clearPlatformLogin(headers)
     throw error

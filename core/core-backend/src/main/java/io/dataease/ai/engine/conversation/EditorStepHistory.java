@@ -7,20 +7,35 @@ import io.dataease.ai.engine.conversation.AiConversationScene.HistoricalStep;
 
 /** A session's ordered editor answers, including stopped attempts and answers with no tools. */
 final class EditorStepHistory {
-    record Answer(String executionId, Context context, List<HistoricalStep> steps) {
+    record Answer(String executionId, Context context, List<HistoricalStep> steps, EditorDialogue.Exchange dialogue) {
         Answer { steps = List.copyOf(steps); }
     }
 
     // Frozen contexts of the same editor conversation share answer order, even when the user
-    // manually retries an older execution. The dialogue prompt for a retry still uses its own branch.
-    private final Map<String, Answer> executions = new LinkedHashMap<>();
+    // manually retries an older execution. Only the retry itself uses its frozen input.
+    private final SequencedMap<String, Answer> executions = new LinkedHashMap<>();
 
-    synchronized void record(String executionId, Context context, List<HistoricalStep> steps) {
-        executions.put(executionId, new Answer(executionId, context, steps));
+    synchronized int record(String executionId, Context context, List<HistoricalStep> steps) {
+        executions.put(executionId, new Answer(executionId, context, steps, null));
+        return executions.size();
+    }
+
+    synchronized void complete(String id, List<HistoricalStep> steps, EditorDialogue.Exchange dialogue) {
+        executions.put(id, new Answer(id, executions.get(id).context(), steps, dialogue));
     }
 
     synchronized List<Answer> answers() { return List.copyOf(executions.values()); }
     synchronized int size() { return executions.size(); }
+
+    synchronized List<String> previousReadTables(Context target) {
+        if (executions.isEmpty()) return List.of();
+        var previous = executions.lastEntry().getValue();
+        var origin = previous.context();
+        if (previous.dialogue() == null || !"COMPLETED".equals(previous.dialogue().facts().get("status"))
+                || !target.resourceId().equals(origin.resourceId()) || !target.revision().equals(origin.revision())
+                || target.isCross() != origin.isCross()) return List.of();
+        return previous.steps().stream().map(EditorStepSearch::readTable).filter(Objects::nonNull).distinct().toList();
+    }
 
     static Map<String, Object> found(int answerNumber, Context context, HistoricalStep original, Map<String, Object> evidence) {
         var selected = new LinkedHashMap<String, Object>();

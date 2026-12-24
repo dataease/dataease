@@ -101,7 +101,21 @@ public class CoreBusinessMoveRegression {
             require(writes.get() == 0 && recentCount.get() == 0 && changed.get() == 0);
             em.getTransaction().commit();
             plan[0] = new ResourceMovePlan(0L, 1L, 1L, List.of(10L, 11L), false, false);
+            // A stale client parent and inconsistent stored parents require different guidance.
+            opts.setExpectedSourcePid(9L);
+            em.getTransaction().begin();
+            writes.set(0);
+            try {
+                store.move(BusiResourceEnum.PANEL, 10L, 20L, opts);
+                throw new AssertionError("expected stale parent rejection");
+            } catch (DEException expected) {
+                require(expected.getCode() == 50005 && "i18n_error_conflict".equals(expected.getMessageKey()));
+            }
+            require(writes.get() == 0);
+            em.getTransaction().rollback(); em.clear();
+            opts.setExpectedSourcePid(0L);
             for (String mutation : List.of(
+                    "update data_visualization_info set pid=9 where id=10",
                     "update data_visualization_info set org_id=null where id=10",
                     "update data_visualization_info set org_id=3 where id=11",
                     "update per_busi_resource set org_id=null where id=11",
@@ -122,11 +136,13 @@ public class CoreBusinessMoveRegression {
                     throw new AssertionError("expected inconsistency: " + mutation);
                 } catch (DEException expected) {
                     require(expected.getCategory() == io.dataease.exception.ErrorCategory.CONFLICT);
+                    require("i18n_move_visualization_metadata_mismatch".equals(expected.getMessageKey()));
                 }
                 require(writes.get() == 0 && recentCount.get() == 0 && changed.get() == 0);
                 em.getTransaction().rollback(); em.clear();
             }
             em.getTransaction().begin();
+            opts.setExpectedSourcePid(null);
             em.createQuery("update DataVisualizationInfo set orgId=null").executeUpdate();
             em.createQuery("update SnapshotDataVisualizationInfo set orgId=null").executeUpdate();
             em.createQuery("update PerBusiResource set orgId=null").executeUpdate();

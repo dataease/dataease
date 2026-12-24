@@ -16,6 +16,7 @@ public class SystemSettingUtils {
                 XpackSettingConstants.ALLOW_SELF_MODIFY_PWD,
                 XpackSettingConstants.PLATFORM_RID,
                 XpackSettingConstants.DEFAULT_LOGIN,
+                XpackSettingConstants.LOCAL_LOGIN_SCOPE,
                 XpackSettingConstants.THRESHOLD_LOG_LIVE_TIME,
                 XpackSettingConstants.DATA_FILLING_LOG_LIVE_TIME,
                 XpackSettingConstants.EMBEDDED_EXPORT_MODE,

@@ -61,12 +61,16 @@ public final class PhysicalTableCatalog {
                 && labels.keySet().stream().anyMatch(other -> !name.equals(other) && name.equalsIgnoreCase(other));
     }
 
+    static boolean usesDatabaseAsNamespace(String type) {
+        return Set.of("mysql", "mariadb", "TiDB").contains(type);
+    }
+
     public static String configuredNamespace(String type, String configuration) {
         if (configuration == null || DatasourceConfiguration.usesDeEngine(type)) return null;
         try {
             var source = JSON.readTree(configuration);
             if (source == null || !source.isObject()) return null;
-            if (Set.of("mysql", "mariadb", "TiDB").contains(type)) {
+            if (usesDatabaseAsNamespace(type)) {
                 if ("jdbcUrl".equalsIgnoreCase(source.path("urlType").asText())) {
                     var jdbc = MYSQL_DATABASE.matcher(source.path("jdbcUrl").asText());
                     return jdbc.matches() ? jdbc.group(1) : null;

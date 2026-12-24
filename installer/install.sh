@@ -39,6 +39,11 @@ function db_defaults() {
          DB_DEFAULT_PARAMS="connectTimeout=10"
          DB_DRIVER_PATTERN="postgresql-*.jar"
          ;;
+      gaussdb)
+         DB_DEFAULT_PORT=5432
+         DB_DEFAULT_PARAMS="sslmode=disable&connectTimeout=10"
+         DB_DRIVER_PATTERN="gaussdb*.jar"
+         ;;
       oracle)
          DB_DEFAULT_PORT=1521
          DB_DEFAULT_PARAMS="useUnicode=true&characterEncoding=UTF-8"
@@ -81,7 +86,7 @@ function set_database_profile() {
       profile="${profile#"${profile%%[![:space:]]*}"}"
       profile="${profile%"${profile##*[![:space:]]}"}"
       case "$profile" in
-         mysql|pg|oracle|dm|kingbase|sqlserver|greatsql)
+         mysql|pg|oracle|dm|kingbase|sqlserver|greatsql|gaussdb)
             [[ "$database_profile_set" == true ]] && continue
             profile="$DE_DB_TYPE"
             database_profile_set=true
@@ -180,8 +185,9 @@ function prompt_database_config() {
    echo -e "  5) Kingbase (人大金仓)"
    echo -e "  6) SQLServer"
    echo -e "  7) GreatSQL"
+   echo -e "  8) GaussDB (华为 GaussDB，PostgreSQL 兼容，UTF8)"
    local answer
-   read_db_input -p "请输入序号 [1-7]，默认 1 (MySQL): " answer
+   read_db_input -p "请输入序号 [1-8]，默认 1 (MySQL): " answer
    case "${answer:-1}" in
       2) DE_DB_TYPE=pg ;;
       3) DE_DB_TYPE=oracle ;;
@@ -189,6 +195,7 @@ function prompt_database_config() {
       5) DE_DB_TYPE=kingbase ;;
       6) DE_DB_TYPE=sqlserver ;;
       7) DE_DB_TYPE=greatsql ;;
+      8) DE_DB_TYPE=gaussdb ;;
       *) DE_DB_TYPE=mysql ;;
    esac
 
@@ -234,6 +241,7 @@ function copy_db_driver() {
       log_content "[错误] 安装包必须包含唯一的 ${DE_DB_TYPE} 驱动（${DB_DRIVER_PATTERN}），实际找到 ${#driver_sources[@]} 个"
       return 1
    fi
+   [[ "${1:-}" == "--check" ]] && return 0
    driver_source="${driver_sources[0]}"
    local driver_name="${driver_source##*/}"
    local driver_target="${DE_RUN_BASE}/data/driver"
@@ -332,6 +340,21 @@ function check_and_prepare_env_params() {
    fi
    set +a
 
+   # 全新安装生成随机 admin 初始密码，写入 .env 后重启/升级复用，避免使用公开默认密码。
+   if [[ "$INSTALL_TYPE" == "install" && -z "${DE_ADMIN_PWD:-}" ]]; then
+      local generated_pwd
+      generated_pwd=$(uuidgen 2>/dev/null | tr -d '-' || cat /proc/sys/kernel/random/uuid 2>/dev/null | tr -d '-')
+      if [[ -z "$generated_pwd" ]]; then
+         generated_pwd=$(openssl rand -hex 16 2>/dev/null)
+      fi
+      if [[ -n "$generated_pwd" ]]; then
+         DE_ADMIN_PWD="DE-${generated_pwd}"
+      else
+         DE_ADMIN_PWD="DataEase@123456"
+      fi
+      export DE_ADMIN_PWD
+   fi
+
    prompt_database_config
    set_database_profile
    validate_database_password || exit 1
@@ -396,6 +419,8 @@ function prepare_de_run_base() {
    mkdir -p ${DE_RUN_BASE}
    log_content "复制安装文件到运行目录"
    cp -r ./dataease/* ${DE_RUN_BASE}/
+   mkdir -p "$DE_RUN_BASE/licenses" || return 1
+   install -m 0644 "$CURRENT_DIR"/{LICENSE,COPYING,THIRD-PARTY-NOTICES} "$DE_RUN_BASE/licenses/" || return 1
 
    cd $DE_RUN_BASE
    write_private_config "$DE_RUN_BASE/.env" write_de_environment || return 1
@@ -671,19 +696,33 @@ function start_de_service() {
    echo
    if [[ $INSTALL_TYPE != "upgrade" ]];then
       echo -e "======================= 安装完成 =======================\n" 2>&1 | tee -a ${CURRENT_DIR}/install.log
-      echo -e "系统登录信息如下:\n\t访问地址: http://服务器IP:$access_port\n\t用户名: admin\n\t初始密码: DataEase@123456" 2>&1 | tee -a ${CURRENT_DIR}/install.log
+      echo -e "系统登录信息如下:\n\t访问地址: http://服务器IP:$access_port\n\t用户名: admin\n\t初始密码: ${DE_ADMIN_PWD:-DataEase@123456}" 2>&1 | tee -a ${CURRENT_DIR}/install.log
    else
       echo -e "======================= 升级完成 =======================\n" 2>&1 | tee -a ${CURRENT_DIR}/install.log
    fi
 }
 
 function main() {
+   local notice
+   for notice in LICENSE COPYING THIRD-PARTY-NOTICES; do
+      if [[ ! -s "$CURRENT_DIR/$notice" ]]; then
+         echo "安装包缺少 $notice，请使用完整安装包" >&2
+         exit 1
+      fi
+   done
    source "$CURRENT_DIR/dataease/bin/sync-auth.sh" || {
       echo "同步鉴权准备组件缺失，请使用完整安装包，安装或升级已停止" >&2
       exit 1
    }
    check_and_prepare_env_params
    set_run_base_path
+   if [[ "$DE_DB_TYPE" == "gaussdb" ]]; then
+      if [[ "$DE_EXTERNAL_DB" != "true" || -z "${DE_DB_SCHEMA:-}" ]]; then
+         log_content "[错误] GaussDB 需使用外部数据库并指定已创建的 DE_DB_SCHEMA"
+         exit 1
+      fi
+      copy_db_driver --check || exit 1
+   fi
    prepare_sync_auth || exit 1
    if [[ "$INSTALL_TYPE" == "upgrade" ]]; then
       sync_auth_prepare_images "$CURRENT_DIR" || exit 1

@@ -38,7 +38,6 @@ export interface AiCalcFieldSuggestion {
     | 'DETAIL_PASS'
     | 'NO_PREVIEW_ROWS'
     | 'AGGREGATE_PLACEHOLDER'
-    | 'MANUAL_VALIDATION_REQUIRED'
     | 'INVALID'
     | 'PREVIEW_FAILED'
   function?: string | null
@@ -50,6 +49,7 @@ export interface AiCalcFieldSuggestion {
     | 'preview_authentication_failed'
     | 'preview_permission_denied'
     | 'preview_connection_failed'
+    | 'preview_timeout'
     | 'preview_unavailable'
     | 'no_preview_rows'
     | ''
@@ -96,18 +96,23 @@ export const openConversation = (
       | 'visualization-read'
     interpretation?: Omit<VisualizationRead, 'resourceId'>
     visualization?: VisualizationOpen
+    datasetId?: string
+    datasetDraftId?: string
     calcField?: AiCalcFieldDraft
     resourceId: string
     editorId: string
     sql: string
     isCross?: boolean
+    sqlVariableDetails?: string
     systemVariableNames?: string[]
+    systemVariableIds?: Record<string, string>
     preview?: AiSqlPreview & {
       currentRevision: number
       currentResourceId?: string
       currentIsCross?: boolean
     }
     openKey?: string
+    lookupOnly?: boolean
     previousSessionId?: string
     previousExecutionId?: string
     suggestionReference?: AiSuggestionReference
@@ -124,7 +129,12 @@ export const openConversation = (
   )
 export const sendConversationTurn = (id: string, contextVersion: string, text: string) =>
   data<AiConversationAnswer>(
-    request.post({ url: `/ai/conversations/${id}/turns`, data: { contextVersion, text } })
+    request.post({
+      url: `/ai/conversations/${id}/turns`,
+      data: { contextVersion, text },
+      // Admission can wait up to 10 minutes before a two-hour run. Allow time for delivery.
+      timeout: (10 + 120 + 1) * 60_000
+    })
   )
 export const cancelConversationOpening = (openKey: string) =>
   request.delete({
@@ -138,11 +148,18 @@ export const closeConversation = (id: string, userInitiated = false) =>
     handleErrorLocally: true
   })
 
-export interface AiConversationExecution {
+interface AiConversationTiming {
+  acceptedAt?: number | null
+  queueDeadline?: number | null
+  startedAt?: number | null
+  deadline?: number | null
+  question?: string | null
+}
+export interface AiConversationExecution extends AiConversationTiming {
   sessionId: string
   executionId: string
   contextVersion: string
-  status: 'RUNNING' | 'COMPLETED' | 'CANCELLED' | 'FAILED'
+  status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'CANCELLED' | 'FAILED'
   deadline: number
   context?: AiConversationSession
   taskId?: string
@@ -207,6 +224,8 @@ export interface AiSqlTableEvidence {
 export interface AiAssistanceResult {
   candidateId?: string
   evidence?: AiSqlTableEvidence[] | null
+  sqlValidation?: 'PREVIEW_PASS' | 'NO_PREVIEW_ROWS' | null
+  sqlValidationReason?: 'parameters_skipped' | null
   calcField?: AiCalcFieldSuggestion
   visualization?: AuthoringPlan
   type: 'EXPLANATION' | 'SQL_SUGGESTION' | 'CALC_FIELD_SUGGESTION' | 'VISUALIZATION_PLAN'
@@ -224,7 +243,8 @@ export interface AiAnswerMetering {
   outputTokens: number | null
   usageStatus: 'COMPLETE' | 'PARTIAL' | 'MISSING'
 }
-export interface AiConversationEvents {
+export interface AiConversationEvents extends AiConversationTiming {
+  diagnosticId?: string
   metering?: AiAnswerMetering | null
   sessionId: string
   executionId: string
@@ -262,12 +282,13 @@ export const startConversationExecution = (
   submissionKey?: string,
   generationBasis?: AiGenerationBasis,
   subscription?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  choice?: { answerNumber: number; optionNumber: number; text: string }
 ) =>
   data<AiConversationExecution>(
     request.post({
       url: `/ai/conversations/${id}/executions`,
-      data: { contextVersion, text, submissionKey, generationBasis, subscription },
+      data: { contextVersion, text, submissionKey, generationBasis, subscription, choice },
       signal,
       handleErrorLocally: true
     })

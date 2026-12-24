@@ -1,5 +1,10 @@
 export const DataEaseToolbarUIZhCN = {
   'dataease-spreadsheet': {
+    replaceBlocked: {
+      detail: '{0}。匹配项包含明细表中的只读单元格。',
+      pivot: '{0}。匹配项包含透视表中的只读单元格。',
+      both: '{0}。匹配项包含明细表和透视表中的只读单元格。'
+    },
     menu: {
       add: '添加',
       insert: '插入',

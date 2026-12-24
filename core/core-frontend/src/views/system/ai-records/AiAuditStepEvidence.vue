@@ -37,7 +37,20 @@ const technicalFields = computed(() => {
     { key: 'corrections', value: step.corrections },
     { key: 'safe_error', value: step.errorCode },
     { key: 'step_id', value: step.stepId },
-    { key: 'model', value: step.kind === 'MODEL' ? step.modelIdentifier ?? step.modelId : null },
+    {
+      key: 'model_name',
+      label: t('ai_service.model_name'),
+      value: step.kind === 'MODEL' ? step.modelName : null
+    },
+    {
+      key: 'identifier',
+      label: t('ai_service.identifier'),
+      value: step.kind === 'MODEL' ? step.modelIdentifier : null
+    },
+    {
+      key: 'model',
+      value: step.kind === 'MODEL' && !step.modelName && !step.modelIdentifier ? step.modelId : null
+    },
     { key: 'tokens', value: step.kind === 'MODEL' ? formatTokenUsage(step.tokenUsage) : null },
     { key: 'entry_id', value: step.id },
     { key: 'model_revision', value: step.modelRevision },
@@ -115,7 +128,7 @@ onBeforeUnmount(() => request?.abort())
     <div :key="activeTab + view" class="ai-audit-evidence-content">
       <dl v-if="activeTab === 'technical'" class="ai-audit-step-fields">
         <div v-for="field in technicalFields" :key="field.key">
-          <dt>{{ tr(field.key) }}</dt>
+          <dt>{{ field.label ?? tr(field.key) }}</dt>
           <dd>{{ field.value }}</dd>
         </div>
       </dl>
@@ -141,8 +154,8 @@ onBeforeUnmount(() => request?.abort())
         />
       </div>
       <pre v-else-if="rawBody" class="ai-audit-body" tabindex="0">{{ jsonBody }}</pre>
-      <p v-else class="ai-audit-empty-body">
-        {{ tr(activeTab === 'technical' ? 'usage_unknown' : 'evidence_empty') }}
+      <p v-else-if="activeTab !== 'technical'" class="ai-audit-empty-body">
+        {{ tr('evidence_empty') }}
       </p>
     </div>
   </div>

@@ -12,20 +12,18 @@ import io.dataease.ai.dialect.AiQueryDialect.Execution;
 import io.dataease.datasource.provider.PhysicalTableCatalog;
 import io.dataease.datasource.server.DatasourceMetadataSource;
 import io.dataease.extensions.datasource.dto.TableField;
+import io.dataease.extensions.datasource.factory.ProviderFactory;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
 import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.constant.AuthEnum;
 import io.dataease.constant.BusiResourceEnum;
-import io.dataease.exception.DEException;
-import io.dataease.exception.ErrorCategory;
 import io.dataease.extensions.datasource.dto.DatasourceDTO;
 import io.dataease.extensions.datasource.dto.DatasetTableDTO;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldRequest;
 import io.dataease.api.ai.runtime.AiPromptFingerprint;
 import io.dataease.model.BusiNodeRequest;
 import io.dataease.model.BusiNodeVO;
-import io.dataease.result.ResultCode;
 import io.dataease.system.manage.CorePermissionManage;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.beans.factory.ObjectProvider;
@@ -69,50 +67,63 @@ public class AiDatasourceTools {
         public boolean isCross() { return isCross; }
         @Nullable public DatasourceExecutionVersion executionVersion() { return executionVersion; }
 
-        /** A physical object only enters proposal scope after an authorized, current-turn field read. */
-        public void recordChecked(TableFields physical, boolean full, List<String> requested) {
-            var previous = turnCatalog.checked.get(physical.table());
-            var known = new LinkedHashMap<String, Field>();
-            if (!full && previous != null) previous.fields().forEach(field -> known.put(field.name(), field));
-            var observed = physical.fields().stream().map(Field::name).collect(java.util.stream.Collectors.toSet());
-            requested.stream().filter(name -> !observed.contains(name)).forEach(known::remove);
-            boolean unique = physical.fields().stream().map(Field::name).distinct().count() == physical.fields().size();
-            physical.fields().forEach(field -> known.put(field.name(), field));
-            boolean complete = full || previous != null && previous.complete()
-                    && previous.fields().stream().map(Field::name).toList().equals(List.copyOf(known.keySet()));
-            var directory = turnCatalog.directory;
-            boolean ambiguous = !unique || !full && previous != null && previous.ambiguous()
-                    || directory != null && directory.ambiguous(physical.table(), false);
-            boolean foldedAmbiguous = ambiguous || directory != null && directory.ambiguous(physical.table(), true);
-            turnCatalog.checked.put(physical.table(), new CheckedTable(directory == null ? null : directory.namespace(),
-                    complete, ambiguous, foldedAmbiguous, turnCatalog.ambiguousFields.getOrDefault(physical.table(), Set.of()),
-                    List.copyOf(known.values())));
+        public boolean isCandidate(String table) { return turnCatalog.candidates.contains(table); }
+        RepeatedSearch repeatedSearch(TableSearch search) { return turnCatalog.repeatedSearches.get(search); }
+        void recordSearch(TableSearch search, List<String> shown, String repeatedResult, boolean more) {
+            turnCatalog.candidates.addAll(shown);
+            turnCatalog.repeatedSearches.put(search, new RepeatedSearch(repeatedResult, more, turnCatalog.candidates.size()));
         }
 
-        public CheckedTable checkedTable(String name) {
+        // Field reads supply suggestion evidence. Only table scope controls admission to a preview.
+        public void recordChecked(TableFields physical, boolean full, List<String> requested) {
+            var fields = turnCatalog.checked.computeIfAbsent(physical.table(), ignored -> new LinkedHashSet<>());
+            if (full) fields.clear();
+            else fields.removeAll(requested);
+            physical.fields().forEach(field -> fields.add(field.name()));
+        }
+
+        public Set<String> observedFields(String name) {
             return turnCatalog.checked.get(name);
         }
 
-        public List<String> executionNamespace(String table) {
-            var checked = checkedTable(table);
-            return isCross || checked == null || checked.namespace() == null || checked.namespace().isBlank()
-                    ? List.of() : List.of(checked.namespace());
+        public boolean systemNamespace() {
+            return turnCatalog.directory != null && turnCatalog.directory.systemNamespace();
         }
 
-        public String knownTable(String reference) {
-            return turnCatalog.directory == null ? null : turnCatalog.directory.resolveTable(reference);
+        public boolean ambiguousTable(String name, boolean ignoreCase) {
+            return turnCatalog.directory != null && turnCatalog.directory.ambiguous(name, ignoreCase);
         }
+
+        public List<String> executionNamespace() {
+            var namespace = turnCatalog.directory == null ? null : turnCatalog.directory.namespace();
+            return isCross || namespace == null || namespace.isBlank() ? List.of() : List.of(namespace);
+        }
+    }
+
+    record TableSearch(String tool, Set<String> terms) {
+        TableSearch(String tool, List<String> terms) {
+            this(tool, Set.copyOf(terms.stream().map(term -> term.toLowerCase(Locale.ROOT)).toList()));
+        }
+    }
+    record RepeatedSearch(String result, boolean more, int candidateCount) {
+        // Other clues may have revealed more matches since a truncated search. Recount without paging.
+        boolean current(Scope scope) { return !more || candidateCount == scope.turnCatalog.candidates.size(); }
     }
 
     private static final class TurnCatalog {
         private PhysicalTableCatalog directory;
+        private final Set<String> candidates = new HashSet<>();
+        private final Map<TableSearch, RepeatedSearch> repeatedSearches = new HashMap<>();
         private final Map<String, TableFields> fields = new HashMap<>();
-        private final Map<String, CheckedTable> checked = new HashMap<>();
-        private final Map<String, Set<String>> ambiguousFields = new HashMap<>();
+        private final Map<String, Set<String>> checked = new HashMap<>();
     }
-    public record CheckedTable(String namespace, boolean complete, boolean ambiguous, boolean foldedAmbiguous,
-                               Set<String> ambiguousFields, List<Field> fields) {}
-    public record Datasource(String id, String name, String revision, String type) { }
+    public record Datasource(String id, String name, String revision, String type) {
+        public void checkExecutionMode(boolean isCross) {
+            if (isCross && !ProviderFactory.isCalciteDatasource(type)) {
+                throw AiErrors.located("cross_unsupported", Objects.toString(name, ""));
+            }
+        }
+    }
     public record Table(String name, String comment) { }
     public record Field(String name, String type, String comment) { }
     public record TableFields(String table, List<Field> fields) {
@@ -241,34 +252,6 @@ public class AiDatasourceTools {
             collect(node.getChildren(), result);
         }
     }
-    /** Current tree labels for selected resources that still grant READ. */
-    public Map<String, String> readableNames(Set<String> resourceIds) {
-        var identity = access.capture();
-        access.verify(identity, false);
-        var names = new HashMap<String, String>();
-        for (var resource : resources()) {
-            if (!resourceIds.contains(resource.id()) || resource.name() == null || resource.name().isBlank()) continue;
-            try {
-                requireRead(identity, Long.parseLong(resource.id()));
-                names.put(resource.id(), resource.name());
-            } catch (DEException denied) {
-                if (!unavailableName(denied)) throw denied;
-            }
-        }
-        access.verify(identity, false);
-        return names;
-    }
-
-    private boolean unavailableName(DEException denied) {
-        if (denied.getCode() == ResultCode.RESOURCE_NOT_EXIST.code()) return true;
-        for (Throwable cause = denied; cause != null; cause = cause.getCause()) {
-            if (cause instanceof DEException error
-                    && (error.getCategory() == ErrorCategory.FORBIDDEN || error.getCategory() == ErrorCategory.NOT_FOUND))
-                return true;
-        }
-        return false;
-    }
-
     public Datasource resolve(String resourceId) {
         var source = load(resourceId);
         return new Datasource(resourceId, source.getName(), revision(source), source.getType());
@@ -332,7 +315,7 @@ public class AiDatasourceTools {
             var fields = catalog.fields(table);
             current = projectPhysicalFields(table, fields);
             authorize(scope);
-            scope.turnCatalog.ambiguousFields.put(table, foldedColumnCollisions(fields));
+
             scope.turnCatalog.fields.put(table, current);
         }
         return current;
@@ -362,25 +345,21 @@ public class AiDatasourceTools {
         scope.turnCatalog.fields.remove(table);
         var fields = catalog.fields(table);
         authorize(scope);
-        if (fields == null) throw AiErrors.error("upstream_failed");
-        scope.turnCatalog.ambiguousFields.put(table, foldedColumnCollisions(fields));
+        requirePhysicalNames(fields);
+
         var selected = fields.stream().filter(field -> names.contains(field.getOriginName())).toList();
-        return projectPhysicalFields(table, selected);
+        return projectFields(table, selected, true);
     }
 
-    private Set<String> foldedColumnCollisions(List<TableField> fields) {
-        var names = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
-        var duplicates = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
-        for (var field : fields) {
-            String name = field.getOriginName();
-            if (name != null && !names.add(name)) duplicates.add(name);
-        }
-        return Collections.unmodifiableSet(duplicates);
+
+    private static void requirePhysicalNames(List<TableField> fields) {
+        if (fields == null || fields.stream().anyMatch(field -> field == null
+                || field.getOriginName() == null || field.getOriginName().isBlank()))
+            throw AiErrors.error("physical_fields_incomplete");
     }
 
     private TableFields projectPhysicalFields(String table, List<TableField> fields) {
-        if (fields == null || fields.stream().anyMatch(field -> field.getOriginName() == null || field.getOriginName().isBlank()))
-            throw AiErrors.error("upstream_failed");
+        requirePhysicalNames(fields);
         return projectFields(table, fields, true);
     }
 
@@ -439,8 +418,12 @@ public class AiDatasourceTools {
         var identity = access.capture();
         access.verify(identity, false);
         // tree 沿原业务路径取得当前工作空间范围；可见不代替对应操作授权。
-        if (resources().stream().noneMatch(resource -> resource.id().equals(resourceId))) throw AiErrors.error("forbidden");
-        requireRead(identity, id);
+        try {
+            if (resources().stream().noneMatch(resource -> resource.id().equals(resourceId))) throw AiErrors.error("forbidden");
+            requireRead(identity, id);
+        } catch (RuntimeException failure) {
+            throw AiErrors.editorPermissionFailure(failure);
+        }
         access.verify(identity, false);
         // 操作授权必须显式执行：内部 Java 调用不触发 HTTP DePermit 拦截。
         var resource = datasources.getSimpleDs(id);
@@ -453,7 +436,7 @@ public class AiDatasourceTools {
         if (identity.deployment().organizations()) {
             // 许可模式仍要求真实权限提供者；缺失或拒绝不能落入社区默认实现。
             var auth = authorization.getIfAvailable();
-            if (auth == null) throw AiErrors.error("forbidden");
+            if (auth == null) throw AiErrors.error("permission_unconfirmed");
             auth.checkAuth(request);
         } else if (!permissions.checkAuth(request)) {
             // 已验证的社区身份沿用 SQL 业务的模式感知授权入口；不调用仅许可模式可用的端点。

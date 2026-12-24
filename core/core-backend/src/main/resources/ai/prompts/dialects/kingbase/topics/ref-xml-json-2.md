@@ -167,7 +167,7 @@
 
 ### XMLPI
 
-`XMLPI({[NAME]idenfitier|EVALNAME value_expr} [, value_expr])`
+`XMLPI({[NAME] identifier|EVALNAME value_expr} [, value_expr])`
 
 示例 `SELECT XMLPI(NAME "Order analysisComp", 'imported, reconfigured, disassembled') AS "XMLPI" FROM DUAL`
 

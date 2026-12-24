@@ -77,7 +77,7 @@ public class Quota2SQLObj {
                 }
                 String fieldAlias = String.format(SQLConstants.FIELD_ALIAS_Y_PREFIX, i);
                 // 处理纵轴字段
-                SQLObj ySQLObj = getYFields(y, originField, fieldAlias);
+                SQLObj ySQLObj = getYFields(y, originField, fieldAlias, EsNumericField.applies(y, isCross, dsType));
                 if (StringUtils.equalsIgnoreCase("bar-range", meta.getChartType()) && StringUtils.equalsIgnoreCase(y.getGroupType(), "d") && y.getDeType() == 1) {
                     yFields.add(Dimension2SQLObj.getXFields(y, ySQLObj.getFieldName(), fieldAlias, isCross));
                 } else {
@@ -105,7 +105,7 @@ public class Quota2SQLObj {
         meta.setYFieldsDialect(fieldsDialect);
     }
 
-    private static SQLObj getYFields(ChartViewFieldDTO y, String originField, String fieldAlias) {
+    private static SQLObj getYFields(ChartViewFieldDTO y, String originField, String fieldAlias, boolean esNumeric) {
         String fieldName = "";
         String summary = FunctionConstant.resolveChartAggregation(y.getSummary());
         if (StringUtils.equalsIgnoreCase(y.getOriginName(), "*")) {
@@ -117,21 +117,21 @@ public class Quota2SQLObj {
                 fieldName = String.format(SQLConstants.AGG_FIELD, summary, originField);
             }
         } else {
+            // ES SQL 不支持带精度的 DECIMAL，聚合输入和舍入前的结果都要避开该转换
+            String value = esNumeric ? EsNumericField.expression(y, originField)
+                    : String.format(SQLConstants.CAST, originField, Objects.equals(y.getDeType(), DeTypeConstants.DE_INT)
+                            ? SQLConstants.DEFAULT_INT_FORMAT : SQLConstants.DEFAULT_FLOAT_FORMAT);
             if (StringUtils.equalsIgnoreCase(y.getSummary(), "avg") || StringUtils.containsIgnoreCase(y.getSummary(), "pop")) {
-                String cast = String.format(SQLConstants.CAST, originField, Objects.equals(y.getDeType(), DeTypeConstants.DE_INT) ? SQLConstants.DEFAULT_INT_FORMAT : SQLConstants.DEFAULT_FLOAT_FORMAT);
-                String agg = String.format(SQLConstants.AGG_FIELD, summary, cast);
-                String cast1 = String.format(SQLConstants.CAST, agg, SQLConstants.DEFAULT_FLOAT_FORMAT);
-                fieldName = String.format(SQLConstants.ROUND, cast1, "8");
+                String agg = String.format(SQLConstants.AGG_FIELD, summary, value);
+                String result = esNumeric ? agg : String.format(SQLConstants.CAST, agg, SQLConstants.DEFAULT_FLOAT_FORMAT);
+                fieldName = String.format(SQLConstants.ROUND, result, "8");
+            } else if (StringUtils.equalsIgnoreCase(y.getSummary(), "count_distinct")) {
+                fieldName = String.format(SQLConstants.AGG_FIELD, "COUNT", "DISTINCT " + value);
+            } else if (y.getSummary() == null) {
+                // 透视表自定义汇总不用聚合
+                fieldName = value;
             } else {
-                String cast = String.format(SQLConstants.CAST, originField, Objects.equals(y.getDeType(), DeTypeConstants.DE_INT) ? SQLConstants.DEFAULT_INT_FORMAT : SQLConstants.DEFAULT_FLOAT_FORMAT);
-                if (StringUtils.equalsIgnoreCase(y.getSummary(), "count_distinct")) {
-                    fieldName = String.format(SQLConstants.AGG_FIELD, "COUNT", "DISTINCT " + cast);
-                } else if (y.getSummary() == null) {
-                    // 透视表自定义汇总不用聚合
-                    fieldName = cast;
-                } else {
-                    fieldName = String.format(SQLConstants.AGG_FIELD, summary, cast);
-                }
+                fieldName = String.format(SQLConstants.AGG_FIELD, summary, value);
             }
         }
 

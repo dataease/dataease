@@ -1,4 +1,5 @@
 import request from '@/config/axios'
+import type { MetadataAiResult } from './datasourceMetadataAi'
 
 export interface AiAuditFilterValues {
   actorName?: string
@@ -8,13 +9,21 @@ export interface AiAuditFilterValues {
   organizationId?: string
   feature?: string
   modelId?: string
+  modelIdentifier?: string
   status?: string
 }
 
 export interface AiAuditFilterOptions {
   organizations: Array<{ id: string; label: string | null }>
   features: string[]
-  models: Array<{ id: string; label: string | null }>
+  models: Array<{
+    id: string
+    label: string | null
+    modelIdentifier?: string | null
+    deleted?: boolean
+    deletedAt?: number | null
+  }>
+  modelIdentifiers?: string[]
   statuses: string[]
 }
 
@@ -25,6 +34,23 @@ export interface AiAuditSearch extends AiAuditFilterValues {
   startedBefore?: number
   sortBy?: 'time' | 'duration'
   sortDirection?: 'asc' | 'desc'
+}
+
+export interface AiAuditFailureDetails {
+  stage?: string | null
+  httpStatus?: number | null
+  providerCode?: string | null
+  responseType?: string | null
+  fieldPath?: string | null
+  expectedType?: string | null
+  actualType?: string | null
+  reason?: string | null
+}
+
+export interface AiAuditResource {
+  id: string | null
+  path: string | null
+  status: 'AVAILABLE' | 'UNSAVED' | 'DELETED' | 'FORBIDDEN'
 }
 
 export interface AiAuditSummary {
@@ -40,17 +66,25 @@ export interface AiAuditSummary {
   resourceReference: string | null
   deploymentMode: string | null
   modelId: string | null
+  modelName?: string | null
   modelCount: number
   modelRevision: number | null
   credentialRevision: number | null
   settingRevision: number | null
   modelIdentifier: string | null
   startedAt: number | null
+  runStartedAt?: number | null
   finishedAt: number | null
   retentionExpiresAt: number | null
   status: string | null
   cancellationReason?: 'USER_CANCELLED' | 'SESSION_INVALIDATED' | null
   failureCode?: string | null
+  taskDiagnostics?:
+    | (AiAuditFailureDetails & {
+        metadata?: MetadataAiResult | null
+        failedItems?: (AiAuditFailureDetails & { item: string; errorCode: string })[] | null
+      })
+    | null
   incomplete: boolean | null
   gapCount: number | null
   lastSequence: number | null
@@ -59,6 +93,8 @@ export interface AiAuditSummary {
   organizationName: string | null
   resourceId: string | null
   resourceName: string | null
+  dataset?: AiAuditResource | null
+  datasource?: AiAuditResource | null
   durationMillis: number | null
   tokenUsage: AiAuditTokenUsage
 }
@@ -90,6 +126,7 @@ export interface AiAuditEntry {
   captureTruncated: boolean | null
   validationFailed: boolean | null
   modelId: string | null
+  modelName?: string | null
   modelRevision: number | null
   credentialRevision: number | null
   settingRevision: number | null

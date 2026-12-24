@@ -13,6 +13,8 @@ import io.dataease.datasource.manage.DatasourceScheduleManage;
 import io.dataease.datasource.manage.DatasourceSyncManage;
 import io.dataease.qrtz.dao.auto.repo.entity.QrtzTriggers;
 import io.dataease.utils.IDUtils;
+import io.dataease.utils.JsonUtil;
+import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.annotation.Resource;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,6 +23,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Component;
 import org.springframework.util.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -116,6 +119,62 @@ public class DatasourceTaskServer {
 
     public void updateByDsIds(List<Long> dsIds) {
         coreDatasourceTaskRepository.updateTaskStatusByDsIds(dsIds, TaskStatus.WaitingForExecution.name());
+    }
+
+    public void markUnderExecution(Long taskId) {
+        coreDatasourceTaskRepository.updateTaskStatusAndLastExecTime(taskId, TaskStatus.UnderExecution.name(), System.currentTimeMillis());
+    }
+
+    public void markSchedulePending(Long taskId) {
+        updateScheduleExtra(taskId, "PENDING", null);
+    }
+
+    public void markScheduleRegistered(Long taskId) {
+        updateScheduleExtra(taskId, "REGISTERED", null);
+    }
+
+    public void markScheduleFailed(Long taskId, String error) {
+        updateScheduleExtra(taskId, "FAILED", error);
+    }
+
+    public boolean isSchedulePendingOrFailed(Long taskId) {
+        String state = scheduleState(taskId);
+        return "PENDING".equals(state) || "FAILED".equals(state);
+    }
+
+    public List<CoreDatasourceTask> pendingScheduleTasks() {
+        return coreDatasourceTaskRepository.findPendingScheduleTasks();
+    }
+
+    private void updateScheduleExtra(Long taskId, String state, String error) {
+        CoreDatasourceTask task = selectById(taskId);
+        if (task == null) {
+            return;
+        }
+        java.util.Map<String, String> extra = new java.util.HashMap<>();
+        extra.put("schedule", state);
+        if (StringUtils.isNotBlank(error)) {
+            extra.put("scheduleError", error);
+        }
+        task.setExtraData(JsonUtil.toJSONString(extra).toString());
+        coreDatasourceTaskRepository.saveAndFlush(task);
+    }
+
+    private String scheduleState(Long taskId) {
+        CoreDatasourceTask task = selectById(taskId);
+        if (task == null) {
+            return null;
+        }
+        try {
+            JsonNode node = JsonUtil.parseObject(task.getExtraData(), JsonNode.class);
+            return node == null ? null : node.path("schedule").asText(null);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public void markInterruptedLogsByDsIds(List<Long> dsIds) {
+        coreDatasourceTaskLogRepository.markInterruptedByDsIds(dsIds, TaskStatus.Error.name(), System.currentTimeMillis());
     }
 
     public void checkTaskIsStopped(CoreDatasourceTask coreDatasourceTask) {

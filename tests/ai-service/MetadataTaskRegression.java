@@ -37,6 +37,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -46,11 +47,30 @@ public final class MetadataTaskRegression {
     private final List<JsonNode> requests = new CopyOnWriteArrayList<>();
     private final List<Object> controllers = new ArrayList<>();
     private final AtomicReference<Runnable> beforeCustomers = new AtomicReference<>();
+    public volatile boolean notesMissing;
+    public volatile boolean listUnavailable;
+    public volatile boolean removeNotesAfterAnswer;
+    public volatile boolean failRelationWrite;
+    private final AtomicReference<String> nextAnswer = new AtomicReference<>();
+
+    public void answerOnce(String answer) { nextAnswer.set(answer); }
+
     private volatile Set<String> invalidSemanticTables = Set.of();
+    private volatile Map<String, Integer> tableHttpErrors = Map.of();
+    private CountDownLatch timeoutBodies = new CountDownLatch(0);
+    private volatile CountDownLatch responseGate;
+    private volatile String heldTable;
     private volatile boolean rejectStreaming;
 
     public void beforeCustomers(Runnable operation) { beforeCustomers.set(operation); }
     public void invalidSemantics(Set<String> tables) { invalidSemanticTables = tables; }
+    public void tableHttpErrors(Map<String, Integer> errors) {
+        timeoutBodies.countDown();
+        timeoutBodies = new CountDownLatch(errors.isEmpty() ? 0 : 1);
+        tableHttpErrors = Map.copyOf(errors);
+    }
+    public void holdResponse(String table, CountDownLatch gate) { heldTable = table; responseGate = gate; }
+    public int requestCount() { return requests.size(); }
     public void rejectStreaming(boolean reject) { rejectStreaming = reject; }
 
     public void schema(Configuration mapping) {
@@ -79,8 +99,23 @@ public final class MetadataTaskRegression {
         var fieldRepo = repositories.getRepository(CoreDatasourceFieldSemanticRepository.class);
         var relationRepo = repositories.getRepository(CoreDatasourceRelationRepository.class);
         var access = new DatasourceMetadataAccess(sources, relationRepo, fieldRepo, tableRepo);
-        var relations = transactional(new DatasourceRelationManage(access, relationRepo), manager);
-        var semantics = transactional(new DatasourceSemanticManage(access, relations, tableRepo, fieldRepo), manager);
+        var relations = transactional(new DatasourceRelationManage(access, relationRepo) {
+            @Override public Set<Integer> addSuggestions(Long datasourceId,
+                    Map<Integer, io.dataease.api.ds.DatasourceRelationApi.Relation> suggestions) {
+                var added = super.addSuggestions(datasourceId, suggestions);
+                if (failRelationWrite) {
+                    em.flush();
+                    throw new IllegalStateException("controlled relation rollback");
+                }
+                return added;
+            }
+        }, manager);
+        var semantics = transactional(new DatasourceSemanticManage(access, relations, tableRepo, fieldRepo) {
+            @Override public io.dataease.api.ds.DatasourceSemanticApi.Semantics list(Long datasourceId) {
+                if (listUnavailable) throw new IllegalStateException("controlled table listing failure");
+                return super.list(datasourceId);
+            }
+        }, manager);
         var source = new CoreDatasource();
         source.setId(11L);
         source.setName("Controlled customer orders");
@@ -95,7 +130,8 @@ public final class MetadataTaskRegression {
             @Override public boolean visible(Long id) { return Objects.equals(id, 11L); }
             @Override public Map<String, DatasetTableDTO> tables(Long id, CoreDatasource ds) {
                 var result = new LinkedHashMap<String, DatasetTableDTO>();
-                for (String name : TABLES) {
+                for (String name : List.of("Orders", "Customers", "Regions", "Notes")) {
+                    if (notesMissing && name.equals("Notes")) continue;
                     var table = new DatasetTableDTO();
                     table.setTableName(name);
                     table.setName(switch (name) {
@@ -136,7 +172,7 @@ public final class MetadataTaskRegression {
         controllers.add(new DatasourceSemanticServer(semantics, physical));
         controllers.add(new DatasourceRelationServer(relations, physical));
         beans.addBean("datasetSql", new AiDatasetSqlScene(editorTools, new AiQueryDialect(new EngineManage(), null),
-                new DatasetSqlSemanticTools(editorTools, semantics), relations));
+                new DatasetSqlSemanticTools(editorTools, semantics), relations, new io.dataease.dataset.manage.DatasetDataManage()));
     }
 
     public List<Object> controllers() {
@@ -158,7 +194,38 @@ public final class MetadataTaskRegression {
             return;
         }
         var data = JSON.readTree(messages.get(messages.size() - 1).path("content").asText());
-        if (data.isObject() && invalidSemanticTables.contains(data.path("metadata").path("name").asText())) {
+        var gate = responseGate;
+        if (gate != null && Objects.equals(heldTable, data.path("metadata").path("name").asText())) {
+            try {
+                if (!gate.await(30, TimeUnit.SECONDS)) throw new AssertionError("fixture did not release the provider");
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+        var httpError = tableHttpErrors.get(data.path("metadata").path("name").asText());
+        if (httpError != null) {
+            var bodyBytes = JSON.writeValueAsBytes(Map.of("error", Map.of("code", httpError == 408 ? "private-unrecognized-code" : "gateway_timeout",
+                    "message", "private diagnostic body test marker")));
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            var release = timeoutBodies;
+            // Return the observed status and JSON, but withhold the final HTTP chunk until the
+            // client has finished the task and verified both per-table diagnostics.
+            exchange.sendResponseHeaders(httpError, 0);
+            exchange.getResponseBody().write(bodyBytes);
+            exchange.getResponseBody().flush();
+            try {
+                if (!release.await(30, TimeUnit.SECONDS)) throw new AssertionError("timeout response awaited its own EOF");
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            }
+            return;
+        }
+        var scripted = nextAnswer.getAndSet(null);
+        if (scripted != null) {
+            answer = scripted;
+            if (removeNotesAfterAnswer) notesMissing = true;
+        } else if (data.isObject() && invalidSemanticTables.contains(data.path("metadata").path("name").asText())) {
             answer = "controlled invalid business JSON";
         } else if (data.isObject() && data.path("metadata").path("name").asText().equals("Orders")) {
             answer = """
@@ -210,10 +277,12 @@ public final class MetadataTaskRegression {
             String system = msgs.get(0).path("content").asText();
             var data = JSON.readTree(msgs.get(1).path("content").asText());
             String resource = i > 2 ? "datasource-relations.md" : "datasource-semantics.md";
-            if (!system.equals(Files.readString(Path.of("core/core-backend/src/main/resources/ai/prompts", resource)).strip()))
+            String instructions = Files.readString(Path.of("core/core-backend/src/main/resources/ai/prompts", resource)).strip();
+            if (i > 2) instructions = instructions.formatted(100);
+            if (!system.equals(instructions))
                 throw new AssertionError("Model received instructions outside the task resource " + resource);
             if (i > 2) {
-                if (!system.contains("等值连接") || !system.contains("MANY_TO_ONE") || system.contains("table.description")
+                if (!system.contains("等值连接") || !system.contains("MANY_TO_ONE") || !system.contains("最多返回 100 条") || system.contains("table.description")
                         || system.contains("请用英文回答") || !data.isArray() || data.size() != TABLES.size())
                     throw new AssertionError("Expected dedicated Chinese equijoin instructions and the selected tables together");
                 for (int t = 0; t < TABLES.size(); t++)

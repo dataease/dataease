@@ -62,7 +62,9 @@ export default Object.fromEntries(
   ])
 )
 
+export { errorBody } from '../../../../core/core-frontend/src/config/axios/error.ts'
 export const isRequestError = (error) => Boolean(error?.response || error?.transportCode)
 
 // Metadata tests only list tables. Writes to the datasource configuration are outside the fixture.
 export const nameTrim = () => { throw new Error('Unexpected datasource configuration write') }
+export const filterFreeFolder = () => { throw new Error('Unexpected dataset folder lookup') }

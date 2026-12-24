@@ -50,8 +50,11 @@ export const syncApiTable = (data = {}) => request.post({ url: '/datasource/sync
 
 export const syncApiDs = (data = {}) => request.post({ url: '/datasource/syncApiDs', data })
 
-export const listDatasourceTables = async (data = {}): Promise<IResponse> => {
-  return request.post({ url: '/datasource/getTables', data }).then(res => {
+export const listDatasourceTables = async (
+  data = {},
+  handleErrorLocally = false
+): Promise<IResponse> => {
+  return request.post({ url: '/datasource/getTables', data, handleErrorLocally }).then(res => {
     return res
   })
 }
@@ -200,6 +203,10 @@ export const validateAppend = async (data = {}) => {
   return request.post({ url: '/datasource/append/validate', data })
 }
 
+export const validateSourceFile = async (data = {}) => {
+  return request.post({ url: '/datasource/append/validate/source', data })
+}
+
 export const saveAppendRule = async (data = {}) => {
   return request.post({ url: '/datasource/append/rule/save', data })
 }
@@ -217,6 +224,8 @@ export const listSyncRecord = (page: number, limit: number, dsId: number | strin
   request.post({ url: '/datasource/listSyncRecord/' + dsId + '/' + page + '/' + limit })
 
 export const getDeEngine = () => request.get({ url: '/engine/getEngine' })
+
+export const getEngineSchema = (data = {}) => request.post({ url: '/engine/getSchema', data })
 
 export const supportSetKey = () => request.get({ url: '/engine/supportSetKey' })
 

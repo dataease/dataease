@@ -9,9 +9,7 @@ import net.sf.jsqlparser.expression.operators.relational.EqualsTo;
 import net.sf.jsqlparser.expression.Parenthesis;
 import net.sf.jsqlparser.schema.Column;
 import net.sf.jsqlparser.schema.Table;
-import net.sf.jsqlparser.statement.Statement;
 import net.sf.jsqlparser.statement.select.*;
-import net.sf.jsqlparser.util.TablesNamesFinder;
 
 import java.util.*;
 import java.util.function.Function;
@@ -25,13 +23,18 @@ final class DatasetSqlEvidence {
     private static final Map<String, Set<String>> HISTORICAL_OUTCOMES = Map.of(
             "propose_sql", Set.of("INVALID", "NOT_RUN", "UNSUPPORTED_DIALECT"),
             "read_relations", Set.of("REGISTERED", "NO_REGISTERED_PATH", "CLARIFY_ROLE"),
-            "search_physical_tables", Set.of("MATCHED", "NO_MATCH", "EMPTY_CATALOG"));
+            "search_physical_tables", Set.of("MATCHED", "NO_MATCH", "EMPTY_CATALOG", "CLARIFY_SEARCH_TERM"));
 
     static Map<String, Object> historicalOutcome(String tool, String result) {
         var allowed = HISTORICAL_OUTCOMES.get(tool);
         if (allowed == null || result == null) return Map.of();
         try {
-            String status = JSON.readTree(result).path("status").asText("");
+            var data = JSON.readTree(result);
+            String status = data.path("status").asText("");
+            if ("propose_sql".equals(tool) && DatasetSqlValidation.OUTCOMES.contains(status)) {
+                var reason = DatasetSqlValidation.previewReason(data);
+                return reason == null ? Map.of("status", status) : Map.of("status", status, "reason", reason);
+            }
             // Old tool results used confirmation labels even when AI-generated paths were eligible.
             if ("read_relations".equals(tool)) {
                 status = switch (status) {
@@ -96,20 +99,7 @@ final class DatasetSqlEvidence {
         }
     }
 
-    static List<JoinedKeys> joins(Statement statement, Function<String, String> knownTable) {
-        var columns = new Columns(knownTable);
-        columns.getTables(statement);
-        return columns.joins;
-    }
-
-    private static String identifier(String raw) {
-        if (raw.length() > 1 && ((raw.startsWith("\"") && raw.endsWith("\""))
-                || (raw.startsWith("`") && raw.endsWith("`")) || (raw.startsWith("[") && raw.endsWith("]"))))
-            return raw.substring(1, raw.length() - 1);
-        return raw;
-    }
-
-    private record JoinedKeys(String rightTable, String joinType, Set<List<String>> keys) {
+    record JoinedKeys(String rightTable, String joinType, Set<List<String>> keys) {
         RelationEvidence match(RelationEvidence path) {
             boolean reversed = rightTable.equals(path.leftTable());
             if (!reversed && !rightTable.equals(path.rightTable()) || path.conditions().isEmpty()) return null;
@@ -123,67 +113,45 @@ final class DatasetSqlEvidence {
         }
     }
 
-    private static final class Columns extends TablesNamesFinder {
-        private final Function<String, String> knownTable;
-        private final List<JoinedKeys> joins = new ArrayList<>();
-        private Map<String, String> bindings = Map.of();
-
-        Columns(Function<String, String> knownTable) { this.knownTable = knownTable; }
-
-        private String tableName(String reference) {
-            var name = knownTable.apply(reference);
-            return name == null ? identifier(reference) : name;
-        }
-
-        @Override public void visit(PlainSelect select) {
-            var outer = bindings;
-            bindings = new HashMap<>();
-            bind(select.getFromItem());
-            if (select.getJoins() != null) for (var join : select.getJoins()) {
-                bind(join.getRightItem());
-                if (!(join.getRightItem() instanceof Table table) || join.isSimple() || join.isNatural()
-                        || join.isCross() || join.isSemi() || join.isApply() || join.isStraight() || join.isWindowJoin()) continue;
-                var rightTable = tableName(table.getFullyQualifiedName());
-                var keys = new HashSet<List<String>>();
-                for (var on : join.getOnExpressions()) equalities(on, keys);
-                if (!keys.isEmpty()) {
-                    String type = join.isFull() ? "FULL" : join.isLeft() ? "LEFT" : join.isRight() ? "RIGHT" : "INNER";
-                    joins.add(new JoinedKeys(rightTable, type, keys));
-                }
-            }
-            super.visit(select);
-            if (select.getGroupBy() != null && select.getGroupBy().getGroupByExpressionList() != null)
-                select.getGroupBy().getGroupByExpressionList().accept(this);
-            if (select.getOrderByElements() != null)
-                select.getOrderByElements().forEach(order -> order.getExpression().accept(this));
-            bindings = outer;
-        }
-
-        private void equalities(Expression on, Set<List<String>> keys) {
-            if (on instanceof Parenthesis group) {
-                equalities(group.getExpression(), keys);
-            } else if (on instanceof AndExpression and) {
-                equalities(and.getLeftExpression(), keys);
-                equalities(and.getRightExpression(), keys);
-            } else if (on instanceof EqualsTo eq && eq.getLeftExpression() instanceof Column a
-                    && eq.getRightExpression() instanceof Column b && a.getTable() != null && b.getTable() != null) {
-                var left = bindings.get(tableName(a.getTable().getFullyQualifiedName()));
-                var right = bindings.get(tableName(b.getTable().getFullyQualifiedName()));
-                if (left != null && !left.isEmpty() && right != null && !right.isEmpty() && !left.equals(right)
-                        && Collections.frequency(bindings.values(), left) == 1 && Collections.frequency(bindings.values(), right) == 1)
-                    keys.add(List.of(left, identifier(a.getColumnName()), right, identifier(b.getColumnName())));
+    /** Reuse the same resolved aliases as the table scope check. No second walk of the expression tree. */
+    static List<JoinedKeys> joins(PlainSelect select, Map<String, String> sources, Function<String, String> name) {
+        var joins = new ArrayList<JoinedKeys>();
+        for (var join : select.getJoins()) {
+            if (!(join.getRightItem() instanceof Table table) || join.isSimple() || join.isNatural()
+                    || join.isCross() || join.isSemi() || join.isApply() || join.isStraight() || join.isWindowJoin()) continue;
+            var right = sources.get(name.apply(table.getAlias() == null ? table.getName() : table.getAlias().getName()));
+            if (right == null || right.isEmpty()) continue;
+            var keys = new HashSet<List<String>>();
+            for (var on : join.getOnExpressions()) equalities(on, keys, sources, name);
+            if (!keys.isEmpty()) {
+                String type = join.isFull() ? "FULL" : join.isLeft() ? "LEFT" : join.isRight() ? "RIGHT" : "INNER";
+                joins.add(new JoinedKeys(right, type, keys));
             }
         }
-
-        private void bind(FromItem item) {
-            if (item == null) return;
-            var name = item instanceof Table table ? tableName(table.getFullyQualifiedName()) : "";
-            bindings.put(item.getAlias() == null ? name : identifier(item.getAlias().getName()), name);
-        }
-
+        return joins;
     }
 
-    static List<TableEvidence> forProposal(List<Tool> tools, String sql) {
+    private static void equalities(Expression on, Set<List<String>> keys, Map<String, String> sources, Function<String, String> name) {
+        if (on instanceof Parenthesis group) {
+            equalities(group.getExpression(), keys, sources, name);
+        } else if (on instanceof AndExpression and) {
+            equalities(and.getLeftExpression(), keys, sources, name);
+            equalities(and.getRightExpression(), keys, sources, name);
+        } else if (on instanceof EqualsTo eq && eq.getLeftExpression() instanceof Column a
+                && eq.getRightExpression() instanceof Column b && a.getTable() != null && b.getTable() != null) {
+            var left = sources.get(name.apply(a.getTable().getName()));
+            var right = sources.get(name.apply(b.getTable().getName()));
+            if (left != null && !left.isEmpty() && right != null && !right.isEmpty() && !left.equals(right)
+                    && Collections.frequency(sources.values(), left) == 1 && Collections.frequency(sources.values(), right) == 1)
+                keys.add(List.of(left, name.apply(a.getColumnName()), right, name.apply(b.getColumnName())));
+        }
+    }
+
+    record Proposal(List<TableEvidence> tables, String validation, String reason) {}
+
+    static Proposal forProposal(List<Tool> tools, String sql) {
+        String validation = null;
+        String reason = null;
         var inspected = new HashMap<String, TableEvidence>();
         var relations = new LinkedHashSet<RelationEvidence>();
         List<TableEvidence> evidence = List.of();
@@ -211,6 +179,9 @@ final class DatasetSqlEvidence {
                 } else if ("propose_sql".equals(tool.name()) && sql.equals(tool.parameters().get("sql"))) {
                     var used = new ArrayList<TableEvidence>();
                     var lineage = JSON.readTree(tool.result());
+                    String status = lineage.path("status").asText();
+                    validation = DatasetSqlValidation.OUTCOMES.contains(status) ? status : null;
+                    reason = DatasetSqlValidation.previewReason(lineage);
                     var matched = new ArrayList<RelationEvidence>();
                     for (var join : lineage.path("joins")) {
                         if (!join.isObject()) continue;
@@ -238,6 +209,6 @@ final class DatasetSqlEvidence {
                 // A legacy tool result may lack the structured evidence projection.
             }
         }
-        return evidence;
+        return new Proposal(evidence, validation, reason);
     }
 }

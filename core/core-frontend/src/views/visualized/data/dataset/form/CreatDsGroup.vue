@@ -14,8 +14,9 @@ import {
   renameDatasetTree
 } from '@/api/dataset'
 import type { DatasetOrFolder } from '@/api/dataset'
-import nothingTree from '@/assets/img/nothing-tree.png'
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { getHighlightSegments } from '@/utils/utils'
+import { useAssistantDataset } from './assistantDataset'
 export interface Tree {
   isCross: boolean
   name: string
@@ -32,6 +33,7 @@ export interface Tree {
   children?: Tree[]
 }
 const { t } = useI18n()
+const assistantDataset = useAssistantDataset()
 const { wsCache } = useCache()
 const state = reactive({
   tData: [],
@@ -280,6 +282,8 @@ const saveDataset = () => {
           break
       }
       if (nodeType.value === 'dataset') {
+        if (!cmd.value && assistantDataset?.draftId)
+          params.aiDatasetDraftId = assistantDataset.draftId
         params.union = union
         params.allFields = allfields
         params.isCross = isCross
@@ -408,7 +412,7 @@ const emits = defineEmits(['finish'])
             </template>
           </el-tree>
           <div v-if="searchEmpty" class="empty-search">
-            <img :src="nothingTree" />
+            <img :src="emptyStateIcons['no-results']" />
             <span>{{ t('data_set.relevant_content_found') }}</span>
           </div>
         </div>

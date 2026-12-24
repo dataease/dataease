@@ -1,14 +1,8 @@
-import com.querydsl.core.Tuple;
-import com.querydsl.core.types.Predicate;
-import com.querydsl.jpa.impl.JPAQuery;
-import com.querydsl.jpa.impl.JPAQueryFactory;
 import io.dataease.api.material.MaterialLifecycle;
 import io.dataease.api.material.MaterialResourceAccess;
 import io.dataease.api.material.dto.MaterialContext;
 import io.dataease.api.visualization.request.DataVisualizationBaseRequest;
-import io.dataease.chart.manage.ChartViewManege;
 import io.dataease.config.MaterialInheritanceAspect;
-import io.dataease.dao.auto.entity.QCoreChartView;
 import io.dataease.dao.auto.entity.DataVisualizationInfo;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
@@ -19,8 +13,7 @@ import io.dataease.utils.IDUtils;
 import io.dataease.utils.SnowFlake;
 import io.dataease.visualization.dao.auto.mapper.DataVisualizationInfoRepository;
 import io.dataease.visualization.manage.CoreVisualizationManage;
-import io.dataease.visualization.manage.VisualizationLinkJumpManage;
-import io.dataease.visualization.manage.VisualizationLinkageManage;
+import io.dataease.visualization.manage.VisualizationDraftManage;
 import io.dataease.visualization.server.DataVisualizationServer;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -36,7 +29,6 @@ import org.springframework.transaction.interceptor.TransactionInterceptor;
 
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -87,32 +79,30 @@ public class CanvasCopyTransactionRegression {
         });
         CanvasFilingRegression.field(target, "dataVisualizationInfoRepository", repository);
         CanvasFilingRegression.field(target, "coreVisualizationManage", copies);
-        CanvasFilingRegression.field(target, "chartViewManege", mock(ChartViewManege.class));
-        var query = mock(JPAQueryFactory.class);
-        var charts = mock(JPAQuery.class);
-        var chart = QCoreChartView.coreChartView;
-        when(query.select(chart.id, chart.copyFrom)).thenReturn(charts);
-        when(charts.from(chart)).thenReturn(charts);
-        when(charts.where(any(Predicate.class))).thenReturn(charts);
-        when(charts.fetch()).thenReturn(List.<Tuple>of());
-        CanvasFilingRegression.field(target, "queryFactory", query);
-        CanvasFilingRegression.field(target, "visualizationLinkageManage", mock(VisualizationLinkageManage.class));
-        CanvasFilingRegression.field(target, "visualizationLinkJumpManage", mock(VisualizationLinkJumpManage.class));
+        var draft = mock(VisualizationDraftManage.class);
+        when(draft.lock(10L)).thenReturn(new DataVisualizationInfo());
+        CanvasFilingRegression.field(target, "visualizationDraftManage", draft);
+        CanvasFilingRegression.field(target, "resourceMoveGuard", mock(ResourceMoveGuard.class));
+        doNothing().when(copies).copyResource(eq(10L), anyLong());
 
         var oldAttributes = new NameMatchTransactionAttributeSource();
         oldAttributes.addTransactionalMethod("copy", new RuleBasedTransactionAttribute());
         var old = proxy(target, aspect, manager, oldAttributes);
-        expect(ErrorCategory.CONFLICT, () -> old.copy(request(10L)));
+        expect(ErrorCategory.FORBIDDEN, () -> old.copy(request(11L)));
         verifyNoInteractions(copies, lifecycle);
 
         var current = proxy(target, aspect, manager, new AnnotationTransactionAttributeSource());
         expect(ErrorCategory.FORBIDDEN, () -> current.copy(request(11L)));
         verifyNoInteractions(copies, lifecycle);
+        long legacyId = Long.parseLong(old.copy(request(10L)));
+        if (jdbc.queryForObject("select pid from copy_fixture where id = ?", Long.class, legacyId) != -1L)
+            throw new AssertionError("RR copy must commit as a provisional draft");
+        clearInvocations(lifecycle);
         long id = Long.parseLong(current.copy(request(10L)));
         long parent = jdbc.queryForObject("select pid from copy_fixture where id = ?", Long.class, id);
         if (parent != -1L) throw new AssertionError("copy must commit as a provisional draft");
         verify(lifecycle).inherit(eq(Set.of(33L)), any());
-        System.out.println("PASS default-RR canvas copy: old conflict, denied before copy, RC material authorization and provisional commit");
+        System.out.println("PASS default-RR canvas copy: RR allowed, denied before copy, RC material authorization and provisional commit");
     }
 
     private static DataVisualizationServer proxy(DataVisualizationServer target, MaterialInheritanceAspect aspect,

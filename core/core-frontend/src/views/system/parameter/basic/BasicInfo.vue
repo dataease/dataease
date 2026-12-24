@@ -76,6 +76,10 @@ const embeddedExportModeOptions = [
 ]
 const tooltips = [
   {
+    key: 'setting_basic.allowSelfModifyPwd',
+    val: t('setting_basic.allowSelfModifyPwdTips')
+  },
+  {
     key: 'setting_basic.defaultOpen',
     val: t('setting_basic.default_open_tips')
   },
@@ -109,6 +113,7 @@ const loginSettings = [
   'setting_basic.pvp',
   'setting_basic.allowSelfModifyPwd',
   'setting_basic.defaultLogin',
+  'setting_basic.localLoginScope',
   'setting_basic.loginLimit',
   'setting_basic.loginLimitRate',
   'setting_basic.loginLimitTime'
@@ -249,6 +254,10 @@ const search = cb => {
         } else {
           item.pval = state.openOptions[0].label
         }
+      } else if (item.pkey === 'basic.localLoginScope') {
+        item.pval = t(
+          item.pval === 'admin' ? 'setting_basic.localLoginAdmin' : 'setting_basic.localLoginAll'
+        )
       } else if (item.pkey === 'basic.embeddedExportMode') {
         if (item.pval) {
           const r = embeddedExportModeOptions.filter(cur => cur.value === item.pval)

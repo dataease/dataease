@@ -3,7 +3,7 @@ import { Tools } from '@univerjs/core'
 import type { IRange } from '@univerjs/core'
 import { createStyleConverter } from './format'
 import { IMPORT_LIMITS } from './protocol'
-import type { ImportSheetInfo } from './protocol'
+import type { ImportedDefinedName, ImportSheetInfo } from './protocol'
 
 export class ImportError extends Error {}
 
@@ -28,7 +28,8 @@ export interface LoadedSheet extends SheetBounds {
   info: ImportSheetInfo
   formulas: ExcelJS.Cell[]
   missingGroupCaches: Map<string, ResultGroup['reason']>
-  hasDefinedName: (upperName: string) => boolean
+  // null 表示名称存在，但不能作为工作簿级静态范围迁移。
+  lookupName: (name: string) => ImportedDefinedName | null | undefined
   styleOf: ReturnType<typeof createStyleConverter>
 }
 
@@ -49,11 +50,40 @@ interface ReadSheetModel {
   mergeCells?: string[]
 }
 
+interface ReadDefinedName {
+  name: string
+  localSheetId?: number
+  ranges: string[]
+  complete?: boolean
+}
+
 interface ReadWorkbookModel {
   worksheets: ReadSheetModel[]
   sheets: { id: number }[]
   themes?: { theme1?: string }
-  definedNames: { name: string; localSheetId?: number }[]
+  definedNames: ReadDefinedName[]
+}
+
+// ExcelJS 拆分逗号后会丢弃部分无法解码的片段，不能仅凭 ranges.length 判断单区域。
+// 按原始顺序核对普通文本节点。无法与解析结果一一对应时，不放行任何名称。
+function verifyDefinedNames(xml: string, names: ReadDefinedName[]) {
+  const content = xml.replace(/<!--[\s\S]*?-->/g, '')
+  if (/<!|<\?(?!xml\s)/.test(content)) return
+  const elements = Array.from(content.matchAll(/<definedName\s[^>]*>([^<]*)<\/definedName\s*>/g))
+  if (elements.length !== names.length) return
+  const entities: Record<string, string> = { amp: '&', apos: "'", quot: '"', lt: '<', gt: '>' }
+  names.forEach((item, index) => {
+    if (item.ranges.length !== 1) return
+    const raw = elements[index][1].replace(
+      /&(amp|apos|quot|lt|gt|#\d+|#x[\da-fA-F]+);/g,
+      (_, key: string) => {
+        if (key.startsWith('#x')) return String.fromCodePoint(parseInt(key.slice(2), 16))
+        if (key.startsWith('#')) return String.fromCodePoint(Number(key.slice(1)))
+        return entities[key]
+      }
+    )
+    item.complete = raw === item.ranges[0]
+  })
 }
 
 function point(address: string) {
@@ -172,11 +202,26 @@ export async function loadFile(file: File): Promise<LoadedSheet[]> {
   if (file.size > IMPORT_LIMITS.fileBytes) throw new ImportError('fileSize')
   const workbook = new ExcelJS.Workbook()
   const bounds = new Map<number, SheetBounds>()
-  const workbookNames = new Set<string>()
+  const workbookNames = new Map<string, ImportedDefinedName | null>()
   const localNames = new Map<number, Set<string>>()
   let theme: string
   const xlsx = workbook.xlsx as ExcelJS.Xlsx & {
+    parseWorkbook(stream: AsyncIterable<string>): Promise<ReadWorkbookModel>
     reconcile(model: ReadWorkbookModel, options: unknown): void
+  }
+  // 复用本次解压的 workbook.xml 流，不重新读取数据页或展开命名区域。
+  const parseWorkbook = xlsx.parseWorkbook.bind(xlsx)
+  xlsx.parseWorkbook = async stream => {
+    const chunks: string[] = []
+    async function* capture() {
+      for await (const chunk of stream) {
+        chunks.push(chunk)
+        yield chunk
+      }
+    }
+    const model = await parseWorkbook(capture())
+    if (model.definedNames?.length) verifyDefinedNames(chunks.join(''), model.definedNames)
+    return model
   }
   const reconcile = xlsx.reconcile.bind(xlsx)
   // 只拦截本次读取。ExcelJS 会把日期样式下的布尔、文本和错误缓存也强制转成日期。
@@ -203,17 +248,20 @@ export async function loadFile(file: File): Promise<LoadedSheet[]> {
       total += size.rows * size.columns
     }
     theme = model.themes?.theme1
-    // 只记名称和作用域：识别依赖名称的公式，同时避免 ExcelJS 逐格展开整列命名区域。
-    for (const { name, localSheetId } of model.definedNames) {
+    // 局部名称遮蔽同名工作簿定义，重复定义也不能按第一条或最后一条猜测。
+    for (const { name, localSheetId, ranges, complete } of model.definedNames) {
+      const key = name.toLowerCase()
       if (localSheetId === undefined) {
-        workbookNames.add(name.toUpperCase())
+        if (!complete || workbookNames.has(key)) workbookNames.set(key, null)
+        else workbookNames.set(key, { name, formulaOrRefString: ranges[0] })
       } else {
         const id = model.sheets[localSheetId]?.id
         if (id === undefined) continue
         if (!localNames.has(id)) localNames.set(id, new Set())
-        localNames.get(id).add(name.toUpperCase())
+        localNames.get(id).add(key)
       }
     }
+    // 避免 ExcelJS 在实例化工作簿时逐格展开整列命名区域。
     model.definedNames = []
   }
   // maxRows 按 XML 实际行数提前中止，稀疏行号则由上方模型检查补足。
@@ -260,9 +308,12 @@ export async function loadFile(file: File): Promise<LoadedSheet[]> {
       })
     })
     const sheetNames = localNames.get(worksheet.id)
-    const hasDefinedName = (upperName: string) =>
-      workbookNames.has(upperName) || !!sheetNames?.has(upperName)
+    const lookupName = (name: string) => {
+      const key = name.toLowerCase()
+      if (sheetNames?.has(key)) return null
+      return workbookNames.get(key)
+    }
     const missingGroupCaches = missingResultCaches(worksheet, size)
-    return { ...size, worksheet, info, formulas, hasDefinedName, styleOf, missingGroupCaches }
+    return { ...size, worksheet, info, formulas, lookupName, styleOf, missingGroupCaches }
   })
 }

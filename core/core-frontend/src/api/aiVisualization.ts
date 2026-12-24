@@ -2,6 +2,7 @@ import request from '@/config/axios'
 import { uuid } from 'vue-uuid'
 import { isRequestError } from '@/config/axios/error'
 import { useI18n } from '@/hooks/web/useI18n'
+import { admissionReasonKey, rejectedAdmission } from '@/api/aiService'
 import type {
   AuthoringAction,
   AuthoringCheckFinding,
@@ -131,6 +132,21 @@ export function visualizationExecutionError(reason: string, executionId: string)
   return new Error(`${reason}\n${t('diagnostic_execution', { id: executionId })}`)
 }
 
+// Refused submissions have a diagnostic receipt but no execution to look up.
+export function visualizationAdmissionError(error: unknown) {
+  const receipt = rejectedAdmission(error)
+  if (!receipt || !isRequestError(error)) return error
+  const { t } = useI18n('ai_conversation')
+  const key = 'messageKey' in error ? error.messageKey : undefined
+  const label = admissionReasonKey(key?.replace(/^i18n_ai_/, ''))
+  const reason = label ? t(label) : error.message
+  return new Error(
+    receipt.diagnosticId
+      ? `${reason}\n${t('diagnostic_request', { id: receipt.diagnosticId })}`
+      : reason
+  )
+}
+
 export async function interpretVisualization(
   input: VisualizationRead,
   text: string,
@@ -152,6 +168,8 @@ export async function interpretVisualization(
     editorId: uuid.v4(),
     sql: '',
     interpretation
+  }).catch(error => {
+    throw visualizationAdmissionError(error)
   })
   let executionId: string | undefined
   try {
@@ -173,7 +191,7 @@ export async function interpretVisualization(
       canSubscribe: () => !signal.aborted,
       cursor: () => cursor,
       readFirst: true,
-      modelDeadline: run.deadline,
+      phaseDeadline: run.deadline,
       recovering: () => undefined,
       terminalReadError: e =>
         isRequestError(e) &&
@@ -194,6 +212,8 @@ export async function interpretVisualization(
     signal.throwIfAborted()
     if (!ended || !answer) throw visualizationExecutionError(t('failed'), run.executionId)
     return answer
+  } catch (error) {
+    throw visualizationAdmissionError(error)
   } finally {
     if (executionId && signal.aborted)
       await stopConversationExecution(session.sessionId, executionId).catch(() => undefined)

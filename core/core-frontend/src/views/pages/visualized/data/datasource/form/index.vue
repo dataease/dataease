@@ -93,6 +93,15 @@ const detail = ref()
 const xpack = ref()
 const excel = ref()
 const excelRemote = ref()
+
+watch(
+  () => excelRemote.value?.appendValidateSuccess,
+  (val, oldVal) => {
+    if (oldVal && !val) {
+      remoteValidated.value = false
+    }
+  }
+)
 const latestUseTypes = ref([])
 const currentType = ref<DsType>('OLTP')
 const filterText = ref('')
@@ -684,6 +693,26 @@ const defaultForm2 = {
 const origin = reactive<Form>(cloneDeep(defaultForm))
 const form = reactive<Form>(cloneDeep(defaultForm))
 const form2 = reactive<Param>(cloneDeep(defaultForm2))
+// 远程 Excel 编辑页初始化后的合成快照：加载预览会写回服务端返回的派生字段，不应当作用户修改。
+const origin2 = ref<Param | null>(null)
+const comparableForm2 = (value: Param) => {
+  const snapshot = cloneDeep(value)
+  const configuration = snapshot.configuration
+  if (configuration && typeof configuration === 'object') {
+    Reflect.deleteProperty(configuration, 'excelAppendRule')
+  }
+  return snapshot
+}
+const hasUnsavedDataSourceChanges = () => {
+  if (editDs.value && (currentDsType.value === 'Excel' || currentDsType.value === 'ExcelRemote')) {
+    if (!origin2.value) return false
+    return JSON.stringify(comparableForm2(form2)) !== JSON.stringify(comparableForm2(origin2.value))
+  }
+  return (
+    ((!editDs.value && activeStep.value !== 0) || isUpdate) &&
+    !(JSON.stringify(form) === JSON.stringify(origin))
+  )
+}
 
 watch(
   () => form2.configuration?.url,
@@ -760,6 +789,9 @@ const init = (nodeInfo: Form | Param, id?: string, res?: object, supportSetKey: 
     Object.assign(form, cloneDeep(defaultForm))
     pid.value = id || '0'
   }
+  form.pid = pid.value
+  form2.pid = pid.value
+  origin2.value = null
   activeStep.value = Number(editDs.value)
   activeApiStep.value = activeStep.value
 
@@ -786,6 +818,12 @@ const init = (nodeInfo: Form | Param, id?: string, res?: object, supportSetKey: 
           args: []
         })
       })
+      if (nodeInfo.type.startsWith('Excel')) {
+        // 等子组件完成首次挂载与默认值补齐后再取基线，避免把内部初始化写入认作修改。
+        nextTick(() => {
+          origin2.value = cloneDeep(form2)
+        })
+      }
     })
   }
 }
@@ -814,11 +852,7 @@ const beforeClose = () => {
     emits('refresh')
     wsCache.set('ds-new-success', false)
   }
-  if (
-    !showFinishPage.value &&
-    ((!editDs.value && activeStep.value !== 0) || isUpdate) &&
-    !(JSON.stringify(form) === JSON.stringify(origin))
-  ) {
+  if (!showFinishPage.value && hasUnsavedDataSourceChanges()) {
     ElMessageBox.confirm(t('data_source.want_to_exit'), {
       confirmButtonText: t('dataset.confirm'),
       cancelButtonText: t('common.cancel'),
@@ -871,146 +905,147 @@ defineExpose({
       </el-icon>
     </template>
     <div class="datasource" v-loading="dsLoading">
-      <div class="ds-type-select" v-if="!editDs">
-        <div class="title">
-          <el-input
-            :placeholder="t('chart.search')"
-            class="m24 w100"
-            v-model="filterText"
-            clearable
-          >
-            <template #prefix>
-              <el-icon>
-                <Icon name="icon_search-outline_outlined"
-                  ><icon_searchOutline_outlined class="svg-icon"
-                /></Icon>
-              </el-icon>
-            </template>
-          </el-input>
-        </div>
-        <template v-if="activeStep === 0">
-          <p
-            :class="currentType === 'latestUse' && 'active'"
-            @click="handleNodeClick({ type: 'latestUse', name: 'latestUse', id: 'latestUse' })"
-            class="list-item_primary"
-          >
-            {{ t('data_source.recently_created') }}
-          </p>
-          <el-divider />
-          <p
-            :class="currentType === 'all' && 'active'"
-            @click="handleNodeClick({ type: 'all', name: 'all', id: 'all' })"
-            class="list-item_primary"
-          >
-            {{ t('data_source.all') }}
-          </p>
-          <div
-            :key="ele.name"
-            @click="handleNodeClick(ele)"
-            v-for="ele in state.datasourceTree"
-            class="list-item_primary"
-            :class="currentType === ele.type && 'active'"
-          >
-            <span :title="ele.name" class="label">{{ ele.name }}</span>
+      <div class="ds-main">
+        <div class="ds-type-select" v-if="!editDs">
+          <div class="title">
+            <el-input
+              :placeholder="t('chart.search')"
+              class="m24 w100"
+              v-model="filterText"
+              clearable
+            >
+              <template #prefix>
+                <el-icon>
+                  <Icon name="icon_search-outline_outlined"
+                    ><icon_searchOutline_outlined class="svg-icon"
+                  /></Icon>
+                </el-icon>
+              </template>
+            </el-input>
           </div>
-        </template>
-        <el-tree
-          :expand-on-click-node="false"
-          menu
-          v-if="activeStep > 0"
-          ref="dsTree"
-          :data="currentTypeList"
-          nodeKey="name"
-          :props="defaultProps"
-          :filter-node-method="filterNode"
-          @node-click="handleDsNodeClick"
-        >
-          <template #default="{ node, data }">
-            <span class="custom-tree-node flex-align-center">
-              <el-icon v-if="!!data.catalog" class="icon-border" style="width: 18px; height: 18px">
-                <Icon v-if="data['isPlugin']" :static-content="data.icon"></Icon>
-                <Icon v-else
-                  ><component class="svg-icon" :is="iconDatasourceMap[data.type]"></component
-                ></Icon>
-              </el-icon>
-              <span :title="node.label" class="label-tooltip">{{ node.label }}</span>
-            </span>
+          <template v-if="activeStep === 0">
+            <p
+              :class="currentType === 'latestUse' && 'active'"
+              @click="handleNodeClick({ type: 'latestUse', name: 'latestUse', id: 'latestUse' })"
+              class="list-item_primary"
+            >
+              {{ t('data_source.recently_created') }}
+            </p>
+            <el-divider />
+            <p
+              :class="currentType === 'all' && 'active'"
+              @click="handleNodeClick({ type: 'all', name: 'all', id: 'all' })"
+              class="list-item_primary"
+            >
+              {{ t('data_source.all') }}
+            </p>
+            <div
+              :key="ele.name"
+              @click="handleNodeClick(ele)"
+              v-for="ele in state.datasourceTree"
+              class="list-item_primary"
+              :class="currentType === ele.type && 'active'"
+            >
+              <span :title="ele.name" class="label">{{ ele.name }}</span>
+            </div>
           </template>
-        </el-tree>
-      </div>
-      <div class="ds-editor" :class="editDs && 'edit-ds'">
-        <div v-show="activeStep !== 0 && !editDs" class="ds-type-title">
-          {{ typeTitle }}
-        </div>
-        <div class="editor-content" :class="(activeStep === 0 || editDs) && 'type-title'">
-          <ds-type-list
-            v-show="activeStep === 0"
-            :filter-text="filterText.toLocaleLowerCase()"
-            @select-ds-type="selectDsType"
-            :current-type="currentType"
-            :latest-use-types="latestUseTypes"
-          ></ds-type-list>
-          <editor-detail
-            ref="detail"
-            :form="form"
-            :is-plugin="isPlugin"
-            :plugin-ds="pluginDs"
-            :plugin-index="pluginIndex"
-            :editDs="editDs"
-            :active-step="activeApiStep"
-            :is-supportSetKey="isSupportSetKey"
-            v-if="
-              activeStep !== 0 &&
-              currentDsType &&
-              !currentDsType.startsWith('Excel') &&
-              visible &&
-              (!isPlugin || currentDsType.startsWith('API'))
-            "
-          ></editor-detail>
-          <plugin-component
-            :jsname="getPluginStatic(currentDsType)"
-            ref="xpack"
-            :form="form"
-            :editDs="editDs"
-            :active-step="activeApiStep"
-            @submitForm="handleSubmit"
-            v-if="
-              activeStep !== 0 &&
-              currentDsType &&
-              currentDsType !== 'Excel' &&
-              visible &&
-              isPlugin &&
-              !currentDsType.startsWith('API')
-            "
+          <el-tree
+            :expand-on-click-node="false"
+            menu
+            v-if="activeStep > 0"
+            ref="dsTree"
+            :data="currentTypeList"
+            nodeKey="name"
+            :props="defaultProps"
+            :filter-node-method="filterNode"
+            @node-click="handleDsNodeClick"
           >
-          </plugin-component>
-          <template v-if="activeStep !== 0 && currentDsType == 'Excel'">
-            <excel-detail
-              :editDs="editDs"
-              :is-supportSetKey="isSupportSetKey"
-              ref="excel"
-              :param="form2"
-            ></excel-detail>
-          </template>
-          <template v-if="activeStep !== 0 && currentDsType == 'ExcelRemote'">
-            <excel-remote-detail
-              :editDs="editDs"
-              :is-supportSetKey="isSupportSetKey"
-              ref="excelRemote"
-              :active-step="activeApiStep"
-              :form="form2"
-            ></excel-remote-detail>
-          </template>
+            <template #default="{ node, data }">
+              <span class="custom-tree-node flex-align-center">
+                <el-icon
+                  v-if="!!data.catalog"
+                  class="icon-border"
+                  style="width: 18px; height: 18px"
+                >
+                  <Icon v-if="data['isPlugin']" :static-content="data.icon"></Icon>
+                  <Icon v-else
+                    ><component class="svg-icon" :is="iconDatasourceMap[data.type]"></component
+                  ></Icon>
+                </el-icon>
+                <span :title="node.label" class="label-tooltip">{{ node.label }}</span>
+              </span>
+            </template>
+          </el-tree>
+        </div>
+        <div class="ds-editor" :class="editDs && 'edit-ds'">
+          <div v-show="activeStep !== 0 && !editDs" class="ds-type-title">
+            {{ typeTitle }}
+          </div>
+          <el-scrollbar class="editor-content">
+            <div class="editor-content__inner">
+              <ds-type-list
+                v-show="activeStep === 0"
+                :filter-text="filterText.toLocaleLowerCase()"
+                @select-ds-type="selectDsType"
+                :current-type="currentType"
+                :latest-use-types="latestUseTypes"
+              ></ds-type-list>
+              <editor-detail
+                ref="detail"
+                :form="form"
+                :is-plugin="isPlugin"
+                :plugin-ds="pluginDs"
+                :plugin-index="pluginIndex"
+                :editDs="editDs"
+                :active-step="activeApiStep"
+                :is-supportSetKey="isSupportSetKey"
+                v-if="
+                  activeStep !== 0 &&
+                  currentDsType &&
+                  !currentDsType.startsWith('Excel') &&
+                  visible &&
+                  (!isPlugin || currentDsType.startsWith('API'))
+                "
+              ></editor-detail>
+              <plugin-component
+                :jsname="getPluginStatic(currentDsType)"
+                ref="xpack"
+                :form="form"
+                :editDs="editDs"
+                :active-step="activeApiStep"
+                @submitForm="handleSubmit"
+                v-if="
+                  activeStep !== 0 &&
+                  currentDsType &&
+                  currentDsType !== 'Excel' &&
+                  visible &&
+                  isPlugin &&
+                  !currentDsType.startsWith('API')
+                "
+              >
+              </plugin-component>
+              <template v-if="activeStep !== 0 && currentDsType == 'Excel'">
+                <excel-detail
+                  :editDs="editDs"
+                  :is-supportSetKey="isSupportSetKey"
+                  ref="excel"
+                  :param="form2"
+                ></excel-detail>
+              </template>
+              <template v-if="activeStep !== 0 && currentDsType == 'ExcelRemote'">
+                <excel-remote-detail
+                  :editDs="editDs"
+                  :is-supportSetKey="isSupportSetKey"
+                  ref="excelRemote"
+                  :active-step="activeApiStep"
+                  :form="form2"
+                ></excel-remote-detail>
+              </template>
+            </div>
+          </el-scrollbar>
         </div>
       </div>
       <div class="editor-footer">
-        <span v-if="currentDsType === 'ExcelRemote'" class="footer-note">
-          {{
-            remoteValidated
-              ? t('data_source.append_validated_hint')
-              : t('data_source.append_validate_before_save_hint', { version: remoteRuleVersion })
-          }}
-        </span>
         <span class="spacer" />
         <el-button secondary @click="beforeClose"> {{ t('common.cancel') }}</el-button>
         <el-button
@@ -1101,6 +1136,14 @@ defineExpose({
     height: 100%;
     background: #fff;
     position: relative;
+    display: flex;
+    flex-direction: column;
+
+    .ds-main {
+      display: flex;
+      flex: 1;
+      min-height: 0;
+    }
 
     .custom-tree-node {
       .ed-icon {
@@ -1109,10 +1152,10 @@ defineExpose({
     }
     .ds-type-select {
       width: 279px;
-      height: calc(100% - 64px);
+      height: 100%;
+      flex-shrink: 0;
       padding: 16px 7px;
       border-right: 1px solid rgba(31, 35, 41, 0.15);
-      float: left;
       overflow-y: auto;
 
       .icon-border {
@@ -1165,15 +1208,14 @@ defineExpose({
       }
     }
     .ds-editor {
-      float: left;
-      width: calc(100% - 279px);
-      height: calc(100% - 64px);
-
-      &.edit-ds {
-        width: 100%;
-      }
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
 
       .ds-type-title {
+        flex-shrink: 0;
         width: 100%;
         padding: 16px 24px;
         color: #1f2329;
@@ -1186,23 +1228,25 @@ defineExpose({
       }
 
       .editor-content {
-        padding: 16px 24px;
-        height: calc(100vh - 278px);
-        overflow-y: auto;
+        flex: 1;
+        min-height: 0;
+        height: auto;
 
-        &.type-title {
-          height: calc(100vh - 221px);
+        .editor-content__inner {
+          padding: 16px 24px;
+          min-height: 100%;
+          box-sizing: border-box;
         }
       }
     }
     .editor-footer {
       height: 64px;
+      flex-shrink: 0;
       display: flex;
       align-items: center;
       justify-content: flex-end;
       width: 100%;
       padding-right: 24px;
-      float: left;
       border-top: 1px solid rgba(31, 35, 41, 0.15);
       position: relative;
       z-index: 10;

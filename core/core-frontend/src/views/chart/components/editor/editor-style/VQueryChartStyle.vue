@@ -1,7 +1,7 @@
 <script lang="tsx" setup>
-import { ElMessage, ElMessageBox } from 'element-plus-secondary'
+import { ElMessageBox } from 'element-plus-secondary'
 import icon_bold_outlined from '@/assets/svg/icon_bold_outlined.svg'
-import { uploadFileResult } from '@/api/staticResource'
+import { beforeUploadCheck, uploadFileResult } from '@/api/staticResource'
 import icon_italic_outlined from '@/assets/svg/icon_italic_outlined.svg'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import icon_info_outlined from '@/assets/svg/icon_info_outlined.svg'
@@ -203,11 +203,9 @@ onMounted(() => {
 
 const reUpload = e => {
   const file = e.target.files[0]
-  if (file.size > 15000000) {
-    ElMessage.error(t('visualization.pic_size_error'))
-    return
-  }
+  if (!file || !beforeUploadCheck(file)) return
   uploadFileResult(file, fileUrl => {
+    if (!fileUrl) return
     state.commonBackground['outerImage'] = fileUrl
     state.fileList = [imageUploadItem(state.commonBackground['outerImage'])]
     onBackgroundChange()

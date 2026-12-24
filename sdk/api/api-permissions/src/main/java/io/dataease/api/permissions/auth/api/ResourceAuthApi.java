@@ -6,6 +6,7 @@ import io.dataease.api.permissions.auth.dto.ResourcePermissionRequest;
 import io.dataease.api.permissions.auth.dto.SubjectByResourceRequest;
 import io.dataease.api.permissions.auth.vo.ResourcePermissionVO;
 import io.dataease.api.permissions.auth.vo.SubjectVO;
+import io.dataease.api.permissions.user.vo.UserReciVO;
 import io.swagger.v3.oas.annotations.Hidden;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -22,6 +23,11 @@ public interface ResourceAuthApi {
 
     @Hidden
     List<ResourcePermissionVO> queryResourcePermission(ResourcePermissionRequest request);
+
+    /** Internal report check for recipients with built-in roles, scoped to the current visualization. */
+    @Hidden
+    List<ResourcePermissionVO> queryReportRecipientPermission(Long resourceId, Integer resourceType,
+                                                              List<UserReciVO> recipients);
 
     @Operation(summary = "查询资源已授权用户ID")
     @ApiOperationSupport(order = 1)

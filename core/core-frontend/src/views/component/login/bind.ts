@@ -1,6 +1,8 @@
 import request from '@/config/axios'
 import {
   BIND_NONCE_HEADER,
+  bindingGatewayPath,
+  bindingSessionHeaders,
   bindingNonce,
   bindingReturnPath,
   saveBinding,
@@ -31,21 +33,42 @@ export const prepareBindApi = async (
 
 export const bindApi = (pending: PendingBinding, code: string) => {
   const origin = pending.origin
+  if (origin === 9 || origin === 10) {
+    return request.post({
+      url: '/platform/bind/exchange',
+      data: { state: pending.state, origin, code },
+      headers: { [BIND_NONCE_HEADER]: pending.nonce },
+      handleErrorLocally: true
+    })
+  }
+  if (bindingGatewayPath(origin)) {
+    return request.post({
+      url: `/login/platformBinding/${origin}`,
+      data: { state: pending.state },
+      headers: bindingSessionHeaders(pending),
+      handleErrorLocally: true
+    })
+  }
   const prefixMapping = { 4: 'lark', 5: 'dingtalk', 6: 'wecom', 7: 'larksuite' }
   const url = `/${prefixMapping[origin]}/bind`
   return request.post({
     url,
     data: { state: pending.state, code },
-    headers: { [BIND_NONCE_HEADER]: pending.nonce }
+    headers: { [BIND_NONCE_HEADER]: pending.nonce },
+    handleErrorLocally: true
   })
 }
 
-export const unBindApi = (origin: number) => {
-  return request.post({ url: `/user/unBind/${origin}` })
+export const unBindApi = (origin: number, account: string) => {
+  return request.post({
+    url: `/user/unBind/${origin}`,
+    data: { origin, account },
+    handleErrorLocally: true
+  })
 }
 
-export const bindStatusApi = () => {
-  return request.get({ url: '/user/bindStatus' })
+export const bindStatusApi = (detail = false) => {
+  return request.get({ url: detail ? '/user/bindStatus?detail=true' : '/user/bindStatus' })
 }
 
 export const queryCategoryStatus = () => {

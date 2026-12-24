@@ -154,6 +154,8 @@ public final class RetentionRegression {
             jdbc.update("insert into core_ai_audit_execution(id,status,finished_at,retention_expires_at,incomplete,gap_count,last_sequence) values(?,'COMPLETED',?,?,false,0,1)", id, now-1000, id.startsWith("expired") ? now-1 : now+86400000);
             jdbc.update("insert into core_ai_audit_entry(id,execution_id,sequence,request_body,response_body) values(?,?,1,'private-request','private-response')", id.startsWith("expired") ? 9101 : 9102, id);
         }
+        jdbc.update("insert into core_ai_audit_execution(id,status,finished_at,retention_expires_at) values('expired-refusal','REJECTED',?,?),('retained-refusal','REJECTED',?,?)",
+                now-1000, now-1, now-1000, now+86400000);
         var fail = new java.util.concurrent.atomic.AtomicBoolean(true);
         var failing = new org.springframework.orm.jpa.JpaTransactionManager(em.getEntityManagerFactory()) {
             @Override protected void doCommit(org.springframework.transaction.support.DefaultTransactionStatus status) {
@@ -174,6 +176,9 @@ public final class RetentionRegression {
                 || jdbc.queryForObject("select count(*) from core_ai_audit_execution where id='retained-audit'", Long.class) != 1
                 || jdbc.queryForObject("select count(*) from core_ai_audit_entry where execution_id='retained-audit'", Long.class) != 1)
             throw new AssertionError("retry cleans expired audit and preserves independent unexpired audit");
+        if (jdbc.queryForObject("select count(*) from core_ai_audit_execution where id='expired-refusal'", Long.class) != 0
+                || jdbc.queryForObject("select count(*) from core_ai_audit_execution where id='retained-refusal'", Long.class) != 1)
+            throw new AssertionError("cleanup must remove only the expired refusal summary");
         var auditAccess = new SyntheticAccess(null, null) {
             public Identity capture() { return access.capture(); }
             public void verify(Identity identity, boolean configuration) { access.verify(identity, configuration); }
@@ -261,7 +266,8 @@ public final class RetentionRegression {
     }
     private static void recoveredAudits(AiAuditManage audit, org.springframework.test.web.servlet.MockMvc mvc,
             org.springframework.jdbc.core.JdbcTemplate jdbc, Class<?> cleanupClass, Object cleanup) throws Exception {
-        long deadline = System.currentTimeMillis() - 1000;
+        // Recovery leaves five seconds for an in-flight terminal callback.
+        long deadline = System.currentTimeMillis() - 6000;
         var model = new AiRuntimeManage.ModelSnapshot(1L, 1L, 1L, "owned-model");
         var orphan = audit.session(new AuditContext("orphan-audit", deadline), model, 1L, null, "owned-resource", 45);
         var completed = orphan.begin("MODEL", "captured-request", null); completed.output("captured-response"); completed.finish(true, null);
@@ -302,15 +308,18 @@ public final class RetentionRegression {
             jdbc.update("insert into core_ai_task(id,current_attempt_id,owner_binding,submission_hash,input_hash,owner_json,input_json,context_json,created_at) values(?,?,'owner',?,'hash','{}','partial-input','partial-context',1)",id,id,"partial-"+id);
             jdbc.update("insert into core_ai_task_attempt(id,task_id,attempt_number,retry_hash,status,created_at,finished_at,delivery_expires_at,result_json,retry_safe) values(?,?,1,?,'COMPLETED',1,2,3,'partial-result',true)",id,id,"partial-attempt-"+id);
         }
-        var commits = new java.util.concurrent.atomic.AtomicInteger();
         var fault = new org.springframework.orm.jpa.JpaTransactionManager(em.getEntityManagerFactory()) {
             @Override protected void doCommit(org.springframework.transaction.support.DefaultTransactionStatus status) {
-                if (commits.incrementAndGet() == 2) throw new org.springframework.transaction.TransactionSystemException("owned second delivery commit failure");
+                if (em.createQuery("select a.deliveryPurgedAt from CoreAiTaskAttempt a where a.id=9202", Long.class).getSingleResult() != null)
+                    throw new org.springframework.transaction.TransactionSystemException("owned second delivery commit failure");
                 super.doCommit(status);
             }
         }; fault.setRollbackOnCommitFailure(true);
         try { type.getMethod("clean").invoke(type.getConstructor(EntityManager.class,org.springframework.transaction.PlatformTransactionManager.class).newInstance(em,fault)); throw new AssertionError("fault did not execute"); }
-        catch (java.lang.reflect.InvocationTargetException expected) { }
+        catch (java.lang.reflect.InvocationTargetException expected) {
+            if (!(expected.getCause() instanceof org.springframework.transaction.TransactionSystemException faulted)
+                    || !"owned second delivery commit failure".equals(faulted.getMessage())) throw expected;
+        }
         if (jdbc.queryForObject("select result_json from core_ai_task_attempt where id=9201",String.class) != null
                 || !"partial-result".equals(jdbc.queryForObject("select result_json from core_ai_task_attempt where id=9202",String.class)))
             throw new AssertionError("completed cleanup item commits; failed next item rolls back");

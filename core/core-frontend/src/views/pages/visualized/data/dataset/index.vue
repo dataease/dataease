@@ -421,6 +421,7 @@ onBeforeMount(() => {
 const columns = shallowRef([])
 const tableData = shallowRef([])
 const total = ref(null)
+const previewEmpty = computed(() => !dataPreviewLoading.value && !tableData.value.length)
 
 const selectionLoading = ref(false)
 let selectionSequence = 0
@@ -1208,11 +1209,19 @@ const proxyAllowDrop = throttle((arg1, arg2) => {
           </div>
         </div>
         <div class="dataset-table-info">
-          <div v-if="activeName === 'dataPreview'" class="preview-num">
+          <div v-if="activeName === 'dataPreview' && !previewEmpty" class="preview-num">
             {{ t('data_set.pieces_in_total', { msg: total }) }}
           </div>
           <template v-if="['dataPreview', 'structPreview'].includes(activeName)">
-            <div class="info-table" :class="[{ 'struct-preview': activeName === 'structPreview' }]">
+            <div
+              class="info-table"
+              :class="[
+                {
+                  'struct-preview': activeName === 'structPreview',
+                  'preview-empty': activeName === 'dataPreview' && previewEmpty
+                }
+              ]"
+            >
               <el-auto-resizer v-if="activeName === 'structPreview'">
                 <template #default="{ height, width }">
                   <el-table-v2
@@ -1233,7 +1242,13 @@ const proxyAllowDrop = throttle((arg1, arg2) => {
                 </template>
               </el-auto-resizer>
               <template v-if="activeName === 'dataPreview'">
+                <empty-background
+                  v-if="previewEmpty"
+                  :description="t('data_set.no_data')"
+                  img-type="noneWhite"
+                />
                 <el-table
+                  v-else
                   v-loading="dataPreviewLoading"
                   class="dataset-preview_table"
                   :data="tableData"
@@ -1291,7 +1306,10 @@ const proxyAllowDrop = throttle((arg1, arg2) => {
         </div>
       </template>
       <template v-else-if="mounted">
-        <empty-background :description="t('deDataset.on_the_left')" img-type="select" />
+        <empty-background
+          :description="t('deDataset.on_the_left')"
+          img-type="select-left-resource"
+        />
       </template>
     </div>
     <relationChart ref="relationChartRef"></relationChart>
@@ -1639,7 +1657,8 @@ const proxyAllowDrop = throttle((arg1, arg2) => {
       height: calc(100% - 37px);
     }
 
-    .struct-preview {
+    .struct-preview,
+    .preview-empty {
       height: 100%;
     }
 

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { AiSqlTableEvidence } from '@/api/aiConversation'
+import { Icon } from '@/components/icon-custom'
+import iconRightOutlined12 from '@/assets/svg/icon_right_outlined_12.svg'
 import { useI18n } from '@/hooks/web/useI18n'
 
 const props = defineProps<{ tables?: AiSqlTableEvidence[] | null }>()
@@ -18,7 +20,12 @@ const sources = computed(() =>
 
 <template>
   <details class="sql-evidence">
-    <summary>{{ tr('sql_evidence') }}</summary>
+    <summary>
+      {{ tr('sql_evidence') }}
+      <el-icon class="expand-icon">
+        <Icon name="icon_right_outlined_12"><iconRightOutlined12 class="svg-icon" /></Icon>
+      </el-icon>
+    </summary>
     <p v-if="!sources.length" class="empty">{{ tr('no_sql_evidence') }}</p>
     <section v-for="source in sources" :key="source.table" class="evidence-table">
       <header>
@@ -106,53 +113,121 @@ const sources = computed(() =>
 <style scoped lang="less">
 .sql-evidence {
   min-width: 0;
-  font-size: 13px;
+  color: #646a73;
+  font-size: 12px;
   line-height: 20px;
   overflow-wrap: anywhere;
+
+  > summary {
+    display: flex;
+    align-items: center;
+    color: #8f959e;
+    font-size: 12px;
+    line-height: 20px;
+    list-style: none;
+    cursor: pointer;
+
+    &::-webkit-details-marker {
+      display: none;
+    }
+  }
+
+  .expand-icon {
+    flex: none;
+    margin-left: 8px;
+    font-size: 12px;
+    transition: transform 0.2s;
+  }
+
+  &[open] > summary .expand-icon {
+    transform: rotate(90deg);
+  }
 
   p {
     margin: 0;
   }
+
   .empty {
-    padding: 6px 0;
-    color: var(--ed-text-color-regular);
+    padding: 8px 0;
+    color: #8f959e;
   }
 }
+
 .evidence-table {
-  margin: 6px 0;
+  margin: 8px 0 0;
   overflow: hidden;
-  border: 1px solid var(--ed-border-color);
-  border-radius: 6px;
+  background: var(--ed-bg-color);
+  border: 1px solid #dee0e3;
+  border-radius: 12px;
+
   header,
   .relation {
-    padding: 7px 10px;
+    padding: 10px 12px;
   }
+
   header {
-    background: var(--ed-fill-color-light);
+    background: #f5f6f7;
   }
+
   header p {
-    margin-top: 2px;
-    color: var(--ed-text-color-regular);
+    margin-top: 4px;
+    color: #646a73;
+    font-size: 12px;
+    line-height: 18px;
   }
 }
+
 .table-title {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 10px;
-  align-items: baseline;
+  gap: 2px 8px;
+  align-items: center;
+
   code {
-    font-weight: 600;
+    color: #1f2329;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 22px;
+  }
+
+  small {
+    color: #8f959e;
+    font-size: 12px;
+    line-height: 18px;
   }
 }
+
 .relation {
   display: grid;
-  gap: 2px;
-  border-top: 1px solid var(--ed-border-color);
+  gap: 4px;
+  border-top: 1px solid #dee0e3;
+
+  p {
+    color: #646a73;
+    font-size: 12px;
+    line-height: 18px;
+  }
+
+  code {
+    color: #1f2329;
+    font-size: 12px;
+    line-height: 18px;
+  }
+
+  > code {
+    display: block;
+    padding: 4px 8px;
+    background: #f5f6f7;
+    border-radius: 6px;
+  }
 }
+
 .fields {
-  max-height: min(340px, 45vh);
+  max-height: min(320px, 42vh);
   overflow: auto;
-  border-top: 1px solid var(--ed-border-color);
+  background: var(--ed-bg-color);
+  border-top: 1px solid #dee0e3;
+
   table {
     width: 100%;
     table-layout: fixed;
@@ -161,39 +236,66 @@ const sources = computed(() =>
     font: inherit;
     text-align: start;
   }
+
   .name-col {
-    width: 32%;
+    width: 34%;
   }
+
   .type-col {
     width: 22%;
   }
+
   td,
   th {
-    padding: 5px 8px;
+    padding: 8px 10px;
     vertical-align: top;
+    font-weight: 400;
+    line-height: 20px;
     text-align: start;
-    font-weight: normal;
   }
+
   thead th {
     position: sticky;
     top: 0;
-    color: var(--ed-text-color-regular);
+    z-index: 1;
+    color: #646a73;
     font-size: 12px;
+    font-weight: 500;
+    line-height: 18px;
+    white-space: nowrap;
     background: var(--ed-bg-color);
-    border-bottom: 1px solid var(--ed-border-color);
+    border-bottom: 1px solid #dee0e3;
   }
+
+  tbody tr {
+    transition: background-color 0.15s;
+
+    &:hover {
+      background: #f5f6f7;
+    }
+  }
+
   tbody tr + tr > * {
-    border-top: 1px solid var(--ed-border-color-lighter);
+    border-top: 1px solid #eff0f1;
   }
+
+  tbody th {
+    color: #1f2329;
+    font-weight: 500;
+  }
+
   .field-note {
     display: block;
-    color: var(--ed-text-color-regular);
+    margin-top: 2px;
+    color: #646a73;
     font-size: 12px;
     line-height: 18px;
   }
+
   .field-type {
-    color: var(--ed-text-color-regular);
+    color: #646a73;
     font-size: 12px;
+    line-height: 18px;
   }
 }
 </style>

@@ -1096,17 +1096,25 @@ function getMultipleValueList(data) {
           </el-input>
           <el-dropdown @command="handleSortTypeChange" trigger="click">
             <el-icon class="filter-icon-span">
-              <el-tooltip :offset="16" effect="dark" :content="sortTypeTip" placement="top">
-                <Icon v-if="state.curSortType.includes('asc')" name="dv-sort-asc" class="opt-icon">
+              <el-tooltip
+                v-if="state.curSortType.includes('asc')"
+                :offset="16"
+                effect="dark"
+                :content="sortTypeTip"
+                placement="top"
+              >
+                <Icon name="dv-sort-asc" class="opt-icon">
                   <dvSortAsc />
                 </Icon>
               </el-tooltip>
-              <el-tooltip :offset="16" effect="dark" :content="sortTypeTip" placement="top">
-                <Icon
-                  v-if="state.curSortType.includes('desc')"
-                  name="dv-sort-desc"
-                  class="opt-icon"
-                >
+              <el-tooltip
+                v-if="state.curSortType.includes('desc')"
+                :offset="16"
+                effect="dark"
+                :content="sortTypeTip"
+                placement="top"
+              >
+                <Icon name="dv-sort-desc" class="opt-icon">
                   <dvSortDesc class="svg-icon opt-icon" />
                 </Icon>
               </el-tooltip>
@@ -1347,7 +1355,8 @@ function getMultipleValueList(data) {
                   @click="drawerMainOpen"
                   :disabled="dsLoading || !state.paginationConfig.key"
                   :plain="!!searchConditions.length"
-                  :class="searchConditions.length ? 'filter-condition-button' : 'filter-button'"
+                  :secondary="!searchConditions.length"
+                  :class="{ 'filter-condition-button': searchConditions.length }"
                 >
                   <template #icon>
                     <Icon name="icon-filter">
@@ -1508,7 +1517,10 @@ function getMultipleValueList(data) {
         </div>
       </template>
       <template v-else-if="mounted">
-        <empty-background :description="t('data_fill.on_the_left')" img-type="select" />
+        <empty-background
+          :description="t('data_fill.on_the_left')"
+          img-type="select-left-resource"
+        />
       </template>
     </div>
   </div>

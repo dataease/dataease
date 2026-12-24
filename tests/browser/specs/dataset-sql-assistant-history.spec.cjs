@@ -33,9 +33,9 @@ test("SQL editor follows up on two fields after stopping a later read", async ({
   await expect(original.getByText(/步骤 2 · 读取 items 表结构/)).toBeVisible();
   await control("stop").click();
   const trace = original.locator(".assistant-process");
-  const summary = trace.locator(":scope > summary");
+  const summary = trace.locator(":scope > button");
   const processTitle = /^\s*执行过程(?: · 总耗时 \d+(?:\.\d+)? (?:ms|s))?\s*$/;
-  await expect(trace).not.toHaveAttribute("open", "");
+  await expect(trace.locator(":scope > button")).toHaveAttribute("aria-expanded", "false");
   await expect(summary).toHaveText(processTitle);
   await summary.click();
   await expect(summary).toHaveText(processTitle);

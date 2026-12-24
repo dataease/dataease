@@ -11,14 +11,11 @@ import io.dataease.dao.auto.repo.CoreDatasetTableFieldRepository;
 import io.dataease.dataset.dao.auto.mapper.CoreDatasetGroupRepository;
 import io.dataease.dataset.manage.PermissionManage;
 import io.dataease.engine.constant.ExtFieldConstant;
-import io.dataease.engine.func.FunctionConstant;
 import io.dataease.engine.utils.Utils;
 import io.dataease.exception.DEException;
-import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.dto.CalParam;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.datasource.dto.FieldGroupDTO;
-import io.dataease.extensions.datasource.model.SQLObj;
 import io.dataease.extensions.view.dto.ChartFieldCompareDTO;
 import io.dataease.extensions.view.dto.ChartViewDTO;
 import io.dataease.extensions.view.dto.ChartViewFieldDTO;
@@ -34,7 +31,6 @@ import io.dataease.visualization.dao.auto.mapper.SnapshotCoreChartViewRepository
 import jakarta.annotation.Resource;
 import jakarta.persistence.criteria.Predicate;
 import org.apache.commons.lang3.StringUtils;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -65,8 +61,6 @@ public class ChartViewQueryManage {
     private CoreDatasetTableFieldRepository coreDatasetTableFieldRepository;
     @Resource
     private PermissionManage permissionManage;
-    @Autowired(required = false)
-    private PluginManageApi pluginManage;
 
 
     @Transactional
@@ -164,9 +158,6 @@ public class ChartViewQueryManage {
         List<ChartViewFieldDTO> list = transFieldDTO(datasetTableFieldDTOS);
 
         // 获取list中的聚合函数，将字段的summary设置成空
-        SQLObj tableObj = new SQLObj();
-        tableObj.setTableAlias("");
-
         for (ChartViewFieldDTO ele : list) {
             if (Objects.equals(ele.getExtField(), ExtFieldConstant.EXT_CALC)) {
                 List<DatasetTableFieldDTO> f = list.stream().map(e -> {
@@ -174,13 +165,9 @@ public class ChartViewQueryManage {
                     BeanUtils.copyBean(dto, e);
                     return dto;
                 }).collect(Collectors.toList());
-                String originField = Utils.calcFieldRegex(ele, tableObj, f, true, null, Utils.mergeParam(Utils.getParams(f), null), pluginManage);
-                for (String func : FunctionConstant.AGG_FUNC) {
-                    if (Utils.matchFunction(func, originField)) {
-                        ele.setSummary("");
-                        ele.setAgg(true);
-                        break;
-                    }
+                if (Utils.isAggregateCalcField(ele, f)) {
+                    ele.setSummary("");
+                    ele.setAgg(true);
                 }
             }
         }

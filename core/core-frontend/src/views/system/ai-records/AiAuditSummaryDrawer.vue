@@ -1,15 +1,18 @@
 <script setup lang="ts">
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId } from 'vue'
 import {
   getAiAuditSummary,
   listAiAuditEntries,
   type AiAuditEntry,
   type AiAuditEntryPage,
+  type AiAuditFailureDetails,
   type AiAuditSummary
 } from '@/api/aiAudit'
-import { aiFailureKey } from '@/api/aiService'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useAuditLabels } from './auditLabels'
+import { useMetadataAiResult } from '@/views/visualized/data/datasource/metadataAiResult'
+import AiAuditResource from './AiAuditResource.vue'
 import AiAuditStepEvidence from './AiAuditStepEvidence.vue'
 
 const props = defineProps<{ executionId: string }>()
@@ -20,9 +23,12 @@ const {
   formatTime,
   formatDuration,
   formatTokenUsage,
-  modelLabel,
+  modelDescription,
   statusLabel,
   statusType,
+  stageLabel,
+  failureLabel,
+  executionReason,
   stepStatus,
   featureLabel
 } = useAuditLabels()
@@ -32,34 +38,35 @@ const summaryId = useId()
 const evidenceId = useId()
 const summaryExpanded = ref(false)
 const failed = ref(false)
-const cancellationReason = computed(() => {
+const reason = computed(() => (summary.value ? executionReason(summary.value) : ''))
+const result = useMetadataAiResult()
+const metadata = computed(() => summary.value?.taskDiagnostics?.metadata)
+const failedItems = computed(() => summary.value?.taskDiagnostics?.failedItems ?? [])
+const alertReason = computed(() => {
   const row = summary.value
-  if (row?.status !== 'CANCELLED') return
-  switch (row.cancellationReason) {
-    case 'USER_CANCELLED':
-      return tr('cancellation_user')
-    case 'SESSION_INVALIDATED':
-      return tr('cancellation_session')
-    default:
-      return tr('cancellation_unrecorded')
-  }
+  if (row?.status !== 'PARTIAL' || !failedItems.value.length) return reason.value
+  return row.failureCode
+    ? failureLabel(row.feature, row.failureCode, row.taskDiagnostics?.stage)
+    : ''
 })
-const failureReason = computed(() => {
-  const row = summary.value
-  if (row?.status !== 'FAILED') return
-  if (!row.failureCode) return tr('failure_unrecorded')
-  if (row.failureCode === 'connection_interrupted') return tr('failure_connection_interrupted')
-  const key = aiFailureKey(row.failureCode)
-  if (key === 'test_failed' || row.failureCode === 'upstream_failed') {
-    return tr('failure_unconfirmed')
-  }
-  return t(`ai_service.${key}`)
-})
+const diagnosticFields = (code?: string | null, details?: AiAuditFailureDetails | null) =>
+  [
+    { key: 'failure_stage', value: stageLabel(details?.stage) },
+    { key: 'safe_error', value: code },
+    { key: 'http_status', value: details?.httpStatus },
+    { key: 'provider_code', value: details?.providerCode },
+    { key: 'response_type', value: details?.responseType },
+    { key: 'field_path', value: details?.fieldPath },
+    { key: 'expected_type', value: details?.expectedType },
+    { key: 'actual_type', value: details?.actualType },
+    { key: 'diagnostic_reason', value: details?.reason }
+  ].filter(field => field.value != null)
 const overviewMetrics = computed(() => {
   const row = summary.value
   if (!row) return []
+  if (row.status === 'REJECTED') return [{ key: 'status', value: tr('no_execution') }]
   return [
-    { key: 'model', value: modelLabel(row) },
+    { key: 'model', value: modelDescription(row) },
     { key: 'duration', value: row.durationMillis != null ? formatDuration(row) : null },
     {
       key: 'tokens',
@@ -75,24 +82,58 @@ const overviewContext = computed(() => {
       key: 'actor',
       value: [
         row.actorName ?? row.actorAccount ?? row.actorId,
-        row.organizationName ?? row.organizationId
+        row.organizationName ??
+          row.organizationId ??
+          (row.status === 'REJECTED' ? tr('global_workspace') : '')
       ]
         .filter(Boolean)
         .join(' · ')
     },
     { key: 'called_at', value: row.startedAt != null ? formatTime(row.startedAt) : null },
-    { key: 'resource', value: row.resourceName ?? row.resourceId ?? row.resourceReference }
+    {
+      key: 'resource',
+      value:
+        row.dataset || row.datasource
+          ? null
+          : row.resourceName ?? row.resourceId ?? row.resourceReference
+    }
   ].filter(field => field.value)
 })
 const executionDetails = computed(() => {
   const row = summary.value
   if (!row) return []
   return [
-    { key: 'execution_id', value: row.executionId, isId: true },
+    { key: 'execution_id', value: reason.value ? null : row.executionId, isId: true },
     { key: 'task_id', value: row.taskId, isId: true },
     { key: 'attempt_number', value: row.attemptNumber },
     { key: 'workspace', value: row.organizationName ?? row.organizationId },
-    { key: 'started_at', value: row.startedAt != null ? formatTime(row.startedAt) : null },
+    {
+      key:
+        row.runStartedAt != null ||
+        row.status === 'QUEUED' ||
+        row.failureCode === 'interactive_queue_timeout'
+          ? 'accepted_at'
+          : 'started_at',
+      value: row.startedAt != null ? formatTime(row.startedAt) : null
+    },
+    {
+      key: 'run_started_at',
+      value: row.runStartedAt != null ? formatTime(row.runStartedAt) : null
+    },
+    {
+      key: 'queue_duration',
+      value:
+        row.runStartedAt != null && row.startedAt != null
+          ? formatDuration({ durationMillis: row.runStartedAt - row.startedAt })
+          : null
+    },
+    {
+      key: 'run_duration',
+      value:
+        row.runStartedAt != null && row.finishedAt != null
+          ? formatDuration({ durationMillis: row.finishedAt - row.runStartedAt })
+          : null
+    },
     { key: 'finished_at', value: row.finishedAt != null ? formatTime(row.finishedAt) : null }
   ].filter(field => field.value != null)
 })
@@ -104,6 +145,12 @@ const selectedStepId = ref('')
 const activeStep = computed(() =>
   steps.value?.items.find(entry => entry.id === selectedStepId.value)
 )
+const stepModel = computed(() => {
+  const step = activeStep.value
+  return step && (step.modelName || step.modelIdentifier || step.modelId)
+    ? modelDescription(step)
+    : ''
+})
 const stepCounts = computed(() => {
   const requests = summary.value?.tokenUsage?.modelRequests
   const count = t('ai_records.step_count', { value: steps.value?.total ?? 0 })
@@ -153,7 +200,7 @@ const load = async () => {
     const result = await getAiAuditSummary(props.executionId, current.signal)
     if (!current.signal.aborted) {
       summary.value = result
-      void loadSteps()
+      if (result.status !== 'REJECTED') void loadSteps()
     }
   } catch {
     if (!current.signal.aborted) failed.value = true
@@ -186,7 +233,11 @@ onBeforeUnmount(() => {
       <el-skeleton :rows="5" animated />
     </div>
     <template v-else>
-      <section class="ai-audit-overview" :aria-label="tr('summary')">
+      <section
+        class="ai-audit-overview"
+        :class="{ 'ai-audit-metadata': metadata }"
+        :aria-label="tr('summary')"
+      >
         <div class="ai-audit-overview-facts">
           <div class="ai-audit-overview-row">
             <strong>{{ featureLabel(summary) }}</strong>
@@ -201,19 +252,26 @@ onBeforeUnmount(() => {
             }}</span>
           </div>
           <div
-            v-if="overviewContext.length"
+            v-if="overviewContext.length || summary.dataset || summary.datasource"
             class="ai-audit-overview-row ai-audit-overview-context"
           >
             <span v-for="field in overviewContext" :key="field.key" :title="tr(field.key)">{{
               field.value
             }}</span>
+            <AiAuditResource v-if="summary.dataset" type="dataset" :resource="summary.dataset" />
+            <AiAuditResource
+              v-if="summary.datasource"
+              type="datasource"
+              :resource="summary.datasource"
+            />
           </div>
-          <div v-if="cancellationReason" class="ai-audit-overview-row">
+          <div v-if="summary.status === 'CANCELLED'" class="ai-audit-overview-row">
             <span class="ai-audit-overview-context">{{ tr('cancellation_reason') }}</span>
-            <span>{{ cancellationReason }}</span>
+            <span>{{ reason }}</span>
           </div>
         </div>
         <el-button
+          v-if="summary.status !== 'REJECTED'"
           link
           type="primary"
           :aria-controls="summaryId"
@@ -224,14 +282,57 @@ onBeforeUnmount(() => {
           {{ tr('summary') }}
         </el-button>
         <el-alert
-          v-if="failureReason"
-          :title="tr('execution_failed')"
-          :description="failureReason"
-          type="error"
+          v-if="alertReason && summary.status !== 'CANCELLED'"
+          :title="
+            summary.status === 'FAILED' ? tr('execution_failed') : statusLabel(summary.status)
+          "
+          :description="alertReason"
+          :type="summary.status === 'FAILED' ? 'error' : 'warning'"
           :closable="false"
           show-icon
           class="ai-audit-execution-failure"
         />
+        <dl v-if="reason" class="ai-audit-execution-details">
+          <div
+            v-for="field in diagnosticFields(summary.failureCode, summary.taskDiagnostics)"
+            :key="field.key"
+          >
+            <dt>{{ tr(field.key) }}</dt>
+            <dd>{{ field.value }}</dd>
+          </div>
+          <div>
+            <dt>{{ tr(summary.status === 'REJECTED' ? 'request_id' : 'execution_id') }}</dt>
+            <dd>
+              <code>{{ summary.executionId }}</code>
+            </dd>
+          </div>
+        </dl>
+        <section v-if="metadata" class="ai-audit-failed-tables">
+          <h3>{{ result.summary(metadata, summary.status === 'COMPLETED') }}</h3>
+          <ul v-if="metadata.details.length || metadata.unprocessed.length">
+            <li v-for="(line, index) in result.details(metadata)" :key="index">{{ line }}</li>
+          </ul>
+        </section>
+        <section v-if="reason && failedItems.length" class="ai-audit-failed-tables">
+          <h3>
+            {{
+              metadata
+                ? tr('metadata_diagnostics')
+                : t('ai_records.failed_table_count', { count: failedItems.length })
+            }}
+          </h3>
+          <ul>
+            <li v-for="item in failedItems" :key="item.item">
+              <strong>{{ item.item }}</strong> ·
+              {{ failureLabel(summary.feature, item.errorCode, item.stage) }}
+              <div class="ai-audit-overview-row ai-audit-overview-context">
+                <span v-for="field in diagnosticFields(item.errorCode, item)" :key="field.key">
+                  {{ tr(field.key) }} {{ field.value }}
+                </span>
+              </div>
+            </li>
+          </ul>
+        </section>
         <dl v-show="summaryExpanded" :id="summaryId" class="ai-audit-execution-details">
           <div v-for="field in executionDetails" :key="field.key">
             <dt>{{ tr(field.key) }}</dt>
@@ -243,7 +344,11 @@ onBeforeUnmount(() => {
         </dl>
       </section>
 
-      <section class="ai-audit-steps" :aria-label="tr('steps')">
+      <section
+        v-if="summary.status !== 'REJECTED'"
+        class="ai-audit-steps"
+        :aria-label="tr('steps')"
+      >
         <div v-if="summary.gapCount || steps?.missingEntries" class="ai-audit-step-alerts">
           <el-alert
             v-if="summary.gapCount"
@@ -337,14 +442,10 @@ onBeforeUnmount(() => {
                 >
               </div>
               <div
-                v-if="
-                  activeStep.previousEntryId ||
-                  activeStep.durationMillis != null ||
-                  activeStep.modelIdentifier
-                "
+                v-if="activeStep.previousEntryId || activeStep.durationMillis != null || stepModel"
                 class="ai-audit-evidence-context ai-audit-step-secondary"
               >
-                <span v-if="activeStep.modelIdentifier">{{ activeStep.modelIdentifier }}</span>
+                <span v-if="stepModel">{{ stepModel }}</span>
                 <span v-if="activeStep.previousEntryId">{{ tr('step_retry') }}</span>
                 <span v-if="activeStep.durationMillis != null">{{
                   formatDuration(activeStep)
@@ -358,7 +459,16 @@ onBeforeUnmount(() => {
             />
           </div>
         </div>
-        <el-empty v-else :image-size="64" :description="tr('steps_empty')" />
+        <template v-else>
+          <p v-if="summary.tokenUsage?.modelRequests != null" class="ai-audit-step-count">
+            {{ t('ai_records.model_request_count', { value: summary.tokenUsage.modelRequests }) }}
+          </p>
+          <el-empty
+            :image="emptyStateIcons['no-data']"
+            :image-size="64"
+            :description="tr('steps_empty')"
+          />
+        </template>
       </section>
     </template>
     <template #footer>
@@ -384,6 +494,11 @@ onBeforeUnmount(() => {
   gap: 6px 16px;
   padding: 16px 24px;
   border-bottom: 1px solid var(--ed-border-color-lighter);
+}
+
+.ai-audit-metadata {
+  max-height: 55vh;
+  overflow-y: auto;
 }
 
 .ai-audit-overview-facts {
@@ -417,6 +532,28 @@ onBeforeUnmount(() => {
 .ai-audit-execution-failure {
   flex: 0 0 100%;
   margin-top: 4px;
+}
+
+.ai-audit-failed-tables {
+  flex: 0 0 100%;
+  min-width: 0;
+
+  h3 {
+    margin: 8px 0 4px;
+    font-size: 14px;
+  }
+
+  ul {
+    max-height: min(240px, 30vh);
+    margin: 0;
+    padding-inline-start: 20px;
+    overflow: auto;
+  }
+
+  li {
+    padding: 4px 0;
+    overflow-wrap: anywhere;
+  }
 }
 
 .ai-audit-execution-details {

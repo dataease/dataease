@@ -1,6 +1,9 @@
 package io.dataease.visualization.utils;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.node.TextNode;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
 import io.dataease.extensions.view.dto.ChartViewDTO;
@@ -11,6 +14,7 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 public class VisualizationUtils {
 
@@ -28,38 +32,110 @@ public class VisualizationUtils {
         if (componentData == null || componentData.isBlank()) {
             return ids;
         }
+        visitComponents(parseComponents(componentData), component -> {
+            if (isCanvasView(component) && (includeQuery || !isQuery(component))) {
+                addViewId(component, ids);
+            }
+        });
+        return ids;
+    }
+
+    private static JsonNode parseComponents(String componentData) {
         JsonNode components = JsonUtil.parseObject(componentData, JsonNode.class);
         if (components == null || !components.isArray()) {
             throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
-        collectViewIds(components, ids, includeQuery);
-        return ids;
+        return components;
     }
 
-    private static void collectViewIds(JsonNode components, Set<Long> ids, boolean includeQuery) {
+    private static boolean isCanvasView(JsonNode component) {
+        return "UserView".equals(component.path("component").asText())
+                || "VQuery".equals(component.path("component").asText());
+    }
+
+    private static boolean isQuery(JsonNode component) {
+        return "VQuery".equals(component.path("component").asText()) || "VQuery".equals(component.path("innerType").asText());
+    }
+
+    private static void visitComponents(JsonNode components, Consumer<ObjectNode> visitor) {
         if (!components.isArray()) {
             return;
         }
-        for (JsonNode component : components) {
+        for (JsonNode entry : components) {
+            if (!(entry instanceof ObjectNode component)) {
+                continue;
+            }
+            visitor.accept(component);
             switch (component.path("component").asText()) {
-                case "VQuery" -> {
-                    if (includeQuery) {
-                        addViewId(component, ids);
-                    }
-                }
-                case "UserView" -> {
-                    if (includeQuery || !"VQuery".equals(component.path("innerType").asText())) {
-                        addViewId(component, ids);
-                    }
-                }
-                case "Group" -> collectViewIds(component.path("propValue"), ids, includeQuery);
+                case "Group" -> visitComponents(component.path("propValue"), visitor);
                 case "DeTabs" -> {
                     JsonNode tabs = component.path("propValue");
                     if (tabs.isArray()) {
-                        tabs.forEach(tab -> collectViewIds(tab.path("componentData"), ids, includeQuery));
+                        tabs.forEach(tab -> visitComponents(tab.path("componentData"), visitor));
                     }
                 }
                 default -> {
+                }
+            }
+        }
+    }
+
+    public static String remapCanvasViewIds(String componentData, Map<Long, Long> viewIds) {
+        if (viewIds.isEmpty() || componentData == null || componentData.isBlank()) {
+            return componentData;
+        }
+        JsonNode components = parseComponents(componentData);
+        visitComponents(components, component -> {
+            if (isCanvasView(component)) {
+                remapId(component, "id", viewIds);
+            }
+            JsonNode properties = component.path("propValue");
+            remapId(properties, "viewId", viewIds);
+            component.path("linkage").path("data").forEach(link -> remapId(link, "id", viewIds));
+            if (isQuery(component)) {
+                remapQueryBindings(properties, viewIds);
+            }
+        });
+        return components.toString();
+    }
+
+    private static void remapId(JsonNode node, String field, Map<Long, Long> viewIds) {
+        if (node instanceof ObjectNode object && object.has(field)) {
+            Long oldId = chartId(object.get(field));
+            if (oldId != null && viewIds.containsKey(oldId)) {
+                object.put(field, viewIds.get(oldId).toString());
+            }
+        }
+    }
+
+    // 查询组件将图表 ID 同时存作列表元素和映射的键。映射值是数据集字段或参数。
+    private static void remapQueryBindings(JsonNode node, Map<Long, Long> viewIds) {
+        if (node instanceof ArrayNode array) {
+            array.forEach(item -> remapQueryBindings(item, viewIds));
+        } else if (node instanceof ObjectNode object) {
+            remapId(object, "chartId", viewIds);
+            for (var entry : object.properties()) {
+                String key = entry.getKey();
+                JsonNode value = entry.getValue();
+                if ("checkedFields".equals(key) && value instanceof ArrayNode fields) {
+                    for (int i = 0; i < fields.size(); i++) {
+                        Long oldId = chartId(fields.get(i));
+                        if (oldId != null && viewIds.containsKey(oldId)) {
+                            fields.set(i, TextNode.valueOf(viewIds.get(oldId).toString()));
+                        }
+                    }
+                } else if ((key.startsWith("checkedFieldsMap") || "parametersArr".equals(key))
+                        && value instanceof ObjectNode map) {
+                    ObjectNode remapped = map.objectNode();
+                    map.properties().forEach(item -> {
+                        Long oldId = chartId(TextNode.valueOf(item.getKey()));
+                        String newKey = oldId != null && viewIds.containsKey(oldId)
+                                ? viewIds.get(oldId).toString() : item.getKey();
+                        remapped.set(newKey, item.getValue());
+                    });
+                    object.set(key, remapped);
+                } else {
+                    remapQueryBindings(value, viewIds);
                 }
             }
         }

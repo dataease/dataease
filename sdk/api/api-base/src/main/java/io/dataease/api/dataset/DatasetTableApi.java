@@ -3,6 +3,8 @@ package io.dataease.api.dataset;
 import com.github.xiaoymin.knife4j.annotations.ApiSupport;
 import io.dataease.api.dataset.dto.MultFieldValuesRequest;
 import io.dataease.api.dataset.engine.SQLFunctionDTO;
+import io.dataease.auth.DeApiPath;
+import io.dataease.auth.DePermit;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -14,11 +16,14 @@ import org.springframework.web.bind.annotation.RequestBody;
 import java.util.List;
 import java.util.Map;
 
+import static io.dataease.constant.AuthResourceEnum.DATASET;
+
 /**
  * @Author Junjun
  */
 @Tag(name = "数据集管理:表")
 @ApiSupport(order = 977)
+@DeApiPath(value = "/datasetField", rt = DATASET)
 public interface DatasetTableApi {
 
     /**
@@ -30,6 +35,7 @@ public interface DatasetTableApi {
      */
     @Operation(summary = "保存字段")
     @PostMapping("save")
+    @DePermit(value = {"#p0.datasetGroupId+':read'"}, busiFlag = "DATASET")
     DatasetTableFieldDTO save(@RequestBody DatasetTableFieldDTO datasetTableFieldDTO) throws Exception;
 
     @Operation(summary = "查询字段")

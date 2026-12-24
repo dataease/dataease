@@ -1,18 +1,32 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Lexer } from 'marked'
 import { uuid } from 'vue-uuid'
 import {
   authoringCalcQuestion,
   authoringSqlQuestion
 } from '@/views/common/ai-visualization/datasetHandoff'
+import iconAiFilled from '@/assets/svg/icon_ai_filled.svg'
+import iconNewChatOutlined from '@/assets/svg/icon_new-chat_outlined.svg'
+import iconRightOutlined12 from '@/assets/svg/icon_right_outlined_12.svg'
+import iconDoneOutlinedSuggestion from '@/assets/svg/icon_done_outlined_suggestion.svg'
+import iconReferenceOutlined from '@/assets/svg/icon_reference_outlined.svg'
+import iconCopyOutlined from '@/assets/svg/icon_copy_outlined.svg'
+import { Icon } from '@/components/icon-custom'
 import AssistantConversationPanel from '@/components/assistant/AssistantConversationPanel.vue'
 import AssistantReference from '@/components/assistant/AssistantReference.vue'
 import AssistantProcess from './AssistantProcess.vue'
 import AssistantSqlEvidence from './AssistantSqlEvidence.vue'
 import AssistantAnswer from '@/components/assistant/AssistantAnswer.vue'
 import AssistantFailure from './AssistantFailure.vue'
+import { useAssistantDataset } from './assistantDataset'
 import { conversationFailureReason, terminalFailure, type AnswerFailure } from './assistantFailure'
-import { applyProcessEvent, hasFormulaProposal, type AnswerProcess } from './assistantProcess'
+import {
+  applyProcessEvent,
+  hasFormulaProposal,
+  sqlValidationKey,
+  type AnswerProcess
+} from './assistantProcess'
 import useClipboard from 'vue-clipboard3'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { isRequestError } from '@/config/axios/error'
@@ -20,6 +34,7 @@ import { useCache } from '@/hooks/web/useCache'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import {
+  conversationActive,
   createEditorConnection,
   editorSessionFailure,
   followConversation,
@@ -28,7 +43,8 @@ import {
   temporaryReadConflict,
   uncertainResponse
 } from '@/api/aiConversationDelivery'
-import { aiFailureKey } from '@/api/aiService'
+import { admissionReasonKey, aiFailureKey, rejectedAdmission } from '@/api/aiService'
+import { getDatasetCreationFolders } from '@/api/dataset'
 import {
   cancelConversationOpening,
   checkSqlApplication,
@@ -50,14 +66,19 @@ import {
   type AiGenerationBasis,
   type AiSuggestionReference
 } from '@/api/aiConversation'
+import CodeLayout from './CodeLayout.vue'
 
 const props = defineProps<{
   host: HTMLElement
+  editorHost: HTMLElement
   editorReserve?: number
   isCross: boolean
+  sqlVariableDetails?: string
   systemVariableNames: string[]
+  systemVariableIds?: Record<string, string>
   resourceId: string
   resourceLabel: string
+  dialect?: string
   draftRevision: number
   targetRevision?: number
   preview?: AiSqlPreview & { sql: string; executedSql: string; sourceLabel: string }
@@ -71,17 +92,23 @@ const emit = defineEmits<{
   (event: 'resize', width: number): void
 }>()
 const { t } = useI18n()
+const assistantDataset = useAssistantDataset()
 const tr = (key: string) => t(`ai_conversation.${key}`)
-const canApplyCalcField = (validation: AiCalcFieldSuggestion['validation']) =>
-  validation === 'MANUAL_VALIDATION_REQUIRED' ||
-  validation === 'DETAIL_PASS' ||
-  validation === 'NO_PREVIEW_ROWS' ||
-  validation === 'AGGREGATE_PLACEHOLDER'
-const validationLabel = (validation: AiCalcFieldSuggestion['validation']) => {
-  if (validation === 'MANUAL_VALIDATION_REQUIRED') return tr('calc_manual_validation_required')
+const canApplySuggestion = ({ calcField, sqlValidation }: AiAssistanceResult) => {
+  if (!calcField) return sqlValidation == null || !!sqlValidationKey(sqlValidation)
+  return ['DETAIL_PASS', 'NO_PREVIEW_ROWS', 'AGGREGATE_PLACEHOLDER'].includes(calcField.validation)
+}
+const validationLabel = ({ calcField, sqlValidation, sqlValidationReason }: AiAssistanceResult) => {
+  if (!calcField) {
+    if (sqlValidation == null) return tr('suggested_sql')
+    return tr(sqlValidationKey(sqlValidation, sqlValidationReason) ?? 'validation_unknown')
+  }
+  const { validation } = calcField
+  if (validation === 'DETAIL_PASS') return tr('detail_pass')
   if (validation === 'NO_PREVIEW_ROWS') return tr('empty_preview')
   if (validation === 'AGGREGATE_PLACEHOLDER') return tr('aggregate_placeholder')
-  return tr(validation === 'DETAIL_PASS' ? 'detail_pass' : 'calc_failed')
+  if (validation === 'INVALID' || validation === 'PREVIEW_FAILED') return tr('calc_failed')
+  return tr('validation_unknown')
 }
 const elapsedLabel = (ms: number) =>
   tr('elapsed_time') + ' ' + (ms < 1000 ? ms + ' ms' : ms / 1000 + ' s')
@@ -106,15 +133,18 @@ interface Turn {
   draftRevision: number
   targetRevision?: number
   isCross: boolean
+  dialect?: string
   question: string
   answer: string
   choices?: string[]
-  selectedChoice?: string
+  selectedChoice?: number
   process: AnswerProcess
   metering?: AiAnswerMetering
+  modelRequests?: number
   session?: AiConversationSession
   archivedTarget?: Pick<AiConversationSession, 'resourceId' | 'resourceName' | 'isCross'>
   cursor?: number
+  acceptedAt?: number
   deadline?: number
   recovering?: boolean
   executionId?: string
@@ -156,9 +186,29 @@ if (handoffQuestion) {
   )
 }
 const failure = ref('')
-const boundaryIssue = ref<AnswerFailure>()
+const boundaryIssue = ref<AnswerFailure & { messageKey?: string }>()
+const crossSourceNotice = computed(() =>
+  boundaryIssue.value?.messageKey === 'i18n_ai_cross_unsupported' ? boundaryIssue.value.reason : ''
+)
 // Only live turns participate in generation, references and attempt recovery.
 const turns = ref<Turn[]>([])
+// The server keeps the original acceptance time across receipt checks and reconnects.
+const now = ref(Date.now())
+watch(
+  () => expanded.value && turns.value.at(-1)?.status === 'QUEUED',
+  (queued, _, onCleanup) => {
+    if (!queued) return
+    now.value = Date.now()
+    const timer = window.setInterval(() => (now.value = Date.now()), 1000)
+    onCleanup(() => window.clearInterval(timer))
+  }
+)
+const queueLabel = (acceptedAt?: number) =>
+  acceptedAt == null
+    ? tr('task_status_queued')
+    : t('ai_conversation.waiting_seconds', {
+        seconds: Math.max(0, Math.floor((now.value - acceptedAt) / 1000))
+      })
 const history = ref<Turn[]>([])
 const displayedTurns = computed(() => [...history.value, ...turns.value])
 type EndNotice =
@@ -181,6 +231,11 @@ const capacityReached = ref(false)
 type SuggestionSource = number | `${number}.${number}`
 type BasisSource = SuggestionSource | 'draft' | 'preview' | 'none'
 const selectedBasis = ref<BasisSource | 'auto'>('auto')
+const panel = ref<{ focusInput: () => void }>()
+const selectReference = (source: SuggestionSource | 'draft' | 'auto') => {
+  selectedBasis.value = source
+  panel.value?.focusInput()
+}
 const copiedSuggestion = ref<{ reference: AiSuggestionReference; afterTurn: number }>()
 const busy = ref(false)
 const connecting = ref(false)
@@ -302,7 +357,7 @@ const endSession = (notice?: EndNotice, userInitiated = false) => {
     for (const turn of turns.value) {
       turn.archived = true
       turn.recovering = turn.retryEligible = false
-      if (['RUNNING', 'STOPPING', 'UNREACHABLE'].includes(turn.status)) {
+      if (conversationActive(turn.status) || ['STOPPING', 'UNREACHABLE'].includes(turn.status)) {
         turn.issue = undefined
       }
       // Keep display data, including any already issued diagnostic in turn.issue.
@@ -311,7 +366,7 @@ const endSession = (notice?: EndNotice, userInitiated = false) => {
         turn.archivedTarget = { resourceId, resourceName, isCross }
       }
       turn.session = turn.executionId = turn.attemptId = undefined
-      turn.cursor = turn.deadline = undefined
+      turn.cursor = turn.deadline = turn.acceptedAt = undefined
       turn.preview = turn.previewSql = turn.calcScope = undefined
       history.value.push(turn)
     }
@@ -465,6 +520,7 @@ const publicFailureReason = (error: unknown, fallback: string) => {
     error.category !== 'INTERNAL' &&
     code !== 'provider_authentication' &&
     code !== 'upstream_failed' &&
+    code !== 'unsupported' &&
     code !== 'session_invalidated' &&
     body &&
     typeof body === 'object' &&
@@ -475,21 +531,34 @@ const publicFailureReason = (error: unknown, fallback: string) => {
     return body.msg
   return key === 'test_failed' ? fallback : conversationFailureReason(code)
 }
+const showRefusal = (error: unknown, receipt: { diagnosticId?: string }, retry = false) => {
+  const key = isRequestError(error) && 'messageKey' in error ? error.messageKey : undefined
+  const disabled = submissionDisabled(error)
+  if (!disabled && accessLost(error)) pauseConversation()
+  const label = admissionReasonKey(key?.replace(/^i18n_ai_/, ''))
+  const reason = label ? tr(label) : publicFailureReason(error, tr('unknown_failure'))
+  boundaryIssue.value = {
+    step: retry ? 'retry_submission_step' : 'submission_step',
+    messageKey: key,
+    reason: disabled ? unavailableNotice.value : reason,
+    requestId: receipt.diagnosticId
+  }
+}
 const fail = (error: unknown, turn?: Turn) => {
   if (editorSessionFailure(error) === 'ended') return endSession('session_ended')
   const messageKey = isRequestError(error) && 'messageKey' in error ? error.messageKey : undefined
   const calcScopeChanged =
     error instanceof Error && !isRequestError(error) && error.message === 'calc_scope_changed'
   const progress = !!turn?.executionId
+  const suggestionDenied = applying.value && messageKey === 'i18n_ai_forbidden'
   if (accessLost(error) || scopeChanged(error) || calcScopeChanged) pauseConversation()
   let message = turn ? tr('unknown_failure') : tr('failed')
   if (scopeChanged(error)) message = t('ai_service.failure_scope_changed')
   if (calcScopeChanged) message = tr('calc_scope_changed')
   if (messageKey === 'i18n_ai_calc_sql_manual') message = tr('calc_sql_manual')
-  const reason =
-    progress && messageKey === 'i18n_ai_forbidden'
-      ? tr('progress_forbidden')
-      : publicFailureReason(error, message)
+  let reason = publicFailureReason(error, message)
+  if (progress && messageKey === 'i18n_ai_forbidden') reason = tr('progress_forbidden')
+  if (suggestionDenied) reason = tr('suggestion_forbidden')
   if (turn) {
     const issue: AnswerFailure = {
       step: progress ? 'progress_step' : 'submission_step',
@@ -499,34 +568,9 @@ const fail = (error: unknown, turn?: Turn) => {
       turn.unsentInput = undefined
       turn.status = 'FAILED'
       turn.issue = issue
-    } else boundaryIssue.value = issue
+    } else boundaryIssue.value = { ...issue, messageKey }
   } else failure.value = reason
   void refresh()
-}
-// Displayed turn numbers also work as references in a free-text follow-up.
-const referencedTurn = (question: string, latest: number) => {
-  // Answer ordinals address evidence. Only proposal ordinals choose a generation basis.
-  question = question.replace(
-    /(?:第\s*[0-9一二三四五六七八九十兩两]+|上一?)\s*[轮輪版条條次个個]?\s*(?:回答|答复|答覆|回复|回覆)/g,
-    ''
-  )
-  const digits = question.match(
-    /(?:建议|建議|suggestion|proposal)\s*#?\s*(\d+(?:\.\d+)?)|第\s*(\d+)\s*[轮輪版条條]/i
-  )
-  if (digits) {
-    const value = digits[1] ?? digits[2]
-    return value.includes('.') ? (value as SuggestionSource) : Number(value)
-  }
-  const ordinal = question.match(/第([一二三四五六七八九十]+)[轮輪版条條]/)?.[1]
-  if (ordinal) {
-    const numbers = '零一二三四五六七八九'
-    const [tens, ones] = ordinal.split('十')
-    return ones === undefined
-      ? numbers.indexOf(tens)
-      : (tens ? numbers.indexOf(tens) : 1) * 10 + numbers.indexOf(ones)
-  }
-  if (/\bfirst (?:proposal|suggestion|version)\b/i.test(question)) return 1
-  if (/上一[轮輪版条條]|(?:previous|last) (?:suggestion|proposal)/i.test(question)) return latest
 }
 const draftLabel = () => tr(props.calcFieldDraft ? 'current_formula' : 'current_sql')
 const noneLabel = () => tr(props.calcFieldDraft ? 'no_formula_reference' : 'no_sql_reference')
@@ -548,6 +592,10 @@ const singleSqlSuggestion = (turn: Turn) => {
 }
 const primarySuggestion = (turn?: Turn) =>
   turn && (suggestionText(turn.result) ? turn.result : turn.suggestions?.at(-1))
+const generatingSuggestion = computed(() => {
+  const turn = turns.value.at(-1)
+  return busy.value && turn?.status === 'RUNNING' ? primarySuggestion(turn) : undefined
+})
 const suggestionSource = (turn: Turn, result: AiAssistanceResult): SuggestionSource =>
   result === primarySuggestion(turn) ||
   (!!result.candidateId && result.candidateId === primarySuggestion(turn)?.candidateId)
@@ -573,6 +621,8 @@ const originalMode = (turn: Turn) => targetOf(turn)?.isCross ?? turn.isCross
 const onCurrentTarget = (turn: Turn) =>
   targetOf(turn)?.resourceId === props.resourceId &&
   (!!props.calcFieldDraft || originalMode(turn) === props.isCross)
+const applyLabel = (turn: Turn, result: AiAssistanceResult) =>
+  tr(result.sql && !onCurrentTarget(turn) ? 'copy_to_draft' : 'apply')
 const sameTargetRevision = (turn: Turn) =>
   onCurrentTarget(turn) && turn.targetRevision === props.targetRevision
 const targetLabel = (id: string, name: string, isCross: boolean) =>
@@ -591,50 +641,10 @@ const suggestionReference = (turn: Turn, result: AiAssistanceResult): AiSuggesti
   executionId: turn.executionId!,
   candidateId: result.candidateId
 })
-const selectedChoice = (turn: Turn, question: string) =>
-  turn.choices?.find((choice, i) => question === choice || question === String(i + 1))
-const chooseBasis = (inputText: string, selection?: BasisSource) => {
-  const revision = props.draftRevision
-  const last = turns.value.at(-1)
-  if (ended.value && selection === undefined) {
-    const sql = props.readDraft()
-    return { label: sql ? draftLabel() : noneLabel(), sql }
-  }
-  // A retry choice may itself say "preview". Its label does not select the latest preview.
-  const question = last?.isRetry && selectedChoice(last, inputText) ? '' : inputText
-  if (
-    /(?:^|[，,。.!！?？;；]\s*)(?:(?:请|請|帮我|幫我|麻烦|麻煩|这次|這次)\s*)*(?:另写|另寫|从头写|從頭寫|重新写一|重新寫一)|(?:^|[,.!?]\s*)(?:please\s+)?(?:from scratch|start (?:over|afresh|from scratch)|(?:write|rewrite|generate|create)\b[^.!?]*?\bfrom scratch)/i.test(
-      question
-    )
-  ) {
-    return { label: noneLabel(), sql: '', fromScratch: true }
-  }
-  if (selection === 'none') return { label: noneLabel(), sql: '' }
-  if (selection === 'draft') return { label: draftLabel(), sql: props.readDraft() }
-  const latest = turns.value.reduce((last, turn, i) => (primarySuggestion(turn) ? i + 1 : last), 0)
-  if (
-    selection === undefined &&
-    /(?:重新|再次|再|重)[新做]?\s*(?:校[验驗]|[验驗][证證]|檢查|检查).*?(?:当前|當前|草稿)|(?:revalidate|recheck|validate|check)\s+(?:the\s+)?(?:current|edited|draft)\b/i.test(
-      question
-    )
-  ) {
-    const sql = props.readDraft()
-    return { label: sql ? draftLabel() : noneLabel(), sql }
-  }
-  const requested = selection ?? referencedTurn(question, latest)
+const previewBasis = () => {
   const preview = props.preview
-  const asksAboutPreview =
-    /预览|預覽|报错|報錯|出错|出錯|错误|錯誤|失败|失敗|(?:为什么|為什麼|为何|為何|怎么|怎麼).*(?:重复|重複)|刚才.*运行|剛才.*執行|\b(preview|error|failed|failure|duplicate[sd]?)\b/i.test(
-      question
-    )
-  if (
-    preview &&
-    props.resourceId &&
-    (requested === 'preview' ||
-      preview.outcome !== 'SUCCESS' ||
-      (preview.resourceId === props.resourceId && preview.isCross === props.isCross)) &&
-    (requested === 'preview' || (requested === undefined && asksAboutPreview))
-  ) {
+  if (preview && props.resourceId) {
+    const revision = props.draftRevision
     const { sql, executedSql, sourceLabel, ...facts } = preview
     const label =
       tr(preview.outcome === 'SUCCESS' ? 'successful_preview' : 'failed_preview') +
@@ -659,38 +669,70 @@ const chooseBasis = (inputText: string, selection?: BasisSource) => {
       }
     }
   }
-  if (requested === 'preview') return
-  if (requested === undefined && last?.isRetry && last.choices) {
+}
+interface ReferenceBasis {
+  label: string
+  sql: string
+  previewSql?: string
+  preview?: Turn['preview']
+  frozenBasis?: AiGenerationBasis
+  prior?: {
+    turn: Turn
+    result: AiAssistanceResult
+    source: SuggestionSource
+    number: number
+    candidateNumber?: number
+  }
+}
+const automaticDraft = (): ReferenceBasis => {
+  const sql = props.readDraft()
+  return { label: sql ? draftLabel() : noneLabel(), sql }
+}
+const chooseBasis = (selection?: BasisSource): ReferenceBasis | undefined => {
+  const revision = props.draftRevision
+  const last = turns.value.at(-1)
+  if (selection === 'none') return { label: noneLabel(), sql: '' }
+  if (selection === 'draft') return { label: draftLabel(), sql: props.readDraft() }
+  if (ended.value && selection === undefined) return automaticDraft()
+  if (selection === undefined && last?.isRetry && !primarySuggestion(last)) {
     if (
       last.draftRevision === revision &&
-      sameTargetRevision(last) &&
-      (!last.preview ||
-        (last.preview.currentResourceId === props.resourceId &&
-          last.preview.currentIsCross === props.isCross))
+      last.targetRevision === props.targetRevision &&
+      (last.preview
+        ? last.preview.currentResourceId === props.resourceId &&
+          last.preview.currentIsCross === props.isCross
+        : onCurrentTarget(last))
     ) {
-      return {
-        label: last.basis,
-        sql: last.baseSql,
-        previewSql: last.previewSql,
-        frozenBasis: last.generationBasis,
-        preview: last.preview
-      }
-    }
-    const sql = props.readDraft()
-    return { label: sql ? draftLabel() : noneLabel(), sql }
+      const { number, candidateNumber } = last.generationBasis
+      // Recheck the original card and its source on the next submission.
+      if (number) selection = candidateNumber ? `${number}.${candidateNumber}` : number
+      else
+        return {
+          label: last.basis,
+          sql: last.baseSql,
+          previewSql: last.previewSql,
+          frozenBasis: last.generationBasis,
+          preview: last.preview
+        }
+    } else return automaticDraft()
   }
-  const [number, alternate] = String(requested ?? latest)
+  if (selection === 'preview') return previewBasis()
+  const latest = turns.value.reduce(
+    (number, turn) => (primarySuggestion(turn) ? turn.number : number),
+    0
+  )
+  const [number, alternate] = String(selection ?? latest)
     .split('.')
     .map(Number)
   const index = number - 1
   const turn = turns.value[index]
   const result = alternate && turn ? turnSuggestions(turn)[alternate - 1] : primarySuggestion(turn)
   const sql = suggestionText(result)
-  if (requested !== undefined && !sql) return
+  if (selection !== undefined && !sql) return
   if (
     result &&
     sql &&
-    (requested !== undefined ||
+    (selection !== undefined ||
       ((!copiedSuggestion.value || turn.number > copiedSuggestion.value.afterTurn) &&
         sameTargetRevision(turn) &&
         turn.draftRevision === revision))
@@ -708,58 +750,33 @@ const chooseBasis = (inputText: string, selection?: BasisSource) => {
       }
     }
   }
-  const draft = props.readDraft()
-  return { label: draft ? draftLabel() : noneLabel(), sql: draft }
+  const preview = props.preview
+  if (
+    preview &&
+    props.resourceId &&
+    preview.resourceId === props.resourceId &&
+    preview.isCross === props.isCross &&
+    preview.revision === revision &&
+    preview.outcome !== 'SUCCESS'
+  ) {
+    return previewBasis()
+  }
+  return automaticDraft()
 }
-const automaticBasis = computed(() => chooseBasis(input.value.trim()))
+const automaticBasis = computed(() => chooseBasis())
 const currentBasis = computed(() =>
-  selectedBasis.value === 'auto'
-    ? automaticBasis.value
-    : chooseBasis(input.value.trim(), selectedBasis.value)
+  selectedBasis.value === 'auto' ? automaticBasis.value : chooseBasis(selectedBasis.value)
 )
-const referenceHint = computed(() => {
-  if (currentBasis.value?.fromScratch) return tr('from_scratch_hint')
-  return currentBasis.value?.preview ? tr('preview_reference_hint') : undefined
-})
 const referenceOrigin = computed(() => {
-  const basis = currentBasis.value
-  if (basis?.prior)
-    return {
-      numberLabel: suggestionNumber(basis.prior.source),
-      questionId: basis.prior.turn.questionId
-    }
-  const { number, candidateNumber } = basis?.frozenBasis ?? {}
-  if (!number) return
-  const turn = turns.value[number - 1]
-  const source = candidateNumber ? (`${number}.${candidateNumber}` as const) : number
-  return turn && { numberLabel: suggestionNumber(source), questionId: turn.questionId }
+  const prior = currentBasis.value?.prior
+  if (!prior) return
+  return {
+    numberLabel: suggestionNumber(prior.source),
+    questionId: prior.turn.questionId
+  }
 })
-const suggestionOptions = computed(() =>
-  turns.value.flatMap(turn =>
-    turnSuggestions(turn).map(result => ({
-      value: suggestionSource(turn, result),
-      label: suggestionLabel(turn, result)
-    }))
-  )
-)
-const referenceOptions = computed(() => [
-  {
-    value: 'auto' as const,
-    label:
-      tr('automatic_basis') + ' · ' + (automaticBasis.value?.label ?? tr('unavailable_reference'))
-  },
-  { value: 'draft' as const, label: draftLabel() },
-  ...(props.preview && props.resourceId
-    ? [
-        {
-          value: 'preview' as const,
-          label: tr(props.preview.outcome === 'SUCCESS' ? 'successful_preview' : 'failed_preview')
-        }
-      ]
-    : []),
-  ...suggestionOptions.value,
-  { value: 'none' as const, label: noneLabel() }
-])
+const canReference = computed(() => available.value && !busy.value && !conversationPaused.value)
+const hasDraft = computed(() => !!chooseBasis('draft')?.sql.trim())
 watch(
   () => props.preview,
   () => {
@@ -841,22 +858,47 @@ const checkedSuggestion = async (
   }
   return checked
 }
-// Only a question followed by a final numbered list is an invitation to choose.
+// A final numbered list needs a question or an explicit invitation to choose.
 const clarification = (text: string) => {
   const lines = text.trimEnd().split(/\r?\n/)
   const choices: string[] = []
   let number = 0
-  while (lines.length) {
-    const match = /^\s*(\d+)[.)、]\s*(\S.*)$/.exec(lines[lines.length - 1])
+  let start = lines.length
+  while (start) {
+    const match = /^\s*(\d+)[.)、]\s*(\S.*)$/.exec(lines[start - 1])
     if (!match || (number && Number(match[1]) !== number - 1)) break
     choices.unshift(match[2].trimEnd())
     number = Number(match[1])
-    lines.pop()
+    start--
   }
-  const question = lines.join('\n').trimEnd()
-  if (number === 1 && choices.length >= 2 && /[?？؟]$/.test(question)) {
+  if (number !== 1 || choices.length < 2) return
+  const question = lines.slice(0, start).join('\n').trimEnd()
+  if (!/(?:[?？؟]|(?:请选择|請選擇|\bplease (?:choose|select))\s*[:：])$/i.test(question)) return
+  // Non-Markdown markers such as “1、” remain plain paragraphs. Leave code examples intact.
+  const end = Lexer.lex(text.trimEnd()).at(-1)
+  if (
+    end?.type === 'paragraph' ||
+    (end?.type === 'list' &&
+      end.ordered &&
+      lines.slice(start).join('\n').endsWith(end.raw.trimEnd()))
+  ) {
     return { question, choices }
   }
+}
+const finishAnswer = (turn: Turn, finalText: string) => {
+  if (turn.choices) return
+  // Older results can supply the final paragraph without TEXT events.
+  turn.answer ||= finalText || ''
+  // A proposal tool can finish the turn after the model's last paragraph.
+  const entry = turn.answer.trim()
+    ? undefined
+    : [...turn.process.entries].reverse().find(item => item.kind === 'text' && item.text.trim())
+  const beforeTool = entry?.kind === 'text' ? entry : undefined
+  const options = clarification(beforeTool?.text ?? turn.answer)
+  if (!options) return
+  if (beforeTool) beforeTool.text = options.question
+  else turn.answer = options.question
+  turn.choices = options.choices
 }
 const checkPageScope = (turn: Turn, page: AiConversationEvents) => {
   if (
@@ -869,35 +911,46 @@ const checkPageScope = (turn: Turn, page: AiConversationEvents) => {
 const applyPage = (turn: Turn, page: AiConversationEvents) => {
   if (turn.status !== 'FAILED' && turn.issue?.step === 'progress_step') turn.issue = undefined
   turn.attemptId = page.attemptId ?? turn.attemptId
+  const diagnosticId = page.diagnosticId === turn.executionId ? page.diagnosticId : undefined
   turn.retryEligible = page.retryEligible
   turn.recovery = page.recovery ?? turn.recovery
   for (const event of page.events) {
     if (event.sequence <= (turn.cursor ?? 0)) continue
     applyProcessEvent(turn, event)
+    if (event.modelRequests != null) turn.modelRequests = event.modelRequests
     turn.cursor = event.sequence
     if (event.type === 'FAILED') {
       const tool = turn.process.entries.filter(entry => entry.tool).at(-1)?.tool
       turn.issue = {
-        ...terminalFailure(event, turn.recovery?.stepKind, tool),
-        executionId: turn.executionId
+        ...terminalFailure(
+          event,
+          turn.recovery?.stepKind,
+          tool,
+          !!turn.answer.trim() ||
+            !!page.suggestions?.length ||
+            turn.process.entries.some(item => item.kind === 'text' && !!item.text.trim())
+        ),
+        executionId: diagnosticId
       }
     }
   }
   if (page.metering) turn.metering = page.metering
   turn.cursor = page.cursor
+  turn.acceptedAt = page.acceptedAt ?? turn.acceptedAt
+  turn.deadline = page.deadline ?? turn.deadline
   turn.status = page.status
   turn.suggestions = page.suggestions
+  if (turn.isRetry && !conversationActive(page.status)) {
+    latestSession = turn.session
+    latestRetryExecution = turn.executionId
+  }
   if (page.status === 'COMPLETED' && page.result) {
-    if (turn.isRetry) {
-      latestSession = turn.session
-      latestRetryExecution = turn.executionId
-    }
     turn.result = page.result
     const formula = turn.result.calcField
     if (formula && failedFormula(turn.result)) {
       turn.issue = {
         step: 'validation_step',
-        executionId: turn.executionId,
+        executionId: diagnosticId,
         reason:
           formula.reason === 'unsupported_formula_function'
             ? formula.function
@@ -906,22 +959,20 @@ const applyPage = (turn: Turn, page: AiConversationEvents) => {
             : tr(formula.reason || 'unknown_failure')
       }
     }
-    const options = page.result.type === 'EXPLANATION' && clarification(page.result.text)
-    turn.answer = options ? options.question : page.result.text
-    if (options) turn.choices = options.choices
+    finishAnswer(turn, page.result.text)
   }
-  if (page.status === 'CANCELLED' && page.retryEligible) {
+  if (page.status === 'CANCELLED') {
     turn.issue = {
       step: 'stopped_step',
       reason: tr('incomplete'),
-      executionId: turn.executionId
+      executionId: diagnosticId
     }
   }
   if (page.status === 'FAILED') {
     turn.issue ??= {
       step: 'execution_step',
       reason: tr('unknown_failure'),
-      executionId: turn.executionId
+      executionId: diagnosticId
     }
     void refresh()
   }
@@ -933,7 +984,11 @@ const unreachable = (turn: Turn) => {
   window.clearTimeout(recoveryTimer)
   recoveryTimer = window.setTimeout(resumeLast, 5000)
 }
-const poll = async (turn: Turn, read: AbortController) => {
+const poll = async (
+  turn: Turn,
+  read: AbortController,
+  readFirst = turn.status === 'UNREACHABLE'
+) => {
   const token = version
   try {
     const finished = await followConversation({
@@ -948,8 +1003,8 @@ const poll = async (turn: Turn, read: AbortController) => {
         connection?.receivedEvents(page.sessionId)
       },
       signal: read.signal,
-      modelDeadline: turn.deadline,
-      readFirst: turn.status === 'UNREACHABLE',
+      phaseDeadline: turn.deadline,
+      readFirst,
       recovering: value => {
         turn.recovering = value
       },
@@ -1001,12 +1056,11 @@ const editorConnection = () =>
     },
     () => endSession(latestSession ? 'session_timeout' : ended.value ?? 'connection_failed_unsent')
   ))
-const send = async () => {
+const send = async (choice?: number) => {
   identityChanged()
-  const original = input.value
-  const question = original.trim()
+  const question = input.value
   if (
-    !question ||
+    !question.trim() ||
     connecting.value ||
     disconnected.value ||
     pendingRetry.value ||
@@ -1017,30 +1071,41 @@ const send = async () => {
     turns.value.at(-1)?.status === 'UNREACHABLE'
   )
     return
-  if (!currentBasis.value) {
-    failure.value = tr('unavailable_reference')
-    return
-  }
-  const token = version
-  const channel = editorConnection()
-  connecting.value = true
-  const ready = await channel.connect()
-  if (!currentEditor(token) || connection !== channel) return
-  connecting.value = false
-  if (!ready || !available.value || input.value !== original) return
-  // The draft and selected reference can both change during the first handshake.
   const basis = currentBasis.value
   if (!basis) {
     failure.value = tr('unavailable_reference')
     return
   }
   const draft = props.readDraft()
+  const source = props.resourceId
+  const isCross = props.isCross
+  const sqlVariableDetails = props.sqlVariableDetails
+  const targetRevision = props.targetRevision
+  const draftRevision = props.draftRevision
+  const unchanged = () =>
+    source === props.resourceId &&
+    isCross === props.isCross &&
+    sqlVariableDetails === props.sqlVariableDetails &&
+    targetRevision === props.targetRevision &&
+    draftRevision === props.draftRevision &&
+    draft === props.readDraft()
+  const token = version
+  const channel = editorConnection()
+  connecting.value = true
+  const ready = await channel.connect()
+  if (!currentEditor(token) || connection !== channel) return
+  connecting.value = false
+  if (!ready || !available.value || input.value !== question) return
+  if (basis !== currentBasis.value || !unchanged()) {
+    failure.value = tr('stale_draft')
+    return
+  }
   const generationBasis: AiGenerationBasis = basis.frozenBasis ?? {
     kind: basis.prior
       ? 'SUGGESTION'
       : basis.preview
       ? 'MANUAL_PREVIEW'
-      : basis.sql
+      : basis.sql || selectedBasis.value === 'draft'
       ? 'DRAFT'
       : 'NONE',
     number: basis.prior?.number,
@@ -1052,11 +1117,7 @@ const send = async () => {
   const current = () => !read.signal.aborted && currentEditor(token)
   const selection = selectedBasis.value
   selectedBasis.value = 'auto'
-  const source = props.resourceId
   const calcField = props.calcFieldDraft?.()
-  const isCross = props.isCross
-  const targetRevision = props.targetRevision
-  const draftRevision = props.draftRevision
   const origin =
     !calcField && basis.prior
       ? suggestionReference(basis.prior.turn, basis.prior.result)
@@ -1065,13 +1126,13 @@ const send = async () => {
       : undefined
   const previous = turns.value.at(-1)
   if (previous?.choices) {
-    previous.selectedChoice = selectedChoice(previous, question)
+    previous.selectedChoice = choice
   }
   const index =
     turns.value.push({
       number: turns.value.length + 1,
       questionId: uuid.v4(),
-      unsentInput: original,
+      unsentInput: question,
       question,
       basis: basis.label,
       baseSql: basis.sql,
@@ -1082,9 +1143,10 @@ const send = async () => {
       draftRevision,
       targetRevision,
       isCross: basis.preview?.isCross ?? isCross,
+      dialect: props.dialect,
       process: { entries: [] },
       answer: '',
-      status: 'RUNNING'
+      status: 'SUBMITTING'
     }) - 1
   const turn = turns.value[index]
   busy.value = true
@@ -1095,14 +1157,25 @@ const send = async () => {
     if (token !== version || turns.value.at(-1) !== turn) return
     turns.value.pop()
     if (previous) previous.selectedChoice = undefined
-    if (availabilityReason.value) selectedBasis.value = selection
-    input.value = input.value ? original + '\n' + input.value : original
+    selectedBasis.value = selection
+    input.value = input.value ? question + '\n' + input.value : question
   }
   restorePendingInput = () => {
     openingInterrupted.value = true
     unsent()
   }
   try {
+    // A new dataset can have no destination yet. Bind only this request to a
+    // writable folder and leave the editor's save destination unchanged.
+    if (calcField && calcField.dataset.id === null && calcField.dataset.pid === '') {
+      const [folder] = await getDatasetCreationFolders(true)
+      if (!current() || openingInterrupted.value) return
+      if (!folder) {
+        failure.value = tr('calc_no_creation_folder')
+        return unsent()
+      }
+      calcField.dataset.pid = String(folder.id)
+    }
     const sql = basis.prior
       ? suggestionText(
           await checkedSuggestion(basis.prior.turn, basis.prior.result, source, isCross, true)
@@ -1110,32 +1183,46 @@ const send = async () => {
       : basis.previewSql ?? basis.sql
     if (!current() || openingInterrupted.value) return
     if (!available.value) return unsent()
-    if (
-      source !== props.resourceId ||
-      isCross !== props.isCross ||
-      targetRevision !== props.targetRevision ||
-      draftRevision !== props.draftRevision ||
-      draft !== props.readDraft()
-    ) {
+    if (!unchanged()) {
       failure.value = tr('stale_draft')
       return unsent()
     }
+    // Older previews can refer to a different target or parameter snapshot.
+    const useDraftParameters =
+      !calcField &&
+      source &&
+      (!basis.prior || onCurrentTarget(basis.prior.turn)) &&
+      (!basis.preview ||
+        (basis.preview.resourceId === source &&
+          basis.preview.isCross === isCross &&
+          basis.preview.revision === draftRevision))
+    const systemVariableNames = calcField
+      ? undefined
+      : [...new Set(props.systemVariableNames)]
+          .sort(
+            (a, b) =>
+              Number(question.includes(b) || sql.includes(b)) -
+              Number(question.includes(a) || sql.includes(a))
+          )
+          .slice(0, 64)
     const opening = {
       scene: calcField ? ('dataset-calc-field' as const) : ('dataset-sql' as const),
+      ...(calcField?.dataset.id ? undefined : assistantDataset?.forConversation()),
       calcField:
         calcField && draft !== sql ? { ...calcField, currentExpression: draft } : calcField,
       resourceId: basis.preview?.resourceId ?? source,
       isCross: basis.preview?.isCross ?? isCross,
       preview: basis.preview,
-      systemVariableNames: calcField
-        ? undefined
-        : [...new Set(props.systemVariableNames)]
-            .sort(
-              (a, b) =>
-                Number(question.includes(b) || sql.includes(b)) -
-                Number(question.includes(a) || sql.includes(a))
+      sqlVariableDetails: useDraftParameters ? sqlVariableDetails : undefined,
+      systemVariableNames,
+      systemVariableIds:
+        systemVariableNames?.length && props.systemVariableIds
+          ? Object.fromEntries(
+              Object.entries(props.systemVariableIds).filter(([name]) =>
+                systemVariableNames.includes(name)
+              )
             )
-            .slice(0, 64),
+          : undefined,
       editorId,
       sql,
       openKey: uuid.v4(),
@@ -1155,16 +1242,19 @@ const send = async () => {
     try {
       for (;;) {
         try {
-          session = await openConversation(opening, read.signal)
+          session = await openConversation(
+            checkingOpening ? { ...opening, lookupOnly: true } : opening,
+            read.signal
+          )
           break
         } catch (error) {
-          if (!active()) throw error
-          // A disabled lookup can overtake the original open. Keep checking that key.
+          if (!active() || rejectedAdmission(error)) throw error
+          // A disabled lookup can overtake the question open. Keep checking that key.
           const disabled = checkingOpening && submissionDisabled(error)
           if (
             !disabled &&
             !uncertainResponse(error) &&
-            !(checkingOpening && temporaryReadConflict(error))
+            !(checkingOpening && (temporaryReadConflict(error) || lostBinding(error)))
           )
             throw error
           checkingOpening = true
@@ -1175,6 +1265,10 @@ const send = async () => {
       }
     } catch (error) {
       if (!active()) return
+      if (rejectedAdmission(error)) {
+        pendingOpening = undefined
+        throw error
+      }
       if (!(checkingOpening && accessLost(error))) pendingOpening = undefined
       if (submissionDisabled(error)) return unsent()
       if (
@@ -1225,7 +1319,14 @@ const send = async () => {
           submissionKey,
           generationBasis,
           subscription,
-          read.signal
+          read.signal,
+          choice !== undefined && previous?.choices
+            ? {
+                answerNumber: previous.number,
+                optionNumber: choice + 1,
+                text: previous.choices[choice]
+              }
+            : undefined
         ),
       current,
       () => {
@@ -1236,7 +1337,9 @@ const send = async () => {
     if (!active()) return
     awaitingReceipt = undefined
     if (!run) return unsent()
-    if (submissionUnknown.value) turn.status = 'UNREACHABLE'
+    const recovered = submissionUnknown.value
+    turn.status = run.status
+    turn.acceptedAt = run.acceptedAt ?? undefined
     submissionUnknown.value = false
     turn.executionId = run.executionId
     turn.attemptId = run.attemptId
@@ -1244,13 +1347,21 @@ const send = async () => {
     if (turn.stopRequested) {
       turn.stopRequested = false
       await stopRun(turn, token)
-    } else await poll(turn, read)
+    } else await poll(turn, read, recovered || !conversationActive(run.status))
   } catch (error) {
     if (!current()) return
+    const refusal = !turn.executionId && rejectedAdmission(error)
+    if (refusal) {
+      awaitingReceipt = undefined
+      unsent()
+      if (!latestSession) releaseConnection()
+      return showRefusal(error, refusal)
+    }
     if (openingInterrupted.value || (submissionUnknown.value && editorSessionFailure(error)))
       return fail(error)
     awaitingReceipt = undefined
-    if (!turn.executionId && editorSessionFailure(error)) turn.unsentInput = original
+    // A rejected submission has no answer number. A lost receipt may still belong to a run.
+    if (!turn.executionId && !submissionUnknown.value) unsent()
     fail(error, turn)
   } finally {
     if (current() || (token === version && request === read && !turn.executionId)) {
@@ -1287,6 +1398,7 @@ const retryAnswer = async (source: Turn) => {
   const key = uuid.v4()
   let next: Turn | undefined
   try {
+    boundaryIssue.value = undefined
     pendingRetry.value = source
     awaitingReceipt = source
     if (source.issue) source.issue.retryMessage = undefined
@@ -1328,21 +1440,28 @@ const retryAnswer = async (source: Turn) => {
         draftRevision: source.draftRevision,
         targetRevision: source.targetRevision,
         isCross: source.isCross,
+        dialect: source.dialect,
         calcScope: source.calcScope,
         session,
         executionId: run.executionId,
         attemptId: run.attemptId,
+        acceptedAt: run.acceptedAt ?? undefined,
         deadline: run.deadline,
         process: { entries: [] },
         answer: '',
-        status: recovered ? 'UNREACHABLE' : 'RUNNING'
+        status: run.status
       }) - 1
     next = turns.value[index]
     if (source.stopRequested) await stopRun(next, token)
-    else await poll(next, read)
+    else await poll(next, read, recovered || !conversationActive(run.status))
   } catch (error) {
     if (!current()) return
     if (next) return fail(error, next)
+    const refusal = rejectedAdmission(error)
+    if (refusal) {
+      awaitingReceipt = undefined
+      return showRefusal(error, refusal, true)
+    }
     if (submissionUnknown.value && editorSessionFailure(error)) return fail(error)
     awaitingReceipt = undefined
     if (source.issue) {
@@ -1371,7 +1490,7 @@ const retryAnswer = async (source: Turn) => {
     }
   }
 }
-const answerChoice = (turn: Turn, choice: string) => {
+const answerChoice = (turn: Turn, index: number) => {
   if (
     !available.value ||
     turn !== turns.value.at(-1) ||
@@ -1380,8 +1499,12 @@ const answerChoice = (turn: Turn, choice: string) => {
     disconnected.value
   )
     return
-  input.value = choice
-  void send()
+  input.value = t('ai_conversation.answer_choice', {
+    answer: turn.number,
+    option: index + 1,
+    text: turn.choices?.[index]
+  })
+  void send(index)
 }
 const stopRun = async (turn: Turn, token: number) => {
   turn.status = 'STOPPING'
@@ -1389,7 +1512,7 @@ const stopRun = async (turn: Turn, token: number) => {
     let page = await stopConversationExecution(turn.session!.sessionId, turn.executionId!)
     if (!currentEditor(token)) return
     checkPageScope(turn, page)
-    if (page.status === 'RUNNING') throw new Error('response_invalid')
+    if (conversationActive(page.status)) throw new Error('response_invalid')
     const after = turn.cursor ?? 0
     if (page.cursor > after && page.events[0]?.sequence !== after + 1) {
       page = await getConversationEvents(
@@ -1547,27 +1670,48 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 </script>
 
 <template>
-  <el-button
-    v-if="assistantVisible"
-    text
-    data-testid="dataset-sql-assistant-toggle"
-    :aria-expanded="expanded"
-    @click="expanded = !expanded"
+  <el-tooltip v-if="assistantVisible" :content="title()" placement="bottom" effect="dark">
+    <el-button
+      text
+      class="assistant-toggle"
+      data-testid="dataset-sql-assistant-toggle"
+      :aria-label="title()"
+      :aria-expanded="expanded"
+      @click="expanded = !expanded"
+    >
+      <el-icon>
+        <Icon name="icon_ai_filled"><iconAiFilled class="svg-icon" /></Icon>
+      </el-icon>
+    </el-button>
+  </el-tooltip>
+  <Teleport
+    v-if="expanded && canReference && selectedBasis !== 'draft' && hasDraft"
+    :to="editorHost"
   >
-    {{ title() }}
-  </el-button>
+    <div class="editor-actions">
+      <button type="button" class="reference-draft" @click="selectReference('draft')">
+        <el-icon>
+          <Icon name="icon_reference_outlined"><iconReferenceOutlined class="svg-icon" /></Icon>
+        </el-icon>
+        <span>{{ tr('reference_to_assistant') }}</span>
+      </button>
+    </div>
+  </Teleport>
   <Teleport :to="host">
     <AssistantConversationPanel
       v-if="assistantVisible && expanded"
+      ref="panel"
       class="dataset-sql-assistant"
+      :class="{ 'has-cross-source-notice': crossSourceNotice }"
       data-testid="dataset-sql-assistant-panel"
       input-test-id="dataset-sql-assistant-input"
       send-test-id="dataset-sql-assistant-send"
+      stop-test-id="dataset-sql-assistant-stop"
+      :stoppable="!openingInterrupted && (busy || turns.at(-1)?.status === 'UNREACHABLE')"
       v-model="input"
       :readonly="conversationPaused"
       :title="title()"
       :turns="displayedTurns"
-      :progress="turns.at(-1)?.cursor"
       :disabled="
         !available ||
         conversationPaused ||
@@ -1582,11 +1726,23 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
       :editor-reserve="editorReserve"
       :send-status="sendStatus"
       @resize="emit('resize', $event)"
-      @send="send"
+      @send="send()"
       @send-blocked="showReconnect = reconnecting"
+      @stop="stop"
     >
       <template #header-actions>
-        <el-button text @click="newConversation">{{ tr('new_conversation') }}</el-button>
+        <el-tooltip :content="tr('new_conversation')" placement="top" effect="dark">
+          <el-button
+            text
+            class="new-chat-toggle"
+            :aria-label="tr('new_conversation')"
+            @click="newConversation"
+          >
+            <el-icon>
+              <Icon name="icon_new-chat_outlined"><iconNewChatOutlined class="svg-icon" /></Icon>
+            </el-icon>
+          </el-button>
+        </el-tooltip>
       </template>
       <template #previous="{ turn }">
         · {{ turn.issue ? tr(turn.issue.step) : tr('incomplete') }}</template
@@ -1598,13 +1754,24 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           {{ tr('editor_recovering') }}
         </p>
         <p
-          v-else-if="!turn.archived && turn.status === 'RUNNING' && !submissionUnknown"
+          v-else-if="!turn.archived && turn.status === 'SUBMITTING' && !submissionUnknown"
+          class="answer-status"
+          role="status"
+        >
+          {{ tr('submitting_question') }}
+        </p>
+        <p v-if="!turn.archived && turn.status === 'QUEUED'" class="answer-status" role="timer">
+          {{ queueLabel(turn.acceptedAt) }}
+        </p>
+        <p
+          v-else-if="
+            !turn.archived && !turn.recovering && turn.status === 'RUNNING' && !submissionUnknown
+          "
           class="answer-status"
           role="status"
         >
           {{ tr('running') }}
         </p>
-        <p v-if="turn.status === 'CANCELLED'">{{ tr('incomplete') }}</p>
         <p v-if="turn.recovery?.technicalRetries || turn.recovery?.corrections">
           {{ tr('technical_retries') }} {{ turn.recovery.technicalRetries }} ·
           {{ tr('corrections') }} {{ turn.recovery.corrections }}
@@ -1620,7 +1787,12 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           class="answer-details"
         >
           <details v-if="turn.baseSql.trim()" class="generation-basis">
-            <summary :title="turn.basis">{{ tr('generated_from') }} · {{ turn.basis }}</summary>
+            <summary :title="turn.basis">
+              <span>{{ tr('generated_from') }} · {{ turn.basis }}</span>
+              <el-icon class="expand-icon">
+                <Icon name="icon_right_outlined_12"><iconRightOutlined12 class="svg-icon" /></Icon>
+              </el-icon>
+            </summary>
             <div class="basis-snapshot">
               <div class="basis-heading">
                 <strong>{{ tr(calcFieldDraft ? 'referenced_formula' : 'referenced_sql') }}</strong>
@@ -1642,6 +1814,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           </details>
           <AssistantProcess
             :process="turn.process"
+            :readonly="turn.archived"
             :elapsed="turn.metering && elapsedLabel(turn.metering.elapsedMillis)"
             :status="turn.status"
             :session-id="turn.session?.sessionId"
@@ -1654,21 +1827,15 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
             :tables="singleSqlSuggestion(turn)?.evidence"
           />
         </div>
-        <AssistantAnswer
-          v-if="turn.answer"
-          :text="turn.answer"
-          :suggestions="turnSuggestions(turn).map(result => suggestionText(result) ?? '')"
-          :formula-suggestion="!!calcFieldDraft"
-          :readonly="turn.archived"
-        />
+        <AssistantAnswer v-if="turn.answer" :text="turn.answer" :readonly="turn.archived" />
         <div v-if="turn.choices" class="clarification-choices">
           <el-button
             v-for="(choice, i) in turn.choices"
             :key="i"
-            :aria-pressed="turn.selectedChoice === choice"
-            :type="turn.selectedChoice === choice ? 'primary' : undefined"
+            :aria-pressed="turn.selectedChoice === i"
+            :type="turn.selectedChoice === i ? 'primary' : undefined"
             :disabled="!available || turn !== turns.at(-1) || busy || applying || disconnected"
-            @click="answerChoice(turn, choice)"
+            @click="answerChoice(turn, i)"
           >
             <span class="choice-number">{{ i + 1 }}.</span>
             <span>{{ choice }}</span>
@@ -1685,43 +1852,76 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           />
           <div class="suggestion-code">
             <div class="suggestion-heading">
-              <strong class="suggestion-title">{{ suggestionLabel(turn, result) }}</strong>
-              <small>{{
-                result.calcField ? validationLabel(result.calcField.validation) : tr('unrun_sql')
-              }}</small>
-              <el-button
+              <strong class="suggestion-title" :title="suggestionLabel(turn, result)">{{
+                suggestionLabel(turn, result)
+              }}</strong>
+              <el-tooltip
                 v-if="!turn.archived"
-                text
-                :disabled="busy || applying"
-                @click="copySuggestion(turn, result)"
+                :content="tr(result.calcField ? 'copy_formula' : 'copy_sql')"
+                placement="top"
+                effect="dark"
               >
-                {{ tr(result.calcField ? 'copy_formula' : 'copy_sql') }}
-              </el-button>
+                <el-button
+                  text
+                  class="suggestion-copy"
+                  :aria-label="tr(result.calcField ? 'copy_formula' : 'copy_sql')"
+                  :disabled="busy || applying"
+                  @click="copySuggestion(turn, result)"
+                >
+                  <el-icon>
+                    <Icon name="icon_copy_outlined"><iconCopyOutlined class="svg-icon" /></Icon>
+                  </el-icon>
+                </el-button>
+              </el-tooltip>
             </div>
-            <pre
-              :class="{ 'formula-preview': result.calcField }"
-            ><code>{{ suggestionText(result) }}</code></pre>
+            <small class="suggestion-meta">{{ validationLabel(result) }}</small>
+            <CodeLayout
+              suggestion
+              :source="suggestionText(result)"
+              :kind="result.calcField ? 'formula' : 'sql'"
+              :dialect="turn.dialect"
+            />
           </div>
           <div v-if="!turn.archived" class="suggestion-actions">
             <el-button
-              type="primary"
+              secondary
               :data-testid="result.sql ? 'dataset-sql-assistant-apply' : undefined"
+              :loading="result === generatingSuggestion"
               :disabled="
-                busy ||
-                applying ||
-                (!!result.sql && !resourceId) ||
-                (!!result.calcField && !canApplyCalcField(result.calcField.validation))
+                busy || applying || (!!result.sql && !resourceId) || !canApplySuggestion(result)
               "
               @click="apply(turn, result)"
-              >{{ tr(result.sql && !onCurrentTarget(turn) ? 'copy_to_draft' : 'apply') }}</el-button
             >
+              <template #icon>
+                <el-icon>
+                  <Icon name="icon_done_outlined_suggestion"
+                    ><iconDoneOutlinedSuggestion class="svg-icon"
+                  /></Icon>
+                </el-icon>
+              </template>
+              <span
+                v-if="result === generatingSuggestion"
+                class="generating-label"
+                :data-action="applyLabel(turn, result)"
+                >{{ tr('generating_answer') }}</span
+              >
+              <template v-else>{{ applyLabel(turn, result) }}</template>
+            </el-button>
             <el-button
-              text
+              secondary
               :disabled="!available || busy || applying"
               data-testid="dataset-sql-assistant-reference"
-              @click="!turn.archived && (selectedBasis = suggestionSource(turn, result))"
-              >{{ tr('refer_to_suggestion') }}</el-button
+              @click="!turn.archived && selectReference(suggestionSource(turn, result))"
             >
+              <template #icon>
+                <el-icon>
+                  <Icon name="icon_reference_outlined"
+                    ><iconReferenceOutlined class="svg-icon"
+                  /></Icon>
+                </el-icon>
+              </template>
+              {{ tr('refer_to_suggestion') }}
+            </el-button>
           </div>
         </div>
         <AssistantFailure
@@ -1729,6 +1929,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           :assistant="title()"
           :issue="turn.issue"
           :can-retry="turn.retryEligible && !!turn.attemptId"
+          :has-failed-proposal="failedFormula(turn.result) && !!suggestionText(turn.result)"
           :disabled="!available || busy || applying || connecting || disconnected"
           :no-formula="
             !!calcFieldDraft &&
@@ -1743,7 +1944,8 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
           <span v-if="!turn.process.entries.length">{{
             elapsedLabel(turn.metering.elapsedMillis)
           }}</span>
-          <span v-if="turn.metering.usageStatus === 'MISSING'">{{ tr('usage_missing') }}</span>
+          <span v-if="turn.modelRequests === 0">{{ tr('no_model_request') }}</span>
+          <span v-else-if="turn.metering.usageStatus === 'MISSING'">{{ tr('usage_missing') }}</span>
           <template v-else>
             <span>{{ tr('input_tokens') }} {{ turn.metering.inputTokens ?? '—' }}</span>
             <span>{{ tr('output_tokens') }} {{ turn.metering.outputTokens ?? '—' }}</span>
@@ -1752,17 +1954,22 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
         </footer>
       </template>
       <template #notice>
+        <p v-if="crossSourceNotice" class="cross-source-notice" role="status">
+          {{ crossSourceNotice }}
+        </p>
         <AssistantFailure
-          v-if="boundaryIssue"
+          v-else-if="boundaryIssue"
           :assistant="title()"
           :issue="boundaryIssue"
           :disabled="false"
-          :no-formula="false"
+          :no-formula="
+            !!calcFieldDraft && boundaryIssue.step === 'submission_step' && !conversationPaused
+          "
         />
         <p v-if="failure" role="alert">{{ failure }}</p>
       </template>
-      <template #reference="{ locateQuestion }">
-        <p v-if="!available" role="status">{{ unavailableNotice }}</p>
+      <template #status>
+        <p v-if="!available && !boundaryIssue" role="status">{{ unavailableNotice }}</p>
         <p v-if="submissionUnknown" role="status">{{ tr('submission_unknown') }}</p>
         <p v-else-if="openingInterrupted || (disconnected && !turns.length)" role="alert">
           {{
@@ -1771,31 +1978,26 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
         </p>
         <p v-else-if="capacityReached" role="alert">{{ tr('session_capacity') }}</p>
         <p v-else-if="ended && (available || !conversationPaused)" role="status">{{ tr(ended) }}</p>
+      </template>
+      <template #reference="{ locateQuestion }">
         <AssistantReference
-          v-if="available && !busy && !conversationPaused"
-          :model-value="currentBasis?.fromScratch ? 'none' : selectedBasis"
-          @update:model-value="selectedBasis = $event"
-          :options="
-            currentBasis?.fromScratch ? [{ value: 'none', label: noneLabel() }] : referenceOptions
-          "
+          v-if="canReference && selectedBasis !== 'auto'"
+          :key="selectedBasis"
           :text="currentBasis?.sql"
           :origin="referenceOrigin"
           @locate="locateQuestion"
-          :caption="currentBasis?.label ?? ''"
+          @cancel="selectReference('auto')"
+          :caption="currentBasis?.label ?? tr('unavailable_reference')"
           :show-label="tr(calcFieldDraft ? 'view_formula' : 'view_sql')"
           :hide-label="tr(calcFieldDraft ? 'hide_formula' : 'hide_sql')"
-          :hint="referenceHint"
         />
       </template>
       <template
-        v-if="!openingInterrupted && (busy || turns.at(-1)?.status === 'UNREACHABLE')"
+        v-if="!openingInterrupted && !busy && turns.at(-1)?.status === 'UNREACHABLE'"
         #actions
       >
-        <el-button v-if="!busy" data-testid="dataset-sql-assistant-resume" @click="resumeLast">{{
+        <el-button data-testid="dataset-sql-assistant-resume" @click="resumeLast">{{
           tr('resume_progress')
-        }}</el-button>
-        <el-button data-testid="dataset-sql-assistant-stop" @click="stop">{{
-          tr('stop')
         }}</el-button>
       </template>
     </AssistantConversationPanel>
@@ -1803,6 +2005,79 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 </template>
 
 <style scoped lang="less">
+.editor-actions {
+  display: flex;
+  flex: 0 0 36px;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: 0 8px;
+}
+.reference-draft {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 10px;
+  border: 1px solid var(--ed-border-color);
+  border-radius: 6px;
+  background: var(--ed-bg-color);
+  box-shadow: 0 2px 4px rgb(31 35 41 / 8%);
+  color: var(--ed-text-color-regular);
+  font-size: 14px;
+  line-height: 22px;
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    border-color: var(--ed-color-primary);
+    color: var(--ed-color-primary);
+  }
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+.assistant-toggle {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  margin-right: 16px;
+  border-radius: 6px;
+  color: #1f2329;
+
+  .ed-icon {
+    font-size: 20px;
+  }
+
+  &:hover,
+  &[aria-expanded='true'] {
+    background: rgba(31, 35, 41, 0.1);
+  }
+
+  &:active {
+    background: rgba(31, 35, 41, 0.2);
+  }
+}
+.new-chat-toggle {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  color: #1f2329;
+
+  .ed-icon {
+    font-size: 18px;
+  }
+
+  &.is-text:not(.is-disabled):hover {
+    background: #1f23291a;
+  }
+
+  &.is-text:not(.is-disabled):active {
+    background: #1f232933;
+  }
+}
 .clarification-choices {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1841,37 +2116,70 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 .answer-details {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
+  gap: 12px;
+  color: #8f959e;
+  font-weight: 400;
+  font-size: 14px;
+  line-height: 22px;
 
-  :deep(> details > summary) {
-    color: var(--ed-text-color-regular);
-    font-size: 13px;
+  :deep(> details > summary),
+  :deep(> .assistant-process > button) {
+    color: #8f959e;
+    font-weight: 400;
+    font-size: 14px;
     line-height: 22px;
   }
 }
 .generation-basis {
   min-width: 0;
   summary {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    list-style: none;
+    span {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    &::-webkit-details-marker {
+      display: none;
+    }
+  }
+  .expand-icon {
+    flex: none;
+    margin-left: 8px;
+    font-size: 12px;
+    transition: transform 0.2s;
+  }
+  &[open] > summary .expand-icon {
+    transform: rotate(90deg);
   }
 }
 .basis-snapshot {
+  padding: 12px 16px;
   margin: 4px 0;
-  border: 1px solid var(--ed-border-color);
-  border-radius: 6px;
-  overflow: hidden;
+  border-radius: 12px;
+  background: #f5f6f7;
+  color: #1f2329;
   pre {
-    max-height: min(160px, 24vh);
+    width: 100%;
+    max-height: 400px;
     box-sizing: border-box;
-    padding: 8px 10px;
-    overflow: auto;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    overflow-y: auto;
     white-space: pre;
     &:focus-visible {
       outline: 2px solid var(--ed-color-primary);
       outline-offset: -2px;
     }
+  }
+  code {
+    font-weight: 400;
+    font-size: 14px;
+    line-height: 22px;
   }
 }
 .basis-heading {
@@ -1880,13 +2188,12 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
   align-items: baseline;
   justify-content: space-between;
   gap: 2px 8px;
-  padding: 4px 10px;
-  background: var(--ed-fill-color-light);
-  border-bottom: 1px solid var(--ed-border-color);
-  font-size: 12px;
-  line-height: 18px;
+  margin-bottom: 8px;
+  font-weight: 500;
+  font-size: 14px;
+  line-height: 22px;
   strong {
-    font-weight: 600;
+    font-weight: 500;
   }
 }
 .suggestion,
@@ -1894,47 +2201,93 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
   min-width: 0;
 }
 .answer-target {
-  margin: 4px 0 0;
-  font-size: 12px;
+  margin: 0;
+  color: #646a73;
+  font-weight: 400;
+  font-size: 14px;
+  line-height: 22px;
 }
 .suggestion-code {
-  border: 1px solid var(--ed-border-color);
-  border-radius: 6px;
-  background: var(--ed-fill-color-light);
+  width: 100%;
+  box-sizing: border-box;
+  padding: 16px;
+  border: 1px solid #dee0e3;
+  border-radius: 12px;
+  background: var(--ed-bg-color);
   overflow: hidden;
-  pre {
-    padding: 10px 12px;
-    white-space: pre;
-  }
-  .formula-preview {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
 }
 .suggestion-heading {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 2px 8px;
+  display: flex;
   align-items: center;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--ed-border-color);
-  background: var(--ed-bg-color);
+  justify-content: space-between;
+  gap: 8px;
   .suggestion-title {
-    grid-column: 1 / -1;
-    font-size: 13px;
-    line-height: 20px;
+    max-width: 80%;
+    overflow: hidden;
     color: var(--ed-text-color-primary);
+    font-weight: 500;
+    font-size: 16px;
+    line-height: 24px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
+}
+.suggestion-copy.is-text {
+  flex: none;
+  width: 21.33px;
+  height: 21.33px;
+  padding: 0;
+  border-radius: 6px;
+
+  .ed-icon {
+    font-size: 16px;
+  }
+
+  &:not(.is-disabled):hover {
+    background: rgba(31, 35, 41, 0.1);
+  }
+}
+.suggestion-meta {
+  display: block;
+  margin: 4px 0 8px;
+  font-weight: 400;
+  font-size: 14px;
+  line-height: 22px;
 }
 .suggestion-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
-  margin-top: 8px;
+  margin-top: 12px;
+
   .ed-button + .ed-button {
     margin-left: 0;
   }
+
+  .generating-label {
+    display: inline-grid;
+    color: var(--ed-text-color-primary);
+
+    // Reserve the localized action's width while the answer is streaming.
+    &::before {
+      height: 0;
+      visibility: hidden;
+      content: attr(data-action);
+    }
+  }
+}
+.has-cross-source-notice :deep(.assistant-empty) {
+  display: none;
+}
+.cross-source-notice {
+  margin: 8px 0;
+  padding: 12px 16px;
+  border-radius: 6px;
+  background: var(--ed-color-primary-light-9);
+  color: var(--ed-text-color-primary);
+  line-height: 22px;
+  overflow-wrap: anywhere;
 }
 .answer-status {
   margin: 0;
@@ -1943,7 +2296,14 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
 .answer-metering {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  height: 22px;
   gap: 4px 12px;
-  font-size: 12px;
+  color: #646a73;
+  font-weight: 400;
+  font-style: normal;
+  font-size: 14px;
+  line-height: 22px;
+  letter-spacing: 0;
 }
 </style>

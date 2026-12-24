@@ -6,9 +6,8 @@ import PictureAssetCard from '@/custom-component/common/PictureAssetCard.vue'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import { storeToRefs } from 'pinia'
-import { computed, onBeforeUnmount, onMounted, ref, type PropType } from 'vue'
-import { beforeUploadCheck, uploadFileResult } from '@/api/staticResource'
-import eventBus from '@/utils/eventBus'
+import { computed, ref, type PropType } from 'vue'
+import { usePictureUpload } from './usePictureUpload'
 import ImgViewDialog from '@/custom-component/ImgViewDialog.vue'
 import { useI18n } from '@/hooks/web/useI18n'
 const { t } = useI18n()
@@ -25,9 +24,8 @@ const snapshotStore = snapshotStoreWithOut()
 
 const { curComponent, mobileInPc } = storeToRefs(dvMainStore)
 
-const files = ref<HTMLInputElement>()
+const { files, uploading, upload } = usePictureUpload(() => curComponent.value)
 const dialogVisible = ref(false)
-const uploading = ref(false)
 const pictureUrl = computed(() => curComponent.value?.propValue?.url)
 
 const setPicture = (component, url: string | null) => {
@@ -44,24 +42,6 @@ const removePicture = () => {
   setPicture(curComponent.value, null)
 }
 
-const upload = async (event: Event) => {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (uploading.value || !file || !beforeUploadCheck(file)) return
-
-  const component = curComponent.value
-  const picture = component.propValue
-  uploading.value = true
-  try {
-    await uploadFileResult(file, (url, error) => {
-      if (!error && url && component.propValue === picture) setPicture(component, url)
-    })
-  } finally {
-    uploading.value = false
-  }
-}
-
 const onStyleChange = () => {
   snapshotStore.recordSnapshotCache('pic-onStyleChange')
 }
@@ -69,12 +49,6 @@ const onStyleChange = () => {
 const goFile = () => {
   if (!uploading.value) files.value?.click()
 }
-const onCanvasUpload = (componentId: string) => {
-  if (curComponent.value?.id === componentId && !mobileInPc.value) goFile()
-}
-
-onMounted(() => eventBus.on('uploadPicture', onCanvasUpload))
-onBeforeUnmount(() => eventBus.off('uploadPicture', onCanvasUpload))
 </script>
 
 <template>

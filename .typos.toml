@@ -23,26 +23,87 @@ extend-glob = ["@antv+l7-core+2.23.1.patch"]
 containter = "containter"
 
 # JSqlParser 4.9 的公开类名需与依赖保持一致
-[type.jsqlparser-utils]
-extend-glob = ["SqlparserUtils.java"]
+[type.jsqlparser]
+extend-glob = ["SqlparserUtils.java", "DatasetSqlProposal.java"]
 
-[type.jsqlparser-utils.extend-identifiers]
+[type.jsqlparser.extend-identifiers]
 ParenthesedExpressionList = "ParenthesedExpressionList"
 ParenthesedFromItem = "ParenthesedFromItem"
 ParenthesedSelect = "ParenthesedSelect"
 
-# 两份方言索引分别引用已有的 StarRocks 专题 ID 和 PostgreSQL 索引类型。
+# 保留 StarRocks 上游目录名及已被索引引用的专题 ID。
 [type.starrocks-topic-index]
-extend-glob = ["mysql-text-topics.md"]
+extend-glob = ["mysql-text-topics.md", "ref-crytographic-functions.md", "starrocks.tsv"]
 
 [type.starrocks-topic-index.extend-words]
 crytographic = "crytographic"
 
+# PostgreSQL 的 BRIN 索引、pageinspect 函数和返回列名。
 [type.postgres-system-topic-index]
-extend-glob = ["pg-system-topics.md"]
+extend-glob = ["pg-system-topics.md", "ext-pageinspect-1.md"]
 
-[type.postgres-system-topic-index.extend-identifiers]
+[type.postgres-system-topic-index.extend-words]
 BRIN = "BRIN"
+
+[type.postgres-pageinspect]
+extend-glob = ["ext-pageinspect-3.md", "pg-17.12.tsv"]
+
+[type.postgres-pageinspect.extend-identifiers]
+mapp = "mapp"
+
+# 方言正文与覆盖清单使用数据库实际识别的函数、别名和系统对象名。
+[type.sql-conditional]
+extend-glob = ["ref-conditional.md", "conversion.md", "es.tsv", "sqlserver-2022.tsv"]
+
+[type.sql-conditional.extend-identifiers]
+IIF = "IIF"
+
+[type.mysql-masking]
+extend-glob = ["component-masking.md", "mysql-8.0.46.tsv"]
+
+[type.mysql-masking.extend-identifiers]
+gen_rnd_uk_nin = "gen_rnd_uk_nin"
+mask_uk_nin = "mask_uk_nin"
+
+[type.clickhouse-alias]
+extend-glob = ["ref-other-functions-3.md", "registry-other-1.md", "ck.tsv"]
+
+[type.clickhouse-alias.extend-identifiers]
+minSampleSizeContinous = "minSampleSizeContinous"
+
+[type.gaussdb-functions]
+extend-glob = ["cast-1.md", "gaussdb.tsv"]
+extend-ignore-identifiers-re = [
+    '^(i16|i[248]|f[48])toi1$',
+    '^i1toi[248]$',
+    '^(box|circle|poly|range)_overright$',
+    '^dispell_(init|lexize)$',
+    '^(local|remote)_rto_stat$|^gs_hadr_(local|remote)_rto_and_rpo_stat$',
+]
+
+[type.gaussdb-functions.extend-identifiers]
+DBE_PERF = "DBE_PERF"
+dbe_perf = "dbe_perf"
+gs_redis_parse_slicebucket_tranfer_file = "gs_redis_parse_slicebucket_tranfer_file"
+
+# 示例中的表名、模型名和输入文本会影响示例含义，仅匹配对应写法。
+[type.sql-example-names]
+extend-glob = [
+    "ref-aggregate-functions-3.md", "ref-aggregate-functions-5.md", "ref-aggregate-functions-7.md",
+    "ref-reference-2.md", "ref-reference-3.md",
+]
+extend-ignore-identifiers-re = ['^(mww|student|welch)_ttest$', '(?i)^dt_sh_clas_sample$']
+
+[type.sql-example-inputs]
+extend-glob = [
+    "ref-nlp-functions.md", "ref-string-replace-functions.md", "registry-encoding.md",
+    "strings.md", "text-search.md", "ref-builtins-4.md", "ref-miscellaneous-functions.md",
+]
+extend-ignore-re = [
+    'Ich bleibe für ein paar Tage\.', 'Mein Vater ist aus Österreich\.',
+    'Caf=C3=A9', '48f3::d432:1431:ba23:846f',
+    "'(ba|ba[.]|hom)'",
+]
 
 [files]
 extend-exclude = ["mapFiles/**", "docs"]

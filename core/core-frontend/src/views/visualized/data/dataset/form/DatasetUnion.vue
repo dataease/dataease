@@ -9,8 +9,9 @@ import referenceTable from '@/assets/svg/reference-table.svg'
 import { reactive, computed, ref, nextTick, inject, type Ref, watch, unref } from 'vue'
 import AddSql from './AddSql.vue'
 import { useI18n } from '@/hooks/web/useI18n'
-import zeroNodeImg from '@/assets/img/drag.png'
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { ElMessageBox, type Action } from 'element-plus-secondary'
+import { presentError } from '@/config/axios/errorPresenter'
 import { guid } from './util'
 import DatasetNodeMenu from './DatasetNodeMenu.vue'
 import { propTypes } from '@/utils/propTypes'
@@ -248,7 +249,7 @@ const detectNodeFieldTypes = (node: Node, saved: ReturnType<typeof snapshotNodeF
     .catch(() => null) // The shared request interceptor reports field lookup failures.
 }
 let saveSqlFieldRequest = 0
-const saveSqlNode = (val: SqlNode, cb) => {
+const saveSqlNode = (val: SqlNode, cb?: (success?: boolean) => void) => {
   const { tableName, id, sql, datasourceId, sqlVariableDetails = null, changeFlag = false } = val
   if (changeFlag) {
     rememberSqlOutputFields(id)
@@ -271,29 +272,38 @@ const saveSqlNode = (val: SqlNode, cb) => {
     })
     const lookup = nodeFieldLookup(visualNode, isCross.value)
     const request = ++saveSqlFieldRequest
-    getSqlOutputFields({ ...lookup, type: 'sql' }).then(({ fields, evidence }) => {
-      if (
-        request !== saveSqlFieldRequest ||
-        state.visualNode !== visualNode ||
-        !matchesNodeFieldLookup(lookup, visualNode, isCross.value)
-      )
-        return
-      rememberSqlOutputFields(id, evidence)
-      visualNode.confirm = true
-      if (!state.nodeList.length) {
-        fields.forEach(field => {
-          field.checked = true
-        })
-        visualNode.currentDsFields = cloneDeep(fields)
-        state.nodeList.push(visualNode)
-        currentNode.value = state.nodeList[0]
-        cb?.()
-        confirmEditUnion()
-        confirm()
-      } else {
-        cb?.()
-      }
-    })
+    getSqlOutputFields({ ...lookup, type: 'sql' })
+      .then(({ fields, evidence }) => {
+        if (
+          request !== saveSqlFieldRequest ||
+          state.visualNode !== visualNode ||
+          !matchesNodeFieldLookup(lookup, visualNode, isCross.value)
+        ) {
+          cb?.(false)
+          return
+        }
+        rememberSqlOutputFields(id, evidence)
+        visualNode.confirm = true
+        if (!state.nodeList.length) {
+          fields.forEach(field => {
+            field.checked = true
+          })
+          visualNode.currentDsFields = cloneDeep(fields)
+          state.nodeList.push(visualNode)
+          currentNode.value = state.nodeList[0]
+          cb?.(true)
+          confirmEditUnion()
+          confirm()
+        } else {
+          cb?.(true)
+        }
+      })
+      .catch(error => {
+        if (request === saveSqlFieldRequest && state.visualNode === visualNode) {
+          presentError(error, t('commons.save_failed'))
+        }
+        cb?.(false)
+      })
     return
   }
   const obj = {
@@ -309,7 +319,7 @@ const saveSqlNode = (val: SqlNode, cb) => {
     Object.assign(node, obj)
     detectNodeFieldTypes(node, savedFields)
   }
-  cb?.()
+  cb?.(true)
   emits('reGetName')
 }
 
@@ -458,10 +468,10 @@ const confirmEditUnion = async () => {
           confirmButtonText: t('dataset.confirm'),
           cancelButtonText: t('common.cancel'),
           showCancelButton: true,
-          tip: `${t('data_set.field')}: ${allfields.value
+          tip: `${t('data_set.field')} ${allfields.value
             .filter(ele => [...new Set(idArr)].includes(ele.id) && ele.extField !== 2)
             .map(ele => ele.name)
-            .join(',')}, ${t('data_set.confirm_the_deletion')}`,
+            .join('、')} ${t('data_set.confirm_the_deletion')}`,
           confirmButtonType: 'danger',
           type: 'warning',
           autofocus: false,
@@ -1229,7 +1239,7 @@ const emits = defineEmits([
       v-if="maskShow"
     ></div>
     <div class="zero" v-if="!state.nodeList.length">
-      <img :src="zeroNodeImg" alt="" />
+      <img :src="emptyStateIcons['relate-table']" alt="" />
       <p>{{ t('data_set.on_the_left') }}</p>
       <p>{{ t('data_set.a_data_set') }}</p>
     </div>

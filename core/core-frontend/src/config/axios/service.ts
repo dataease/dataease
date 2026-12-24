@@ -47,6 +47,7 @@ type InternalAxiosRequestConfigWidthLoading<T> = T & {
 
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import router from '@/router'
+import { loginPath } from '@/utils/loginRedirect'
 import { type QueryRequest } from './queryScope'
 import {
   cancelMap,
@@ -154,6 +155,20 @@ service.interceptors.request.use(
         value.toString(16).padStart(2, '0')
       ).join('')
     )
+    if (config.method === 'get' && config.params) {
+      let url = config.url as string
+      url += '?'
+      const keys = Object.keys(config.params)
+      for (const key of keys) {
+        if (config.params[key] !== void 0 && config.params[key] !== null) {
+          url += `${key}=${encodeURIComponent(config.params[key])}&`
+        }
+      }
+      url = url.substring(0, url.length - 1)
+      config.params = {}
+      config.url = url
+    }
+
     await securityConfig(config, service.getUri(config))
     if (
       config.method === 'post' &&
@@ -178,20 +193,6 @@ service.interceptors.request.use(
     const locale = getLocale()
     if (locale) {
       ;(config.headers as AxiosRequestHeaders)['Accept-Language'] = requestLanguageTag(locale)
-    }
-
-    if (config.method === 'get' && config.params) {
-      let url = config.url as string
-      url += '?'
-      const keys = Object.keys(config.params)
-      for (const key of keys) {
-        if (config.params[key] !== void 0 && config.params[key] !== null) {
-          url += `${key}=${encodeURIComponent(config.params[key])}&`
-        }
-      }
-      url = url.substring(0, url.length - 1)
-      config.params = {}
-      config.url = url
     }
 
     if (config.queryRequest) {
@@ -270,7 +271,9 @@ const rejectBusinessResponse = (
   }
 ) => {
   const failure = new DataEaseError(response)
-  const syncOperation = /^\/sync\/(?:task|datasource)(?:\/|$)/.test(response.config?.url || '')
+  const syncOperation = /^\/sync\/(?:task|datasource|summary)(?:\/|$)/.test(
+    response.config?.url || ''
+  )
   const legacySessionFailure = response.data.code === 80001 && !response.data.category
   if (legacySessionFailure && revalidateLink(response.config)) {
     return Promise.reject(failure)
@@ -305,7 +308,7 @@ const rejectBusinessResponse = (
       if (router.currentRoute.value.fullPath) {
         queryRedirectPath = router.currentRoute.value.fullPath as string
       }
-      router.push(`/login?redirect=${queryRedirectPath}`)
+      router.push(loginPath(queryRedirectPath))
     }
   } else if (response?.config?.url.startsWith('/xpackComponent/contentPlugin/')) {
     console.error(
@@ -336,7 +339,7 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
     }
   }
   const normalized = toDataEaseError(error)
-  const syncOperation = /^\/sync\/(?:task|datasource)(?:\/|$)/.test(error.config?.url || '')
+  const syncOperation = /^\/sync\/(?:task|datasource|summary)(?:\/|$)/.test(error.config?.url || '')
   const header = AxiosHeaders.from(error.response?.headers as AxiosHeaders)
   const authorizationConflict =
     normalized.httpStatus === 409 && header.get('X-DE-Error-Reason') === 'CONFLICT'
@@ -422,7 +425,9 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
     return Promise.reject(normalized)
   }
   const forbiddenFailure =
-    header.has('DE-FORBIDDEN-FLAG') || header.get('X-DE-Error-Reason') === 'FORBIDDEN'
+    header.has('DE-FORBIDDEN-FLAG') ||
+    header.get('X-DE-Error-Reason') === 'FORBIDDEN' ||
+    (syncOperation && normalized.code === 70001 && reason === 'FORBIDDEN')
   if (
     !error.config.url.startsWith('/xpackComponent/contentPlugin/') &&
     normalized.code !== 60003 &&
@@ -461,7 +466,7 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
     if (router.currentRoute.value.fullPath) {
       queryRedirectPath = router.currentRoute.value.fullPath as string
     }
-    router.push(`/login?redirect=${queryRedirectPath}`)
+    router.push(loginPath(queryRedirectPath))
   }
   if (forbiddenFailure) {
     if (header.get('DE-FORBIDDEN-FLAG') === 'Resource not exist' || reason === 'NOT_FOUND') {

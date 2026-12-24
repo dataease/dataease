@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_delete_trash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
 import { computed, h, onMounted, reactive, ref, watch } from 'vue'
@@ -102,21 +103,24 @@ const relationValid = computed(() => {
   )
 })
 
-const refreshRelations = async () => {
+// Returning to a running task can start a refresh before the initial list request settles.
+let listRequest = 0
+const refreshRelations = async (request: number) => {
   const { data } = await listDatasourceRelations(props.datasourceId)
-  relations.value = data
+  if (request === listRequest) relations.value = data
 }
 
 const load = async () => {
+  const request = ++listRequest
   loading.value = true
   loadFailed.value = false
   try {
-    const [, tablesLoaded] = await Promise.all([refreshRelations(), loadTables()])
-    if (!tablesLoaded) loadFailed.value = true
+    const [, tablesLoaded] = await Promise.all([refreshRelations(request), loadTables()])
+    if (request === listRequest && !tablesLoaded) loadFailed.value = true
   } catch {
-    loadFailed.value = true
+    if (request === listRequest) loadFailed.value = true
   } finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 
@@ -141,16 +145,24 @@ const loadFields = async (tableName: string) => {
 
 onMounted(load)
 
+// An AI refresh can replace the table request while the user is opening the drawer.
+let pendingRelation: Relation | undefined
 const loadTables = async () => {
+  const request = listRequest
   loadingTables.value = true
   try {
     const { data } = await listDatasourceTables({ datasourceId: props.datasourceId })
+    if (request !== listRequest) return false
     tables.value = data
+    if (pendingRelation) showRelation(pendingRelation)
     return true
   } catch {
     return false
   } finally {
-    loadingTables.value = false
+    if (request === listRequest) {
+      pendingRelation = undefined
+      loadingTables.value = false
+    }
   }
 }
 
@@ -168,12 +180,17 @@ const runSave = async (action: () => Promise<unknown>) => {
   }
 }
 
-const openRelation = async (row?: Relation) => {
-  if (loadingTables.value || saving.value || !(await loadTables())) return
-  fieldsByTable.clear()
-  relation.value = row
+const openRelation = (row?: Relation) => {
+  if (loadingTables.value || saving.value) return
+  pendingRelation = row
     ? { ...row, conditions: row.conditions.map(condition => ({ ...condition })) }
     : newRelation()
+  void loadTables()
+}
+
+const showRelation = (draft: Relation) => {
+  fieldsByTable.clear()
+  relation.value = draft
   drawer.value = true
   void loadFields(relation.value.leftTable)
   void loadFields(relation.value.rightTable)
@@ -208,7 +225,10 @@ const removeRelation = async (row: Relation) => {
   } catch {
     return
   }
-  await runSave(() => removeDatasourceRelation(props.datasourceId, id))
+  await runSave(async () => {
+    await removeDatasourceRelation(props.datasourceId, id)
+    if (pendingRelation?.id === id) pendingRelation = undefined
+  })
 }
 
 const fieldType = (field: PhysicalField) => field.fieldType || field.type
@@ -218,7 +238,11 @@ const fieldLabel = (field: PhysicalField) =>
 
 <template>
   <section v-loading="loading" class="metadata-panel">
-    <el-empty v-if="loadFailed" :description="tr('loadFailed')">
+    <el-empty
+      v-if="loadFailed"
+      :image="emptyStateIcons['load-failed']"
+      :description="tr('loadFailed')"
+    >
       <el-button @click="load">{{ tr('retry') }}</el-button>
     </el-empty>
     <template v-else>
@@ -307,18 +331,18 @@ const fieldLabel = (field: PhysicalField) =>
               </div></template
             >
           </el-table-column>
-          <el-table-column :label="tr('relationSource')" min-width="100">
+          <el-table-column :label="tr('relationSource')" min-width="140">
             <template #default="{ row }"
               ><div class="metadata-fixed-cell">
                 <el-tag :type="row.confirmed ? 'success' : 'warning'">
                   {{ tr(row.confirmed ? 'confirmed' : 'pending') }}
                 </el-tag>
-                <div v-if="!row.valid">
+                <div v-if="!row.valid" class="metadata-relation-status">
                   <el-tag type="danger">{{ tr('invalidRelation') }}</el-tag>
                   <div
                     v-for="missing in row.missingReferences"
                     :key="JSON.stringify(missing)"
-                    class="metadata-secondary"
+                    class="metadata-secondary metadata-description"
                   >
                     {{
                       tr(missing.fieldName ? 'missingField' : 'missingTable', {
@@ -544,5 +568,9 @@ const fieldLabel = (field: PhysicalField) =>
 .metadata-condition {
   width: 100%;
   margin-bottom: 8px;
+}
+
+.metadata-relation-status {
+  margin-top: 4px;
 }
 </style>

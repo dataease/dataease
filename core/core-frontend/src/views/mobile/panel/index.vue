@@ -30,8 +30,8 @@ const checkItemPosition = component => {
 }
 
 const apdataQuery = ele => {
-  if (ele.component === 'VQuery') {
-    ele.propValue?.forEach(queryItem => {
+  if (ele.component === 'VQuery' && Array.isArray(ele.propValue)) {
+    ele.propValue.forEach(queryItem => {
       queryItem['tempPlaceholder'] = queryItem.placeholder
       queryItem['tempQueryConditionWidth'] = queryItem.queryConditionWidth
       queryItem.placeholder = queryItem.mPlaceholder || queryItem.placeholder

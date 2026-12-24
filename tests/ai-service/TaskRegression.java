@@ -62,15 +62,19 @@ public final class TaskRegression {
 
         BusinessTasks(AiTaskManage tasks) { this.tasks = tasks; }
 
-        @PostMapping("/fixture/tasks/{scene}")
-        public AiTaskManage.BusinessStatus submit(@PathVariable("scene") String scene) {
-            return tasks.submitBusiness(scene, "11", List.of("orders"));
+        @PostMapping("/datasource/metadata/11/ai/{scene}")
+        public AiTaskManage.BusinessStatus submit(@PathVariable("scene") String scene,
+                                                   @RequestParam(name = "key", required = false) String key) {
+            return tasks.submitBusiness(scene, "11", List.of("orders"), key);
         }
 
-        @GetMapping("/fixture/tasks/{scene}")
+        @GetMapping("/datasource/metadata/11/ai/{scene}")
         public AiTaskManage.BusinessStatus status(@PathVariable("scene") String scene,
-                                                   @RequestParam(name = "taskId", required = false) String id) {
-            return tasks.businessStatus(scene, "11", id);
+                                                   @RequestParam(name = "taskId", required = false) String id,
+                                                   @RequestParam(name = "latest", defaultValue = "false") boolean latest,
+                                                   @RequestParam(name = "key", required = false) String key) {
+            if (key != null) return tasks.lookupBusiness(scene, "11", key, List.of("orders"));
+            return tasks.businessStatus(scene, "11", id, latest);
         }
     }
 
@@ -158,11 +162,13 @@ public final class TaskRegression {
         beans.addBean("conversations", conversations);
         var chatMvc = MockMvcBuilders.standaloneSetup(new AiConversationServer(conversations)).build();
         var requestActor = new ThreadLocal<Long>();
+        var requestOrg = new ThreadLocal<Long>();
         var taskAccess = new SyntheticAccess(null, null) {
             @Override
             public Identity capture() {
                 var identity = access.capture();
                 Long actor = requestActor.get();
+                if (requestOrg.get() != null) return new Identity(identity.actor(), requestOrg.get(), null, identity.deployment());
                 return actor == null ? identity
                         : new Identity(actor, identity.organization(), identity.proxy(), identity.deployment());
             }
@@ -197,7 +203,8 @@ public final class TaskRegression {
         beans.addBean("tasks", tasks);
         beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(io.dataease.api.ai.runtime.AiFeature.class), configuration, policies, keys, transport, json, access, audit));
         var mvc = MockMvcBuilders.standaloneSetup(new AiTaskServer(tasks), new io.dataease.ai.server.AiAuditServer(audit)).build();
-        var businessMvc = MockMvcBuilders.standaloneSetup(new BusinessTasks(tasks)).build();
+        var businessMvc = MockMvcBuilders.standaloneSetup(new BusinessTasks(tasks))
+                .addFilters(new io.dataease.filter.RequestIdFilter(), new io.dataease.ai.audit.AiDiagnosticRequest()).build();
         String request = "{\"submissionKey\":\"same-submit\",\"scene\":\"sql\",\"capability\":\"sql.assist\",\"resourceId\":\"11\",\"editorId\":\"editor\",\"sql\":\"select 1\",\"text\":\"explain\"}";
         var first = mvc.perform(post("/ai/tasks").contentType("application/json").content(request)).andReturn().getResponse();
         if (first.getStatus() != 200) throw new AssertionError("task accepted");
@@ -210,6 +217,12 @@ public final class TaskRegression {
         String path = "/ai/tasks/" + a.path("taskId").asText();
         var cancelled = json.readTree(mvc.perform(post(path + "/cancel")).andReturn().getResponse().getContentAsString());
         if (!"CANCELLED".equals(cancelled.path("status").asText())) throw new AssertionError("queued cancellation is durable");
+        var stopped = json.readTree(mvc.perform(get("/ai/audit/lookup").param("number", a.path("taskId").asText()))
+                .andReturn().getResponse().getContentAsString());
+        if (stopped.size() != 1 || !"CANCELLED".equals(stopped.at("/0/status").asText())
+                || !"cancelled".equals(stopped.at("/0/failureCode").asText())
+                || stopped.at("/0/tokenUsage/modelRequests").asInt(-1) != 0 || stopped.at("/0/lastSequence").asInt(-1) != 0)
+            throw new AssertionError("cancelling a queued task must preserve its reason without any send: " + stopped);
         var notices = json.readTree(mvc.perform(get("/ai/tasks/notices")).andReturn().getResponse().getContentAsString());
         if (notices.size() != 1 || !"CANCELLED".equals(notices.get(0).path("status").asText())) throw new AssertionError("offline cancelled task has durable completion notice");
         mvc.perform(post("/ai/tasks/notices/" + a.path("attemptId").asText() + "/ack"));
@@ -233,15 +246,15 @@ public final class TaskRegression {
         mvc.perform(post(path + "/cancel"));
         mvc.perform(post("/ai/tasks/" + changed.path("taskId").asText() + "/cancel"));
         var bounded = new ArrayList<String>();
-        for (int i = 0; i < 10; i++) {
+        for (int i = 0; i < 20; i++) {
             var accepted = json.readTree(mvc.perform(post("/ai/tasks").contentType("application/json").content(request.replace("same-submit", "bounded-" + i))).andReturn().getResponse().getContentAsString());
             bounded.add("/ai/tasks/" + accepted.path("taskId").asText());
         }
-        if (json.readTree(mvc.perform(get("/ai/tasks")).andReturn().getResponse().getContentAsString()).size() != 10) throw new AssertionError("only current owner's bounded active tasks listed");
+        if (json.readTree(mvc.perform(get("/ai/tasks")).andReturn().getResponse().getContentAsString()).size() != 20) throw new AssertionError("only current owner's bounded active tasks listed");
         boolean boundedReject = false;
-        try { mvc.perform(post("/ai/tasks").contentType("application/json").content(request.replace("same-submit", "bounded-eleventh"))); }
+        try { mvc.perform(post("/ai/tasks").contentType("application/json").content(request.replace("same-submit", "bounded-twenty-first"))); }
         catch (jakarta.servlet.ServletException expected) { boundedReject = expected.getCause() instanceof io.dataease.ai.support.AiErrors.Failure; }
-        if (!boundedReject) throw new AssertionError("eleventh queued task rejected before unbounded admission");
+        if (!boundedReject) throw new AssertionError("twenty-first queued task rejected before unbounded admission");
         for (String boundedPath : bounded) mvc.perform(post(boundedPath + "/cancel"));
         var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/chat/completions", exchange -> {
@@ -303,7 +316,7 @@ public final class TaskRegression {
             candidate.setModelIdentifier("task-model-v1"); candidate.setApiKey("synthetic-key");
             candidate.setTestProof(configuration.testProof(configuration.candidate(candidate, true))); var saved = configuration.save(candidate, true);
             var setting = configuration.setting();
-            configuration.saveSettings(new io.dataease.api.ai.config.AiConfigDtos.SettingsChange(setting.getRowVersion(), true, saved.id(), false, 60, 30000, 4096, 1, 1, configuration.impact("SETTINGS", saved.id() + ":true").token()));
+            configuration.saveSettings(new io.dataease.api.ai.config.AiConfigDtos.SettingsChange(setting.getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null, configuration.impact("SETTINGS", saved.id() + ":true").token(), null, null, null, null, null, null, null, null, null, null, 1));
             beans.addBean("tasks", tasks);
             beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(io.dataease.api.ai.runtime.AiFeature.class), configuration, policies, keys, transport, json, access, audit));
             var configMvc = MockMvcBuilders.standaloneSetup(new io.dataease.ai.server.AiConfigurationServer(configuration, null)).build();
@@ -316,14 +329,30 @@ public final class TaskRegression {
             new org.springframework.transaction.support.TransactionTemplate(manager).executeWithoutResult(status -> em.createQuery("update CoreAiTaskAttempt a set a.recoveryJson=null where a.id=:id")
                     .setParameter("id", Long.valueOf(legacyPolicyTask.path("attemptId").asText())).executeUpdate());
             recovery(configMvc, json, 2, 2);
-            String relationPath = "/fixture/tasks/fixture-relation";
-            String semanticPath = "/fixture/tasks/fixture-semantic";
-            var relationTask = json.readTree(businessMvc.perform(post(relationPath)).andReturn().getResponse().getContentAsString());
+            String relationPath = "/datasource/metadata/11/ai/fixture-relation";
+            String semanticPath = "/datasource/metadata/11/ai/fixture-semantic";
+            var relationTask = json.readTree(businessMvc.perform(post(relationPath).param("key", "submitted")).andReturn().getResponse().getContentAsString());
+            if (!relationTask.equals(json.readTree(businessMvc.perform(get(relationPath).param("key", "submitted")).andReturn().getResponse().getContentAsString())))
+                throw new AssertionError("the same operation must recover a queued task");
+            failAudit.set(true);
+            try {
+                businessMvc.perform(post(relationPath).param("key", "audit-unavailable"));
+                throw new AssertionError("another operation must not inherit the occupied task");
+            } catch (jakarta.servlet.ServletException expected) {
+                if (!(expected.getCause() instanceof io.dataease.ai.support.AiErrors.Failure busy)
+                        || !"task_resource_busy".equals(busy.safeCode())
+                        || !Map.of("admission", "REJECTED").equals(busy.getErrorData()))
+                    throw new AssertionError("unavailable audit must retain the refusal without a diagnostic number", expected);
+            } finally {
+                failAudit.set(false);
+            }
             com.fasterxml.jackson.databind.JsonNode duplicateTask;
             requestActor.set(2L);
             try {
                 var visible = json.readTree(businessMvc.perform(get(relationPath)).andReturn().getResponse().getContentAsString());
-                if (!"QUEUED".equals(visible.path("status").asText()) || !relationTask.path("id").equals(visible.path("id"))) {
+                if (!"QUEUED".equals(visible.path("status").asText()) || !relationTask.path("id").equals(visible.path("id"))
+                        || visible.path("owned").asBoolean(true)
+                        || !businessMvc.perform(get(relationPath).param("key", "submitted")).andReturn().getResponse().getContentAsString().isEmpty()) {
                     throw new AssertionError("second datasource manager sees the active task on opening");
                 }
                 duplicateTask = json.readTree(businessMvc.perform(post(relationPath)).andReturn().getResponse().getContentAsString());
@@ -376,7 +405,25 @@ public final class TaskRegression {
                     || !businessMvc.perform(get(relationPath)).andReturn().getResponse().getContentAsString().isEmpty()) {
                 throw new AssertionError("synchronous business writes retain their summary on both terminal paths and release claims");
             }
-            System.out.println("PASS datasource managers share active task status and claims; business execution persists summaries");
+            requestActor.set(2L);
+            try {
+                if (!businessMvc.perform(get(relationPath).param("taskId", relationTask.path("id").asText()))
+                        .andReturn().getResponse().getContentAsString().isEmpty()
+                        || !businessMvc.perform(get(relationPath).param("latest", "true")).andReturn().getResponse().getContentAsString().isEmpty()
+                        || !businessMvc.perform(get(relationPath).param("key", "submitted")).andReturn().getResponse().getContentAsString().isEmpty())
+                    throw new AssertionError("resource occupancy grants no right to another manager's completed result");
+            } finally {
+                requestActor.remove();
+            }
+            requestOrg.set(88L);
+            try {
+                if (!businessMvc.perform(get(relationPath).param("latest", "true")).andReturn().getResponse().getContentAsString().isEmpty()
+                        || !businessMvc.perform(get(relationPath).param("key", "submitted")).andReturn().getResponse().getContentAsString().isEmpty())
+                    throw new AssertionError("the original manager cannot recover task results in a different workspace");
+            } finally {
+                requestOrg.remove();
+            }
+            System.out.println("PASS datasource managers share active claims but never each other's finished results");
             var legacyPolicy = await(mvc, json, "/ai/tasks/" + legacyPolicyTask.path("taskId").asText(), "FAILED");
             if (legacyPolicy.path("recovery").path("technicalRetries").asInt() != 0 || legacyPolicySends.get() != 1) throw new AssertionError("legacy queued attempts without an acceptance snapshot cannot gain automatic retries: " + legacyPolicy);
             String policyPath = "/ai/tasks/" + policyTask.path("taskId").asText();
@@ -387,11 +434,12 @@ public final class TaskRegression {
             var retriedPolicy = await(mvc, json, policyPath, "FAILED");
             if (retriedPolicy.path("recovery").path("technicalRetries").asInt() != 0 || policySends.get() != 3 || newPolicyAttempt.path("attemptNumber").asInt() != 2) throw new AssertionError("only an explicitly new attempt adopts the new zero-retry policy");
             var restoredPolicy = configuration.setting();
-            configuration.saveSettings(new io.dataease.api.ai.config.AiConfigDtos.SettingsChange(restoredPolicy.getRowVersion(), true, saved.id(), false, 60, 30000, 4096, 1, 1, null, originalScheduling, new io.dataease.api.ai.config.AiConfigDtos.Recovery(2, 3, 1000)));
+            configuration.saveSettings(new io.dataease.api.ai.config.AiConfigDtos.SettingsChange(restoredPolicy.getRowVersion(), true, saved.id(), false, null, 30000, 4096, null, null, null, originalScheduling, new io.dataease.api.ai.config.AiConfigDtos.Recovery(2, 3, 1000), null, null, null, null, null, null, null, null, 1));
             var submitted = json.readTree(mvc.perform(post("/ai/tasks").contentType("application/json").content(request.replace("same-submit", "background"))).andReturn().getResponse().getContentAsString());
             String backgroundPath = "/ai/tasks/" + submitted.path("taskId").asText();
-            // Saturate I pool: a true detached task must use B pool and cannot require a polling lease.
-            try (var interactive = admission.acquire(configuration.setting(), false, System.currentTimeMillis() + 30000)) {
+            // A durable task uses its own running slot while the only interactive slot is occupied.
+            try (var interactive = admission.enter(configuration.setting())) {
+                if (interactive.startedAt() <= 0) throw new AssertionError("expected a running interactive task");
                 tasks.start();
                 Thread.sleep(1000);
                 com.fasterxml.jackson.databind.JsonNode done = null;
@@ -401,7 +449,7 @@ public final class TaskRegression {
                     Thread.sleep(25);
                 }
                 if (!"COMPLETED".equals(done.path("status").asText()) || !"durable answer".equals(done.path("result").path("text").asText())
-                        || !"task-model-v1".equals(done.path("modelIdentifier").asText())) throw new AssertionError("detached durable completion with pinned model through B pool: " + done);
+                        || !"task-model-v1".equals(done.path("modelIdentifier").asText())) throw new AssertionError("detached durable completion with a pinned model and a background slot: " + done);
             }
             var origin = json.readTree(chatMvc.perform(post("/ai/conversations").contentType("application/json").content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"editor\",\"sql\":\"select 1\"}")).andReturn().getResponse().getContentAsString());
             String originRequest = request.replace("same-submit", "origin-task").replace("\"text\":\"explain\"", "\"text\":\"background-question\",\"origin\":{\"sessionId\":\"" + origin.path("sessionId").asText() + "\",\"contextVersion\":\"" + origin.path("contextVersion").asText() + "\"}");
@@ -534,6 +582,6 @@ public final class TaskRegression {
             var setting = configuration.setting();
             configuration.saveSettings(new io.dataease.api.ai.config.AiConfigDtos.SettingsChange(setting.getRowVersion(), true, previous, false, 60, 30000, 4096, 5, 2, configuration.impact("SETTINGS", previous + ":true").token()));
         }
-        System.out.println("PASS task HTTP acceptance/idempotency, retry source binding, exact IDs, B pool/text/tools, revoked result/cancel isolation, repeated terminal commit failure recovery without model rerun");
+        System.out.println("PASS task HTTP acceptance/idempotency, retry source binding, exact IDs, background capacity/text/tools, revoked result/cancel isolation, repeated terminal commit failure recovery without model rerun");
     }
 }

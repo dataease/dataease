@@ -14,7 +14,7 @@ public final class JdbcUrlSecurityPolicy {
     private static final String DEFAULT_CUSTOM_DRIVER = "default";
 
     private static final Map<String, String> JDBC_PREFIXES = Map.ofEntries(
-            Map.entry("impala", "jdbc:impala"),
+            Map.entry("impala", "jdbc:hive2"),
             Map.entry("sqlserver", "jdbc:sqlserver"),
             Map.entry("oracle", "jdbc:oracle"),
             Map.entry("db2", "jdbc:db2"),
@@ -46,7 +46,6 @@ public final class JdbcUrlSecurityPolicy {
             "java.naming.provider.url",
             "java.naming.factory.object",
             "java.naming.factory.state",
-            "autodeserialize",
             "queryinterceptors",
             "socketfactoryclass",
             "socketfactoryconstructorarg",
@@ -67,7 +66,7 @@ public final class JdbcUrlSecurityPolicy {
             Map.entry("starrocks", Set.of("maxallowedpacket", "allowurlinlocalinfile", "allowloadlocalinfileinpath", "allowmultiqueries")),
             Map.entry("doris", Set.of("maxallowedpacket", "allowurlinlocalinfile", "allowloadlocalinfileinpath", "allowmultiqueries")),
             Map.entry("tidb", Set.of("maxallowedpacket", "allowurlinlocalinfile", "allowloadlocalinfileinpath", "allowmultiqueries")),
-            Map.entry("impala", Set.of("krbjaasfile", "krb5.conf", "socketfactory", "dnsresolver")),
+            Map.entry("impala", Set.of("krbjaasfile", "krb5.conf", "socketfactory", "socketfactoryarg", "dnsresolver", "sslfactory", "sslhostnameverifier", "sslpasswordcallback")),
             Map.entry("sqlserver", Set.of("socketfactoryclass", "socketfactoryconstructorarg", "accesstokencallbackclass")),
             Map.entry("oracle", Set.of()),
             Map.entry("db2", Set.of("tracefile", "tracedirectory", "tracelevel", "tracefileappend")),
@@ -120,7 +119,12 @@ public final class JdbcUrlSecurityPolicy {
         String normalizedExtraParams = canonicalize(extraParams);
         String expectedPrefix = JDBC_PREFIXES.get(normalizedType);
         if (!mysqlType.contains(normalizedType) && (StringUtils.isBlank(expectedPrefix) || !startsWithIgnoreCase(normalizedUrl, expectedPrefix))) {
-            DEException.throwException("Illegal jdbcUrl: " + jdbcUrl);
+            // 存量 Impala 自定义驱动仍使用 jdbc:impala URL。
+            boolean legacyImpalaUrl = StringUtils.equals(normalizedType, "impala")
+                    && startsWithIgnoreCase(normalizedUrl, "jdbc:impala");
+            if (!legacyImpalaUrl) {
+                DEException.throwException("Illegal jdbcUrl: " + jdbcUrl);
+            }
         }
         if (mysqlType.contains(normalizedType)) {
             if (!startsWithIgnoreCase(normalizedUrl, "jdbc:mysql") && !startsWithIgnoreCase(normalizedUrl, "jdbc:mariadb")) {
@@ -149,10 +153,33 @@ public final class JdbcUrlSecurityPolicy {
                 DEException.throwException("Illegal parameter: " + fragment);
             }
         }
-        // allowLoadLocalInfile 允许显式关闭，但禁止开启或赋其他值
+        // allowLoadLocalInfile / autoDeserialize 允许显式关闭，但禁止开启或赋其他值
         validateAllowLoadLocalInfile(normalizedUrl);
         validateAllowLoadLocalInfile(normalizedExtraParams);
+        validateAutoDeserialize(normalizedUrl);
+        validateAutoDeserialize(normalizedExtraParams);
         return jdbcUrl;
+    }
+
+    /**
+     * 校验配置中的 dataBase / schema 标识符：只允许普通标识符字符，拒绝引号、
+     * 空白、注释、分号等 SQL 元字符。与 {@link #validate} 互补，
+     * 因为 dataBase / schema 不经过 jdbcUrl 校验但会进入元数据查询。
+     */
+    public static void validateIdentifiers(String dataBase, String schema) {
+        validateIdentifier("dataBase", dataBase);
+        validateIdentifier("schema", schema);
+    }
+
+    private static void validateIdentifier(String name, String value) {
+        if (StringUtils.isBlank(value)) {
+            return;
+        }
+        String normalized = canonicalize(value);
+        if (normalized.length() > 64 || !normalized.matches("[\\p{L}0-9_$#@.-]+")
+                || StringUtils.contains(normalized, "--") || StringUtils.contains(normalized, "/*")) {
+            DEException.throwException("Illegal identifier: " + name);
+        }
     }
 
     public static String trustedDriverClass(String type) {
@@ -254,11 +281,23 @@ public final class JdbcUrlSecurityPolicy {
     }
 
     private static void validateAllowLoadLocalInfile(String value) {
+        // MariaDB Connector/J 只识别 allowLocalInfile；旧拼写 allowLoadLocalInfile 保留校验作为纵深防御。
+        validateDisabledOnly(value, List.of("allowlocalinfile", "allowloadlocalinfile"));
+    }
+
+    /**
+     * MySQL Connector/J 的 autoDeserialize 只影响结果集对象的反序列化，开启后会带来反序列化风险。
+     * 与 allowLoadLocalInfile 一致：只允许显式关闭，拒绝开启、缺省或未取值的写法。
+     */
+    private static void validateAutoDeserialize(String value) {
+        validateDisabledOnly(value, List.of("autodeserialize"));
+    }
+
+    private static void validateDisabledOnly(String value, List<String> keys) {
         if (StringUtils.isEmpty(value)) {
             return;
         }
-        // MariaDB Connector/J 只识别 allowLocalInfile；旧拼写 allowLoadLocalInfile 保留校验作为纵深防御。
-        for (String key : List.of("allowlocalinfile", "allowloadlocalinfile")) {
+        for (String key : keys) {
             int idx = 0;
             while (true) {
                 int start = indexOfIgnoreCase(value, key, idx);

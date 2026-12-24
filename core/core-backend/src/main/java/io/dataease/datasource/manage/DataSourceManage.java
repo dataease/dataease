@@ -131,7 +131,7 @@ public class DataSourceManage {
 
     @XpackInteract(value = "datasourceResourceTree", before = false)
     public void innerSave(DatasourceDTO dataSourceDTO) {
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         CoreDatasource coreDatasource = new CoreDatasource();
         coreDatasource.setTaskStatus(TaskStatus.WaitingForExecution.name());
         BeanUtils.copyBean(coreDatasource, dataSourceDTO);
@@ -181,17 +181,10 @@ public class DataSourceManage {
 
 
     void checkEditForCommit(CoreDatasource coreDatasource, String nodeType) {
-        checkEditForCommit(coreDatasource, nodeType, null);
-    }
-
-    void checkEditForCommit(CoreDatasource coreDatasource, String nodeType, DatasourceSaveOrchestrator.EditSource expected) {
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         var stored = lockEditSource(coreDatasource.getId());
         if (stored == null) throw DEException.of(ErrorCategory.NOT_FOUND, "i18n_error_not_found");
-        if ((expected != null && !expected.sameConfiguration(stored))
-                || (coreDatasource.getPid() != null && !Objects.equals(stored.pid(), coreDatasource.getPid()))) {
-            throw DEException.of(ErrorCategory.CONFLICT, "i18n_error_conflict");
-        }
+        // Editing content cannot move a resource, even when the editor predates a move.
         coreDatasource.setPid(stored.pid());
         if (coreDatasource.getName() == null) coreDatasource.setName(stored.name());
         if (coreDatasource.getType() == null) coreDatasource.setType(stored.type());
@@ -218,7 +211,7 @@ public class DataSourceManage {
 
     @XpackInteract(value = "datasourceResourceTree", before = false)
     public void innerEdit(CoreDatasource coreDatasource) {
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         coreDatasource.setUpdateTime(System.currentTimeMillis());
         coreDatasource.setUpdateBy(V3UserUtil.getUid());
         coreDatasource.setTaskStatus(TaskStatus.WaitingForExecution.name());
@@ -229,7 +222,7 @@ public class DataSourceManage {
 
     @XpackInteract(value = "datasourceResourceTree", before = false)
     public void innerEditName(CoreDatasource coreDatasource) {
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         coreDatasourceRepository.rename(coreDatasource.getId(), System.currentTimeMillis(),
                 coreDatasource.getName(), V3UserUtil.getUid());
         coreOptRecentManage.saveOpt(coreDatasource.getId(), OptConstants.OPT_RESOURCE_TYPE.DATASOURCE, OptConstants.OPT_TYPE.UPDATE);

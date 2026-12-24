@@ -179,6 +179,74 @@ test("the shared panel accepts ordinary questions and answers without editor dat
   await expect(panel.getByText("本轮引用")).toHaveCount(0);
 });
 
+test("a growing reply stays at the bottom until the reader scrolls up and resumes on return", async ({
+  page,
+}) => {
+  await page.goto("/assistant-chat.html");
+  const log = page.getByRole("log");
+  await expect(log.getByText("第一条回答")).toBeVisible();
+  const afterLayout = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve))
+        )
+    );
+  const update = async (value) => {
+    await page.evaluate((change) => window.updateAssistantReply(change), value);
+    await afterLayout();
+  };
+  const bottomGap = () =>
+    log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+  const moveTo = (bottom) =>
+    log.evaluate(async (el, bottom) => {
+      const moved = new Promise((resolve) =>
+        el.addEventListener("scroll", resolve, { once: true })
+      );
+      el.scrollTop = bottom ? el.scrollHeight : 0;
+      await moved;
+    }, bottom);
+
+  const first = "第一批回答内容。\n".repeat(50);
+  await update({ answer: first, running: true });
+  await expect
+    .poll(() => log.evaluate((el) => el.scrollTop))
+    .toBeGreaterThan(0);
+  await expect.poll(bottomGap).toBeLessThanOrEqual(1);
+
+  const second = first + "回答继续展开。\n".repeat(25);
+  await update({ answer: second });
+  await expect(log).toContainText("回答继续展开。");
+  await expect.poll(bottomGap).toBeLessThanOrEqual(1);
+
+  await moveTo(false);
+  const third = second + "下一批回答内容。\n".repeat(25);
+  await update({ answer: third });
+  await expect(log).toContainText("下一批回答内容。");
+  expect(await log.evaluate((el) => el.scrollTop)).toBe(0);
+
+  await moveTo(true);
+  await update({
+    answer: third + "最终回答。\n".repeat(25),
+    running: false,
+  });
+  await expect(log).toContainText("最终回答。");
+  await expect.poll(bottomGap).toBeLessThanOrEqual(1);
+  await update({
+    answer: third + "最终回答补充说明。\n".repeat(40),
+    detail: "执行记录。\n".repeat(50),
+  });
+  await expect(log).toContainText("最终回答补充说明。");
+  await expect.poll(bottomGap).toBeLessThanOrEqual(1);
+
+  const summary = log.getByText("展开详情", { exact: true });
+  await summary.click();
+  await expect(log.locator("details")).toHaveAttribute("open", "");
+  await afterLayout();
+  await expect(summary).toBeInViewport({ ratio: 1 });
+  expect(await bottomGap()).toBeGreaterThan(300);
+});
+
 for (const assistant of ["SQL 助手", "计算字段助手"]) {
   test(
     assistant +

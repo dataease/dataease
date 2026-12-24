@@ -1,4 +1,5 @@
 <template>
+  <BindingCallback v-if="bindingCallback" login-page @failed="bindingFailed" />
   <div v-if="loginCategory.qrcode" :class="{ 'de-qr-hidden': !qrStatus }">
     <QrTab
       v-if="qrStatus"
@@ -32,12 +33,8 @@
 </template>
 
 <script lang="ts" setup>
-import {
-  isBindingCallback,
-  pendingBinding,
-  bindingReturnPath,
-  bindingCallbackPath
-} from '@/utils/platformBinding'
+import { bindingCallbackState } from '@/utils/platformBinding'
+import BindingCallback from './BindingCallback.vue'
 import { exchangeOauth2Token, oauth2CodeKey } from '@/utils/oauth2Login'
 import { ref, onMounted, reactive, nextTick } from 'vue'
 import QrcodeLdap from './QrcodeLdap.vue'
@@ -49,6 +46,7 @@ import QrTab from './QrTab.vue'
 import request from '@/config/axios'
 import { useCache } from '@/hooks/web/useCache'
 import router from '@/router'
+import { loginReturnPath } from '@/utils/loginRedirect'
 import { platformLoginApi, platformTokenApi, loginCategoryApi } from '@/api/login'
 import type { MfaData } from '@/api/login'
 import { useUserStoreWithOut } from '@/store/modules/user'
@@ -56,6 +54,7 @@ import { getQueryString, isLarkPlatform, isPlatformClient, checkPlatform } from 
 import { loadClient, LoginCategory } from './PlatformClient'
 import MfaStep from './MfaStep.vue'
 import { logoutHandler } from '@/utils/logout'
+import { consumeBindingFailure } from '@/utils/bindingFailure'
 import { useI18n } from '@/hooks/web/useI18n'
 import PlatformError from './PlatformError.vue'
 
@@ -142,7 +141,7 @@ const ssoLogin = category => {
 const switcherCategory = (param: Categoryparam) => {
   const { category, proxy } = param
   const curOrigin = window.location.origin
-  const curLocation = getCurLocation()
+  const curLocation = loginReturnPath(router.currentRoute.value)
   if (!category || category === 'simple' || category === 'ldap') {
     qrStatus.value = false
     emits('switchTab', category || 'simple')
@@ -172,14 +171,6 @@ const switcherCategory = (param: Categoryparam) => {
   window.location.href = nextPage
 }
 
-const getCurLocation = () => {
-  let queryRedirectPath = '/workbranch/index'
-  if (router.currentRoute.value.query.redirect) {
-    queryRedirectPath = router.currentRoute.value.query.redirect as string
-  }
-  return queryRedirectPath
-}
-
 const platformLogin = origin => {
   platformLoginApi(origin, userStore.getToken)
     .then(res => {
@@ -197,14 +188,14 @@ const platformLogin = origin => {
       userStore.setExp(res.data.exp)
       userStore.setTime(Date.now())
       if (origin === 10 || isLarkPlatform()) {
-        let locationHash = window.location.hash
-        if (locationHash?.startsWith('#/login?redirect=/')) {
-          locationHash = locationHash.replace('#/login?redirect=/', '#/')
-        }
+        const route = router.currentRoute.value
+        const locationHash =
+          route.path === '/login' && route.query.redirect
+            ? '#' + loginReturnPath(route)
+            : window.location.hash
         window.location.href = window.location.origin + window.location.pathname + locationHash
       } else {
-        const queryRedirectPath = getCurLocation()
-        router.push({ path: queryRedirectPath })
+        router.push(loginReturnPath(router.currentRoute.value))
       }
     })
     .catch((e: any) => {
@@ -337,19 +328,16 @@ const auto2Platform = async () => {
   emits('autoCallback', resultParam)
 }
 
+const bindingCallback = bindingCallbackState()
+const bindingFailed = () => emits('autoCallback', { preheat: false, activeName: 'simple' })
 onMounted(() => {
+  if (bindingCallback) return
+  const failedBinding = consumeBindingFailure()
   wsCache.delete('de-platform-client')
   init(async () => {
+    if (failedBinding) return bindingFailed()
     const state = callBackType()
-    if (isBindingCallback(state)) {
-      const pending = pendingBinding(state)
-      if (pending && pending.returnPath !== bindingReturnPath()) {
-        window.location.replace(
-          bindingCallbackPath(pending) + window.location.search + window.location.hash
-        )
-      }
-      return
-    } else if (window.location.pathname.includes('/casbi/')) {
+    if (window.location.pathname.includes('/casbi/')) {
       platformLogin(3)
     } else if (window.location.pathname.includes('/oidcbi/')) {
       platformLogin(2)

@@ -33,11 +33,10 @@ public class ConfigurationTransport {
     private static final Set<String> PATHS = Set.of(
             "/sensitive/reveal", "/datasource/checkRepeat", "/datasource/save", "/datasource/update", "/datasource/validate", "/datasource/getSchema",
             "/datasource/checkApiDatasource", "/datasource/loadRemoteFile", "/datasource/multidimensionalTables",
-            "/engine/save", "/engine/validate",
+            "/engine/save", "/engine/validate", "/engine/getSchema",
             "/sync/datasource/save", "/sync/datasource/update", "/sync/datasource/validate",
             "/sync/datasource/getSchema", "/sync/datasource/fields",
             "/sync/task/add", "/sync/task/update", "/sync/task/target/keyPolicy");
-
     public static boolean protects(String path) {
         return PATHS.contains(path) || path.matches("/ai/models(?:/[0-9]+|/discover|/test)?");
     }

@@ -241,6 +241,7 @@ defineExpose({
   draftField,
   applyFormula,
   formulaRevision,
+  editorHost: computed(() => mirror.value?.dom.parentElement),
   preserveType: computed(() => editingExisting.value || touched.deType),
   fieldForm,
   formField
@@ -390,6 +391,7 @@ getFunction().then(res => {
             </el-tooltip>
           </div>
           <code-mirror
+            :preview-kind="datasetReferences ? 'formula' : undefined"
             :quotaMap="quotaDataList.map(ele => ele.name)"
             :dimensionMap="dimensionDataList.map(ele => ele.name)"
             @change="formulaRevision++"
@@ -621,6 +623,10 @@ getFunction().then(res => {
     box-sizing: border-box;
     display: flex;
     justify-content: space-between;
+
+    > div:first-child {
+      min-width: 0;
+    }
   }
 
   .formula-editor {
@@ -902,6 +908,19 @@ getFunction().then(res => {
 
 <style lang="less">
 .calcu-field {
+  .editor-placeholder.has-layout {
+    box-sizing: border-box;
+    border: 1px solid #d9dcdf;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #fff;
+
+    .cm-scroller {
+      border: 0;
+      border-radius: 0;
+    }
+  }
+
   .cm-scroller {
     height: 320px;
     border: 1px solid #d9dcdf;

@@ -319,7 +319,7 @@ test('加载未就绪时所有公共保存入口均不发请求', async () => {
 const extract = (file, names) => {
   const source = fs
     .readFileSync(file, 'utf8')
-    .split('<script setup lang="ts">')[1]
+    .split(/<script (?:setup lang="ts"|lang="ts" setup)>/)[1]
     .split('</script>')[0]
   const ast = ts.createSourceFile(file + '.ts', source, ts.ScriptTarget.Latest, true)
   return ast.statements
@@ -332,6 +332,108 @@ const extract = (file, names) => {
     )
     .map(statement => statement.getText(ast))
     .join('\n')
+}
+
+test('大屏底栏缩放重绘视图但不产生未保存的编辑', () => {
+  const zoom = extract('src/components/data-visualization/ComponentToolBarV3.vue', [
+    'handleScaleChange',
+    'scaleDecrease',
+    'scaleIncrease'
+  ])
+  let renders = 0
+  const context = {
+    scale: { value: 92 },
+    canvasStyleData: { value: { tScale: 1 } },
+    emitRenderChartAll: () => renders++,
+    snapshotStore: { recordSnapshotCache: () => assert.fail('缩放记录了内容编辑') }
+  }
+  vm.runInNewContext(zoom + '\nhandleScaleChange(); scaleDecrease(3); scaleIncrease(3)', context)
+  assert.equal(context.canvasStyleData.value.tScale, 0.92)
+  assert.equal(renders, 3)
+})
+test('恢复发布版本成功后，已打开的同资源预览重新读取正式版本', async () => {
+  const viewers = []
+  const closed = []
+  class Channel {
+    constructor(name) {
+      assert.equal(name, 'dataease-canvas-restored')
+      viewers.push(this)
+    }
+    postMessage(data) {
+      for (const viewer of viewers) viewer.onmessage?.({ data })
+    }
+    close() {
+      viewers.splice(viewers.indexOf(this), 1)
+    }
+  }
+  const head = fs.readFileSync('src/views/data-visualization/PreviewHead.vue', 'utf8')
+  const listener = head.slice(head.indexOf('let restoreChannel:'), head.indexOf('const download ='))
+  const updates = []
+  const shared = { BroadcastChannel: Channel, canvasRestoredChannel: 'dataease-canvas-restored' }
+  for (const id of ['a', 'b']) {
+    vm.runInNewContext(transpile(listener), {
+      ...shared,
+      dvInfo: { value: { id } },
+      reload: () => updates.push(id),
+      onMounted: mount => mount(),
+      onBeforeUnmount: cleanup => closed.push(cleanup)
+    })
+  }
+  let failed = true
+  const editor = {
+    ...shared,
+    exports: {},
+    curDvInfo: { value: { id: 'a', contentId: 'old' } },
+    checkCanvasRevision: () => ({}),
+    recoverToPublished: async () => {
+      if (failed) throw Error('conflict')
+    },
+    snapshotStore: { clearCanvasDraft: async () => undefined },
+    dvMainStore: { restorePanelTrackInfo: () => undefined }
+  }
+  vm.runInNewContext(transpile(saveFunctions), editor)
+  await assert.rejects(editor.exports.recoverPublishedCanvas(), /conflict/)
+  assert.deepEqual(updates, [])
+  failed = false
+  await editor.exports.recoverPublishedCanvas()
+  assert.deepEqual(updates, ['a'])
+  closed.forEach(cleanup => cleanup())
+  assert.equal(viewers.length, 0)
+})
+for (const action of ['removeLinkageSenior', 'removeJumpSenior']) {
+  test(action + ' 在当前画布关系刷新后记录一次编辑', async () => {
+    const source = extract('src/views/chart/components/editor/editor-senior/Senior.vue', [
+      action,
+      'refreshLinkageAfterChange'
+    ])
+    const pending = deferred()
+    const updates = []
+    const c = {
+      dvInfo: { value: { id: 'screen' } },
+      chart: { value: { id: 'chart' } },
+      removeLinkage: () => pending.promise,
+      removeJumpSet: () => pending.promise,
+      getPanelAllLinkageInfo: async () => ({ data: {} }),
+      queryVisualizationJumpInfo: async () => ({ data: {} }),
+      useEmitt: () => ({ emitter: { emit: () => undefined } }),
+      dvMainStore: {
+        clearViewLinkage: () => undefined,
+        setNowPanelJumpInfo: () => updates.push('refresh'),
+        setNowPanelTrackInfo: () => updates.push('refresh')
+      },
+      snapshotStore: { recordSnapshotCache: () => updates.push('edit') }
+    }
+    const remove = vm.runInNewContext(transpile(source + '\n' + action), c)
+    const request = remove()
+    assert.deepEqual(updates, [])
+    pending.resolve()
+    await request
+    assert.deepEqual(updates, ['refresh', 'edit'])
+    const oldRequest = remove()
+    c.dvInfo.value = { id: 'different-screen' }
+    await oldRequest
+    assert.deepEqual(updates, ['refresh', 'edit'])
+  })
 }
 for (const [file, type, key] of [
   ['src/views/dashboard/index.vue', 'dashboard', 'resourceId'],

@@ -30,7 +30,8 @@ export const useI18n=(prefix='')=>({t:(key,args={})=>((prefix?prefix+'.'+key:key
 export const useAppStoreWithOut=()=>({});export const useEmbedded=()=>({});export const useAppearanceStoreWithOut=()=>({});
 export const useCache=()=>({wsCache:{get(key){return ${transportBackend ? "({'user.uid':'1','user.token':'writer'})[key]" : "undefined"}},set(){}}});
 ${transportBackend ? `export {useEmitt} from '${frontend}/src/hooks/web/useEmitt';` : "export const useEmitt=()=>({emitter:{emit(){}}});"}
-export const useRoute=()=>({query:location.search.includes('create')?{datasourceId:'source'}:{id:'dataset'},params:{}});export const useRouter=()=>({push(value){window.navigations??=[];window.navigations.push(value)}});export const cancelMap={};
+export const onBeforeRouteLeave=()=>{};
+export const useRoute=()=>({query:location.search.includes('create')?{datasourceId:'source',pid:new URLSearchParams(location.search).get('pid')}:{id:'dataset'},params:{}});export const useRouter=()=>({push(value){window.navigations??=[];window.navigations.push(value)}});export const cancelMap={};
 const databaseIds = {dataset:'11',folder:'20',source:'11',second:'12',orders:'30',items:'31',orders1:'40',orders2:'41',items1:'42',items2:'43',calc:'44'};
 const editorData = value => ${transportBackend ? "JSON.parse(JSON.stringify(value,(key,v)=>['id','pid','datasourceId','datasetTableId'].includes(key) && databaseIds[v] || v))" : "value"};
 export const getCSSVariable=()=> '#3370ff';
@@ -73,7 +74,7 @@ export const getSqlOutputFields = async data => {
 export const getFunction=async()=>[{name:'绝对值',func:'ABS(-1)',desc:'绝对值'}];
 export const getPreviewData=async(data)=>{window.previewRequests??=[];window.previewRequests.push(JSON.parse(JSON.stringify(data)));await new Promise(r=>setTimeout(r,window.previewDelays?.shift()??(data.union[0].currentDs.id==='orders'?180:20)));window.previewCompleted??=[];window.previewCompleted.push(data.union[0].currentDs.id);return {validation:data.previewFieldId?window.manualPreviewValidation:undefined,data:{fields:data.allFields.map(f=>({...f,dataeaseName:f.id})),data:[Object.fromEntries(data.allFields.map(f=>[f.id,data.union[0].currentDs.tableName+':'+f.name]))]}}};
 export const saveDatasetTree=async(data)=>{window.saved=JSON.parse(JSON.stringify(data));sessionStorage.setItem('savedDataset',JSON.stringify(data))};
-export const getDatasetCreationFolders=async()=>[{id:'folder',name:'测试文件夹',children:[]}];export const getDatasetTree=async()=>[{id:'folder',name:'测试文件夹',children:[]}];
+export const getDatasetCreationFolders=async()=>location.search.includes('noCreationFolder')?[]:editorData([{id:'folder',name:'测试文件夹',children:[]}]);export const getDatasetTree=async()=>[{id:'folder',name:'测试文件夹',children:[]}];
 export const createDatasetTree=async(data)=>{window.saved=JSON.parse(JSON.stringify(data));return {...window.saved,id:'created-dataset',allFields:window.saved.allFields.map(({deTypeArr,...field})=>field)}};
 export const moveDatasetTree=async()=>undefined;export const renameDatasetTree=async()=>undefined;
 `
@@ -169,6 +170,7 @@ const save=()=>{emit('save',{...props.sqlNode,sql:props.sqlNode.sql+' /* edited 
               "index.vue",
               "DatasetUnion.vue",
               "CalcFieldEdit.vue",
+              "CodeLayout.vue",
               "CodeMirror.vue",
               "DatasetNodeDetails.vue",
               "DatasetSemanticEditor.vue",
@@ -220,6 +222,7 @@ const save=()=>{emit('save',{...props.sqlNode,sql:props.sqlNode.sql+' /* edited 
           "dayjs",
           "snowflake-id",
           "@codemirror/lang-sql",
+          "@codemirror/state",
           "@codemirror/view",
           "@codemirror/commands",
           "codemirror",

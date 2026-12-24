@@ -80,7 +80,6 @@ public class MysqlEngineProvider extends EngineProvider {
                 insetSql = insetSql + updateColumns.stream().collect(Collectors.joining(","));
             }
         }
-        System.out.println(insetSql);
         return insetSql;
     }
 
@@ -109,6 +108,19 @@ public class MysqlEngineProvider extends EngineProvider {
                 + " TO " + table + ", " + oldTable + " TO " + tmpTable;
         String dropTableSql = "DROP TABLE IF EXISTS " + tmpTable;
         return replaceTableSql + ";" + dropTableSql;
+    }
+
+    @Override
+    public List<TableSwitchStep> switchSteps(String name, CoreDeEngine engine) {
+        String table = quoteIdentifier(name, '`');
+        String tmpTable = quoteIdentifier(TableUtils.tmpName(name), '`');
+        String oldTable = quoteIdentifier(name + "_tmp", '`');
+        String forward = "RENAME TABLE " + table + " TO " + oldTable + ", " + tmpTable
+                + " TO " + table + ", " + oldTable + " TO " + tmpTable;
+        String inverse = "RENAME TABLE " + tmpTable + " TO " + oldTable + ", " + table
+                + " TO " + tmpTable + ", " + oldTable + " TO " + table;
+        return List.of(
+                new TableSwitchStep(forward, inverse));
     }
 
     @Override

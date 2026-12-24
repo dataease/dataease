@@ -1,5 +1,7 @@
 package io.dataease.datasource.manage;
 
+import java.util.Locale;
+
 import io.dataease.dao.auto.entity.CoreDatasource;
 import io.dataease.datasource.dao.auto.entity.CoreDeEngine;
 import io.dataease.datasource.dao.auto.repository.CoreDatasourceRepository;
@@ -301,7 +303,7 @@ public class EngineManage {
         initDatasource.setStatus("success");
         initDatasource.setTaskStatus("WaitingForExecution");
         V3UserUtil.setUid(1L);
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         coreDatasourceRepository.findById(985188400292302848L).ifPresent(coreDatasource1 -> {
             coreDatasourceRepository.deleteById(coreDatasource1.getId());
             boolean notFullDs = List.of("folder", "Excel", "API").stream().allMatch(e -> !StringUtils.contains(coreDatasource1.getType(), e));
@@ -341,6 +343,10 @@ public class EngineManage {
             config.put("type", "mysql");
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
+            config.put("initialPoolSize", "5");
+            config.put("minPoolSize", "5");
+            config.put("maxPoolSize", "100");
+            config.put("queryTimeout", "30");
             return config;
         }
     }
@@ -362,6 +368,10 @@ public class EngineManage {
             config.put("type", "mysql");
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
+            config.put("initialPoolSize", "5");
+            config.put("minPoolSize", "5");
+            config.put("maxPoolSize", "100");
+            config.put("queryTimeout", "30");
             return config;
         }
     }
@@ -406,6 +416,10 @@ public class EngineManage {
             config.put("type", url.startsWith("jdbc:kingbase") ? "kingbase" : (url.startsWith("jdbc:gaussdb") ? "gaussdb" : "pg"));
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
+            config.put("initialPoolSize", "5");
+            config.put("minPoolSize", "5");
+            config.put("maxPoolSize", "100");
+            config.put("queryTimeout", "30");
             return config;
         }
     }
@@ -445,6 +459,10 @@ public class EngineManage {
             config.put("type", "sqlServer");
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
+            config.put("initialPoolSize", "5");
+            config.put("minPoolSize", "5");
+            config.put("maxPoolSize", "100");
+            config.put("queryTimeout", "30");
             return config;
         }
     }
@@ -479,8 +497,8 @@ public class EngineManage {
             config.put("dataBase", "");
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
-            config.put("initialPoolSize", "50");
-            config.put("minPoolSize", "50");
+            config.put("initialPoolSize", "5");
+            config.put("minPoolSize", "5");
             config.put("maxPoolSize", "100");
             config.put("queryTimeout", "30");
             return config;
@@ -524,6 +542,10 @@ public class EngineManage {
             config.put("type", "oracle");
             config.put("username", env.getProperty("spring.datasource.username"));
             config.put("password", env.getProperty("spring.datasource.password"));
+            config.put("initialPoolSize", "5");
+            config.put("minPoolSize", "5");
+            config.put("maxPoolSize", "100");
+            config.put("queryTimeout", "30");
             config.put("schema", getCurrentSchema(env.getProperty("spring.datasource.hikari.connection-init-sql")));
             return config;
         }
@@ -540,7 +562,7 @@ public class EngineManage {
             Pattern pattern = Pattern.compile("CURRENT_SCHEMA\\s*=\\s*([\\w\\d_#]+)", Pattern.CASE_INSENSITIVE);
             Matcher matcher = pattern.matcher(arg);
             if (matcher.find()) {
-                return matcher.group(1).toUpperCase();
+                return matcher.group(1).toUpperCase(Locale.ROOT);
             }
             // 如果没有匹配到，返回默认值
             return "USERS";

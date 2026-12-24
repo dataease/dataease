@@ -1,6 +1,7 @@
 package io.dataease.dataset.server;
 
 
+import io.dataease.ai.audit.AiAuditDrafts;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
 import io.dataease.api.dataset.DatasetTreeApi;
@@ -42,6 +43,8 @@ public class DatasetTreeServer implements DatasetTreeApi {
     @Resource
     private DatasetGroupManage datasetGroupManage;
     @Resource
+    private AiAuditDrafts aiAuditDrafts;
+    @Resource
     private io.dataease.dataset.dao.auto.mapper.CoreDatasetGroupRepository coreDatasetGroupRepository;
     @Resource
     private RootFolderCreatePermissionManage rootFolderCreatePermissionManage;
@@ -56,15 +59,8 @@ public class DatasetTreeServer implements DatasetTreeApi {
     public DatasetGroupInfoDTO save(DatasetGroupInfoDTO datasetNodeDTO) throws Exception {
         if (datasetNodeDTO.getId() == null) {
             rootFolderCreatePermissionManage.check(datasetNodeDTO.getPid(), BusiResourceEnum.DATASET);
-        } else if (datasetNodeDTO.getPid() != null) {
-            var saved = coreDatasetGroupRepository.findById(datasetNodeDTO.getId()).orElseThrow(() ->
-                    io.dataease.exception.DEException.of(io.dataease.exception.ErrorCategory.NOT_FOUND,
-                            "i18n_error_not_found"));
-            if (!Objects.equals(saved.getPid(), datasetNodeDTO.getPid())) {
-                rootFolderCreatePermissionManage.check(datasetNodeDTO.getPid(), BusiResourceEnum.DATASET);
-            }
         }
-        return datasetGroupManage.save(datasetNodeDTO, false, true);
+        return saveDataset(datasetNodeDTO);
     }
 
     @DeLog(id = "#p0.id", ot = LogOT.MODIFY, st = LogST.DATASET)
@@ -81,7 +77,17 @@ public class DatasetTreeServer implements DatasetTreeApi {
     @Override
     public DatasetNodeDTO create(DatasetGroupInfoDTO dto) throws Exception {
         rootFolderCreatePermissionManage.check(dto.getPid(), BusiResourceEnum.DATASET);
-        return datasetGroupManage.save(dto, false, true);
+        return saveDataset(dto);
+    }
+
+    private DatasetGroupInfoDTO saveDataset(DatasetGroupInfoDTO dto) throws Exception {
+        String draftId = dto.getId() == null ? dto.getAiDatasetDraftId() : null;
+        DatasetGroupInfoDTO saved = datasetGroupManage.save(dto, false, true);
+        // The save transaction has committed and released the resource lock.
+        if (draftId != null && "dataset".equalsIgnoreCase(saved.getNodeType())) {
+            aiAuditDrafts.bindAfterSave(draftId, saved.getId());
+        }
+        return saved;
     }
 
     @DeLog(id = "#p0.id", ot = LogOT.MODIFY, st = LogST.DATASET)

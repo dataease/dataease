@@ -1,4 +1,5 @@
 import { onScopeDispose, ref } from 'vue'
+import { useEventListener } from '@vueuse/core'
 import { uuid } from 'vue-uuid'
 import {
   cancelConversationOpening,
@@ -11,6 +12,7 @@ import {
   type AiConversationEvents
 } from '@/api/aiConversation'
 import {
+  conversationActive,
   createEditorConnection,
   editorSessionFailure,
   followConversation,
@@ -18,7 +20,11 @@ import {
   temporaryReadConflict,
   uncertainResponse
 } from '@/api/aiConversationDelivery'
-import { checkVisualizationApplication, visualizationExecutionError } from '@/api/aiVisualization'
+import {
+  checkVisualizationApplication,
+  visualizationAdmissionError,
+  visualizationExecutionError
+} from '@/api/aiVisualization'
 import type { AuthoringPlan, AuthoringProof } from '@/api/visualization/authoringTypes'
 import { isRequestError } from '@/config/axios/error'
 import { conversationFailureReason } from '@/views/visualized/data/dataset/form/assistantFailure'
@@ -38,6 +44,13 @@ export function useVisualizationConversation() {
   let editorId = dialogueEditorId
   let history: { scope: string; sessionId: string } | undefined
   const sessions = new Map<string, ReturnType<typeof createEditorConnection>>()
+  const wake = () => {
+    for (const channel of new Set(sessions.values())) channel.wake()
+  }
+  useEventListener(window, 'online', wake)
+  useEventListener(document, 'visibilitychange', () => {
+    if (!document.hidden) wake()
+  })
   let request: AbortController | undefined
   let executing: { sessionId: string; executionId: string } | undefined
   function release(id: string) {
@@ -161,7 +174,7 @@ export function useVisualizationConversation() {
             canSubscribe: () => !!channel.subscription,
             cursor: () => cursor,
             readFirst: true,
-            modelDeadline: execution.deadline,
+            phaseDeadline: execution.deadline,
             recovering: () => undefined,
             terminalReadError: error => {
               if (temporaryReadConflict(error)) return false
@@ -186,7 +199,7 @@ export function useVisualizationConversation() {
                 return
               channel.receivedEvents(page.sessionId)
               cursor = page.cursor
-              if (page.status !== 'RUNNING') terminal = page
+              if (!conversationActive(page.status)) terminal = page
             }
           })
           checkCurrent()
@@ -287,7 +300,7 @@ export function useVisualizationConversation() {
       throw new Error(t('native_context_incomplete'))
     } catch (error) {
       if (sessionId) release(sessionId)
-      throw error
+      throw visualizationAdmissionError(error)
     } finally {
       if (request === read) {
         busy.value = false

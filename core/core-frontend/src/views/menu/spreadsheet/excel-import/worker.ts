@@ -15,8 +15,8 @@ import { ImportError, isCached, isMergeChild, loadFile } from './read-workbook'
 import type { LoadedSheet } from './read-workbook'
 import { FORMULA_MODES, IMPORT_LIMITS, validateSheetNames } from './protocol'
 import type {
-  FormulaMode,
   ImportAnalysis,
+  ImportedDefinedName,
   ImportedSheet,
   ImportOptions,
   ImportRequest,
@@ -94,7 +94,7 @@ function selectedSheets(options: ImportOptions) {
     const target = {
       name,
       renamed: name !== info.name,
-      hasDefinedName: source.hasDefinedName,
+      lookupName: source.lookupName,
       rows: Math.max(120, info.rows + 20),
       columns: Math.min(IMPORT_LIMITS.referenceColumns, columns)
     }
@@ -104,19 +104,25 @@ function selectedSheets(options: ImportOptions) {
 
 type Selection = ReturnType<typeof selectedSheets>
 
-function inspectFormulas(selection: Selection, mode: FormulaMode) {
+function inspectFormulas(selection: Selection, options: ImportOptions) {
+  const { formulaMode: mode, existingDefinedNames } = options
   const context = new Map(selection.map(sheet => [sheet.info.name.toLowerCase(), sheet.target]))
+  const occupied = new Set(existingDefinedNames.map(name => name.toLowerCase()))
+  for (const { target } of selection) occupied.add(target.name.toLowerCase())
   const analysis: ImportAnalysis = { kept: 0, warnings: [], fallbacks: [], errors: [] }
   const retained = new Map<ExcelJS.Cell, string>()
+  const definedNames = new Map<string, ImportedDefinedName>()
   for (const { info, formulas, missingGroupCaches } of selection) {
     for (const cell of formulas) {
-      const result = analyzeFormula(cell, context, mode)
+      const result = analyzeFormula(cell, context, mode, occupied)
       if ('formula' in result) {
         // 整条公式确认保留后才扩展被引用页，转为缓存值的公式不占用额外行列。
         for (const { sheet, rows, columns } of result.expansions) {
           sheet.rows = Math.max(sheet.rows, rows)
           sheet.columns = Math.max(sheet.columns, columns)
         }
+        // 仅写入最终保留的公式用到的名称，转为缓存值的公式不占用目标名称。
+        for (const entry of result.definedNames) definedNames.set(entry.name, entry)
         retained.set(cell, result.formula)
         analysis.kept++
         if (result.warning) {
@@ -133,6 +139,7 @@ function inspectFormulas(selection: Selection, mode: FormulaMode) {
         address: cell.address,
         reason: result.reason,
         referencedSheet: result.sheet,
+        definedName: result.definedName,
         missingCache: !isCached(cell.result)
       }
       // 保留所有公式时，无法安全迁移的单元格必须阻断整批导入，即使文件中有缓存。
@@ -145,7 +152,7 @@ function inspectFormulas(selection: Selection, mode: FormulaMode) {
       }
     }
   }
-  return { analysis, retained }
+  return { analysis, retained, definedNames }
 }
 
 function toCellData(cell: ExcelJS.Cell, dateSystem: ImportOptions['dateSystem']): ICellData {
@@ -184,7 +191,8 @@ function convertSheet(
   const rowData: IWorksheetData['rowData'] = {}
   const columnData: IWorksheetData['columnData'] = {}
   for (let r = 0; r < info.rows; r++) {
-    const row = worksheet.findRow(r + 1)
+    // ExcelJS 4.4 实例上的行样式只在 RowModel 中声明。
+    const row = worksheet.findRow(r + 1) as ExcelJS.Row & Pick<ExcelJS.RowModel, 'style'>
     if (!row) continue
     if (keepFormat) {
       const format: IRowData = {}
@@ -196,12 +204,17 @@ function convertSheet(
     }
     for (let c = 0; c < row.cellCount; c++) {
       const cell = row.findCell(c + 1)
-      if (!cell || isMergeChild(source, r, c)) continue
-      const formula = retained.get(cell)
-      // 可保留的公式由目标工作簿重算，避免残留缓存的文本类型覆盖公式。
-      const data: ICellData = formula ? { f: formula } : toCellData(cell, options.dateSystem)
-      if (keepFormat) {
-        const style = styleOf(cell.style)
+      if (!cell) continue
+      const style = keepFormat ? styleOf(cell.style) : undefined
+      let data: ICellData
+      if (isMergeChild(source, r, c)) {
+        // Univer 逐格读取合并区域的外沿边框，子格只保留边框，不导入值和公式。
+        if (!style?.bd) continue
+        data = { s: { bd: style.bd } }
+      } else {
+        const formula = retained.get(cell)
+        // 可保留的公式由目标工作簿重算，避免残留缓存的文本类型覆盖公式。
+        data = formula ? { f: formula } : toCellData(cell, options.dateSystem)
         if (style) data.s = style
       }
       if (!Object.keys(data).length) continue
@@ -257,7 +270,7 @@ async function handle(request: ImportRequest): Promise<ImportResponse> {
   const { options } = request
   if (!FORMULA_MODES.includes(options.formulaMode)) throw new ImportError('invalidSelection')
   const selection = selectedSheets(options)
-  const { analysis, retained } = inspectFormulas(selection, options.formulaMode)
+  const { analysis, retained, definedNames } = inspectFormulas(selection, options)
   if (request.type === 'analyze') return { id, type: 'analysis', analysis }
   const errors = validateSheetNames(
     selection.map(sheet => sheet.target.name),
@@ -272,7 +285,7 @@ async function handle(request: ImportRequest): Promise<ImportResponse> {
     throw new ImportError('unconfirmed')
   }
   const sheets = selection.map(sheet => convertSheet(sheet, options, retained))
-  return { id, type: 'converted', sheets }
+  return { id, type: 'converted', workbook: { sheets, definedNames: [...definedNames.values()] } }
 }
 
 self.onmessage = async ({ data }: MessageEvent<ImportRequest>) => {

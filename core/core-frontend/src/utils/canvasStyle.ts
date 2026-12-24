@@ -147,6 +147,7 @@ export const customAttrTrans = {
   ],
   label: {
     fontSize: '',
+    boxPlotMean: ['fontSize'],
     seriesLabelFormatter: ['fontSize'],
     proportionSeriesFormatter: ['fontSize']
   },
@@ -311,6 +312,7 @@ export const THEME_ATTR_TRANS_MAIN = {
   },
   label: {
     color: 'color',
+    boxPlotMean: ['color'],
     proportionSeriesFormatter: ['color']
   },
   tooltip: ['color'],
@@ -438,6 +440,23 @@ export function componentScalePublic(chartInfo, heightScale, widthScale) {
   return chartInfo
 }
 
+/**
+ * 主题切换和全局标签设置统一更新普通标签、箱线图平均值和分系列标签
+ */
+export function applyLabelTextStyle(
+  label: ChartLabelAttr,
+  style: Partial<Pick<ChartLabelAttr, 'color' | 'fontSize'>>
+) {
+  if (!label) return
+  const update = target => {
+    target.color = style.color
+    target.fontSize = style.fontSize
+  }
+  update(label)
+  if (label.boxPlotMean) update(label.boxPlotMean)
+  if (Array.isArray(label.seriesLabelFormatter)) label.seriesLabelFormatter.forEach(update)
+}
+
 export function adaptCurTheme(customStyle, customAttr, canvasStyle = dvMainStore.canvasStyleData) {
   const themeColor = canvasStyle.dashboard.themeColor
   if (themeColor === 'light') {
@@ -474,18 +493,7 @@ export function adaptCurTheme(customStyle, customAttr, canvasStyle = dvMainStore
   if (chartColor) {
     const labelSetting = chartColor.label
     if (labelSetting) {
-      const label = customAttr.label
-      if (label) {
-        label.color = labelSetting.color
-        label.fontSize = labelSetting.fontSize
-      }
-      const labelFormatter = customAttr.label?.seriesLabelFormatter
-      if (labelFormatter && Array.isArray(labelFormatter)) {
-        labelFormatter.forEach(item => {
-          item.color = labelSetting.color
-          item.fontSize = labelSetting.fontSize
-        })
-      }
+      applyLabelTextStyle(customAttr.label, labelSetting)
     }
     const tooltipSetting = chartColor.tooltip
     if (tooltipSetting) {

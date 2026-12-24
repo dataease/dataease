@@ -44,7 +44,7 @@ DECODE_ORACLE(value, search1, result1[, search2, result2]...[, default]) 按顺�
 
 `DES_ENCRYPT(str[,{key_num|key_str}])`
 
-示例 `SELECT customer_address FROM customer_table WHERE crypted_credit_card = DES_ENCRYPT('credit_card_number')`
+示例 `SELECT customer_address FROM customer_table WHERE encrypted_credit_card = DES_ENCRYPT('credit_card_number')`
 
 ### ENCODE
 

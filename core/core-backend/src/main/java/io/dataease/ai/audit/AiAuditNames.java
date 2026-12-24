@@ -1,16 +1,12 @@
 package io.dataease.ai.audit;
 
 import io.dataease.ai.security.identity.AiAccess;
-import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.api.permissions.org.api.OrgApi;
-import io.dataease.api.permissions.org.vo.MountedVO;
+import io.dataease.api.permissions.org.vo.OrgPageVO;
 import io.dataease.api.permissions.user.api.UserApi;
 import io.dataease.i18n.Translator;
-import io.dataease.model.KeywordRequest;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashMap;
 import java.util.List;
@@ -24,13 +20,13 @@ public class AiAuditNames {
     record Actor(String name, String account) { }
     private final ObjectProvider<UserApi> users;
     private final ObjectProvider<OrgApi> organizations;
-    private final ObjectProvider<AiDatasourceTools> datasourceTools;
+    private final AiAuditResources resources;
 
     public AiAuditNames(ObjectProvider<UserApi> users, ObjectProvider<OrgApi> organizations,
-            ObjectProvider<AiDatasourceTools> datasourceTools) {
+            AiAuditResources resources) {
         this.users = users;
         this.organizations = organizations;
-        this.datasourceTools = datasourceTools;
+        this.resources = resources;
     }
 
     Map<Long, Actor> actors(AiAccess.Identity identity, Set<Long> ids) {
@@ -62,11 +58,12 @@ public class AiAuditNames {
         var api = organizations.getIfAvailable();
         if (api == null) return Map.of();
         var result = new HashMap<Long, String>();
-        collect(api.mounted(new KeywordRequest()), ids, result);
+        // The system menu can authorize records outside the viewer's managed organization tree.
+        collect(api.pageTree(), ids, result);
         return result;
     }
 
-    private void collect(List<MountedVO> nodes, Set<Long> ids, Map<Long, String> result) {
+    private void collect(List<OrgPageVO> nodes, Set<Long> ids, Map<Long, String> result) {
         if (nodes == null) return;
         for (var node : nodes) {
             if (ids.contains(node.getId()) && name(node.getName()) != null) result.put(node.getId(), node.getName());
@@ -74,13 +71,9 @@ public class AiAuditNames {
         }
     }
 
-    // The resource tree and READ checks own their version-checked transactions.
-    // Suspend the audit snapshot, which can use a database's REPEATABLE_READ default.
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public Map<String, String> resources(Set<String> ids) {
-        var tools = datasourceTools.getIfAvailable();
-        return tools == null ? Map.of() : tools.readableNames(ids);
-    }
+    AiAuditResources.Lookup datasources() { return resources.datasources(); }
+
+    AiAuditResources.Lookup datasets() { return resources.datasets(); }
 
     private static String name(Object value) {
         return value instanceof String name && !name.isBlank() ? name : null;

@@ -40,14 +40,12 @@ public class CoreResourceMoveStore {
     private final JPAQueryFactory query;
     private final ResourceMoveCoordinator coordinator;
     private final CoreOptRecentManage recent;
-    private final ResourceMoveGuard guard;
 
     public CoreResourceMoveStore(JPAQueryFactory query, ResourceMoveCoordinator coordinator,
                                  CoreOptRecentManage recent, ResourceMoveGuard guard) {
         this.query = query;
         this.coordinator = coordinator;
         this.recent = recent;
-        this.guard = guard;
     }
 
     @Resource
@@ -122,8 +120,10 @@ public class CoreResourceMoveStore {
             Tuple source = query.select(pid, name, nodeType).from(table)
                     .where(id.eq(sourceId), visibleType()).fetchOne();
             if (source == null || source.get(pid) == null || source.get(pid) < 0) throw invalid();
-            if (options.getExpectedSourcePid() != null && !options.getExpectedSourcePid().equals(source.get(pid))
-                    || plan != null && !Objects.equals(source.get(pid), plan.sourcePid())) throw conflict();
+            if (plan != null && !Objects.equals(source.get(pid), plan.sourcePid())) {
+                throw visualization ? visualizationMetadataMismatch() : conflict();
+            }
+            if (options.getExpectedSourcePid() != null && !options.getExpectedSourcePid().equals(source.get(pid))) throw conflict();
             if (targetId != 0 && (plan == null || !plan.targetOrgRoot())) {
                 if (!"folder".equals(query.select(nodeType).from(table)
                         .where(id.eq(targetId), visibleType()).fetchOne())) throw invalid();
@@ -161,7 +161,6 @@ public class CoreResourceMoveStore {
                 update.set(table.getNumber("updateBy", Long.class), V3UserUtil.getUid());
             }
             if (update.where(id.eq(sourceId), pid.eq(source.get(pid))).execute() != 1) throw conflict();
-            guard.markChanged();
             if (visualization) {
                 var draft = QSnapshotDataVisualizationInfo.snapshotDataVisualizationInfo;
                 query.update(draft).set(draft.pid, targetId).set(draft.updateTime, movedAt)
@@ -213,9 +212,13 @@ public class CoreResourceMoveStore {
             for (Tuple row : rows) {
                 if (!Objects.equals(row.get(pid), row.get(per.pid))
                         || !Objects.equals(row.get(org), expectedOrg)
-                        || !Objects.equals(row.get(per.orgId), expectedOrg)) throw conflict();
+                        || !Objects.equals(row.get(per.orgId), expectedOrg)) {
+                    throw visualizationMetadataMismatch();
+                }
                 if (row.get(draft.id) != null && (!Objects.equals(row.get(draft.pid), row.get(pid))
-                        || !Objects.equals(row.get(draft.orgId), expectedOrg))) throw conflict();
+                        || !Objects.equals(row.get(draft.orgId), expectedOrg))) {
+                    throw visualizationMetadataMismatch();
+                }
             }
         }
 
@@ -256,6 +259,10 @@ public class CoreResourceMoveStore {
 
     private static DEException conflict() {
         return DEException.of(ErrorCategory.CONFLICT, "i18n_error_conflict");
+    }
+
+    private static DEException visualizationMetadataMismatch() {
+        return DEException.of(ErrorCategory.CONFLICT, "i18n_move_visualization_metadata_mismatch");
     }
 
     private static DEException invalid() {

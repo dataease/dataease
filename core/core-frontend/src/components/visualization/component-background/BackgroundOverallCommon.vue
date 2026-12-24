@@ -18,12 +18,7 @@
         <el-col :span="24" v-show="componentName !== 'Group'">
           <el-form-item
             :label="t('visualization.inner_padding')"
-            class="form-item w100"
-            :class="'form-item-' + themes"
-          ></el-form-item>
-          <el-form-item
-            :label="t('visualization.inner_padding_shorthand_mode')"
-            class="form-item w100"
+            class="form-item w100 no-margin-bottom"
             :class="'form-item-' + themes"
           >
             <div style="display: flex; align-items: center; width: 100%; margin-bottom: 8px">
@@ -111,17 +106,16 @@
           </el-form-item>
         </el-col>
       </el-row>
+      <el-divider
+        v-if="componentName !== 'Group'"
+        class="m-divider"
+        :class="'m-divider-' + themes"
+      />
       <el-row :gutter="8">
         <el-col :span="24">
           <el-form-item
             :label="t('visualization.board_radio')"
-            class="form-item w100"
-            :class="'form-item-' + themes"
-          >
-          </el-form-item>
-          <el-form-item
-            :label="t('visualization.corner_shorthand_mode')"
-            class="form-item w100"
+            class="form-item w100 no-margin-bottom"
             :class="'form-item-' + themes"
           >
             <div style="display: flex; align-items: center; width: 100%; margin-bottom: 8px">
@@ -129,6 +123,7 @@
                 :effect="themes"
                 v-model="state.commonBackground.borderRadius.mode"
                 size="small"
+                style="width: 100%"
                 @change="onBackgroundChange"
               >
                 <el-option
@@ -208,6 +203,7 @@
           </el-form-item>
         </el-col>
       </el-row>
+      <el-divider class="m-divider" :class="'m-divider-' + themes" />
       <template v-if="editPosition === 'canvas'">
         <el-form-item class="form-item no-margin-bottom" :class="'form-item-' + themes">
           <el-checkbox
@@ -416,7 +412,6 @@ import { beforeUploadCheck, uploadFileResult } from '@/api/staticResource'
 import { useI18n } from '@/hooks/web/useI18n'
 import { deepCopy } from '@/utils/utils'
 import elementResizeDetectorMaker from 'element-resize-detector'
-import { ElMessage } from 'element-plus-secondary'
 import BoardItem from '@/components/visualization/component-background/BoardItem.vue'
 import ImgViewDialog from '@/custom-component/ImgViewDialog.vue'
 import BorderOptionPrefix from '@/components/visualization/component-background/BorderOptionPrefix.vue'
@@ -426,7 +421,6 @@ const snapshotStore = snapshotStoreWithOut()
 const { t } = useI18n()
 const emits = defineEmits(['onBackgroundChange'])
 const files = ref(null)
-const maxImageSize = 15000000
 
 const props = withDefaults(
   defineProps<{
@@ -478,17 +472,11 @@ const goFile = () => {
   files.value.click()
 }
 
-const sizeMessage = () => {
-  ElMessage.error(t('visualization.pic_size_error'))
-}
-
 const reUpload = e => {
   const file = e.target.files[0]
-  if (file.size > maxImageSize) {
-    sizeMessage()
-    return
-  }
+  if (!file || !beforeUploadCheck(file)) return
   uploadFileResult(file, fileUrl => {
+    if (!fileUrl) return
     state.commonBackground['outerImage'] = fileUrl
     state.fileList = [imageUploadItem(state.commonBackground['outerImage'])]
     onBackgroundChange()
@@ -550,6 +538,7 @@ const handlePictureCardPreview = file => {
 }
 const upload = file => {
   uploadFileResult(file.file, fileUrl => {
+    if (!fileUrl) return
     state.commonBackground['outerImage'] = fileUrl
     onBackgroundChange()
   })
@@ -624,6 +613,20 @@ const applyMaterial = (reference: string) => {
   display: block;
   margin-bottom: 16px;
 }
+
+:deep(.ed-form-item__label) {
+  margin-bottom: 8px;
+}
+
+.m-divider {
+  border-color: rgba(31, 35, 41, 0.15);
+  margin: 16px 0;
+}
+
+.m-divider-dark {
+  border-color: rgba(233, 236, 241, 0.15);
+}
+
 .avatar-uploader-container {
   margin-bottom: 16px;
   :deep(.ed-upload--picture-card) {

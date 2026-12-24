@@ -44,14 +44,17 @@ import SpreadsheetExcelImportDialog from '@/views/menu/spreadsheet/components/Sp
 import SpreadsheetExcelExport from '@/views/menu/spreadsheet/components/SpreadsheetExcelExport.vue'
 import {
   appendImportedSheets,
+  buildDefinedNames,
+  getCurrentDefinedNames,
   getCurrentSheetNames
 } from '@/views/menu/spreadsheet/excel-import/append'
 import {
   takeEmbeddedImportDraft,
   takeImportDraft,
+  startImportDraftCleanup,
   type ExcelImportDraft
 } from '@/views/menu/spreadsheet/excel-import/draft'
-import type { ImportedSheet } from '@/views/menu/spreadsheet/excel-import/protocol'
+import type { ImportedWorkbook } from '@/views/menu/spreadsheet/excel-import/protocol'
 import SpreadsheetResourceGroupOpt from '@/views/menu/spreadsheet/components/SpreadsheetResourceGroupOpt.vue'
 import PluginActionToolbar from '@/views/menu/spreadsheet/components/PluginActionToolbar.vue'
 import PluginRenderIndicator from '@/views/menu/spreadsheet/components/PluginRenderIndicator.vue'
@@ -201,6 +204,7 @@ const importDateSystem = computed(() =>
 )
 const importVisible = ref(false)
 const importExistingNames = ref<string[]>([])
+const importExistingDefinedNames = ref<string[]>([])
 let applyingImport = false
 const excelExportRef = ref()
 const exportDisabled = computed(
@@ -218,10 +222,11 @@ const openExcelImport = () => {
   if (!instance || !sessionAvailable.value || mutating.value || previewVisible.value) return
   importTarget.value = instance
   importExistingNames.value = getCurrentSheetNames(instance)
+  importExistingDefinedNames.value = getCurrentDefinedNames(instance)
   importVisible.value = true
 }
 
-const appendFromExcel = (sheets: ImportedSheet[]) => {
+const appendFromExcel = (workbook: ImportedWorkbook) => {
   const target = importTarget.value
   if (!target || target !== univerInstanceRef.value || !sessionAvailable.value || mutating.value) {
     throw new Error(t('spreadsheet.excel_import.applyFailed'))
@@ -229,8 +234,9 @@ const appendFromExcel = (sheets: ImportedSheet[]) => {
   // 仅在整批追加成功后标记草稿，回滚中的 Univer 事件不能触发保存。
   applyingImport = true
   try {
-    if (!appendImportedSheets(target, sheets)) {
+    if (!appendImportedSheets(target, workbook)) {
       importExistingNames.value = getCurrentSheetNames(target)
+      importExistingDefinedNames.value = getCurrentDefinedNames(target)
       throw new Error(t('spreadsheet.excel_import.applyFailed'))
     }
   } finally {
@@ -1249,6 +1255,15 @@ const loadSpreadsheet = async () => {
         workbook.sheets = Object.fromEntries(
           draft.sheets.map(sheet => [sheet.id, mergeWorksheetSnapshotWithDefault(sheet)])
         )
+        // 首轮公式计算前加载 Univer 原生工作簿名称，保存和重开沿用同一份资源。
+        if (draft.definedNames.length) {
+          const names = buildDefinedNames(draft.definedNames)
+          const data = JSON.stringify(Object.fromEntries(names.map(item => [item.id, item])))
+          workbook.resources = [
+            ...(workbook.resources ?? []),
+            { name: 'SHEET_DEFINED_NAME_PLUGIN', data }
+          ]
+        }
         hasChanges.value = true
       }
       workbookData.value = workbook
@@ -1339,6 +1354,7 @@ onBeforeMount(() => {
 })
 
 onMounted(() => {
+  if (!isEmbedded) startImportDraftCleanup()
   window.addEventListener('pagehide', cacheRawDraftBeforeUnload)
 })
 
@@ -1427,6 +1443,7 @@ onBeforeUnmount(() => {
       mode="append"
       :target-name="spreadsheetName"
       :existing-names="importExistingNames"
+      :existing-defined-names="importExistingDefinedNames"
       :date-system="importDateSystem"
       :apply="appendFromExcel"
     />

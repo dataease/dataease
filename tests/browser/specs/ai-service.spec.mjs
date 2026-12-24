@@ -40,6 +40,7 @@ const auditSummary = {
   modelId: '1001',
   modelIdentifier: 'general-chat',
   startedAt: auditStartedAt,
+  runStartedAt: auditStartedAt + 120,
   finishedAt: auditStartedAt + 420,
   durationMillis: 420,
   status: 'COMPLETED',
@@ -105,6 +106,21 @@ const auditStream =
     .map(frame => `data: ${JSON.stringify(frame)}\n\n`)
     .concat('data: [DONE]\n\n')
     .join('')
+const defaults = {
+  modelIdleTimeoutSeconds: 180,
+  interactiveTimeoutSeconds: 600,
+  backgroundTimeoutSeconds: 1800,
+  maxModelRequests: 30,
+  maxInputChars: 0,
+  maxInputCharsText: '0',
+  maxOutputTokens: 0,
+  maxOutputTokensText: '0',
+  interactiveMaxRunning: 20,
+  interactiveMaxWaitSeconds: 30,
+  taskScheduling: { maxRunning: 5, maxQueued: 200, maxQueuedPerUser: 20, maxWaitSeconds: 1800 },
+  recovery: { stepRetries: 2, attemptRetries: 3, initialDelayMillis: 1000 },
+  retention: { auditDays: 30, deliveryDays: 7 }
+}
 let state
 let requests
 
@@ -118,7 +134,11 @@ test.beforeEach(async ({ page }) => {
       enabled: true,
       defaultModelId: '1001',
       allowSamples: false,
+      ...defaults,
+      defaults,
       requestTimeoutSeconds: 60,
+      maxInputCharsText: '30000',
+      maxOutputTokensText: '4096',
       maxInputChars: 30000,
       maxModelRequests: 12,
       maxOutputTokens: 4096,
@@ -229,8 +249,11 @@ test.beforeEach(async ({ page }) => {
       const items = state.orgs.filter((o) => o.name.includes(term))
       result = { items, total: items.length, available: true }
     } else if (path === '/ai/audit') {
-      const matches = (state.auditRows ?? [state.auditSummary]).filter(row =>
-        row.actorName.includes(params.actorName ?? '')
+      const matches = (state.auditRows ?? [state.auditSummary]).filter(
+        row =>
+          row.actorName.includes(params.actorName ?? '') &&
+          (!params.modelId || row.modelId === params.modelId) &&
+          (!params.modelIdentifier || row.modelIdentifier === params.modelIdentifier)
       )
       const pageNumber = Number(params.page)
       const pageSize = Number(params.pageSize)
@@ -243,7 +266,10 @@ test.beforeEach(async ({ page }) => {
         options: {
           organizations: [],
           features: [state.auditSummary.feature],
-          models: [{ id: auditSummary.modelId, label: auditSummary.modelIdentifier }],
+          models: state.auditModels ?? [
+            { id: auditSummary.modelId, label: auditSummary.modelIdentifier }
+          ],
+          modelIdentifiers: [state.auditSummary.modelIdentifier],
           statuses: [auditSummary.status]
         }
       }
@@ -399,6 +425,25 @@ test('未测试模型可以编辑，已验证模型改连接有失效提示且�
   ).toBe('')
 })
 
+test('已启用模型修改连接未测试保存后状态显示暂不可用且开关关闭', async ({ page }) => {
+  state.models[0] = makeModel('1001', '通用模型', {
+    systemDefault: true,
+    enabled: true,
+    validated: false,
+    lastTestStatus: 'UNTESTED',
+    lastTestTime: null
+  })
+  await page.reload()
+  const row = page.getByRole('row').filter({ hasText: '通用模型' }).first()
+  await expect(row).toContainText('暂不可用')
+  await expect(row).not.toContainText('已启用')
+  const statusSwitch = row.getByRole('switch')
+  await expect(statusSwitch).not.toBeChecked()
+  await expect(statusSwitch).toBeDisabled()
+  await row.locator('.ed-switch').hover()
+  await expect(page.getByRole('tooltip')).toContainText('当前配置尚未通过测试，暂不可用。请先测试模型。')
+})
+
 test('模型抽屉使用标准必填标记和密码输入，手动切换位于模型标识字段', async ({ page }) => {
   const dialog = await openNew(page)
   const field = dialog.locator('.ai-identifier-field')
@@ -451,6 +496,144 @@ test('AI 目录兼容旧入口并支持调用记录筛选', async ({ page }) => 
   expect(errors).toEqual([])
 })
 
+test('调用记录列表优先展示数据集，详情同时展示数据源并区分资源状态', async ({ page }) => {
+  const dataset = {
+    id: auditSummary.resourceId,
+    status: 'AVAILABLE',
+    path: '销售部 / ' + '多级目录 / '.repeat(20) + auditSummary.resourceName
+  }
+  const datasource = { id: '902', status: 'AVAILABLE', path: '生产 / 订单库' }
+  state.auditSummary = { ...auditSummary, dataset, datasource }
+  state.auditRows = [
+    state.auditSummary,
+    { ...auditSummary, executionId: 'source', datasource },
+    {
+      ...auditSummary,
+      executionId: 'new',
+      dataset: { id: null, path: null, status: 'UNSAVED' },
+      datasource
+    },
+    {
+      ...auditSummary,
+      executionId: 'deleted',
+      dataset: { id: '9007199254740993', path: null, status: 'DELETED' }
+    },
+    {
+      ...auditSummary,
+      executionId: 'forbidden',
+      datasource: { id: '903', path: null, status: 'FORBIDDEN' }
+    }
+  ]
+  await page.goto('/?view=ai-menu&access=records')
+  const rows = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  const datasetLabel = '数据集：' + dataset.path
+  const datasourceLabel = '数据源：' + datasource.path
+  await expect(rows.locator('.ai-audit-resource')).toHaveText([
+    datasetLabel,
+    datasourceLabel,
+    '新建数据集（未保存）',
+    '数据集：9007199254740993（已删除）',
+    '数据源：903（无访问权限）'
+  ])
+  const resource = rows.first().locator('.ai-audit-resource')
+  await expect(resource).toHaveAttribute('title', datasetLabel)
+  await expect(rows.last()).not.toContainText(auditSummary.resourceName)
+  await rows.first().getByRole('button', { name: '查看详情' }).click()
+  const drawer = page.getByRole('dialog', { name: '调用详情' })
+  const resources = drawer.locator('.ai-audit-resource')
+  await expect(resources).toHaveText([datasetLabel, datasourceLabel])
+  await expect(resources.first()).toHaveAttribute('title', datasetLabel)
+})
+
+test('调用记录按模型名称和标识搜索，按模型 ID 筛选并展示每步模型', async ({ page }) => {
+  state.auditSummary = { ...auditSummary, modelName: '通用模型' }
+  state.auditEntries = [{ ...auditEntry, modelName: '通用模型' }]
+  state.auditModels = [
+    { id: '1001', label: '通用模型', modelIdentifier: 'current-chat' },
+    { id: '1002', label: '财务内网模型', modelIdentifier: 'finance-chat' }
+  ]
+  await page.goto('/?view=ai-menu&access=records')
+  const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  await expect(row).toContainText('通用模型')
+  await expect(row).toContainText('general-chat')
+  const model = page.getByRole('combobox', { name: '模型', exact: true })
+  const options = page.getByRole('option')
+  await model.click()
+  await model.fill('财务')
+  await expect.poll(() => options.allInnerTexts()).toEqual(['财务内网模型\nfinance-chat'])
+  await model.fill('general-chat')
+  await expect(options).toHaveCount(0)
+  await model.fill('CURRENT')
+  await expect.poll(() => options.allInnerTexts()).toEqual(['通用模型\ncurrent-chat'])
+  await options.click()
+  const filters = page.locator('.ai-records-filters')
+  await expect(filters.getByText('通用模型', { exact: true })).toBeVisible()
+  await expect(filters).not.toContainText('current-chat')
+  await filters.getByRole('button', { name: '更多筛选' }).click()
+  const identifier = filters.getByRole('combobox', { name: '模型标识' })
+  await identifier.click()
+  await identifier.fill('general')
+  await page.getByRole('option', { name: 'general-chat', exact: true }).click()
+  await page.getByRole('button', { name: '查询', exact: true }).click()
+  await expect
+    .poll(() => requests.filter(r => r.path === '/ai/audit').at(-1).params)
+    .toMatchObject({ modelId: '1001', modelIdentifier: 'general-chat' })
+  await row.getByRole('button', { name: '查看详情', exact: true }).click()
+  const drawer = page.getByRole('dialog', { name: '调用详情' })
+  await expect(drawer.locator('.ai-audit-overview')).toContainText('通用模型 · general-chat')
+  await expect(drawer.locator('.ai-audit-evidence-context')).toContainText('通用模型 · general-chat')
+  await drawer.getByRole('tab', { name: '技术详情', exact: true }).click()
+  const fields = drawer.locator('.ai-audit-step-fields')
+  await expect(fields).toContainText('模型名称通用模型')
+  await expect(fields).toContainText('模型标识general-chat')
+})
+
+test('调用记录可切换未调用和已删除的模型，重置后恢复全部选项', async ({ page }) => {
+  state.auditModels = [
+    { id: '1003', label: '未调用模型', modelIdentifier: 'unused-chat' },
+    { id: '1004', label: 'same-chat', modelIdentifier: 'same-chat' },
+    { id: '1001', label: '未调用模型', modelIdentifier: 'general-chat', deleted: true },
+    { id: '1005', label: 'legacy-chat', deleted: true }
+  ]
+  await page.goto('/?view=ai-menu&access=records')
+  const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  const filters = page.locator('.ai-records-filters')
+  const model = filters.getByRole('combobox', { name: '模型', exact: true })
+  const query = filters.getByRole('button', { name: '查询', exact: true })
+  const options = page.getByRole('option')
+  const labels = [
+    '未调用模型unused-chat',
+    'same-chat',
+    '未调用模型（已删除）general-chat',
+    'legacy-chat（已删除）'
+  ]
+  await expect(row).toBeVisible()
+  await model.click()
+  await model.fill('unused')
+  await expect(options).toHaveText([labels[0]])
+  await options.click()
+  await query.click()
+  await expect(page.getByText('当前筛选条件下没有可查看的调用记录')).toBeVisible()
+  expect(requests.at(-1).params.modelId).toBe('1003')
+
+  await model.click()
+  await expect(options).toHaveText(labels)
+  await model.fill('general')
+  await expect(options).toHaveText([labels[2]])
+  await options.click()
+  await query.click()
+  await expect(row).toBeVisible()
+  await expect(filters.getByText('未调用模型（已删除）', { exact: true })).toBeVisible()
+  expect(requests.at(-1).params.modelId).toBe('1001')
+
+  await filters.getByRole('button', { name: '重置', exact: true }).click()
+  await expect(filters.getByText('全部模型', { exact: true })).toBeVisible()
+  await expect.poll(() => requests.at(-1).params.modelId).toBeUndefined()
+  await model.click()
+  await expect(options).toHaveText(labels)
+  expect(requests.every(r => r.path === '/ai/audit')).toBe(true)
+})
+
 test('调用记录重复查询刷新当前页，修改条件或重置后回到第一页', async ({ page }) => {
   state.auditRows = Array.from({ length: 21 }, (_, index) => ({
     ...auditSummary,
@@ -499,6 +682,7 @@ test('仅有调用记录菜单时旧入口支持编号回查和查看证据，�
     .locator('.ai-records-filters')
     .getByRole('button', { name: '按编号查找', exact: true })
     .click()
+  await expect(lookupNumber).toHaveAttribute('placeholder', '输入执行编号或请求编号')
   const unknownNumber = '00000000000000000000000000000000'
   await lookupNumber.fill(unknownNumber)
   await lookupNumber.press('Enter')
@@ -512,6 +696,10 @@ test('仅有调用记录菜单时旧入口支持编号回查和查看证据，�
   const executionNumber = drawer.getByText(auditSummary.executionId, { exact: true })
   await expect(executionNumber).toBeHidden()
   await drawer.getByRole('button', { name: '执行摘要', exact: true }).click()
+  await expect(drawer.getByText('排队耗时', { exact: true })).toBeVisible()
+  await expect(drawer.getByText('120 毫秒', { exact: true })).toBeVisible()
+  await expect(drawer.getByText('运行耗时', { exact: true })).toBeVisible()
+  await expect(drawer.getByText('300 毫秒', { exact: true })).toBeVisible()
   await expect(executionNumber).toBeVisible()
   await expect(drawer.getByRole('heading', { name: /模型请求/ })).toBeVisible()
   const evidencePath = `${auditExecutionPath}/entries/${auditEntry.id}`
@@ -559,16 +747,28 @@ test('仅有调用记录菜单时旧入口支持编号回查和查看证据，�
   ])
 })
 
-for (const { scenario, failureCode, reason } of [
+for (const { scenario, failureCode, taskDiagnostics, reason } of [
   {
-    scenario: '达到步骤上限',
+    scenario: '达到模型请求次数上限',
     failureCode: 'step_limit',
-    reason: '助手已达到本轮执行步骤上限，未能完成本次请求。'
+    reason: '本次执行已达到模型请求次数上限，无法继续请求模型。'
   },
   {
     scenario: '连接中断',
     failureCode: 'connection_interrupted',
     reason: '连接中断，本次执行未能完成。'
+  },
+  {
+    scenario: '供应商请求超时',
+    failureCode: 'provider_request_timeout',
+    taskDiagnostics: { stage: 'MODEL', httpStatus: 408 },
+    reason: '模型服务报告请求超时，请稍后重试。'
+  },
+  {
+    scenario: '供应商网关超时',
+    failureCode: 'provider_gateway_timeout',
+    taskDiagnostics: { stage: 'MODEL', httpStatus: 504 },
+    reason: '模型网关等待服务响应超时，请稍后重试。'
   },
   {
     scenario: '未记录原因',
@@ -582,10 +782,11 @@ for (const { scenario, failureCode, reason } of [
   }
 ]) {
   test(`调用步骤均成功时仍显示执行失败原因（${scenario}）`, async ({ page }) => {
-    state.auditSummary = { ...auditSummary, status: 'FAILED', failureCode }
+    state.auditSummary = { ...auditSummary, status: 'FAILED', failureCode, taskDiagnostics }
     state.auditEntries = [auditEntry, auditToolEntry]
     await page.goto('/?view=ai-menu&access=records')
     const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+    await expect(row).toContainText(reason)
     await row.getByRole('button', { name: '查看详情', exact: true }).click()
     const drawer = page.getByRole('dialog', { name: '调用详情' })
     const summary = drawer.getByRole('region', { name: '执行摘要', exact: true })
@@ -596,6 +797,14 @@ for (const { scenario, failureCode, reason } of [
     const failure = summary.getByRole('alert')
     await expect(failure.getByText('执行失败', { exact: true })).toBeVisible()
     await expect(failure).toContainText(reason)
+    await expect(summary.getByText(auditSummary.executionId, { exact: true })).toBeVisible()
+    if (taskDiagnostics) {
+      await expect(summary.getByText('模型调用', { exact: true })).toBeVisible()
+      await expect(summary.getByText(failureCode, { exact: true })).toBeVisible()
+      await expect(
+        summary.getByText(String(taskDiagnostics.httpStatus), { exact: true })
+      ).toBeVisible()
+    }
     const steps = drawer.getByRole('navigation', { name: '调用步骤' })
     await expect(steps.getByRole('button', { name: /成功/ })).toHaveCount(2)
     await expect(steps.getByRole('button', { name: /失败/ })).toHaveCount(0)
@@ -617,6 +826,122 @@ test('已取消的执行显示取消原因', async ({ page }) => {
   await expect(summary.getByText('用户主动取消', { exact: true })).toBeVisible()
   await expect(summary.getByText('失败原因', { exact: true })).toHaveCount(0)
   await expect(summary.getByRole('alert')).toHaveCount(0)
+})
+
+for (const [status, failureCode, stage, reason, feature = 'background-assistance'] of [
+  ['FAILED', 'execution_timeout', 'MODEL', '任务已达到「后台执行超时」设置的时限。'],
+  ['FAILED', 'execution_timeout', null, '任务已达到「交互执行超时」设置的时限。', 'development-assistant'],
+  ['CANCELLED', 'forbidden', 'PREPARE', '本次操作未通过权限检查。'],
+  ['CANCELLED', 'cancelled', null, '用户主动取消'],
+  ['CANCELLED', null, null, '未记录取消原因'],
+  ['INTERRUPTED', 'interrupted', null, '执行节点已中断，任务未能完成。'],
+  ['INTERRUPTED', 'outcome_unknown', 'WRITE', '写入结果尚未确认，请先核实数据再决定是否重试。']
+]) {
+  test(`调用记录按来源显示原因（${feature} / ${status} / ${failureCode}）`, async ({ page }) => {
+    state.auditSummary = {
+      ...auditSummary,
+      feature,
+      taskId: '8001',
+      attemptId: '8101',
+      status,
+      failureCode,
+      taskDiagnostics: stage ? { stage } : null
+    }
+    await page.goto('/?view=ai-menu&access=records')
+    const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+    await expect(row).toContainText(reason)
+    await row.getByRole('button', { name: '查看详情' }).click()
+    const summary = page.getByRole('region', { name: '执行摘要', exact: true })
+    await expect(summary).toContainText(reason)
+    if (failureCode) await expect(summary.getByText(failureCode, { exact: true })).toBeVisible()
+    else await expect(summary.getByText('安全错误码', { exact: true })).toHaveCount(0)
+  })
+}
+
+test('批量任务列出失败表及各表的阶段和原因', async ({ page }) => {
+  state.auditSummary = {
+    ...auditSummary,
+    feature: 'background-assistance',
+    taskId: '8001',
+    attemptId: '8101',
+    status: 'PARTIAL',
+    failureCode: 'invalid',
+    taskDiagnostics: {
+      failedItems: [
+        {
+          item: 'sales',
+          errorCode: 'provider_rate_limit',
+          stage: 'MODEL',
+          httpStatus: 429,
+          providerCode: 'rate_limit_exceeded'
+        },
+        { item: 'returns', errorCode: 'invalid', stage: 'VALIDATE' }
+      ]
+    }
+  }
+  await page.goto('/?view=ai-menu&access=records')
+  const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  await expect(row).toContainText('部分完成')
+  await expect(row).toContainText('2 张表处理失败')
+  await expect(row).toContainText('首张失败表 sales：模型服务限流')
+  await row.getByRole('button', { name: '查看详情' }).click()
+  const summary = page.getByRole('region', { name: '执行摘要', exact: true })
+  await expect(summary.getByRole('heading', { name: '2 张表处理失败' })).toBeVisible()
+  const sales = summary.getByRole('listitem').filter({ hasText: 'sales' })
+  await expect(sales).toContainText('模型服务限流')
+  await expect(sales).toContainText('模型调用')
+  await expect(sales).toContainText('429')
+  await expect(sales).toContainText('rate_limit_exceeded')
+  const returns = summary.getByRole('listitem').filter({ hasText: 'returns' })
+  await expect(returns).toContainText('业务校验未通过')
+  await expect(returns).toContainText('结果校验')
+  await expect(returns).not.toContainText('供应商错误码')
+})
+
+test('部分完成时保留执行超时和此前的单表校验失败原因', async ({ page }) => {
+  const reason = '任务已达到「后台执行超时」设置的时限。'
+  state.auditSummary = {
+    ...auditSummary,
+    feature: 'background-assistance',
+    taskId: '8001',
+    attemptId: '8101',
+    status: 'PARTIAL',
+    failureCode: 'execution_timeout',
+    taskDiagnostics: {
+      stage: 'MODEL',
+      failedItems: [{ item: 'sales', errorCode: 'invalid', stage: 'VALIDATE' }]
+    }
+  }
+  await page.goto('/?view=ai-menu&access=records')
+  const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  await expect(row).toContainText(reason)
+  await expect(row).toContainText('1 张表处理失败')
+  await expect(row).toContainText('首张失败表 sales：业务校验未通过')
+  await row.getByRole('button', { name: '查看详情' }).click()
+  const summary = page.getByRole('region', { name: '执行摘要', exact: true })
+  await expect(summary.getByRole('alert')).toContainText(reason)
+  await expect(summary.getByText('execution_timeout', { exact: true })).toBeVisible()
+  await expect(summary.getByText('模型调用', { exact: true })).toBeVisible()
+  const item = summary.getByRole('listitem').filter({ hasText: 'sales' })
+  await expect(item).toContainText('业务校验未通过')
+  await expect(item).toContainText('结果校验')
+})
+
+test('自动重试成功后保留成功结果和重试步骤', async ({ page }) => {
+  state.auditEntries = [
+    { ...auditEntry, status: 'FAILED', errorCode: 'provider_unavailable' },
+    { ...auditEntry, id: '7003', sequence: 2, previousEntryId: auditEntry.id }
+  ]
+  await page.goto('/?view=ai-menu&access=records')
+  const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  await expect(row).toContainText('已完成')
+  await expect(row).not.toContainText('失败')
+  await row.getByRole('button', { name: '查看详情' }).click()
+  const summary = page.getByRole('region', { name: '执行摘要', exact: true })
+  await expect(summary.getByRole('alert')).toHaveCount(0)
+  const steps = page.getByRole('navigation', { name: '调用步骤' })
+  await expect(steps.getByRole('button', { name: /模型请求.*失败/ })).toBeVisible()
+  await expect(steps.getByRole('button', { name: /模型请求.*成功.*自动重试/ })).toBeVisible()
 })
 
 test('成功返回的工具调用未通过校验时在步骤和详情中标记校验结果', async ({ page }) => {
@@ -793,6 +1118,9 @@ test('调用记录多步骤在左侧切换并仅加载选中步骤的证据', as
   await expect(readable).toContainText(auditToolResponse)
   await drawer.getByRole('radiogroup', { name: '正文视图' }).getByText('JSON', { exact: true }).click()
   await expect(drawer.locator('pre.ai-audit-body')).toHaveJSProperty('textContent', auditToolResponse)
+  await drawer.getByRole('tab', { name: '技术详情', exact: true }).click()
+  await expect(drawer.getByText(auditToolEntry.id, { exact: true })).toBeVisible()
+  await expect(drawer.getByText('未知', { exact: true })).toHaveCount(0)
   expect(entryRequests()).toEqual([
     `${auditExecutionPath}/entries/${auditEntry.id}`,
     `${auditExecutionPath}/entries/${auditToolEntry.id}`
@@ -1242,20 +1570,15 @@ for (const viewport of [
     await page.getByRole('tab', { name: '使用设置', exact: true }).click()
     await page.getByRole('button', { name: '调用限制', exact: true }).click()
     const dialog = page.getByRole('dialog')
-    await expect(dialog.getByRole('spinbutton')).toHaveCount(13)
-    const taskInput = dialog.locator('.ai-task-scheduling .ed-input-number').first()
-    await expect.poll(async () => {
-      const input = await taskInput.boundingBox()
-      const field = await taskInput.locator('xpath=..').boundingBox()
-      return Math.abs(input.width - field.width)
-    }).toBeLessThan(1)
+    await expect(dialog.getByRole('tab')).toHaveText([
+      '执行限制',
+      '并发与排队',
+      '自动重试',
+      '数据留存'
+    ])
+    await dialog.getByRole('tab', { name: '并发与排队' }).click()
+    await expect(dialog.getByRole('textbox', { name: '后台任务并发上限' })).toBeVisible()
     await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeInViewport()
-    const backgroundConcurrency = dialog.getByRole('spinbutton', {
-      name: '后台模型请求并发上限（个）'
-    })
-    await backgroundConcurrency.fill('6')
-    await backgroundConcurrency.blur()
-    await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.screenshot({ path: `output/ai-limits-${viewport.width}.png` })
   })
@@ -1264,13 +1587,14 @@ test('调用限制抽屉滚动到底后最后一项不被操作栏遮挡', async
   await page.getByRole('tab', { name: '使用设置', exact: true }).click()
   await page.getByRole('button', { name: '调用限制', exact: true }).click()
   const dialog = page.getByRole('dialog')
-  const body = dialog.locator('.ed-drawer__body')
+  const body = dialog.locator('.ed-tabs__content')
   const footer = dialog.locator('.ed-drawer__footer')
-  const lastField = dialog.getByRole('spinbutton', { name: '结果及待投递通知保留天数' })
+  const lastField = dialog.getByRole('textbox', { name: '最大输出长度' })
   for (const viewport of [
     { width: 1600, height: 1000 },
     { width: 1280, height: 720 },
-    { width: 900, height: 600 }
+    { width: 900, height: 600 },
+    { width: 390, height: 650 }
   ]) {
     await page.setViewportSize(viewport)
     await body.hover()
@@ -1288,7 +1612,8 @@ test('调用限制抽屉滚动到底后最后一项不被操作栏遮挡', async
     await expect(lastField).toBeInViewport()
     await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeInViewport()
   }
-  await lastField.fill('8')
+  await dialog.getByRole('tab', { name: '数据留存' }).click()
+  await dialog.getByRole('textbox', { name: '任务结果与待投递通知' }).fill('8')
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   expect(
     requests.find((r) => r.path === '/ai/settings' && r.method === 'POST').body.retention
@@ -1326,7 +1651,7 @@ test('维护失败保留表单与手动模型标识，样本默认关闭', async
     })
   )
   await dialog.getByRole('button', { name: '测试模型', exact: true }).click()
-  await expect(dialog.getByRole('alert')).toContainText('模型返回为空或不符合响应格式')
+  await expect(dialog.getByRole('alert')).toContainText('模型返回的数据格式异常')
   await expect(dialog.getByPlaceholder('请输入模型标识')).toHaveValue('manual-model')
   await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
@@ -1790,59 +2115,50 @@ test('能力字段缺失时显示加载失败，不把未知状态当作社区�
   expect(requests.filter((r) => r.path.startsWith('/ai/org-policies'))).toHaveLength(0)
 })
 
-test('管理员可保存每次提问的模型请求上限，拒绝非正整数', async ({ page }) => {
+const settingsWrites = () => requests.filter((r) => r.path === '/ai/settings' && r.method === 'POST')
+
+const openLimits = async (page) => {
   await page.getByRole('tab', { name: '使用设置', exact: true }).click()
   const open = page.getByRole('button', { name: '调用限制', exact: true })
   await open.click()
-  const dialog = page.getByRole('dialog')
-  const input = dialog.getByRole('spinbutton', { name: '每次提问最多请求模型次数' })
+  return { open, dialog: page.getByRole('dialog') }
+}
+
+test('管理员可保存每次提问的模型请求上限，拒绝非正整数', async ({ page }) => {
+  const { open, dialog } = await openLimits(page)
+  const input = dialog.getByRole('textbox', { name: '单次执行的模型请求上限' })
   const save = dialog.getByRole('button', { name: '保存', exact: true })
   await expect(input).toHaveValue('12')
-  await expect(
-    dialog.getByText('每次实际发送给模型的请求计 1 次，包括技术重试时的重发。同一回复中的多个工具调用不额外计数。')
-  ).toBeVisible()
   for (const invalid of ['0', '-1', '1.5', '']) {
     await input.fill(invalid)
-    await input.blur()
-    await expect(save).toBeDisabled()
+    await save.click()
+    await expect(input).toBeFocused()
+    await expect(dialog.getByRole('alert')).toBeVisible()
   }
   for (const valid of ['1', '24']) {
     await input.fill(valid)
     await save.click()
     await expect(dialog).not.toBeVisible()
-    const saved = requests.filter((r) => r.path === '/ai/settings' && r.method === 'POST').at(-1)
-    expect(saved.body.maxModelRequests).toBe(Number(valid))
+    expect(settingsWrites().at(-1).body.maxModelRequests).toBe(Number(valid))
     await open.click()
     await expect(input).toHaveValue(valid)
   }
 })
 
-test('旧服务未返回模型请求上限时，仍可保存数据使用范围和调用限制', async ({ page }) => {
+test('旧服务仍可保存相邻设置，升级前不提交新限制', async ({ page }) => {
+  delete state.settings.defaults
   delete state.settings.maxModelRequests
   await page.reload()
   await page.getByRole('tab', { name: '使用设置', exact: true }).click()
-  const dialog = page.getByRole('dialog')
-  const save = dialog.getByRole('button', { name: '保存', exact: true })
-
+  await expect(page.getByRole('button', { name: '调用限制', exact: true })).toBeDisabled()
   await page.getByRole('button', { name: '数据使用范围', exact: true }).click()
+  const dialog = page.getByRole('dialog')
   await dialog.locator('.ed-switch').click()
-  await expect(save).toBeEnabled()
-  await save.click()
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog).not.toBeVisible()
-
-  await page.getByRole('button', { name: '调用限制', exact: true }).click()
-  await expect(dialog.getByText('每次提问最多请求模型次数', { exact: true })).toHaveCount(0)
-  await dialog.getByRole('spinbutton', { name: '请求超时（秒）' }).fill('90')
-  await save.click()
-  await expect(dialog).not.toBeVisible()
-
-  const bodies = requests
-    .filter((r) => r.path === '/ai/settings' && r.method === 'POST')
-    .map((r) => r.body)
-  expect(bodies).toHaveLength(2)
-  expect(bodies[0].allowSamples).toBe(true)
-  expect(bodies[1].requestTimeoutSeconds).toBe(90)
-  for (const body of bodies) expect(body).not.toHaveProperty('maxModelRequests')
+  const saved = settingsWrites()[0].body
+  expect(saved).toMatchObject({ allowSamples: true, requestTimeoutSeconds: 60 })
+  expect(saved).not.toHaveProperty('maxModelRequests')
 })
 
 test('无配置权限时页面隐藏模型请求上限和保存入口', async ({ page }) => {
@@ -1853,122 +2169,159 @@ test('无配置权限时页面隐藏模型请求上限和保存入口', async ({
   await page.getByRole('tab', { name: '使用设置', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('加载失败')
   await expect(page.getByRole('button', { name: '调用限制', exact: true })).toHaveCount(0)
-  await expect(page.getByRole('spinbutton', { name: '每次提问最多请求模型次数' })).toHaveCount(0)
+  await expect(page.getByRole('textbox', { name: '单次执行的模型请求上限' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '保存', exact: true })).toHaveCount(0)
 })
 
 test('管理员在调用限制中保存独立后台任务容量', async ({ page }) => {
-  await page.getByRole('tab', { name: '使用设置', exact: true }).click()
-  await page.getByRole('button', { name: '调用限制', exact: true }).click()
-  const dialog = page.getByRole('dialog')
-  await expect(dialog.getByRole('heading', { name: '后台任务调度', exact: true })).toBeVisible()
-  const inputs = dialog.locator('.ai-task-scheduling input')
-  await expect(inputs).toHaveCount(4)
-  for (const [index, value] of ['3', '50', '5', '120'].entries())
-    await inputs.nth(index).fill(value)
+  const { dialog } = await openLimits(page)
+  await dialog.getByRole('tab', { name: '并发与排队' }).click()
+  const field = (name) => dialog.getByRole('textbox', { name, exact: true })
+  await field('交互任务并发上限').fill('1')
+  await field('后台任务并发上限').fill('100')
+  await field('系统排队上限').fill('50')
+  await field('每人排队上限').fill('5')
+  await field('后台最长排队时间').fill('2')
+  await field('交互最长排队时间').fill('601')
+  await dialog.getByRole('tab', { name: '自动重试' }).click()
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(field('交互最长排队时间')).toBeFocused()
+  await field('交互最长排队时间').fill('0')
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog).not.toBeVisible()
-  expect(
-    requests.find((r) => r.path === '/ai/settings' && r.method === 'POST').body.taskScheduling
-  ).toEqual({ maxRunning: 3, maxQueued: 50, maxQueuedPerUser: 5, maxWaitSeconds: 120 })
+  expect(settingsWrites()[0].body.taskScheduling).toEqual({
+    maxRunning: 100,
+    maxQueued: 50,
+    maxQueuedPerUser: 5,
+    maxWaitSeconds: 120
+  })
 })
 
 test('administrator saves bounded recovery policy with existing settings CAS', async ({ page }) => {
-  await page.goto('/')
-  await page.getByRole('tab', { name: '使用设置', exact: true }).click()
-  await page.getByRole('button', { name: '调用限制', exact: true }).click()
-  const dialog = page.getByRole('dialog')
-  await expect(dialog.getByRole('spinbutton', { name: '每步骤技术重试上限' })).toHaveValue('2')
-  await dialog.getByRole('spinbutton', { name: '每步骤技术重试上限' }).fill('0')
+  const { dialog } = await openLimits(page)
+  await dialog.getByRole('tab', { name: '自动重试' }).click()
+  await expect(dialog.getByRole('textbox', { name: '每个步骤最多重试' })).toHaveValue('2')
+  await dialog.getByRole('textbox', { name: '每个步骤最多重试' }).fill('0')
+  const delay = dialog.getByRole('textbox', { name: '首次重试前等待' })
+  await delay.fill('0.101')
+  await dialog.getByRole('combobox', { name: '首次重试前等待单位' }).click()
+  await page.getByRole('option', { name: '毫秒', exact: true }).click()
+  await expect(delay).toHaveValue('101')
+  await dialog.getByRole('tab', { name: '并发与排队' }).click()
+  await dialog.getByRole('textbox', { name: '交互最长排队时间' }).fill('31')
+  await dialog.getByRole('combobox', { name: '交互最长排队时间单位' }).click()
+  await page.getByRole('option', { name: '分钟', exact: true }).click()
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
-  await expect
-    .poll(
-      () =>
-        requests.filter((request) => request.path === '/ai/settings' && request.method === 'POST')
-          .length
-    )
-    .toBe(1)
-  const saved = requests.find(
-    (request) => request.path === '/ai/settings' && request.method === 'POST'
-  )
+  await expect(dialog).not.toBeVisible()
+  expect(settingsWrites()).toHaveLength(1)
+  const [saved] = settingsWrites()
   expect(saved.body.recovery).toEqual({
     stepRetries: 0,
     attemptRetries: 3,
-    initialDelayMillis: 1000
+    initialDelayMillis: 101
   })
+  expect(saved.body.interactiveMaxWaitSeconds).toBe(31)
   expect(saved.body.expectedVersion).toBe(0)
 })
 
 test('administrator saves independent retention with fixed-expiry explanation', async ({
   page
 }) => {
-  await page.goto('/')
-  await page.getByRole('tab', { name: '使用设置', exact: true }).click()
-  await page.getByRole('button', { name: '调用限制', exact: true }).click()
-  const dialog = page.getByRole('dialog')
-  await expect(dialog.getByRole('spinbutton', { name: '审计保留天数' })).toHaveValue('30')
-  await expect(dialog.getByRole('spinbutton', { name: '结果及待投递通知保留天数' })).toHaveValue(
-    '7'
-  )
+  const { dialog } = await openLimits(page)
+  await dialog.getByRole('tab', { name: '数据留存' }).click()
+  await expect(dialog.getByRole('textbox', { name: '执行审计记录' })).toHaveValue('30')
+  await expect(dialog.getByRole('textbox', { name: '任务结果与待投递通知' })).toHaveValue('7')
   await expect(
-    dialog.getByText('已有到期时间保持不变，过期内容不会恢复。', {
+    dialog.getByText('已有记录的到期时间保持不变。', {
       exact: false
     })
   ).toBeVisible()
-  await dialog.getByRole('spinbutton', { name: '审计保留天数' }).fill('')
-  await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
-  await dialog.getByRole('spinbutton', { name: '审计保留天数' }).fill('45')
-  await dialog.getByRole('spinbutton', { name: '结果及待投递通知保留天数' }).fill('3')
+  await dialog.getByRole('textbox', { name: '执行审计记录' }).fill('')
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await dialog.getByRole('textbox', { name: '执行审计记录' }).fill('45')
+  await dialog.getByRole('textbox', { name: '任务结果与待投递通知' }).fill('3')
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog).not.toBeVisible()
-  const saved = requests.find(
-    request => request.path === '/ai/settings' && request.method === 'POST'
-  )
+  const [saved] = settingsWrites()
   expect(saved.body.retention).toEqual({ auditDays: 45, deliveryDays: 3 })
   expect(saved.body.expectedVersion).toBe(0)
 })
 
-test('model length limits accept K/M, reject invalid input and persist follow-model mode', async ({
-  page
-}) => {
+test('长度保留编辑文本和单位，拒绝近似整数，允许只改单位和恢复跟随', async ({ page }) => {
+  const { open, dialog } = await openLimits(page)
+  const input = dialog.getByRole('textbox', { name: '最大输入长度', exact: true })
+  const output = dialog.getByRole('textbox', { name: '最大输出长度', exact: true })
+  const save = dialog.getByRole('button', { name: '保存', exact: true })
+  for (const invalid of ['oops', '0', '0.1K', '1.000000000000000000001M', '2048M']) {
+    await input.fill(invalid)
+    await expect(dialog.getByRole('alert')).toContainText('换算后须为')
+  }
+  await input.fill('64k')
+  await output.fill('1.5M')
+  await dialog.getByRole('tab', { name: '数据留存' }).click()
+  await dialog.getByRole('tab', { name: '执行限制' }).click()
+  await expect(input).toHaveValue('64k')
+  await expect(dialog.getByText('65,536 个字符')).toBeVisible()
+  await expect(dialog.getByText('每次请求 1,572,864 Token')).toBeVisible()
+  await save.click()
+  await expect(dialog).not.toBeVisible()
+  expect(state.settings).toMatchObject({
+    maxInputChars: 65536,
+    maxInputCharsText: '64K',
+    maxOutputTokens: 1572864,
+    maxOutputTokensText: '1.5M'
+  })
+  await page.reload()
   await page.getByRole('tab', { name: '使用设置', exact: true }).click()
-  await page.getByRole('button', { name: '调用限制', exact: true }).click()
-  const dialog = page.getByRole('dialog')
-  const input = dialog.getByRole('textbox', {
-    name: '最大输入长度（字符）',
-    exact: true
+  await open.click()
+  await expect(input).toHaveValue('64K')
+  await expect(output).toHaveValue('1.5M')
+  await output.fill('1536K')
+  await save.click()
+  await expect(dialog).not.toBeVisible()
+  await open.click()
+  await expect(output).toHaveValue('1536K')
+  for (const name of ['最大输入长度模式', '最大输出长度模式']) {
+    await dialog.getByRole('combobox', { name }).click()
+    await page.getByRole('option', { name: '跟随模型', exact: true }).click()
+  }
+  await save.click()
+  await expect(dialog).not.toBeVisible()
+  expect(state.settings).toMatchObject({
+    maxInputChars: 0,
+    maxOutputTokens: 0,
+    maxInputCharsText: '0',
+    maxOutputTokensText: '0'
   })
-  const output = dialog.getByRole('textbox', {
-    name: '最大输出长度（Token）',
-    exact: true
+})
+
+test('恢复使用服务端默认值，取消不写入，继续编辑只保存四页设置及相邻必填项', async ({ page }) => {
+  state.settings.defaults = { ...defaults, retention: { auditDays: 37, deliveryDays: 9 } }
+  await page.reload()
+  const { open, dialog } = await openLimits(page)
+  const restore = dialog.getByRole('button', { name: '恢复默认值' })
+  await restore.click()
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await page.getByRole('button', { name: '放弃修改', exact: true }).click()
+  await expect(dialog).not.toBeVisible()
+  expect(settingsWrites()).toHaveLength(0)
+  await open.click()
+  await expect(dialog.getByRole('textbox', { name: '最大输入长度' })).toHaveValue('30000')
+  await restore.click()
+  await dialog.getByRole('tab', { name: '数据留存' }).click()
+  await expect(dialog.getByRole('textbox', { name: '执行审计记录' })).toHaveValue('37')
+  await dialog.getByRole('textbox', { name: '任务结果与待投递通知' }).fill('11')
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog).not.toBeVisible()
+  expect(settingsWrites()).toHaveLength(1)
+  expect(settingsWrites()[0].body).toEqual({
+    ...defaults,
+    retention: { auditDays: 37, deliveryDays: 11 },
+    enabled: true,
+    defaultModelId: '1001',
+    allowSamples: false,
+    expectedVersion: 0
   })
-  await input.fill('1M')
-  await output.fill('64k')
-  await dialog.getByRole('button', { name: '保存', exact: true }).click()
-  let saved = requests.filter((r) => r.path === '/ai/settings' && r.method === 'POST').at(-1).body
-  expect(saved.maxInputChars).toBe(1048576)
-  expect(saved.maxOutputTokens).toBe(65536)
-  expect(saved.taskScheduling).toEqual(state.settings.taskScheduling)
-  await page.getByRole('button', { name: '调用限制', exact: true }).click()
-  await output.fill('oops')
-  await expect(dialog.getByRole('alert')).toContainText('请输入正整数')
-  await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
-  await dialog
-    .getByRole('group', { name: '最大输入长度（字符）', exact: true })
-    .getByText('跟随模型', { exact: true })
-    .click()
-  await dialog
-    .getByRole('group', { name: '最大输出长度（Token）', exact: true })
-    .getByText('跟随模型', { exact: true })
-    .click()
-  await dialog.getByRole('button', { name: '保存', exact: true }).click()
-  saved = requests.filter((r) => r.path === '/ai/settings' && r.method === 'POST').at(-1).body
-  expect(saved.maxInputChars).toBe(0)
-  expect(saved.maxOutputTokens).toBe(0)
-  await page.getByRole('button', { name: '调用限制', exact: true }).click()
-  await expect(dialog.getByRole('radio', { name: '跟随模型', exact: true }).first()).toBeChecked()
-  await expect(dialog.getByRole('radio', { name: '跟随模型', exact: true }).last()).toBeChecked()
-  await expect(dialog.getByText(/不会自动读取模型容量/)).toBeVisible()
 })
 
 test('retired SQL assistant development route has no matching page', async ({ page }) => {

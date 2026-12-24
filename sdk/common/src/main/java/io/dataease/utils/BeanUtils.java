@@ -1,4 +1,6 @@
 package io.dataease.utils;
+
+import java.util.Locale;
 import io.dataease.utils.LogUtil;
 
 import org.apache.commons.lang3.StringUtils;
@@ -35,7 +37,7 @@ public class BeanUtils {
             if (StringUtils.isBlank(fieldName)) {
                 return null;
             }
-            String firstLetter = fieldName.substring(0, 1).toUpperCase();
+            String firstLetter = fieldName.substring(0, 1).toUpperCase(Locale.ROOT);
             String getter = "get" + firstLetter + fieldName.substring(1);
             Method method = bean.getClass().getMethod(getter);
             return method.invoke(bean);
@@ -50,7 +52,7 @@ public class BeanUtils {
             if (StringUtils.isBlank(fieldName)) {
                 return;
             }
-            String firstLetter = fieldName.substring(0, 1).toUpperCase();
+            String firstLetter = fieldName.substring(0, 1).toUpperCase(Locale.ROOT);
             String setter = "set" + firstLetter + fieldName.substring(1);
             Method method = bean.getClass().getMethod(setter, type);
             method.invoke(bean, value);
@@ -64,7 +66,7 @@ public class BeanUtils {
             if (StringUtils.isBlank(fieldName)) {
                 return null;
             }
-            String firstLetter = fieldName.substring(0, 1).toUpperCase();
+            String firstLetter = fieldName.substring(0, 1).toUpperCase(Locale.ROOT);
             String setter = "set" + firstLetter + fieldName.substring(1);
             return bean.getClass().getMethod(setter, type);
         } catch (Exception e) {
@@ -91,7 +93,7 @@ public class BeanUtils {
                 result.append(part);
             } else {
                 result.append(Character.toUpperCase(part.charAt(0)))
-                        .append(part.substring(1).toLowerCase());
+                        .append(part.substring(1).toLowerCase(Locale.ROOT));
             }
         }
         return result.toString();
@@ -197,7 +199,7 @@ public class BeanUtils {
     }
 
     private static String camelToUnderscore(String camel) {
-        return camel.replaceAll("([a-z])([A-Z])", "$1_$2").toLowerCase();
+        return camel.replaceAll("([a-z])([A-Z])", "$1_$2").toLowerCase(Locale.ROOT);
     }
 
     public static Class<?> getFieldType(Class<?> clazz, String fieldName) {

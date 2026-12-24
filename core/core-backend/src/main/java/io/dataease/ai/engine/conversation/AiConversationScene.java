@@ -55,22 +55,27 @@ public interface AiConversationScene {
         return resolve(java.util.Objects.toString(editor.resourceId(), ""), java.util.Objects.toString(editor.sql(), ""));
     }
     default Context resolveTask(String resourceId, String input, List<String> selectedTables) {
-        if (selectedTables != null && !selectedTables.isEmpty()) throw AiErrors.error("unsupported");
+        if (selectedTables != null && !selectedTables.isEmpty()) throw AiErrors.unsupported("scope_mismatch");
         return resolve(resourceId, input);
     }
     default List<AiToolProtocol.Definition> tools() { return List.of(); }
     default List<AiToolProtocol.Definition> tools(Context context) { return tools(); }
-    default String instruction(Context context) { return context.instruction(); }
+    /** Approved facts frozen with the question and retained with the corresponding answer. */
+    record TurnFacts(Map<String, Object> prompt, Map<String, Object> history) {
+        public static final TurnFacts EMPTY = new TurnFacts(Map.of(), Map.of());
+    }
+    default TurnFacts turnFacts(Context context) { return TurnFacts.EMPTY; }
     default int maxCallsPerReply() { return 1; }
     /** Classify a multi-call reply before execution. Scenes may reject incompatible tools in the batch. */
     default boolean usesProposalAlternatives(List<AiToolProtocol.Call> calls) { return false; }
     /** Lower values execute first when a model groups independent reads in the same reply. */
     default int toolBatchOrder(String tool) { return 0; }
-    /** A formal editor presents and retains each answer and its author-visible process. */
+    /** Only the validated result of a structured answer is visible to the editor. */
     default boolean structuredAnswer() { return false; }
     default String question(Context context, String text) { return text; }
     default boolean continues(Context previous, Context next) { return true; }
     default boolean retainsDialogue(Context previous, Context next) { return true; }
+    /** A formal editor presents and retains each answer and its author-visible process. */
     default boolean editorConversation() { return false; }
 
     /** Shared model instructions are selected by the business scene, independently of session and audit behavior. */
@@ -82,11 +87,8 @@ public interface AiConversationScene {
     }
     default SharedPrompt sharedPrompt() { return null; }
 
-    /** Author text and step details are rendered from trusted scene outcomes. */
-    default boolean controlledEditorOutput() { return false; }
-    default String editorAnswer(Context context, String question, boolean hasSuggestion, List<AiConversationDtos.Tool> tools, Locale locale) {
-        return "";
-    }
+    /** Hide provider call IDs, arguments and failed payloads from author-visible steps. */
+    default boolean hideToolInputs() { return false; }
     /** Internal immutable snapshot. Parameters and raw results are never serialized into model history by default. */
     record HistoricalStep(int number, String callId, String name, String status, Map<String, String> parameters,
                           String result, String error) {
@@ -120,7 +122,9 @@ public interface AiConversationScene {
         return new AiConversationDtos.Result("EXPLANATION", text, null, context.resourceId(), context.resourceName(), context.revision(), editorId, draftVersion);
     }
     /** Parameters were strictly validated; context is always the server-owned scope. */
-    default String execute(Context context, String name, Map<String, String> arguments) { throw AiErrors.error("unsupported"); }
+    default String execute(Context context, String name, Map<String, String> arguments) {
+        throw AiErrors.diagnostic("tool_configuration_invalid", "TOOL", null, "not_implemented");
+    }
     default String execute(Context context, String name, Map<String, String> arguments, Runnable active, long deadline) {
         active.run();
         return execute(context, name, arguments);
@@ -135,6 +139,9 @@ public interface AiConversationScene {
     /** Initialize tool scope with the author's current question. */
     default ToolExecution beginTurn(Context context, String question) {
         return beginTurn(context);
+    }
+    default ToolExecution beginTurn(Context context, String question, List<String> previousReadTables) {
+        return beginTurn(context, question);
     }
     String code();
     List<Resource> resources();

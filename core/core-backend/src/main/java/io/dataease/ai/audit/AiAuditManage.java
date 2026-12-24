@@ -41,6 +41,7 @@ public class AiAuditManage {
     private final AiAccess access;
     private final AiAuditEvidence evidence;
     private final AiAuditQuery query;
+    private final AiTaskAudit tasks;
     private final ObjectMapper json;
     private record Gap(CoreAiAuditExecution execution, String requestId) { }
     private final Map<String, Gap> gaps = new LinkedHashMap<>();
@@ -54,6 +55,7 @@ public class AiAuditManage {
             AiAuditNames names) {
         this.em = em; this.access = access; this.json = json;
         this.evidence = new AiAuditEvidence(em, json);
+        this.tasks = new AiTaskAudit(em, json);
         this.query = new AiAuditQuery(em, access, names, evidence);
         tx = new TransactionTemplate(manager); tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         tx.setTimeout(2);
@@ -81,40 +83,46 @@ public class AiAuditManage {
     public interface ModelCapture {
         Exchange begin(String request, String secret, Runnable dispatch);
     }
-    /** Coordinates come from the durable claim. A row exists only once a model exchange is captured. */
+    /** Actual model exchanges join the execution assigned to the durable attempt. */
     public static final class TaskAttempt {
         private final String executionId;
         private final AiExecutionLink link;
+        private final Long acceptedAt;
         private final long startedAt;
+        private final Integer retentionDays;
         private final long deadline;
         private Session session;
         private CoreAiAuditEntry lastModel;
         private boolean finished;
 
-        public TaskAttempt(String executionId, AiExecutionLink link, long startedAt, long deadline) {
+        public TaskAttempt(String executionId, AiExecutionLink link, Long acceptedAt, long startedAt, long deadline, Integer retentionDays) {
             this.executionId = executionId;
             this.link = link;
+            this.acceptedAt = acceptedAt;
+            this.retentionDays = retentionDays;
             this.startedAt = startedAt;
             this.deadline = deadline;
         }
+        public String executionId() { return executionId; }
         public String taskId() { return link.taskId(); }
         public long deadline() { return deadline; }
         public ModelCapture model(AiAuditManage audit, AiExecutionContext context, AiRuntimeManage.ModelSnapshot model,
-                                  Long settingsRevision, String resourceReference, int retentionDays) {
+                                  Long settingsRevision, String resourceReference, int retentionDays, AiRecovery recovery) {
+            int days = this.retentionDays == null ? retentionDays : this.retentionDays;
             return (request, secret, dispatch) -> {
                 Session capture;
                 synchronized (this) {
                     if (finished) throw AiErrors.error("cancelled");
                     if (session == null) {
-                        session = audit.session(context, model, settingsRevision, null, resourceReference, retentionDays);
+                        session = audit.session(context, model, settingsRevision, recovery, resourceReference, days);
                         session.row.setId(executionId);
-                        session.row.setStartedAt(startedAt);
+                        session.taskTimes(acceptedAt, startedAt, days);
                         session.row.setDeadline(deadline);
                         session.link(link);
                     }
                     capture = session;
                 }
-                var exchange = capture.begin("MODEL", request, secret, dispatch, null, new ModelCall(model, settingsRevision, retentionDays));
+                var exchange = capture.begin("MODEL", request, secret, dispatch, null, new ModelCall(model, settingsRevision));
                 synchronized (this) {
                     if (!finished) lastModel = exchange.entry;
                 }
@@ -125,14 +133,14 @@ public class AiAuditManage {
             // The business worker validates each successful synchronous response before its next request.
             if (!finished && lastModel != null) session.validationFailed(lastModel);
         }
-        public synchronized void end(String status, long finishedAt) {
+        public synchronized void end(String status, long finishedAt, String failureCode) {
             if (finished) return;
             finished = true;
             lastModel = null;
-            if (session != null) session.end(status, finishedAt, true, null, null);
+            if (session != null) session.end(status, finishedAt, true, null, failureCode, null);
         }
     }
-    private record ModelCall(AiRuntimeManage.ModelSnapshot model, Long settingsRevision, int retentionDays) { }
+    private record ModelCall(AiRuntimeManage.ModelSnapshot model, Long settingsRevision) { }
     private String bounded(CoreAiAuditExecution row, String value, int limit) {
         if (value == null || value.length() <= limit) return value;
         row.setIncomplete(true); return value.substring(0, limit);
@@ -144,14 +152,51 @@ public class AiAuditManage {
         private final Map<String, Long> previous = new HashMap<>();
         private String knownSecret;
         private String requestId;
+        private volatile boolean recorded;
+        public String diagnosticId() {
+            return recorded && !expired(row) ? row.getId() : null;
+        }
         private Session(CoreAiAuditExecution row, AiRecovery recovery) {
             this.row = row; this.recovery = recovery;
         }
         public void bindConversation(String conversationId) {
+            bindConversation(conversationId, null);
+        }
+        public void bindConversation(String conversationId, String datasetRef) {
             if (conversationId == null || conversationId.isBlank() || conversationId.length() > 100) return;
             lock.lock();
             try {
-                if (row.getConversationId() == null && row.getFinishedAt() == null) row.setConversationId(conversationId);
+                if (row.getConversationId() == null && row.getFinishedAt() == null) {
+                    row.setConversationId(conversationId);
+                    row.setDatasetRef(datasetRef);
+                }
+            } finally { lock.unlock(); }
+        }
+        /** Bind the durable attempt clocks before the first exchange. No evidence is created here. */
+        public void taskTimes(Long acceptedAt, Long claimedAt, Integer retentionDays) {
+            if (retentionDays != null) row.setRetentionDays(retentionDays);
+            row.setStartedAt(acceptedAt == null ? claimedAt : acceptedAt);
+            row.setRunStartedAt(claimedAt);
+        }
+        public void acceptForeground(io.dataease.ai.engine.runtime.AiAdmission.Ticket ticket) {
+            lock.lock();
+            try {
+                row.setStartedAt(ticket.acceptedAt()); // elapsed time includes admission wait
+                if (ticket.startedAt() != 0) row.setRunStartedAt(ticket.startedAt());
+                row.setDeadline(ticket.deadline());
+                row.setStatus(ticket.startedAt() == 0 ? "QUEUED" : "RUNNING");
+                requestId = AiDiagnosticRequest.currentId();
+                // Direct runs without an editor are persisted by the dispatch writer or terminal callback.
+                // Preserve the existing guarantee that their audit insert cannot block a counted send.
+                if (ticket.startedAt() == 0 || requestId != null && row.getConversationId() != null) save(this, null);
+            } finally { lock.unlock(); }
+        }
+        public void startForeground(io.dataease.ai.engine.runtime.AiAdmission.Ticket ticket) {
+            lock.lock();
+            try {
+                if (!"QUEUED".equals(row.getStatus())) return;
+                row.setStatus("RUNNING"); row.setRunStartedAt(ticket.startedAt()); row.setDeadline(ticket.deadline());
+                save(this, null);
             } finally { lock.unlock(); }
         }
         public void acceptRequest() {
@@ -188,16 +233,16 @@ public class AiAuditManage {
                 var exchange = prepared != null ? prepared : prepare(request, secret != null ? secret : knownSecret);
                 var entry = exchange.entry;
                 entry.setId(IDUtils.snowID()); entry.setExecutionId(row.getId());
+                if (dispatch != null) {
+                    if (row.getFinishedAt() != null) throw AiErrors.error("cancelled");
+                    dispatch.run();
+                }
                 var p = recovery == null ? null : recovery.progress();
                 String step = p == null || p.stepId() == null ? UUID.randomUUID().toString() : p.stepId();
                 entry.setStepId(step); entry.setKind(kind);
                 entry.setToolName(bounded(row, toolName, 128));
                 entry.setRecoveryReason(p == null ? null : p.reason());
                 entry.setTechnicalRetries(p == null ? 0 : p.technicalRetries()); entry.setCorrections(p == null ? 0 : p.corrections());
-                if (dispatch != null) {
-                    if (row.getFinishedAt() != null) throw AiErrors.error("cancelled");
-                    dispatch.run();
-                }
                 if (call == null) {
                     entry.setModelId(row.getModelId()); entry.setModelRevision(row.getModelRevision());
                     entry.setCredentialRevision(row.getCredentialRevision()); entry.setSettingRevision(row.getSettingRevision());
@@ -206,7 +251,6 @@ public class AiAuditManage {
                     var model = call.model();
                     if (row.getLastSequence() == 0) {
                         model(row, model, call.settingsRevision());
-                        row.setRetentionDays(call.retentionDays());
                     }
                     entry.setModelId(model.id()); entry.setModelRevision(model.revision());
                     entry.setCredentialRevision(model.credentialRevision()); entry.setSettingRevision(call.settingsRevision());
@@ -256,12 +300,19 @@ public class AiAuditManage {
             end(status, cancellationReason, null);
         }
         public void end(String status, String cancellationReason, String failureCode) {
-            end(status, System.currentTimeMillis(), false, cancellationReason, failureCode);
+            end(status, cancellationReason, failureCode, null);
+        }
+        public void end(String status, String cancellationReason, String failureCode, TaskDiagnostics details) {
+            end(status, System.currentTimeMillis(), false, cancellationReason, failureCode, details);
         }
         public void end(String status, long finishedAt) {
-            end(status, finishedAt, false, null, null);
+            end(status, finishedAt, false, null, null, null);
         }
-        private void end(String status, long finishedAt, boolean evidenceOnly, String cancellationReason, String failureCode) {
+        public void end(String status, long finishedAt, String failureCode) {
+            end(status, finishedAt, false, null, failureCode, null);
+        }
+        private void end(String status, long finishedAt, boolean evidenceOnly, String cancellationReason,
+                         String failureCode, TaskDiagnostics details) {
             lock.lock();
             try {
                 if (row.getFinishedAt() != null) return;
@@ -271,8 +322,14 @@ public class AiAuditManage {
                         && ("USER_CANCELLED".equals(cancellationReason) || "SESSION_INVALIDATED".equals(cancellationReason))) {
                     row.setCancellationReason(cancellationReason);
                 }
-                if ("FAILED".equals(status) && failureCode != null && failureCode.matches("[a-z][a-z0-9_]{0,63}")) {
+                boolean revoked = "CANCELLED".equals(status) && "SESSION_INVALIDATED".equals(cancellationReason)
+                        && details != null && "AUTHORIZATION".equals(details.stage());
+                if (("FAILED".equals(status) || revoked) && failureCode != null && failureCode.matches("[a-z][a-z0-9_]{0,63}")) {
                     row.setFailureCode(failureCode);
+                    if (details != null) {
+                        try { row.setTaskDiagnostics(json.writeValueAsString(details)); }
+                        catch (com.fasterxml.jackson.core.JsonProcessingException ignored) { row.setIncomplete(true); }
+                    }
                 }
                 row.setRetentionExpiresAt(finishedAt + TimeUnit.DAYS.toMillis(row.getRetentionDays()));
                 if (!"COMPLETED".equals(status)) row.setIncomplete(true);
@@ -463,7 +520,9 @@ public class AiAuditManage {
     private void save(Session session, CoreAiAuditEntry entry, boolean flagValidationFailure) {
         var link = session.recovery == null ? null : session.recovery.link();
         if (link != null) session.link(link);
-        if (write(session.row, entry, session.requestId, flagValidationFailure)) {
+        var result = write(session.row, entry, session.requestId, flagValidationFailure);
+        if (result != Write.FAILED) {
+            if (result == Write.RECORDED) session.recorded = true;
             session.requestId = null;
             synchronized (gaps) { gaps.remove(session.row.getId()); }
             return;
@@ -476,32 +535,47 @@ public class AiAuditManage {
         LOG.warn("AI audit gap execution={} count={} pending={} dropped={}", session.row.getId(), session.row.getGapCount(), pendingGapCount(), droppedGapMarkers.get());
     }
     private CoreAiAuditExecution copy(CoreAiAuditExecution row) { return json.convertValue(row, CoreAiAuditExecution.class); }
-    private boolean write(CoreAiAuditExecution snapshot, CoreAiAuditEntry entry, String requestId, boolean flagValidationFailure) {
+    private enum Write { RECORDED, SKIPPED, FAILED }
+    private Write write(CoreAiAuditExecution snapshot, CoreAiAuditEntry entry, String requestId, boolean flagValidationFailure) {
         // Separate transactions prevent an audit outage from poisoning any suspended task/result transaction.
         boolean interrupted = Thread.interrupted();
         try {
             for (int attempt = 0; attempt < 2; attempt++) try {
-                tx.executeWithoutResult(status -> {
+                return tx.execute(status -> {
                     var current = em.find(CoreAiAuditExecution.class, snapshot.getId(), jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-                    if (em.find(CoreAiAuditRetired.class, snapshot.getId()) != null || expired(current) || expired(snapshot)) return;
+                    if (em.find(CoreAiAuditRetired.class, snapshot.getId()) != null || expired(current) || expired(snapshot)) return Write.SKIPPED;
                     var row = copy(snapshot);
                     CoreAiAuditEntry existing = entry == null ? null : em.find(CoreAiAuditEntry.class, entry.getId());
                     if (flagValidationFailure && (existing == null || !"SUCCEEDED".equals(existing.getStatus())
-                            || current != null && current.getRecoveredAt() != null)) return;
+                            || current != null && current.getRecoveredAt() != null)) return Write.SKIPPED;
                     // A recovered execution cannot acquire new steps or change recorded transport evidence.
-                    if (entry != null && current != null && current.getRecoveredAt() != null && existing == null) return;
+                    if (entry != null && current != null && current.getRecoveredAt() != null && existing == null) return Write.SKIPPED;
                     if (entry != null) {
                         int sequence = existing != null ? existing.getSequence() : (current == null ? 0 : current.getLastSequence()) + 1;
                         entry.setSequence(sequence); snapshot.setLastSequence(Math.max(snapshot.getLastSequence(), sequence)); row.setLastSequence(snapshot.getLastSequence());
                     }
                     if (current != null) {
+                        if ((current.getAttemptId() != null || row.getAttemptId() != null && "background-assistance".equals(row.getFeature()))
+                                && (!Objects.equals(current.getTaskId(), row.getTaskId())
+                                || !Objects.equals(current.getAttemptId(), row.getAttemptId())
+                                || !Objects.equals(current.getActorId(), row.getActorId())
+                                || !Objects.equals(current.getOrganizationId(), row.getOrganizationId())
+                                || !Objects.equals(current.getProxyOrganizationId(), row.getProxyOrganizationId())
+                                || !Objects.equals(current.getDeploymentMode(), row.getDeploymentMode()))) return Write.SKIPPED;
+                        if (current.getTaskDiagnostics() != null) row.setTaskDiagnostics(current.getTaskDiagnostics());
                         if (current.getConversationId() != null) row.setConversationId(current.getConversationId());
-                        row.setDeadline(current.getDeadline()); row.setRetentionDays(current.getRetentionDays());
+                        if (!"QUEUED".equals(current.getStatus())) row.setDeadline(current.getDeadline());
+                        row.setRetentionDays(current.getRetentionDays());
+                        if (current.getRunStartedAt() != null) {
+                            row.setRunStartedAt(current.getRunStartedAt());
+                            if ("QUEUED".equals(row.getStatus())) row.setStatus(current.getStatus());
+                        }
                         row.setRecoveredAt(current.getRecoveredAt());
                         row.setIncomplete(Boolean.TRUE.equals(current.getIncomplete()) || Boolean.TRUE.equals(row.getIncomplete()));
                         row.setGapCount(Math.max(current.getGapCount(), row.getGapCount()));
                         row.setLastSequence(Math.max(current.getLastSequence(), row.getLastSequence()));
-                        if (current.getFinishedAt() != null && (current.getRecoveredAt() != null || row.getFinishedAt() == null
+                        if (current.getFinishedAt() != null && ("background-assistance".equals(current.getFeature()) && current.getAttemptId() != null
+                                || current.getRecoveredAt() != null || row.getFinishedAt() == null
                                 || current.getFinishedAt() > row.getFinishedAt()
                                 || current.getFinishedAt().equals(row.getFinishedAt())
                                         && (current.getCancellationReason() != null || current.getFailureCode() != null))) {
@@ -520,10 +594,10 @@ public class AiAuditManage {
                         em.merge(entry);
                     }
                     em.flush();
+                    return Write.RECORDED;
                 });
-                return true;
             } catch (RuntimeException unavailable) { /* No body, credential, URL or upstream exception enters ordinary logs. */ }
-            return false;
+            return Write.FAILED;
         } finally { if (interrupted) Thread.currentThread().interrupt(); }
     }
     private boolean expired(CoreAiAuditExecution row) {
@@ -534,7 +608,7 @@ public class AiAuditManage {
     private void repairGaps() {
         List<Gap> pending; synchronized (gaps) { pending = List.copyOf(gaps.values()); }
         for (var gap : pending) {
-            if (write(gap.execution(), null, gap.requestId(), false)) {
+            if (write(gap.execution(), null, gap.requestId(), false) != Write.FAILED) {
                 synchronized (gaps) { gaps.remove(gap.execution().getId(), gap); }
             }
         }
@@ -560,11 +634,14 @@ public class AiAuditManage {
             access.audit(identity, identity.organization());
             return tx.execute(status -> {
                 var results = new ArrayList<Summary>();
+                // Retries returned by a single lookup usually refer to the same editor resources.
+                var sources = new HashMap<String, Resource>();
+                var datasets = new HashMap<String, Resource>();
                 for (var row : diagnosticExecutions(number)) {
                     if (expired(row)) continue;
                     try {
                         access.audit(identity, row.getOrganizationId());
-                        var result = query.namedSummary(identity, row);
+                        var result = query.namedSummary(identity, row, sources, datasets);
                         access.audit(identity, row.getOrganizationId());
                         if (!expired(row)) results.add(result);
                     } catch (AiErrors.Failure denied) {
@@ -616,6 +693,10 @@ public class AiAuditManage {
                 .filter(row -> executionId.equals(row.getId())).toList();
     }
 
+    public void syncTask(long attemptId) {
+        tx.executeWithoutResult(status -> tasks.sync(attemptId, false));
+    }
+
     /** Record a verified replay or durably accepted background attempt. No HTTP-supplied ID is trusted. */
     public void recordRequest(String executionId, String taskId, String attemptId) {
         String requestId = AiDiagnosticRequest.currentId();
@@ -638,6 +719,61 @@ public class AiAuditManage {
         } catch (RuntimeException unavailable) {
             LOG.warn("AI audit request association unavailable");
         }
+    }
+
+    /** A refusal shares the audit scope and expiry, but has no execution, task, steps or resource. */
+    public AiErrors.Refusal recordRejection(AiAccess.Identity owner, String feature, String stage, String code,
+                                            String submission, String receiptKey) {
+        String requestId = AiDiagnosticRequest.currentId();
+        if (requestId == null || owner == null || owner.actor() == null) return null;
+        try {
+            if (!owner.equals(access.capture())) return null;
+            return tx.execute(status -> {
+                if (submission != null) {
+                    // Serialize the refusal with the existing acceptance transaction, including
+                    // a duplicate arriving on another node or a failed read after acceptance.
+                    em.find(CoreAiTaskSchedule.class, 1L, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+                    if (!em.createQuery("select t.id from CoreAiTask t where t.submissionHash=:hash", Long.class)
+                            .setParameter("hash", submission).setMaxResults(1).getResultList().isEmpty()) return null;
+                    var previous = submissionRefusal(receiptKey);
+                    if (previous != null) return previous;
+                    persistRequest(receiptKey, requestId, null, null);
+                }
+                var settings = em.find(CoreAiSetting.class, 1L);
+                int days = settings == null || settings.getAuditRetentionDays() == null ? 30 : settings.getAuditRetentionDays();
+                long now = System.currentTimeMillis();
+                var row = new CoreAiAuditExecution();
+                row.setId(requestId);
+                row.setFeature(feature);
+                row.setActorId(owner.actor());
+                row.setOrganizationId(owner.organization());
+                row.setProxyOrganizationId(owner.proxy());
+                row.setDeploymentMode(owner.deployment().mode().name());
+                row.setStartedAt(now);
+                row.setFinishedAt(now);
+                row.setStatus("REJECTED");
+                row.setFailureCode(code);
+                row.setTaskDiagnostics(json.createObjectNode().put("stage", stage).toString());
+                row.setRetentionDays(days);
+                row.setRetentionExpiresAt(now + TimeUnit.DAYS.toMillis(days));
+                row.setIncomplete(false);
+                row.setGapCount(0L);
+                row.setLastSequence(0);
+                em.persist(row);
+                return new AiErrors.Refusal(code, requestId);
+            });
+        } catch (RuntimeException unavailable) {
+            LOG.warn("AI request refusal audit unavailable");
+            return new AiErrors.Refusal(code, null);
+        }
+    }
+
+    public AiErrors.Refusal submissionRefusal(String receiptKey) {
+        var link = em.find(CoreAiAuditRequest.class, receiptKey);
+        if (link == null || link.getExecutionId() == null) return null;
+        var row = em.find(CoreAiAuditExecution.class, link.getExecutionId());
+        if (row == null || expired(row) || !"REJECTED".equals(row.getStatus())) return null;
+        return new AiErrors.Refusal(row.getFailureCode(), row.getId());
     }
 
     /** Uses the retained execution to distinguish a known invalidation from a generic progress denial. */
@@ -677,7 +813,7 @@ public class AiAuditManage {
 
     public Summary summary(String executionId) {
         var identity = access.capture();
-        return withExecution(identity, executionId, row -> query.namedSummary(identity, row));
+        return withExecution(identity, executionId, row -> query.namedSummary(identity, row, new HashMap<>(), new HashMap<>()));
     }
 
     public EntryPage entries(String executionId, EntrySearch search) {

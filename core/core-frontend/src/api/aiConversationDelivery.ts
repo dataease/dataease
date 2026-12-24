@@ -8,6 +8,7 @@ import {
 } from './aiConversation'
 import { subscribeConversationSocket } from '@/websocket/conversation'
 import { isRequestError } from '@/config/axios/error'
+import { rejectedAdmission } from './aiService'
 
 // A proxy 404 or a different node cannot confirm what happened to the original editor.
 export function editorSessionFailure(error: unknown) {
@@ -66,6 +67,7 @@ export async function submitEditorExecution<T>(
       return current() ? run : undefined
     } catch (error) {
       if (!current()) return
+      if (rejectedAdmission(error)) throw error
       if (disabled?.(error)) {
         // Only a refusal of the original submission proves that nothing was accepted.
         if (!checking) return
@@ -258,6 +260,8 @@ export function createEditorConnection(
 type Notice = { subscription: string } | { read: true; executionId: string } | { denied: true }
 type Frame = Notice | AiConversationEvents
 
+export const conversationActive = (status: string) => status === 'QUEUED' || status === 'RUNNING'
+
 export interface ConversationDelivery {
   session: AiConversationSession
   executionId: string
@@ -338,7 +342,7 @@ export function followConversationSocket(options: ConversationDelivery): Promise
         // The editor rejected this page. A transport fallback would read the same context again.
         return finish(false, error)
       }
-      if (page.status !== 'RUNNING') finish(true)
+      if (!conversationActive(page.status)) finish(true)
       else if ('denied' in frame) finish(false)
       else if (binding && Date.now() - lastReceipt >= 3000) {
         lastReceipt = Date.now()
@@ -366,15 +370,20 @@ export function followConversationSocket(options: ConversationDelivery): Promise
 // Only a successful authenticated read confirms the state of a disconnected execution.
 interface ConversationRecovery extends ConversationDelivery {
   canSubscribe: () => boolean
-  modelDeadline?: number
+  phaseDeadline?: number
   readFirst: boolean
   recovering: (value: boolean) => void
   terminalReadError: (error: unknown) => boolean
 }
 
 export async function followConversation(options: ConversationRecovery): Promise<boolean> {
-  const { modelDeadline, readFirst, recovering, terminalReadError } = options
-  const { session, executionId, cursor, signal, update } = options
+  const { readFirst, recovering, terminalReadError } = options
+  const { session, executionId, cursor, signal } = options
+  let deadline = options.phaseDeadline
+  const update = (page: AiConversationEvents) => {
+    options.update(page)
+    deadline = page.deadline ?? deadline
+  }
   const socket = () =>
     followConversationSocket({
       ...options,
@@ -401,7 +410,7 @@ export async function followConversation(options: ConversationRecovery): Promise
       if (signal.aborted) return true
       if (terminalReadError(error)) throw error
       recovering(true)
-      const remaining = Math.min(disconnectedAt + 30000, modelDeadline || Infinity) - Date.now()
+      const remaining = Math.min(disconnectedAt + 30000, deadline || Infinity) - Date.now()
       if (remaining <= 0) return false
       delay = Math.min(2000, delay * 2)
       await wait(Math.min(delay, remaining))
@@ -413,7 +422,7 @@ export async function followConversation(options: ConversationRecovery): Promise
     if (signal.aborted) return true
     recovering(false)
     update(page)
-    if (page.status !== 'RUNNING') return true
+    if (!conversationActive(page.status)) return true
     disconnectedAt = Date.now()
     delay = page.cursor > after ? 500 : Math.min(2000, delay * 2)
     if (Date.now() >= nextSocket && options.canSubscribe()) {

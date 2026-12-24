@@ -8,8 +8,10 @@ ADD drivers/* /opt/dataease3.0/drivers/
 ADD staticResource/ /opt/dataease3.0/data/static-resource/
 COPY mapFiles /opt/dataease3.0/data/map-origin
 
-COPY LICENSE /opt/apps/LICENSE
-COPY THIRD-PARTY-NOTICES /opt/apps/THIRD-PARTY-NOTICES
+COPY LICENSE COPYING THIRD-PARTY-NOTICES /opt/apps/
+RUN test -s /usr/lib/jvm/default-jvm/legal/java.base/LICENSE \
+    && test -s /usr/lib/jvm/default-jvm/legal/java.base/ASSEMBLY_EXCEPTION \
+    && apk --no-network --repositories-file /dev/null info -v | grep '^openjdk21-' > /opt/apps/openjdk-packages.txt
 
 WORKDIR /opt/apps
 

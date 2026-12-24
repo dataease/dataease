@@ -12,8 +12,9 @@ import { useUserStoreWithOut } from '@/store/modules/user'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
 import { rsaEncryp, ensureDekey } from '@/utils/encryption'
 import router from '@/router'
+import { loginReturnPath } from '@/utils/loginRedirect'
 import { ElMessage } from 'element-plus-secondary'
-import { logoutHandler } from '@/utils/logout'
+import { clearLoginSession, logoutHandler } from '@/utils/logout'
 import DeImage from '@/assets/login-desc-de.png'
 import elementResizeDetectorMaker from 'element-resize-detector'
 import { cleanPlatformFlag } from '@/utils/utils'
@@ -85,13 +86,6 @@ const rules = reactive<FormRules>({
 
 const activeName = ref('simple')
 
-const getCurLocation = () => {
-  let queryRedirectPath = '/workbranch/index'
-  if (router.currentRoute.value.query.redirect) {
-    queryRedirectPath = router.currentRoute.value.query.redirect as string
-  }
-  return queryRedirectPath
-}
 const enterHandler = e => {
   e.target.blur()
   e.stopPropagation()
@@ -152,8 +146,7 @@ const handleLogin = () => {
           userStore.setToken(token)
           userStore.setExp(exp)
           userStore.setTime(Date.now())
-          const queryRedirectPath = getCurLocation()
-          router.push({ path: queryRedirectPath })
+          router.push(loginReturnPath(router.currentRoute.value))
         })
         .catch(() => {
           duringLogin.value = false
@@ -171,11 +164,10 @@ const invalidPwdCb = cbParam => {
       duringLogin.value = false
       return
     }
-    const queryRedirectPath = getCurLocation()
-    router.push({ path: queryRedirectPath })
+    router.push(loginReturnPath(router.currentRoute.value))
   }
 }
-const xpackLoadFail = ref(!appStore.getXpackValid)
+const xpackLoadFail = ref(false)
 const loadingText = ref('加载中...')
 const loginContainer = ref()
 const loginContainerWidth = ref(0)
@@ -283,11 +275,18 @@ const handlerFail = () => {
 onMounted(async () => {
   loadArrearance()
   duringLogin.value = false
-  if (localStorage.getItem('DE-GATEWAY-FLAG')) {
-    const msg = localStorage.getItem('DE-GATEWAY-FLAG')
-    loginErrorMsg.value = decodeURIComponent(msg)
+  const { path, query, hash } = router.currentRoute.value
+  const { disabledSso, ...remainingQuery } = query
+  const gatewayFlag = localStorage.getItem('DE-GATEWAY-FLAG')
+  if (gatewayFlag) localStorage.removeItem('DE-GATEWAY-FLAG')
+  if (path === '/login' && (disabledSso === 'cas' || disabledSso === 'oidc')) {
+    // 同时收到网关错误时只清理会话，避免退出跳转覆盖下方的路由替换。
+    if (gatewayFlag) clearLoginSession()
+    ElMessage.error(t('user.sso_disabled_relogin', [disabledSso.toUpperCase()]))
+    router.replace({ path, query: remainingQuery, hash })
+  } else if (gatewayFlag) {
+    loginErrorMsg.value = decodeURIComponent(gatewayFlag)
     showLoginErrorMsg()
-    localStorage.removeItem('DE-GATEWAY-FLAG')
     logoutHandler(true)
   }
   await ensureDekey().catch(() => undefined)
@@ -379,7 +378,7 @@ onMounted(async () => {
                       v-model="state.loginForm.password"
                       :placeholder="t('common.pwd')"
                       show-password
-                      maxlength="30"
+                      maxlength="35"
                       show-word-limit
                       autocomplete="new-password"
                       @keypress.enter.stop="enterHandler"
@@ -410,7 +409,6 @@ onMounted(async () => {
                   @load-fail="handlerFail"
                 />
                 <InvalidPwd
-                  v-if="appStore.getXpackValid"
                   ref="xpackInvalidPwd"
                   @load-fail="() => (xpackLoadFail = true)"
                   @call-back="invalidPwdCb"

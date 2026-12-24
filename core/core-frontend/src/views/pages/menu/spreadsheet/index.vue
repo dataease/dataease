@@ -74,9 +74,10 @@ import {
   setEmbeddedImportDraft,
   stageImportDraft,
   discardImportDraft,
+  startImportDraftCleanup,
   type ExcelImportDraft
 } from '@/views/menu/spreadsheet/excel-import/draft'
-import type { ImportedSheet } from '@/views/menu/spreadsheet/excel-import/protocol'
+import type { ImportedWorkbook } from '@/views/menu/spreadsheet/excel-import/protocol'
 import {
   createDefaultWorkbookData,
   parseSheetData
@@ -96,6 +97,7 @@ const embeddedStore = useEmbedded()
 const { emitter } = useEmitt()
 const localeStore = useLocaleStoreWithOut()
 const rootManage = ref(false)
+const anyManage = ref(false)
 const moveDialog = ref<InstanceType<typeof ResourceMoveDialog>>()
 type SpreadsheetTreeNode = BusiTreeNode & {
   status?: SpreadsheetPublishStatus
@@ -203,6 +205,7 @@ const getSpreadsheetTree = () => {
   return treeWithAuth(request)
     .then(res => {
       const nodeData = (res?.treeNodes as unknown as BusiTreeNode[]) || []
+      anyManage.value = res.anyManage
       rootManage.value = false
       if (nodeData.length && String(nodeData[0].id) === '0' && nodeData[0].name === 'root') {
         rootManage.value = nodeData[0]['weight'] >= 7
@@ -319,12 +322,11 @@ const menuList = [
   }
 ]
 
-const getMenuList = (data: SpreadsheetTreeNode, parent?: BusiTreeNode) => {
+const getMenuList = (data: SpreadsheetTreeNode) => {
   const filteredMenu = menuList.filter(item => {
     if (item.command === 'copy') {
-      const canCreate =
-        String(data.pid ?? 0) === '0' ? rootManage.value : (parent?.weight ?? 0) >= 7
-      return data.leaf && data.weight >= 7 && canCreate
+      // 副本首次保存时可另选目录，有任一可写目录即可复制。
+      return data.leaf && data.weight >= 7 && anyManage.value
     }
     if (item.command === 'move') return canOfferMove(data, !appStore.getXpackValid)
     return true
@@ -474,6 +476,9 @@ const createNewSpreadsheet = async (data?: BusiTreeNode, draft?: ExcelImportDraf
   }
   const openType = wsCache.get('open-backend') === '1' ? '_self' : '_blank'
   const importId = draft ? await stageImportDraft(draft) : undefined
+  if (draft && !importId) {
+    throw new Error(t('spreadsheet.excel_import.applyFailed'))
+  }
   const routeObj = {
     path: '/spreadsheet-editor',
     query: { opt: 'create', pid: data?.id || 0, importId }
@@ -496,8 +501,8 @@ const createNewSpreadsheet = async (data?: BusiTreeNode, draft?: ExcelImportDraf
   }
 }
 
-const createFromExcel = (sheets: ImportedSheet[], name: string) =>
-  createNewSpreadsheet(excelImportFolder.value, { name, sheets })
+const createFromExcel = (workbook: ImportedWorkbook, name: string) =>
+  createNewSpreadsheet(excelImportFolder.value, { name, ...workbook })
 
 const handleEdit = (id: string | number, opt: 'edit' | 'copy' = 'edit') => {
   if (isEmbedded.value) {
@@ -794,6 +799,7 @@ const refreshAfterCopy = (event: MessageEvent) => {
 }
 
 onMounted(() => {
+  if (!isEmbedded.value) startImportDraftCleanup()
   window.addEventListener('message', refreshAfterCopy)
   document.addEventListener('fullscreenchange', handleFullscreenChange)
 })
@@ -1028,7 +1034,7 @@ onBeforeUnmount(() => {
                   </el-icon>
                   <handle-more
                     @handle-command="cmd => operation(cmd, data, data.leaf ? 'sheet' : 'folder')"
-                    :menu-list="getMenuList(data, node.parent?.data)"
+                    :menu-list="getMenuList(data)"
                   ></handle-more>
                 </div>
               </span>
@@ -1173,7 +1179,10 @@ onBeforeUnmount(() => {
         </div>
       </template>
       <template v-else-if="mounted">
-        <empty-background :description="t('spreadsheet.preview_select_tips')" img-type="select" />
+        <empty-background
+          :description="t('spreadsheet.preview_select_tips')"
+          img-type="select-left-resource"
+        />
       </template>
     </div>
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getConversationToolDetail } from '@/api/aiConversation'
-import { parseToolResult } from './assistantProcess'
+import { isTableOutsideTask, parseToolResult } from './assistantProcess'
 import { useI18n } from '@/hooks/web/useI18n'
 
 const props = defineProps<{
@@ -55,7 +55,8 @@ onBeforeUnmount(() => read.abort())
 </script>
 
 <template>
-  <template v-if="raw">
+  <p v-if="isTableOutsideTask(parsed)">{{ t('ai_service.failure_table_outside_task') }}</p>
+  <template v-else-if="raw">
     <p v-if="rejectedFunction">
       {{ t('ai_conversation.unsupported_formula_function', { name: rejectedFunction }) }}
     </p>

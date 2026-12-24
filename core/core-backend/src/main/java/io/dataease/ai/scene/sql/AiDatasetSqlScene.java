@@ -2,6 +2,7 @@ package io.dataease.ai.scene.sql;
 
 import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.dialect.DialectGuideTools;
+import io.dataease.ai.engine.conversation.EditorDialogue;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.tool.AiTool;
 import io.dataease.ai.support.AiErrors;
@@ -12,46 +13,47 @@ import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.api.ai.conversation.AiConversationDtos;
 import io.dataease.api.ai.conversation.AiConversationDtos.PreviewOutcome;
 import io.dataease.utils.JsonUtil;
+import io.dataease.dataset.manage.DatasetDataManage;
 import io.dataease.datasource.manage.DatasourceRelationManage;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.time.ZonedDateTime;
 import java.util.Arrays;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 
-/** The dataset editor delivers a draft. Run and Save remain explicit editor operations. */
+/** A one-row preview checks a draft. Applying, running and saving in the editor remain explicit. */
 @Component
 public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     private static final String INSTRUCTION = AiPromptResources.read("editor-dataset-sql.md");
-    private static final AiToolProtocol.Definition PROPOSE = AiTool.readOnly("tools/dataset-sql.md", "propose_sql", "sql");
+    private static final AiToolProtocol.Definition PROPOSE = AiTool.readOnly("tools/dataset-sql.md", "propose_sql", "sql").asEditorProposal();
     private final AiQueryDialect dialects;
+    private final DatasetDataManage datasets;
     @Autowired
     private DatasetSqlPreviewEvidence previews;
 
-    record PreviewTurn(DatasetSqlPreviewEvidence.Diagnosis diagnosis, int revision, int currentRevision,
-                       boolean targetChanged) implements SceneState {
+    private record SqlState(PreviewTurn preview, String variables, Map<String, String> systemVariableIds) implements SceneState {}
+
+    record PreviewTurn(DatasetSqlPreviewEvidence.Diagnosis diagnosis, int revision, int currentRevision) {
         PreviewOutcome outcome() { return diagnosis.currentOutcome(); }
-        boolean changed() { return targetChanged || revision != currentRevision; }
-        boolean mayCheckObjects() {
-            var outcome = outcome();
-            return outcome == PreviewOutcome.UNKNOWN_TABLE || outcome == PreviewOutcome.UNKNOWN_COLUMN
-                    || outcome == PreviewOutcome.AMBIGUOUS_COLUMN || outcome == PreviewOutcome.SYNTAX;
-        }
     }
 
     private static PreviewTurn preview(Context context) {
-        return context.sceneState() instanceof PreviewTurn preview ? preview : null;
+        return context.sceneState() instanceof SqlState state ? state.preview() : null;
     }
 
-    public AiDatasetSqlScene(AiDatasourceTools metadata, AiQueryDialect dialects, DatasetSqlSemanticTools semantics, DatasourceRelationManage relations) {
+    public AiDatasetSqlScene(AiDatasourceTools metadata, AiQueryDialect dialects, DatasetSqlSemanticTools semantics,
+                             DatasourceRelationManage relations, DatasetDataManage datasets) {
         super(metadata, editorTools(metadata, dialects, semantics, relations));
         this.dialects = dialects;
+        this.datasets = Objects.requireNonNull(datasets);
     }
 
     private static List<AiTool<AiDatasourceTools.Scope>> editorTools(AiDatasourceTools metadata, AiQueryDialect dialects,
@@ -90,20 +92,12 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     @Override public int maxCallsPerReply() { return 11; }
     @Override public int toolBatchOrder(String tool) { return "search_registered_tables".equals(tool) ? -1 : 0; }
     @Override public boolean editorConversation() { return true; }
-    @Override public boolean controlledEditorOutput() { return true; }
-    @Override public String editorAnswer(Context context, String question, boolean hasSuggestion, List<AiConversationDtos.Tool> tools, Locale locale) {
-        if (preview(context) == null && !hasSuggestion && tools.stream().noneMatch(tool -> "find_historical_step".equals(tool.name()))) {
-            var explanation = DatasetSqlDraftExplanation.describe(question, context.sqlBasis());
-            if (explanation != null) return DatasetSqlAuthorOutput.explanation(explanation, locale);
-        }
-        return DatasetSqlAuthorOutput.answer(context, preview(context), hasSuggestion, tools, locale);
-    }
+    @Override public boolean hideToolInputs() { return true; }
     @Override public String visibleToolResult(String name, String result, Locale locale) {
         return DatasetSqlAuthorOutput.toolResult(name, result, locale);
     }
     @Override public String invalidToolResultCode(String name, String result) {
-        return PROPOSE.name().equals(name) ? DatasetSqlAuthorOutput.proposalFailureCode(result)
-                : super.invalidToolResultCode(name, result);
+        return DatasetSqlAuthorOutput.invalidToolResultCode(name, result, super.invalidToolResultCode(name, result));
     }
     @Override public void authorizeRetry(Context context) {
         var preview = preview(context);
@@ -118,7 +112,8 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     @Override protected String proposalStatus() { return "NOT_RUN"; }
 
     @Override protected boolean acceptsProposal(com.fasterxml.jackson.databind.JsonNode verdict) {
-        return super.acceptsProposal(verdict) && verdict.path("referencesVerified").asBoolean(false);
+        return verdict.path("referencesVerified").asBoolean(false)
+                && (super.acceptsProposal(verdict) || DatasetSqlValidation.OUTCOMES.contains(verdict.path("status").asText()));
     }
 
     @Override public ToolExecution beginTurn(Context context) {
@@ -126,38 +121,42 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     }
 
     @Override public ToolExecution beginTurn(Context context, String question) {
+        return beginTurn(context, question, List.of());
+    }
+
+    @Override public ToolExecution beginTurn(Context context, String question, List<String> previousReadTables) {
         var scope = scope(context);
         var tools = beginTurn(context, scope);
         String basis = Objects.toString(context.sqlBasis(), "");
-        var preview = preview(context);
-        var tables = new DatasetSqlTurnTables(question, basis);
+        var tables = new DatasetSqlTurnTables(metadata, scope, question, basis, previousReadTables);
         var proposal = new AiTool<AiDatasourceTools.Scope>(PROPOSE, (authorizedScope, arguments, active, deadline) -> {
-            if (context.resourceId().isBlank()) throw AiErrors.error("unsupported");
+            if (context.resourceId().isBlank()) throw AiErrors.error("tool_datasource_required");
             var source = metadata.authorize(authorizedScope);
             var dialect = authorizedDialect(dialects, source, authorizedScope);
-            var identifiers = DatasetSqlIdentifiers.forDialect(dialect, scope.isCross(), source.type());
+            var identifiers = DatasetSqlIdentifiers.forDialect(dialect, scope.isCross());
             if (!dialect.canGenerateDraft() || identifiers == null)
                 return AiToolProtocol.result(DatasetSqlGuide.unsupported(dialect));
-            var verdict = DatasetSqlProposal.verify(arguments.get("sql"), identifiers, dialect, authorizedScope, active, deadline);
-            metadata.authorize(authorizedScope);
+            String sql = arguments.get("sql");
+            var candidate = new DatasetSqlProposal(identifiers, authorizedScope, tables, active, deadline);
+            var rejection = candidate.checkReferences(sql);
+            authorize(context);
+            if (rejection != null) return AiToolProtocol.result(rejection);
+            active.run();
+            var state = context.sceneState() instanceof SqlState editor ? editor : new SqlState(null, null, Map.of());
+            String engine = context.isCross() ? source.type() : identifiers.engine();
+            var verdict = DatasetSqlValidation.preview(datasets, context, sql, state.variables(), state.systemVariableIds(),
+                    engine, source.type(), candidate, deadline);
+            active.run();
+            authorize(context);
             return AiToolProtocol.result(verdict);
         });
         return (name, arguments, active, deadline) -> {
-            if (preview != null && preview.outcome() != PreviewOutcome.SUCCESS
-                    && (!preview.mayCheckObjects() || !List.of("propose_sql", "get_table_fields", "get_named_table_fields",
-                    "read_sql_guide").contains(name))) {
-                return AiToolProtocol.result(DatasetSqlProposal.rejected("preview_unconfirmed"));
-            }
-            if (PROPOSE.name().equals(name)) {
-                if (preview == null && DatasetSqlDraftExplanation.requested(question))
-                    return AiToolProtocol.result(DatasetSqlProposal.rejected("explanation_only"));
-                return proposal.execute(scope, arguments, active, deadline);
-            }
-            if ("search_registered_tables".equals(name) || "search_physical_tables".equals(name)) {
-                String grounded = tables.groundedTerms(arguments.get("terms"));
-                if (grounded != null) {
-                    if (grounded.isBlank()) return AiToolProtocol.result(DatasetSqlProposal.rejected("table_outside_task"));
-                    arguments = Map.of("terms", grounded);
+            if (PROPOSE.name().equals(name)) return proposal.execute(scope, arguments, active, deadline);
+            if ("search_physical_tables".equals(name)) {
+                String terms = tables.physicalTerms(arguments.get("terms"));
+                if (terms != null) {
+                    if (terms.isBlank()) return AiToolProtocol.result(Map.of("status", "CLARIFY_SEARCH_TERM"));
+                    arguments = Map.of("terms", terms);
                 }
             }
             var references = switch (name) {
@@ -168,13 +167,11 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             if (!references.isEmpty() && references.stream().allMatch(arguments::containsKey)) {
                 var source = metadata.authorize(scope);
                 var dialect = authorizedDialect(dialects, source, scope);
-                var identifiers = DatasetSqlIdentifiers.forDialect(dialect, scope.isCross(), source.type());
+                var identifiers = DatasetSqlIdentifiers.forDialect(dialect, scope.isCross());
                 for (var parameter : references) if (!tables.includes(arguments.get(parameter), identifiers, deadline))
                     return AiToolProtocol.result(DatasetSqlProposal.rejected("table_outside_task"));
             }
-            String result = tools.execute(name, arguments, active, deadline);
-            tables.record(name, result);
-            return result;
+            return tools.execute(name, arguments, active, deadline);
         };
     }
 
@@ -182,32 +179,36 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         var sql = Objects.toString(editor.sql(), "");
         var context = resolve(Objects.toString(editor.resourceId(), ""), sql, Boolean.TRUE.equals(editor.isCross()));
         var names = editor.systemVariableNames() == null ? List.of() : editor.systemVariableNames();
+        var ids = editor.systemVariableIds();
+        if (ids != null && !names.containsAll(ids.keySet())) throw AiErrors.error("invalid");
         var preview = editor.preview();
         if (preview != null) validatePreview(editor, preview);
         ResourceRevision currentEditor = null;
         if (preview != null && preview.currentResourceId() != null) {
-            if (!preview.currentResourceId().matches("[0-9]{1,20}") || preview.currentIsCross() == null) throw AiErrors.error("invalid");
+            if (!preview.currentResourceId().matches("[0-9]{1,20}") || preview.currentIsCross() == null)
+                throw AiErrors.error("sql_preview_invalid");
             var current = metadata.resolve(preview.currentResourceId());
             currentEditor = new ResourceRevision(current.id(), current.revision(), preview.currentIsCross());
         }
         PreviewTurn run = null;
         if (preview != null) {
-            var diagnosis = previews == null ? new DatasetSqlPreviewEvidence.Diagnosis(null, 0) : previews.verify(preview, sql, scope(context));
-            boolean targetChanged = currentEditor != null
-                    && (!currentEditor.id().equals(context.resourceId()) || currentEditor.isCross() != context.isCross());
-            run = new PreviewTurn(diagnosis, preview.revision(), preview.currentRevision(), targetChanged);
+            var diagnosis = previews == null ? DatasetSqlPreviewEvidence.Diagnosis.UNVERIFIED : previews.verify(preview, sql, scope(context));
+            run = new PreviewTurn(diagnosis, preview.revision(), preview.currentRevision());
         }
         return new Context(context.resourceId(), context.resourceName(), context.revision(),
                 context.instruction() + "\n" + JsonUtil.toJSONString(Map.of("systemVariableNames", names)),
                 context.selectedTables(), Boolean.TRUE.equals(editor.isCross()), currentEditor,
-                run, context.executionVersion(), context.sqlBasis());
+                new SqlState(run, editor.sqlVariableDetails(), ids == null ? Map.of() : ids), context.executionVersion(), context.sqlBasis());
     }
 
-    @Override public String instruction(Context context) {
+    @Override public TurnFacts turnFacts(Context context) {
+        var now = ZonedDateTime.now();
+        var date = Map.<String, Object>of("serverDate", now.toLocalDate().toString(), "serverTimeZone", now.getZone().getId());
         var preview = preview(context);
-        if (preview == null) return context.instruction();
-        var summary = new java.util.LinkedHashMap<String, Object>();
-        summary.put("outcome", Objects.toString(preview.outcome(), "UNVERIFIED"));
+        if (preview == null) return new TurnFacts(date, Map.of());
+        var outcome = preview.outcome();
+        var summary = new LinkedHashMap<String, Object>();
+        summary.put("outcome", Objects.toString(outcome, "UNVERIFIED"));
         summary.put("resourceId", context.resourceId());
         summary.put("isCross", context.isCross());
         summary.put("revision", preview.revision());
@@ -216,7 +217,15 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             summary.put("currentResourceId", context.editorResource().id());
             summary.put("currentIsCross", context.editorResource().isCross());
         }
-        return context.instruction() + "\n" + JsonUtil.toJSONString(Map.of("manualPreview", summary));
+        // The query diagnostic belongs only to the current request. History keeps the outcome and SQL basis.
+        var current = new LinkedHashMap<>(summary);
+        if (outcome != null && preview.diagnosis().databaseError() != null)
+            current.put("databaseError", preview.diagnosis().databaseError());
+        var facts = new LinkedHashMap<String, Object>();
+        facts.put("manualPreview", current);
+        facts.putAll(date);
+        return new TurnFacts(facts,
+                Map.of("manualPreview", summary, "sqlBasis", EditorDialogue.excerpt(context.sqlBasis())));
     }
 
     @Override public void authorize(Context context) {
@@ -237,11 +246,12 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
                 || preview.isCross() == null || preview.isCross() != Boolean.TRUE.equals(editor.isCross())
                 || editor.sql() == null || editor.sql().isBlank()
                 || preview.revision() == null || preview.currentRevision() == null
-                || preview.revision() < 0 || preview.currentRevision() < preview.revision()) throw AiErrors.error("invalid");
+                || preview.revision() < 0 || preview.currentRevision() < preview.revision()) throw AiErrors.error("sql_preview_invalid");
     }
 
     @Override protected String unboundInstruction(String sql) {
-        return INSTRUCTION + "\n" + JsonUtil.toJSONString(Map.of("selection", "NONE", "sqlGenerationSupported", false, "sqlBasis", sql));
+        return INSTRUCTION + "\n" + AiPromptResources.section("conversation.md", "unselected") + "\n"
+                + JsonUtil.toJSONString(Map.of("selection", "NONE", "sqlGenerationSupported", false, "sqlBasis", sql));
     }
 
     @Override protected Context resolve(String resourceId, String sql, boolean isCross) {
@@ -257,14 +267,15 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     }
 
     @Override protected Context boundContext(AiDatasourceTools.Datasource source, String sql, boolean isCross) {
+        source.checkExecutionMode(isCross);
         var execution = dialects.execution(source.type(), isCross);
         var version = metadata.editorDatabaseVersion(source, execution);
         var dialect = dialects.withVersion(execution, version);
         String connector = isCross || DatasourceConfiguration.usesDeEngine(source.type())
                 ? dialects.connectorName(source.type()) : dialect.displayName();
-        var names = DatasetSqlIdentifiers.forDialect(dialect, isCross, source.type());
+        var names = DatasetSqlIdentifiers.forDialect(dialect, isCross);
         var context = new java.util.LinkedHashMap<String, Object>(Map.of(
-                "resourceName", Objects.toString(source.name(), ""), "sourceConnector", connector,
+                "selection", "SELECTED", "resourceName", Objects.toString(source.name(), ""), "sourceConnector", connector,
                 "executionDialect", dialect.displayName(), "dialectReferenceAvailable", dialect.supported(),
                 "sqlGenerationSupported", dialect.canGenerateDraft() && names != null, "sqlBasis", sql));
         if (names != null) {
@@ -272,6 +283,8 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             if (names.requiresQuoting()) context.put("physicalIdentifiersRequireQuoting", true);
         }
         String guidance = AiDatasourceTools.addEditorDatabaseVersion(context, execution.type(), version);
+        if ("sqlServer".equals(execution.type()))
+            guidance += "\n" + AiPromptResources.section("tools/dataset-sql.md", "sqlserver.ordering");
         String instruction = INSTRUCTION + guidance + "\n" + JsonUtil.toJSONString(context);
         String revision = variableDialect(source.type(), isCross) ? source.revision() + ":" + execution.fingerprint(dialect) : source.revision();
         return new Context(source.id(), source.name(), revision, instruction, null, isCross, null, null, version, sql);
@@ -281,8 +294,9 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
                                                        String editorId, String draftVersion) {
         var result = super.result(context, text, tools, editorId, draftVersion);
         if (result.sql() == null) return result;
+        var proposal = DatasetSqlEvidence.forProposal(tools, result.sql());
         return new AiConversationDtos.Result(result.type(), text, result.sql(), result.resourceId(), result.resourceName(),
-                result.resourceVersion(), editorId, draftVersion, DatasetSqlEvidence.forProposal(tools, result.sql()));
+                result.resourceVersion(), editorId, draftVersion, proposal.tables(), null, null, proposal.validation(), proposal.reason());
     }
 
     @Override public Map<String, Object> historicalEvidence(Context original, HistoricalStep step, HistoricalFields fields) {

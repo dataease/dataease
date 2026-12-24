@@ -160,12 +160,27 @@ public final class ConfigurationCredentials {
         if (value == null) return;
         if (value.isObject()) value.fields().forEachRemaining(entry -> {
             String next = path + "/" + entry.getKey();
-            if (DESTINATIONS.contains(normalized(entry.getKey()))) out.put(next, entry.getValue().toString());
+            if (DESTINATIONS.contains(normalized(entry.getKey()))) out.put(next, canonical(entry.getValue()));
             else if (!secret(entry.getKey())) collectDestinations(entry.getValue(), next, out);
         });
         else if (value.isArray()) {
             for (int i = 0; i < value.size(); i++) collectDestinations(value.get(i), path + "/" + i, out);
         }
+    }
+
+    /** Numeric form fields may be coerced by the client; treat "5236" and 5236 as the same target. */
+    private static String canonical(JsonNode value) {
+        if (value == null || value.isNull()) return "null";
+        if (value.isNumber()) return value.decimalValue().stripTrailingZeros().toPlainString();
+        if (value.isTextual()) {
+            String text = value.textValue();
+            try {
+                return new java.math.BigDecimal(text).stripTrailingZeros().toPlainString();
+            } catch (ArithmeticException | NumberFormatException e) {
+                return text;
+            }
+        }
+        return value.toString();
     }
 
     private static DEException invalid() {

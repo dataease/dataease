@@ -20,6 +20,7 @@ import {
   updateJumpSetActive
 } from '@/api/visualization/linkJump'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
+import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import {
   getPanelAllLinkageInfo,
   removeLinkage,
@@ -38,6 +39,7 @@ const SeniorHandler = defineAsyncComponent(
   () => import('@/views/component/threshold-warning/SeniorHandler.vue')
 )
 const dvMainStore = dvMainStoreWithOut()
+const snapshotStore = snapshotStoreWithOut()
 
 const { nowPanelTrackInfo, nowPanelJumpInfo, dvInfo, componentData, curComponent, batchOptStatus } =
   storeToRefs(dvMainStore)
@@ -225,7 +227,10 @@ const refreshLinkageAfterChange = async (
   dvMainStore.clearViewLinkage(sourceViewId)
   useEmitt().emitter.emit('clearPanelLinkage', { viewId: sourceViewId })
   const { data } = await getPanelAllLinkageInfo(id)
-  if (isCurrent()) dvMainStore.setNowPanelTrackInfo(data)
+  if (isCurrent()) {
+    dvMainStore.setNowPanelTrackInfo(data)
+    snapshotStore.recordSnapshotCache('changeLinkage')
+  }
 }
 
 const linkageActiveChange = () =>
@@ -242,13 +247,15 @@ const isDataEaseBi = computed(() => appStore.getIsDataEaseBi)
 const removeLinkageSenior = () =>
   refreshLinkageAfterChange((dvId, sourceViewId) => removeLinkage({ dvId, sourceViewId }))
 
-const removeJumpSenior = () => {
-  removeJumpSet({ sourceDvId: dvInfo.value.id, sourceViewId: chart.value.id }).then(rspCur => {
-    // 刷新跳转信息
-    queryVisualizationJumpInfo(dvInfo.value.id).then(rsp => {
-      dvMainStore.setNowPanelJumpInfo(rsp.data)
-    })
-  })
+const removeJumpSenior = async () => {
+  const canvas = dvInfo.value
+  await removeJumpSet({ sourceDvId: canvas.id, sourceViewId: chart.value.id })
+  if (dvInfo.value !== canvas) return
+  const { data } = await queryVisualizationJumpInfo(canvas.id)
+  if (dvInfo.value === canvas) {
+    dvMainStore.setNowPanelJumpInfo(data)
+    snapshotStore.recordSnapshotCache('removeJump')
+  }
 }
 </script>
 

@@ -21,6 +21,7 @@ export const useUserStoreWithOut = () => ({
 export const ensureDekey = () => Promise.resolve()
 export const rsaEncryp = (value) => value
 export const cleanPlatformFlag = () => {}
+export const clearLoginSession = () => {}
 export const logoutHandler = () => {}
 export const loginApi = async (data) =>
   (

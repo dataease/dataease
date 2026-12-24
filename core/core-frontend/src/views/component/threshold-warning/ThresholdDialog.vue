@@ -197,8 +197,10 @@ import {
 import {ElMessage, ElMessageBox} from "element-plus-secondary";
 import router from "@/router";
 import {dvMainStoreWithOut} from '@/store/modules/data-visualization/dvMain'
+import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 
 const dvMainStore = dvMainStoreWithOut()
+const snapshotStore = snapshotStoreWithOut()
 
 const viewTitle = computed(() => {
   if (chartId.value) {
@@ -426,7 +428,10 @@ const search = () => {
     }
   });
 };
-const refreshList = () => {
+const refreshList = (resourceId: string) => {
+  if (state.resourceTable === 'snapshot' && resourceId === dvMainStore.dvInfo.id) {
+    snapshotStore.recordSnapshotCache('saveThreshold')
+  }
   search();
   useEmitt().emitter.emit("refresh-threshold-status", chartId.value);
 };

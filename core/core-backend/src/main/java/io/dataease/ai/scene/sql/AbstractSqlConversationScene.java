@@ -30,7 +30,7 @@ abstract class AbstractSqlConversationScene implements AiConversationScene {
             try {
                 var verdict = new com.fasterxml.jackson.databind.ObjectMapper().readTree(tool.result());
                 sql = acceptsProposal(verdict) ? tool.parameters().get("sql") : null;
-            } catch (java.io.IOException invalid) { throw AiErrors.error("response_invalid"); }
+            } catch (java.io.IOException invalid) { throw AiErrors.error("tool_result_invalid"); }
         }
         return new AiConversationDtos.Result(sql == null ? "EXPLANATION" : "SQL_SUGGESTION", text, sql,
                 context.resourceId(), context.resourceName(), context.revision(), editorId, draftVersion);
@@ -47,7 +47,7 @@ abstract class AbstractSqlConversationScene implements AiConversationScene {
 
     protected ToolExecution beginTurn(Context context, AiDatasourceTools.Scope scope) {
         return (name, arguments, active, deadline) -> {
-            if (context.resourceId().isBlank()) throw AiErrors.error("unsupported");
+            if (context.resourceId().isBlank()) throw AiErrors.error("tool_datasource_required");
             return AiTool.execute(tools, scope, name, arguments, active, deadline);
         };
     }

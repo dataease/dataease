@@ -80,6 +80,39 @@ public class JdbcUrlSecurityPolicyTest {
     }
 
     @Test
+    public void validateIdentifiersRejectsSqlInjection() {
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validateIdentifiers("test", "x' OR nspname='public"));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validateIdentifiers("test'/**/UNION/**/SELECT/**/user()", null));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validateIdentifiers("test;DROP TABLE t", "public"));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validateIdentifiers(null, "public schema"));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validateIdentifiers(null, "s--"));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validateIdentifiers("a/*b", null));
+    }
+
+    @Test
+    public void validateIdentifiersAllowsOrdinaryIdentifiers() {
+        JdbcUrlSecurityPolicy.validateIdentifiers("test", "public");
+        JdbcUrlSecurityPolicy.validateIdentifiers("catalog.db", "my_schema");
+        JdbcUrlSecurityPolicy.validateIdentifiers("my-db", "schema$1");
+        JdbcUrlSecurityPolicy.validateIdentifiers(null, null);
+    }
+
+    @Test
+    public void validateIdentifiersAllowsUnicodeIdentifiers() {
+        JdbcUrlSecurityPolicy.validateIdentifiers(null, "销售");
+        JdbcUrlSecurityPolicy.validateIdentifiers(null, "café");
+        JdbcUrlSecurityPolicy.validateIdentifiers("数据库", "模式");
+    }
+
+    @Test
+    public void validateIdentifiersStillRejectsSqlMetacharactersWithUnicode() {
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validateIdentifiers(null, "销售 schema"));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validateIdentifiers(null, "café' OR '1'='1"));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validateIdentifiers(null, "销售;DROP TABLE t"));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validateIdentifiers(null, "café--"));
+    }
+
+    @Test
     public void validateAllowsSafeKingbaseAndPgJdbcUrl() {
         assertEquals("jdbc:kingbase8://127.0.0.1:1/db?currentSchema=public",
                 JdbcUrlSecurityPolicy.validate("kingbase", "com.kingbase8.Driver", "jdbc:kingbase8://127.0.0.1:1/db?currentSchema=public", ""));
@@ -145,6 +178,33 @@ public class JdbcUrlSecurityPolicyTest {
         assertEquals("jdbc:kingbase8://127.0.0.1:1/db?currentSchema=configurepath_demo",
                 JdbcUrlSecurityPolicy.validate("kingbase", "com.kingbase8.Driver",
                         "jdbc:kingbase8://127.0.0.1:1/db?currentSchema=configurepath_demo", ""));
+    }
+
+    @Test
+    public void validateAllowsExplicitlyDisabledAutoDeserialize() {
+        String jdbcUrl = "jdbc:mysql://127.0.0.1:3306/demo?allowLoadLocalInfile=false&autoDeserialize=false";
+
+        assertEquals(jdbcUrl, JdbcUrlSecurityPolicy.validate("mysql", "org.mariadb.jdbc.Driver", jdbcUrl, ""));
+        assertEquals("jdbc:mysql://127.0.0.1:3306/demo?AUTODESERIALIZE=FALSE",
+                JdbcUrlSecurityPolicy.validate("mysql", "org.mariadb.jdbc.Driver",
+                        "jdbc:mysql://127.0.0.1:3306/demo?AUTODESERIALIZE=FALSE", ""));
+        assertEquals("jdbc:mysql://127.0.0.1:3306/demo",
+                JdbcUrlSecurityPolicy.validate("mysql", "org.mariadb.jdbc.Driver",
+                        "jdbc:mysql://127.0.0.1:3306/demo", "autoDeserialize=false"));
+    }
+
+    @Test
+    public void validateRejectsEnabledOrAmbiguousAutoDeserialize() {
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validate("mysql", "org.mariadb.jdbc.Driver",
+                "jdbc:mysql://127.0.0.1:3306/demo?autoDeserialize=true", ""));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validate("mysql", "org.mariadb.jdbc.Driver",
+                "jdbc:mysql://127.0.0.1:3306/demo?autoDeserialize", ""));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validate("mysql", "org.mariadb.jdbc.Driver",
+                "jdbc:mysql://127.0.0.1:3306/demo", "autoDeserialize=true"));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validate("mysql", "org.mariadb.jdbc.Driver",
+                "jdbc:mysql://127.0.0.1:3306/demo?autoDeserialize=false&autoDeserialize=true", ""));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validate("mysql", "org.mariadb.jdbc.Driver",
+                "jdbc:mysql://127.0.0.1:3306/demo?autoDeserialize=FALSE%26autoDeserialize%3Dtrue", ""));
     }
 
     @Test

@@ -36,6 +36,8 @@ public class AiAccess {
             // A new question must recheck even when invoked inside an older accepted operation.
             verify(owner, false);
             return new AcceptedUsage(owner);
+        } catch (AiErrors.Failure denied) {
+            throw AiErrors.usageFailure(denied);
         } finally {
             if (previous == null) verifiedUsage.remove(); else verifiedUsage.set(previous);
         }

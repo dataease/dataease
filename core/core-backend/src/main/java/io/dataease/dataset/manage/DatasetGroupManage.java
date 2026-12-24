@@ -23,14 +23,11 @@ import io.dataease.dataset.utils.FieldUtils;
 import io.dataease.dataset.utils.TableUtils;
 import io.dataease.datasource.dao.auto.repository.CoreDatasourceRepository;
 import io.dataease.engine.constant.ExtFieldConstant;
-import io.dataease.engine.func.FunctionConstant;
 import io.dataease.engine.utils.Utils;
 import io.dataease.exception.DEException;
-import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.dto.DatasetTableDTO;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.datasource.dto.DatasourceDTO;
-import io.dataease.extensions.datasource.model.SQLObj;
 import io.dataease.extensions.view.dto.SqlVariableDetails;
 import io.dataease.i18n.Translator;
 import io.dataease.license.config.XpackInteract;
@@ -95,8 +92,6 @@ public class DatasetGroupManage {
     private RelationApi relationManage;
     @Autowired
     private CoreDatasourceRepository coreDatasourceRepository;
-    @Autowired(required = false)
-    private PluginManageApi pluginManage;
 
     private final JPAQueryFactory queryFactory;
 
@@ -139,7 +134,7 @@ public class DatasetGroupManage {
                 datasetGroupInfoDTO.setCreateTime(time);
                 datasetGroupInfoDTO.setLastUpdateTime(time);
                 datasetGroupInfoDTO.setPid(datasetGroupInfoDTO.getPid() == null ? 0L : datasetGroupInfoDTO.getPid());
-                resourceMoveGuard.lockForChange();
+                resourceMoveGuard.lock();
                 if (!Objects.equals(destinationOrg, resourceMoveStore.checkCreationDestination(
                         BusiResourceEnum.DATASET, datasetGroupInfoDTO.getPid()))) {
                     throw DEException.of(ErrorCategory.CONFLICT, "i18n_error_conflict");
@@ -148,9 +143,6 @@ public class DatasetGroupManage {
             } else {
                 if (Boolean.TRUE.equals(datasetGroupInfoDTO.getOrgRoot())) {
                     throw DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
-                }
-                if (Objects.equals(datasetGroupInfoDTO.getId(), datasetGroupInfoDTO.getPid())) {
-                    DEException.throwException(Translator.get("i18n_pid_not_eq_id"));
                 }
                 Objects.requireNonNull(CommonBeanFactory.getBean(this.getClass())).innerEdit(datasetGroupInfoDTO);
             }
@@ -185,7 +177,7 @@ public class DatasetGroupManage {
 
     @XpackInteract(value = "authResourceTree", before = false)
     public void innerEdit(DatasetGroupInfoDTO datasetGroupInfoDTO) {
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         boolean organizationRoot = Boolean.TRUE.equals(datasetGroupInfoDTO.getOrgRoot());
         lockedResourceManageCheck.check(datasetGroupInfoDTO.getId(), BusiResourceEnum.DATASET, organizationRoot);
         if (organizationRoot) {
@@ -195,9 +187,7 @@ public class DatasetGroupManage {
         var stored = queryFactory.select(group.pid, group.nodeType).from(group)
                 .where(group.id.eq(datasetGroupInfoDTO.getId())).fetchOne();
         if (stored == null) throw DEException.of(ErrorCategory.NOT_FOUND, "i18n_error_not_found");
-        if (datasetGroupInfoDTO.getPid() != null && !Objects.equals(stored.get(group.pid), datasetGroupInfoDTO.getPid())) {
-            throw DEException.of(ErrorCategory.CONFLICT, "i18n_error_conflict");
-        }
+        // Ordinary edits keep the current directory; only the move endpoint changes it.
         datasetGroupInfoDTO.setPid(stored.get(group.pid));
         datasetGroupInfoDTO.setNodeType(stored.get(group.nodeType));
         checkName(datasetGroupInfoDTO);
@@ -209,7 +199,7 @@ public class DatasetGroupManage {
 
     @XpackInteract(value = "authResourceTree", before = false)
     public void innerSave(DatasetGroupInfoDTO datasetGroupInfoDTO) {
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         checkName(datasetGroupInfoDTO);
         CoreDatasetGroup coreDatasetGroup = BeanUtils.copyBean(new CoreDatasetGroup(), datasetGroupInfoDTO);
         coreDatasetGroupRepository.saveAndFlush(coreDatasetGroup);
@@ -237,7 +227,7 @@ public class DatasetGroupManage {
 
     @XpackInteract(value = "authResourceTree", before = false)
     public void delete(Long id, boolean rootOrgNode) {
-        resourceMoveGuard.lockForChange();
+        resourceMoveGuard.lock();
         if (!rootOrgNode) {
             CoreDatasetGroup coreDatasetGroup = coreDatasetGroupRepository.findById(id).orElse(null);
             if (ObjectUtils.isEmpty(coreDatasetGroup)) {
@@ -401,7 +391,7 @@ public class DatasetGroupManage {
         if (ObjectUtils.isEmpty(datasetGroupInfoDTO.getUnion())) {
             return;
         }
-        datasetDataManage.previewDataWithLimit(datasetGroupInfoDTO, 0, 1, false, false);
+        datasetDataManage.validateForSave(datasetGroupInfoDTO);
         // table和field均由前端生成id（如果没有id）
         Long datasetGroupId = datasetGroupInfoDTO.getId();
         List<DatasetTableFieldDTO> allFields = datasetGroupInfoDTO.getAllFields();
@@ -540,25 +530,11 @@ public class DatasetGroupManage {
         if (CollectionUtils.isNotEmpty(ids)) {
             var dsList = coreDatasetGroupRepository.findAllById(ids);
             if (CollectionUtils.isNotEmpty(dsList)) {
-                SQLObj tableObj = new SQLObj();
-                tableObj.setTableAlias("");
                 dsList.forEach(ds -> {
                     DatasetTableDTO dto = new DatasetTableDTO();
                     BeanUtils.copyBean(dto, ds);
                     var fields = datasetTableFieldManage.listFieldsWithPermissions(ds.getId());
-                    var p_fields = fields.stream().filter(ele -> {
-                        boolean flag = true;
-                        if (Objects.equals(ele.getExtField(), ExtFieldConstant.EXT_CALC)) {
-                            String originField = Utils.calcFieldRegex(ele, tableObj, fields, true, null, Utils.mergeParam(Utils.getParams(fields), null), pluginManage);
-                            for (String func : FunctionConstant.AGG_FUNC) {
-                                if (Utils.matchFunction(func, originField)) {
-                                    flag = false;
-                                    break;
-                                }
-                            }
-                        }
-                        return flag;
-                    }).toList();
+                    var p_fields = fields.stream().filter(ele -> !Utils.isAggregateCalcField(ele, fields)).toList();
                     List<DatasetTableFieldDTO> dimensionList = p_fields.stream().filter(ele -> StringUtils.equalsIgnoreCase(ele.getGroupType(), "d")).toList();
                     List<DatasetTableFieldDTO> quotaList = p_fields.stream().filter(ele -> StringUtils.equalsIgnoreCase(ele.getGroupType(), "q")).toList();
                     Map<String, List<DatasetTableFieldDTO>> map = new LinkedHashMap<>();

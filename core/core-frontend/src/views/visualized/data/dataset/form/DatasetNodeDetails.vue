@@ -4,7 +4,7 @@ import { Icon } from '@/components/icon-custom'
 import referenceTable from '@/assets/svg/reference-table.svg'
 import icon_sql_outlined_1 from '@/assets/svg/icon_sql_outlined_1.svg'
 import icon_searchOutline_outlined from '@/assets/svg/icon_search-outline_outlined.svg'
-import nothingTree from '@/assets/img/nothing-tree.png'
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { cloneDeep } from 'lodash-es'
 import { getPreviewData, getSqlOutputFields, getTableField } from '@/api/dataset'
 import type { SqlOutputEvidence } from '@/api/dataset'
@@ -34,6 +34,7 @@ const props = defineProps<{
   applyFields: (node: Node, fields: Field[]) => Promise<boolean>
   fieldTypeDrift?: (field: Field) => number | null
   fieldTypeBaseline?: (field: Field) => number | null
+  datasetPid?: string | number
 }>()
 const emit = defineEmits<{
   select: [id: string]
@@ -371,7 +372,8 @@ const preview = async () => {
           }
         ],
         allFields: cloneDeep(currentDsFields.map(field => getDatasetField(field))),
-        isCross: props.isCross
+        isCross: props.isCross,
+        pid: props.datasetPid || undefined
       },
       query
     )
@@ -436,7 +438,7 @@ defineExpose({ commit, selectNode, hasPendingChanges })
       </el-input>
       <div class="node-items">
         <div v-if="!filteredNodes.length" class="node-empty">
-          <img :src="nothingTree" />
+          <img :src="search.trim() ? emptyStateIcons['no-results'] : emptyStateIcons['no-data']" />
           <span>{{
             search.trim() ? t('data_set.relevant_content_found') : t('data_set.no_data')
           }}</span>
@@ -622,7 +624,11 @@ defineExpose({ commit, selectNode, hasPendingChanges })
           </el-table>
         </div>
       </template>
-      <el-empty v-else :description="t('dataset.pls_slc_tbl_left')" />
+      <el-empty
+        v-else
+        :image="emptyStateIcons['select-left-resource']"
+        :description="t('dataset.pls_slc_tbl_left')"
+      />
     </section>
   </div>
 </template>

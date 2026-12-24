@@ -28,6 +28,7 @@ import java.sql.Statement;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -89,6 +90,29 @@ public abstract class Provider {
      * @throws DEException
      */
     public abstract Map<String, Object> fetchResultField(DatasourceRequest datasourceRequest) throws DEException;
+
+    /**
+     * 在编辑器已完成权限检查、参数绑定和单行限制后执行预览。已有插件沿用其查询入口。
+     * 仅返回是否取得一行。无法安全执行时返回 empty，查询失败保留异常。
+     */
+    public Optional<Boolean> previewSingleRow(DatasourceRequest request) {
+        if (request.getExecutionDeadline() == null || !Integer.valueOf(1).equals(request.getFetchSize()))
+            return Optional.empty();
+        var result = fetchResultField(request);
+        // 分页方言可能附加 ROWNUM 等内部列，编辑器只读取 fields 声明的输出列。
+        if (result == null || !(result.get("fields") instanceof List<?> fields) || !matchesPreviewProjection(request, fields.size())
+                || !(result.get("data") instanceof List<?> rows) || rows.size() > 1
+                || !rows.isEmpty() && (!(rows.getFirst() instanceof String[] row) || row.length < fields.size())) {
+            if (request.getExpectedPreviewColumns() != null)
+                throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal");
+            return Optional.empty();
+        }
+        return Optional.of(!rows.isEmpty());
+    }
+
+    protected static boolean matchesPreviewProjection(DatasourceRequest request, int columns) {
+        return columns > 0 && (request.getExpectedPreviewColumns() == null || request.getExpectedPreviewColumns() == columns);
+    }
 
     /**
      * 判断当前数据源是否支持箱线图数据库统计所需的窗口函数。
@@ -180,6 +204,10 @@ public abstract class Provider {
                     value.setDsVersion(connection.getConnection().getMetaData().getDatabaseMajorVersion());
                 }
             } catch (Exception e) {
+                if (value.isRetainSqlFailureCause()) {
+                    // No SQL has been translated yet. The driver may omit SQLState when opening a connection.
+                    DEException.throwException(new java.net.ConnectException().initCause(e));
+                }
                 LogUtil.error(e);
                 DEException.throwException(e);
             }
@@ -193,6 +221,9 @@ public abstract class Provider {
             }
             return dialect;
         } catch (Exception e) {
+            if (value.isRetainSqlFailureCause()) {
+                throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(e);
+            }
             LogUtil.error(e);
             DEException.throwException(e.getMessage());
         }
@@ -202,9 +233,9 @@ public abstract class Provider {
     public String replaceTablePlaceHolder(String s, String placeholder) {
         s = s.replaceAll("\r\n", " ")
             .replaceAll("\n", " ")
-            .replaceAll(SqlPlaceholderConstants.TABLE_PLACEHOLDER_REGEX, Matcher.quoteReplacement(placeholder))
             .replaceAll("ASYMMETRIC", "")
-            .replaceAll("SYMMETRIC", "");
+            .replaceAll("SYMMETRIC", "")
+            .replaceAll(SqlPlaceholderConstants.TABLE_PLACEHOLDER_REGEX, Matcher.quoteReplacement(placeholder));
         return s;
     }
 

@@ -14,6 +14,7 @@ import io.dataease.ai.support.AiErrors;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.api.ai.config.AiConfigDtos.*;
 import io.dataease.api.ai.runtime.*;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.license.bo.F2CLicResult;
 import jakarta.persistence.EntityManager;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -28,9 +29,19 @@ import java.util.*;
 import java.util.concurrent.atomic.*;
 
 public final class CommunityRuntimeRegression {
+    private static void modelConflict(String reason, Runnable submit) {
+        try { submit.run(); throw new AssertionError("Expected " + reason); }
+        catch (AiErrors.Failure failure) {
+            ModeRegression.require(failure.getCategory() == ErrorCategory.CONFLICT && failure.getCode() == 500
+                    && ("i18n_ai_" + reason).equals(failure.getMessageKey()) && "model_unavailable".equals(failure.safeCode()),
+                    "model admission must preserve the internal cancellation reason for " + reason);
+        }
+    }
+
     public static void run(AiConfigurationManage configuration, CoreAiModelRepository models,
                            CoreAiOrgPolicyRepository policies, AiSecrets keys, AiAdmission admission,
                            EntityManager em, PlatformTransactionManager manager, AiAccess originalAccess) throws Exception {
+        new io.dataease.license.utils.CommonBeanFactory().setApplicationContext(new org.springframework.context.support.StaticApplicationContext());
         ModeRegression.Fixture fixture = new ModeRegression.Fixture();
         var field = AiConfigurationManage.class.getDeclaredField("access"); field.setAccessible(true);
         field.set(configuration, fixture.access);
@@ -49,7 +60,7 @@ public final class CommunityRuntimeRegression {
             public TaskIdentity taskIdentity(String taskId) { return new TaskIdentity(1L, taskOrg.get(), taskOrg.get(), "task-v1"); }
         };
         var transport = new AiTransport(new AiOutboundPolicy(), admission, new ObjectMapper()) {
-            public ChatResponse call(AiConfigurationManage.Connection c, CoreAiSetting s, Prompt p, boolean background, long deadline, Runnable check) {
+            public ChatResponse callModel(AiConfigurationManage.Connection c, CoreAiSetting s, Prompt p, long deadline, Runnable check, io.dataease.ai.audit.AiAuditManage.ModelCapture capture, io.dataease.ai.engine.runtime.AiRecovery recovery) {
                 check.run(); if (!Objects.equals(c.id(), defaultId)) throw new AssertionError("community must use global default");
                 calls.incrementAndGet(); return new ChatResponse(List.of(new Generation(new AssistantMessage("OK"))));
             }
@@ -60,6 +71,28 @@ public final class CommunityRuntimeRegression {
         try {
             var scope = new AiDataScope("community-resource", "business-version", null, false, null);
             fixture.status.set(F2CLicResult.Status.valid);
+            tx.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                var owner = new AiAccess.Identity(1L, 9001L, 9001L, fixture.access.mode());
+                var specified = configuration.live(historic.getId());
+                // A working default must not replace a disabled organization model.
+                specified.setEnabled(false);
+                modelConflict("model_disabled", () -> provider.verifyTaskAdmission(owner));
+                provider.verifyTaskAdmission(fixture.access.capture());
+                var model = configuration.live(defaultId);
+                model.setValidatedRevision(model.getConfigRevision() - 1);
+                modelConflict("model_unverified", () -> provider.current(feature.code(), scope));
+                model.setValidatedRevision(model.getConfigRevision());
+                model.setDeletedAt(System.currentTimeMillis());
+                modelConflict("model_unavailable", () -> provider.current(feature.code(), scope));
+                try { configuration.detail(defaultId); throw new AssertionError("Deleted model detail"); }
+                catch (AiErrors.Failure failure) {
+                    ModeRegression.require(failure.getCategory() == null && failure.getMessageKey() == null
+                            && failure.getCode() == 500, "management lookup retains its original error contract");
+                }
+                configuration.setting().setDefaultModelId(null);
+                modelConflict("model_not_configured", () -> provider.current(feature.code(), scope));
+            });
             ChatModel licensed = provider.current(provider.current(feature.code(), scope));
             taskOrg.set(9002L);
             ModeRegression.denied(() -> provider.task(feature.code(), "licensed-task", scope), "licensed disabled organization is refused at admission");

@@ -32,6 +32,7 @@ const request = async (option: any): Promise<any> => {
   }
   const result = service({
     url: url,
+    timeout: option.timeout,
     method,
     loading,
     signal,

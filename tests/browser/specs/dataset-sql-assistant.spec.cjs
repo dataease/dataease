@@ -6,6 +6,10 @@ const initial = "select 1";
 const control = (page, part) =>
   page.getByTestId("dataset-sql-assistant-" + part);
 const editor = (page) => page.locator(".sql-drawer-fullscreen:visible");
+const citeDraft = (page) =>
+  editor(page)
+    .locator(".editor-placeholder")
+    .getByRole("button", { name: "引用到助手", exact: true });
 const composer = (page) =>
   control(page, "input")
     .locator("textarea")
@@ -51,13 +55,14 @@ async function expectPaused(page) {
 }
 async function startNewConversation(page) {
   const panel = control(page, "panel");
-  await panel.getByRole("button", { name: "新对话", exact: true }).click();
+  await panel.getByRole("button", { name: "新建对话", exact: true }).click();
   await expect(panel.getByRole("article")).toHaveCount(0);
   await expect(panel.getByText(pauseWarning, { exact: true })).toHaveCount(0);
   await expect(composer(page)).toHaveValue("");
 }
-async function switchMode(page) {
-  await editor(page).locator(".ed-switch__core").click();
+async function selectSource(page, name) {
+  await editor(page).locator(".ds-list").click();
+  await page.getByRole("treeitem", { name }).click();
 }
 async function closeEditor(page) {
   await editor(page).locator(".save-or-cancel > .hover-icon").click();
@@ -159,6 +164,7 @@ async function backend(page, options = {}) {
     if (path.endsWith("/executions")) {
       state.starts = (state.starts ?? 0) + 1;
       state.lastQuestion = body.text;
+      state.lastChoice = body.choice;
       return reply(run);
     }
     if (path.endsWith("/check-application")) {
@@ -204,6 +210,7 @@ async function backend(page, options = {}) {
       if (state.failed)
         return reply({
           ...run,
+          diagnosticId: run.executionId,
           status: "FAILED",
           recovery: {
             stepKind: state.failedKind ?? "MODEL",
@@ -219,11 +226,13 @@ async function backend(page, options = {}) {
           }],
         });
       completedResults.set(id, result);
-      const events = (state.tools ?? []).map((tool, index) => ({
-        sequence: index + 1,
-        type: "TOOL",
-        tool,
-      }));
+      const events =
+        state.events?.slice() ??
+        (state.tools ?? []).map((tool, index) => ({
+          sequence: index + 1,
+          type: "TOOL",
+          tool,
+        }));
       events.push({ sequence: events.length + 1, type: "COMPLETED" });
       return reply({
         ...run,
@@ -263,13 +272,19 @@ test("the editor uses one route for its first request, follow-up reads and close
   expect(events.url.searchParams.get("after")).toBe("0");
 });
 
-test("clarification accepts keyboard input and one choice on the current question", async ({
+test("clarification keeps answer numbers after rejected admission and marks only clicked choices", async ({
   page,
 }) => {
   const state = await backend(page, {
     explain: true,
     answer: "您想查询哪些数据？\n1. 订单数量\n2. 销售金额",
   });
+  await page.route("**/session-1/executions?*", (route) =>
+    route.fulfill({
+      status: 409,
+      json: { category: "CONFLICT", messageKey: "i18n_ai_interactive_queue_full" },
+    })
+  );
   await enter(page);
   await expand(page);
   const panel = control(page, "panel");
@@ -280,24 +295,93 @@ test("clarification accepts keyboard input and one choice on the current questio
   await input.press("Shift+Enter");
   await expect(input).toHaveValue("查询\n");
   await input.press("Enter");
+  await expect(panel.getByRole("alert")).toContainText("助手繁忙，本次请求未开始");
+  await expect(panel.getByRole("article")).toHaveCount(0);
+  await expect(input).toHaveValue("查询\n");
+  await input.press("Enter");
   const first = panel.getByRole("article").first();
   const choice = first.getByRole("button", { name: /^2[、.)]\s*销售金额$/ });
   await expect(choice).toBeEnabled();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
   expect(state.starts).toBe(1);
   await choice.click();
   await expect(choice).toBeDisabled();
   await expect(choice).toHaveAttribute("aria-pressed", "true");
-  await expect.poll(() => state.lastQuestion).toBe("销售金额");
+  await expect.poll(() => state.lastQuestion).toMatch(/回答.*1.*选项.*2.*销售金额/);
+  expect(state.lastChoice).toEqual({ answerNumber: 1, optionNumber: 2, text: "销售金额" });
   await expect(
     panel
       .getByRole("article")
       .nth(1)
       .getByRole("button", { name: /^1[、.)]\s*订单数量$/ })
   ).toBeEnabled();
-  await input.fill("只统计已支付的订单");
+  const typedChoice = "回答 2，选项 2 · 销售金额";
+  await input.fill(typedChoice);
   await input.press("Enter");
-  await expect.poll(() => state.lastQuestion).toBe("只统计已支付的订单");
+  await expect.poll(() => state.lastQuestion).toBe(typedChoice);
+  expect(state.lastChoice).toBeUndefined();
   expect(state.starts).toBe(3);
+});
+test("a choice preceding a terminal proposal tool keeps the SQL and sends its original option", async ({
+  page,
+}) => {
+  const question = "如果统计口径不同，请选择：";
+  const option = "销售  金额";
+  const state = await backend(page, {
+    answer: "",
+    events: [
+      {
+        sequence: 1,
+        type: "TEXT",
+        text: question + "\n\n1. 订单数\n2. " + option + "\n3. 其他口径？",
+      },
+      {
+        sequence: 2,
+        type: "TOOL",
+        tool: {
+          callId: "1",
+          name: "propose_sql",
+          status: "SUCCEEDED",
+          parameters: {},
+        },
+      },
+    ],
+  });
+  await enter(page);
+  await expand(page);
+  await ask(page);
+  const articles = control(page, "panel").getByRole("article");
+  const first = articles.first();
+  await expect(first.getByText(question, { exact: true })).toBeVisible();
+  await expect(first.locator(".suggestion-code pre code")).toHaveText(proposal);
+  await expect(first.locator(".assistant-answer")).not.toContainText("订单数");
+  const choice = first.getByRole("button", { name: /^2\.\s*销售 金额$/ });
+  // Later prose supersedes the earlier question, even when a code sample ends like a list.
+  state.events.push({
+    sequence: 3,
+    type: "TEXT",
+    text: "```text\n示例？\n1. 数量\n2. 金额",
+  });
+  await choice.click();
+  const next = articles.nth(1);
+  await expect(next.locator(".suggestion-code pre code")).toHaveText(proposal);
+  await expect(next.locator(".assistant-answer pre code")).toContainText(
+    "2. 金额"
+  );
+  await expect(next.locator(".clarification-choices button")).toHaveCount(0);
+  await expect(choice).toBeDisabled();
+  expect(state.lastChoice).toEqual({
+    answerNumber: 1,
+    optionNumber: 2,
+    text: option,
+  });
+  expect(state.opens[1].sql).toBe(proposal);
+  state.events = [];
+  state.answer = "核对步骤如下：\n\n1. 读取订单\n2. 检查金额";
+  await ask(page, "说明核对步骤");
+  const steps = articles.nth(2);
+  await expect(steps.locator(".assistant-answer ol li")).toHaveCount(2);
+  await expect(steps.locator(".clarification-choices button")).toHaveCount(0);
 });
 test("Markdown examples and the authorized SQL proposal can each be copied once", async ({page, context}) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -314,9 +398,13 @@ test("Markdown examples and the authorized SQL proposal can each be copied once"
   await expect(article.getByRole("listitem").filter({hasText: "金额示例"})).toBeVisible();
   await expect(article.locator("blockquote")).toContainText("分组后求和");
   await expect(article.getByRole("button", {name: "外来按钮"})).toHaveCount(0);
-  await expect(article.getByText(proposal, {exact: true})).toHaveCount(1);
-  await article.getByRole("button", {name: "复制代码"}).click();
+  await expect(article.getByText(proposal, {exact: true})).toHaveCount(2);
+  const copy = article.getByRole("button", {name: "复制代码"});
+  await copy.first().click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(snippet);
+  await copy.last().click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(proposal);
+  expect(state.checks).toBe(0);
   await article.getByRole("button", {name: "复制 SQL"}).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(proposal);
   expect(state.checks).toBe(1);
@@ -387,6 +475,7 @@ test("only a suggestion applies to a blank draft", async ({ page }) => {
   } });
   await enter(page, "&assistantBlank=1");
   await expand(page);
+  await expect(citeDraft(page)).toHaveCount(0);
   await ask(page);
   await expect(control(page, "panel")).toContainText("已核对两笔已支付订单。");
   await expect(control(page, "panel").locator(".assistant-process")).toHaveCount(0);
@@ -407,7 +496,7 @@ test("only a suggestion applies to a blank draft", async ({ page }) => {
 test("organization shutdown keeps SQL history live, but an application denial pauses it", async ({
   page,
 }) => {
-  const state = await backend(page, { available: false, checkDenied: true });
+  const state = await backend(page, { available: false });
   await enter(page, "&assistantBlank=1");
   await expect(control(page, "toggle")).toHaveCount(0);
   state.available = true;
@@ -419,7 +508,7 @@ test("organization shutdown keeps SQL history live, but an application denial pa
   state.availabilityReason = "organization_disabled";
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   const panel = control(page, "panel");
-  await expect(panel.getByRole("status")).toContainText("当前组织已停用 AI 服务。");
+  await expect(panel.getByRole("status")).toContainText("当前工作空间已停用 AI 服务，请联系管理员。");
   await expect(panel.getByRole("status")).toContainText("恢复后可继续提问。");
   const old = panel.getByRole("article").first();
   await expect(old).toContainText("停用前的 SQL 问题");
@@ -439,16 +528,17 @@ test("organization shutdown keeps SQL history live, but an application denial pa
   await expect(control(page, "send")).toBeEnabled();
   expect(state.starts).toBe(1);
   expect(state.closes).toBe(0);
-  await panel.getByRole("combobox", { name: "本轮引用来源" }).selectOption("none");
   await control(page, "send").click();
   await expect(control(page, "apply")).toHaveCount(2);
   expect(state.opens[1].previousSessionId).toBe("session-1");
+  expect(state.checks).toBe(1);
+  state.checkDenied = true;
   await control(page, "apply").last().click();
   await expect(panel.getByRole("alert")).toBeVisible();
   await expectPaused(page);
   await expect(old).toContainText("历史对话 · 仅供查看");
   await expect(editor(page).locator(".cm-content")).toHaveText("");
-  expect(state.checks).toBe(1);
+  expect(state.checks).toBe(2);
   await assertUnrun(page, state);
 });
 for (const followUp of [false, true]) {
@@ -469,7 +559,7 @@ for (const followUp of [false, true]) {
     }
     await ask(page, "  还没有发出的问题  ");
     const panel = control(page, "panel");
-    await expect(panel.getByRole("status")).toContainText("AI 服务已关闭。");
+    await expect(panel.getByRole("status")).toContainText("AI 服务已关闭，请联系管理员。");
     await expect(composer(page)).toHaveValue("  还没有发出的问题  ");
     await expect(control(page, "send")).toBeDisabled();
     await expect(panel.getByRole("article")).toHaveCount(deniedSession - 1);
@@ -479,10 +569,11 @@ for (const followUp of [false, true]) {
     expect(state.opens).toHaveLength(deniedSession);
     expect(state.closes).toBe(0);
     if (followUp) {
-      await expect(panel.getByRole("combobox", { name: "本轮引用来源" })).toHaveValue("1");
+      await expect(panel.locator("footer.composer .assistant-reference")).toContainText("建议 #1");
     }
     await control(page, "send").click();
     await expect(control(page, "apply")).toHaveCount(deniedSession);
+    await expect(panel.locator(".assistant-reference")).toHaveCount(0);
     expect(state.opens[deniedSession].previousSessionId).toBe("session-" + deniedSession);
     expect(state.starts).toBe(deniedSession);
   });
@@ -499,8 +590,13 @@ for (const [code, stage, reason] of [
   ["input_limit", "输入准备未完成", "本轮输入超过长度限制"],
   ["output_limit", "输出处理未完成", "本轮输出超过长度限制"],
   ["response_truncated", "输出处理未完成", "回答已被截断"],
-  ["timeout", "模型调用失败", "本轮执行超过允许的时间"],
+  ["timeout", "模型调用失败", "模型服务请求超时"],
   ["upstream_failed", "模型调用阶段中断", "本轮在调用模型服务时中断，具体原因尚未确认。"],
+  ["tool_call_invalid", "工具调用校验未通过", "模型返回的工具调用格式异常，请重试。"],
+  ["tool_unavailable", "工具调用校验未通过", "模型请求了当前不可用的操作，请重试。"],
+  ["tool_execution_failed", "工具执行失败", "当前操作执行失败，请稍后重试。"],
+  ["tool_result_invalid", "工具结果处理未完成", "无法处理本次操作的结果，请联系管理员排查。"],
+  ["table_outside_task", "业务校验未通过", "助手在本轮查询中还没有找到或确认这一步要用的表。"],
   ["sql_validation_failed", "SQL 校验未通过", "助手生成的 SQL 未通过校验。"],
   ["sql_read_query_required", "SQL 校验未通过", "助手生成的 SQL 不符合单条只读查询要求。"],
   ["sql_references_unverified", "SQL 校验未通过", "助手无法核实 SQL 引用的表或字段。"],
@@ -519,8 +615,8 @@ for (const [code, stage, reason] of [
       const alert = control(page, "panel").getByRole("alert");
       await expect(alert.locator("strong")).toHaveText(stage);
       await expect(alert).toContainText(reason);
-      if (code.startsWith("sql_")) {
-        await expect(alert).not.toContainText("请核对建议及校验结果后重试。");
+      if (code === "table_outside_task" || code.startsWith("sql_")) {
+        await expect(alert).not.toContainText("这条建议无法应用到草稿。");
         await alert.getByText("诊断详情", { exact: true }).click();
         await expect(alert.getByText("执行编号（用于查询 AI 执行审计）：run-session-1", { exact: true })).toBeVisible();
       }
@@ -540,7 +636,7 @@ test("authentication failure directs the SQL author to the administrator and cop
   await ask(page);
   const alert = control(page, "panel").getByRole("alert");
   await expect(alert).toContainText(
-    "模型服务拒绝认证，请联系 AI 服务管理员核对该模型的 API Key 和访问权限。"
+    "模型服务拒绝访问，请联系管理员核对认证信息和访问权限。"
   );
   await expect(alert.locator("strong")).toHaveText("模型调用失败");
   const copy = alert.getByRole("button", { name: "复制诊断信息" });
@@ -556,7 +652,7 @@ test("authentication failure directs the SQL author to the administrator and cop
   const diagnostic = await record.inputValue();
   expect(diagnostic).toContain("SQL 助手");
   expect(diagnostic).toContain("模型调用失败");
-  expect(diagnostic).toContain("模型服务拒绝认证");
+  expect(diagnostic).toContain("模型服务拒绝访问");
   expect(diagnostic).toContain(
     "执行编号（用于查询 AI 执行审计）：run-session-1"
   );
@@ -572,7 +668,7 @@ test("failed and stopped executions preserve the active draft", async ({
   await ask(page);
   const error = control(page, "panel").getByRole("article").getByRole("alert");
   await expect(error).toContainText("模型调用失败");
-  await expect(error).toContainText("模型未配置、已停用或不可用");
+  await expect(error).toContainText("当前模型不可用，请联系管理员检查模型配置。");
   await expect(
     error.getByRole("button", { name: "复制诊断信息" })
   ).toBeHidden();
@@ -613,6 +709,12 @@ test("a corrected table lookup explains the catalog miss and keeps both suggesti
       }),
     },
     {
+      callId: "legacy-search",
+      name: "search_semantics",
+      status: "SUCCEEDED",
+      parameters: { terms: "订单" },
+    },
+    {
       callId: "hit",
       name: "get_table_fields",
       status: "SUCCEEDED",
@@ -626,15 +728,42 @@ test("a corrected table lookup explains the catalog miss and keeps both suggesti
     .getByRole("article")
     .last()
     .locator(".assistant-process");
-  await process.locator(":scope > summary").click();
-  await expect(process.locator(".tool-step > summary").first()).toContainText(
-    "当前表目录没有匹配项"
-  );
-  await expect(process.locator(".tool-step > summary").last()).toContainText(
-    "5 个字段"
-  );
+  await process.locator(":scope > button").click();
+  await expect(process.locator(".tool-step > summary")).toContainText([
+    "当前表目录没有匹配项",
+    "查找已登记的表 订单",
+    "5 个字段",
+  ]);
   expect(state.closes).toBe(0);
 });
+test("a table outside the task is explained in current and legacy tool steps", async ({ page }) => {
+  const code = "table_outside_task";
+  await backend(page, {
+    tools: [{ status: "INVALID", code, message: "fixture diagnostic" }, { code }].map((result, index) => ({
+      callId: String(index + 1),
+      name: "get_table_fields",
+      status: "SUCCEEDED",
+      parameters: {},
+      result: JSON.stringify(result),
+    })),
+  });
+  await enter(page);
+  await expand(page);
+  await ask(page);
+  await expect(control(page, "apply")).toBeVisible();
+  const process = control(page, "panel").locator(".assistant-process");
+  await process.locator(":scope > button").click();
+  const steps = process.locator(".tool-step");
+  await expect(steps).toHaveCount(2);
+  for (const step of await steps.all()) {
+    const summary = step.locator("summary");
+    await expect(summary).toContainText("尚未确认目标表");
+    await summary.click();
+    await expect(step.locator(".tool-value p")).toContainText("可以换个关键词，或说明想查哪类业务数据");
+    await expect(step.locator(".tool-value pre")).toHaveCount(0);
+  }
+});
+
 test("a failed metadata tool leaves earlier authorized SQL available", async ({
   page,
 }) => {
@@ -736,7 +865,7 @@ test("a new conversation refreshes availability and ignores a late denial", asyn
   } finally {
     release();
   }
-  await expect(control(page, "panel")).toContainText("AI 服务已关闭。");
+  await expect(control(page, "panel")).toContainText("AI 服务已关闭，请联系管理员。");
   await expect(composer(page)).toBeEditable();
   await composer(page).fill("new draft");
   await expect(control(page, "send")).toBeDisabled();
@@ -848,48 +977,49 @@ test("older suggestions can be copied to another source after a combined edit wa
   expect(state.lastCheck).toEqual({ id: "session-1", target: "second" });
   expect(state.checks).toBe(1);
   await assertUnrun(page, state);
-  await expect(control(page, "panel").getByText("建议 SQL（未运行）").first()).toBeVisible();
+  await expect(
+    control(page, "panel").locator(".suggestion-heading").getByText("建议 SQL", { exact: true }).first()
+  ).toBeVisible();
   await editor(page).getByRole("button", { name: "运行", exact: true }).click();
   await expect(editor(page).locator(".table-scroll")).toContainText("200");
   expect(state.previews).toHaveLength(1);
   expect(await page.evaluate(() => window.saved)).toBeUndefined();
 });
 
-test("a late direct-mode suggestion remains historical after switching the same source to Calcite", async ({ page }) => {
+test("a late suggestion stays tied to its original source after switching sources in Calcite", async ({ page }) => {
   const state = await backend(page);
-  await enter(page);
+  await enter(page, "&cross=1");
   await expand(page);
   const draft = editor(page).locator(".cm-content");
   let release;
   const pending = new Promise((resolve) => (release = resolve));
   state.onRead = () => pending;
-  await ask(page);
-  await expect.poll(() => state.reads).toBeGreaterThan(0);
-  await switchMode(page);
-  release();
+  try {
+    await ask(page);
+    await expect.poll(() => state.reads).toBeGreaterThan(0);
+    await selectSource(page, "Warehouse B");
+  } finally {
+    release();
+  }
 
   const historical = control(page, "apply").first();
   await expect(historical).toHaveText("复制为草稿");
   await expect(draft).toHaveText(initial);
-  await historical.click();
-  const dialog = page.locator(".ed-message-box:visible");
-  await expect(dialog).toContainText("Fixture MySQL");
-  await expect(dialog).toContainText("单源");
-  await expect(dialog).toContainText("Calcite");
-  await dialog.getByRole("button", { name: "取消", exact: true }).click();
-  await expect(draft).toHaveText(initial);
 
   await ask(page, "解释当前草稿");
   await expect(control(page, "apply")).toHaveCount(2);
-  expect(state.opens[1]).toMatchObject({ resourceId: "source", isCross: true, sql: initial });
+  expect(state.opens[1]).toMatchObject({ resourceId: "second", isCross: true, sql: initial });
   await historical.click();
+  const dialog = page.locator(".ed-message-box:visible");
+  await expect(dialog).toContainText("Calcite");
   await dialog.getByRole("button", { name: "确定", exact: true }).click();
   await expect(draft).toHaveText(proposal);
+  expect(state.lastCheck).toEqual({ id: "session-1", target: "second" });
   expect(state.targetIsCross).toBe(true);
   await ask(page, "继续改写");
   await expect(control(page, "apply")).toHaveCount(3);
   expect(state.opens[2]).toMatchObject({
-    resourceId: "source",
+    resourceId: "second",
     isCross: true,
     sql: proposal,
     suggestionReference: { sessionId: "session-1", executionId: "run-session-1" },
@@ -904,16 +1034,19 @@ test("switching the target away and back while copy authorization is pending pre
   const draft = editor(page).locator(".cm-content");
   await ask(page);
   await expect(control(page, "apply")).toBeVisible();
-  await switchMode(page);
+  await selectSource(page, "Warehouse B");
   let release;
   const pending = new Promise((resolve) => (release = resolve));
   state.onCheck = () => pending;
-  await control(page, "apply").click();
-  await page.locator(".ed-message-box:visible").getByRole("button", { name: "确定", exact: true }).click();
-  await expect.poll(() => state.checks).toBe(1);
-  await switchMode(page);
-  await switchMode(page);
-  release();
+  try {
+    await control(page, "apply").click();
+    await page.locator(".ed-message-box:visible").getByRole("button", { name: "确定", exact: true }).click();
+    await expect.poll(() => state.checks).toBe(1);
+    await selectSource(page, "Fixture MySQL");
+    await selectSource(page, "Warehouse B");
+  } finally {
+    release();
+  }
   await expect(control(page, "panel")).toContainText("目标或草稿已变化");
   await expect(draft).toHaveText(initial);
   await assertUnrun(page, state);
@@ -939,7 +1072,7 @@ test("copy rechecks the SQL target after authorization during shutdown", async (
   try {
     await copy.click();
     await expect.poll(() => state.checks).toBe(1);
-    await switchMode(page);
+    await selectSource(page, "Warehouse B");
   } finally {
     release();
   }
@@ -948,22 +1081,36 @@ test("copy rechecks the SQL target after authorization during shutdown", async (
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("unchanged");
   await copy.click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(proposal);
-  expect(state.targetIsCross).toBe(true);
+  expect(state.lastCheck).toEqual({ id: "session-1", target: "second" });
+  expect(state.targetIsCross).toBe(false);
   expect(state.checks).toBe(2);
   await expect(editor(page).locator(".cm-content")).toHaveText(initial);
   await assertUnrun(page, state);
 });
 
-test("closing the SQL draft discards an unsaved execution mode change", async ({ page }) => {
-  await backend(page);
+test("reopening SQL inherits the dataset mode for preview and assistance and saving preserves it", async ({ page }) => {
+  const state = await backend(page);
   await enter(page);
-  await switchMode(page);
-  await expect(editor(page).getByRole("switch")).toHaveAttribute("aria-checked", "true");
+  await expect(editor(page).getByRole("switch")).toHaveCount(0);
   await closeEditor(page);
-  await expect(page.locator(".table-list-top").getByRole("switch")).toHaveAttribute("aria-checked", "false");
+  const header = page.locator(".dataset-db > .table-list .table-list-top");
+  const mode = header.getByRole("switch");
+  await expect(mode).toHaveAttribute("aria-checked", "false");
+  await header.locator(".ed-switch__core").click();
+  await expect(mode).toHaveAttribute("aria-checked", "true");
   await reopen(page);
-  await expect(editor(page).locator(".cm-content")).toHaveText(initial);
-  await expect(editor(page).getByRole("switch")).toHaveAttribute("aria-checked", "false");
+  await expect(editor(page).getByRole("switch")).toHaveCount(0);
+  await editor(page).locator(".cm-content").fill("SELECT 77");
+  await editor(page).getByRole("button", { name: "运行", exact: true }).click();
+  await expect(editor(page).locator(".table-scroll")).toContainText("200");
+  expect(state.previews[0]).toMatchObject({ datasourceId: "source", isCross: true });
+  await expand(page);
+  await ask(page);
+  await expect(control(page, "apply")).toBeVisible();
+  expect(state.opens[0]).toMatchObject({ resourceId: "source", isCross: true, sql: "SELECT 77" });
+  await editor(page).getByRole("button", { name: "保存", exact: true }).click();
+  await closeEditor(page);
+  await expect(mode).toHaveAttribute("aria-checked", "true");
 });
 
 test("a workspace change invalidates a lost opening even with an empty collapsed panel", async ({ page }) => {
@@ -1013,7 +1160,7 @@ for (const scope of ["user", "workspace", "proxy"]) {
   });
 }
 
-test("the author can choose an older basis or start another query with the same composer", async ({
+test("an explicit suggestion applies only once before automatic selection resumes", async ({
   page,
 }) => {
   const state = await backend(page);
@@ -1023,16 +1170,17 @@ test("the author can choose an older basis or start another query with the same 
   await expect(control(page, "apply")).toBeVisible();
   await editor(page).locator(".cm-content").fill("SELECT 77");
   await control(page, "reference").first().click();
+  await expect(composer(page)).toBeFocused();
+  state.query = "SELECT 88";
   await ask(page);
   await expect(control(page, "apply")).toHaveCount(2);
   expect(state.opens[1].sql).toBe(proposal);
-  await control(page, "panel")
-    .getByRole("combobox", { name: "本轮引用来源" })
-    .selectOption({ label: "不引用 SQL" });
+  await expect(control(page, "panel").locator(".assistant-reference")).toHaveCount(0);
   await ask(page);
   await expect(control(page, "apply")).toHaveCount(3);
   expect(state.opens[2]).toMatchObject({
-    sql: "",
+    sql: "SELECT 88",
+    suggestionReference: { sessionId: "session-2", executionId: "run-session-2" },
     previousSessionId: "session-2",
   });
   await expect(
@@ -1040,7 +1188,7 @@ test("the author can choose an older basis or start another query with the same 
       .locator("article")
       .last()
       .getByText(/生成依据/)
-  ).toHaveCount(0);
+  ).toContainText("建议 #2");
 });
 
 test("a source continuation denied by permissions pauses SQL history until a manual new conversation", async ({
@@ -1091,7 +1239,7 @@ test("a natural reference cannot restart on a different datasource after history
   expect(state.opens[1].previousSessionId).toBe("session-1");
 });
 
-test("a written reference to the first version overrides a later hand edit", async ({
+test("a written reference leaves the edited SQL selected", async ({
   page,
 }) => {
   const state = await backend(page);
@@ -1106,7 +1254,7 @@ test("a written reference to the first version overrides a later hand edit", asy
     .fill("基于第一版建议再加日期");
   await control(page, "send").click();
   await expect(control(page, "apply")).toHaveCount(2);
-  expect(state.opens[1].sql).toBe(proposal);
+  expect(state.opens[1].sql).toBe("SELECT 77");
 });
 
 test("each suggestion expands its own table and field evidence", async ({
@@ -1187,7 +1335,7 @@ test("each suggestion expands its own table and field evidence", async ({
     await expect(cards.nth(index).locator("summary, strong, small, pre")).toContainText([
       "用表与字段依据",
       `建议 #${index + 1} · 按已确认支付口径汇总实付金额`,
-      "建议 SQL（未运行）",
+      /^建议 SQL$/,
       sql,
     ]);
   }
@@ -1224,7 +1372,35 @@ test("multiple SQL candidates in one answer keep evidence next to their own SQL"
   await assertUnrun(page, state);
 });
 
-test("system variable suggestions send only editor names and run with mapped identifiers", async ({
+test("the layout switch never dirties the SQL draft and falls back to editable source", async ({
+  page,
+}) => {
+  const state = await backend(page);
+  await enter(page);
+  const drawer = editor(page);
+  const draft = drawer.locator('.cm-content[contenteditable="true"]');
+  const save = drawer.getByRole("button", { name: "保存", exact: true });
+  const layout = drawer.getByRole("button", { name: "排版", exact: true });
+  const original = drawer.getByRole("button", { name: "原文", exact: true });
+  await expect(save).toBeDisabled();
+  await layout.click();
+  await expect(draft).toBeHidden();
+  await expect(drawer.locator('.cm-content[aria-readonly="true"]')).toBeVisible();
+  await expect(save).toBeDisabled();
+  await original.click();
+  await expect(draft).toHaveText(initial);
+  await expect(save).toBeDisabled();
+  await draft.fill("SELECT * FROM t WHERE $DE_PARAM{id = $[]}");
+  await layout.click();
+  await expect(drawer.getByRole("status")).toContainText("已保留原文");
+  await expect(draft).toBeEditable();
+  await expect(original).toHaveAttribute("aria-pressed", "true");
+  await draft.fill("");
+  await expect(layout).toBeDisabled();
+  await assertUnrun(page, state);
+});
+
+test("system variable suggestions use editor identifiers without sending variable values", async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -1246,15 +1422,29 @@ test("system variable suggestions send only editor names and run with mapped ide
   await enter(page, "&assistantBlank=1");
   await expand(page);
   await ask(page, "按订单月份和当前账号筛选");
+  const card = editor(page).locator(".suggestion-code");
+  await expect(card.getByRole("button", { name: "排版" })).toHaveAttribute(
+    "aria-pressed", "true"
+  );
+  expect(await card.locator("code").textContent()).toContain(
+    "$DE_PARAM{order_month = $f2cde[订单月份]}"
+  );
   await control(page, "apply").click();
   await expect(editor(page).locator(".cm-content")).toContainText("订单月份");
+  const input = editor(page).locator(".editor-placeholder");
+  await input.getByRole("button", { name: "排版" }).click();
+  await expect(input.locator('.cm-content[aria-readonly="true"]')).toContainText("订单月份");
   const opening = state.opens[0];
   expect(opening.systemVariableNames).toEqual(
     expect.arrayContaining(["账号", "订单月份"])
   );
-  expect(JSON.stringify(opening)).not.toMatch(
-    /private-fixture-value|449000000000000003/
-  );
+  const { systemVariableIds, ...otherFields } = opening;
+  expect(systemVariableIds).toMatchObject({
+    账号: "sysParams.userId",
+    订单月份: "449000000000000003",
+  });
+  expect(JSON.stringify(otherFields)).not.toContain("449000000000000003");
+  expect(JSON.stringify(opening)).not.toContain("private-fixture-value");
   await assertUnrun(page, state);
   await editor(page).getByRole("button", { name: "运行", exact: true }).click();
   await expect(editor(page).locator(".table-scroll")).toContainText("100");
@@ -1368,10 +1558,10 @@ test("system variable catalog follows workspace changes in an open editor", asyn
   expect(state.opens[1].systemVariableNames).not.toContain("旧空间变量");
 });
 
-test("a manual preview failure can be repaired after editing and manually rerun", async ({
+test("a current failed preview is used automatically for repair and a successful rerun stays private", async ({
   page,
 }) => {
-  const state = await backend(page);
+  const state = await backend(page, { previewTotals: ["row-secret"] });
   const failedSql = "SELECT misspelled_amt FROM orders";
   await page.route("**/fixture-api/dataset/previewSql", async (route) => {
     const request = route.request().postDataJSON();
@@ -1392,16 +1582,10 @@ test("a manual preview failure can be repaired after editing and manually rerun"
   const run = editor(page).getByRole("button", { name: "运行", exact: true });
   await expand(page);
   const panel = control(page, "panel");
-  const selected = panel.getByRole("combobox", { name: "本轮引用来源" });
   await run.click();
-  await expect(selected.getByRole("option", { name: /预览.*失败/ })).toBeAttached();
-  await draft.fill("SELECT 99");
-  await panel.getByRole("textbox").fill("刚才为什么报错");
-  await expect(selected.locator("option:checked")).toContainText("失败");
-  await expect(panel.locator("footer code.reference-line")).toContainText(
-    failedSql
-  );
-  await control(page, "send").click();
+  await expect(page.getByText(/Unknown column 'misspelled_amt'/)).toBeVisible();
+  await expect(panel.locator(".assistant-reference")).toHaveCount(0);
+  await ask(page, "刚才为什么报错");
   await expect(control(page, "apply")).toHaveCount(1);
   expect(state.opens[0]).toMatchObject({
     sql: failedSql,
@@ -1413,16 +1597,11 @@ test("a manual preview failure can be repaired after editing and manually rerun"
       isCross: false,
     },
   });
-  expect(state.opens[0].preview.revision).toBeLessThan(
+  expect(state.opens[0].preview.revision).toBe(
     state.opens[0].preview.currentRevision
   );
   expect(JSON.stringify(state.opens)).not.toContain("error-private");
-  await expect(control(page, "panel").locator("article").first()).toContainText(
-    /失败/
-  );
-  await expect(control(page, "panel").locator("article").first()).toContainText(
-    "草稿已修改"
-  );
+  await expect(panel.locator("article .generation-basis")).toContainText(/预览.*失败/);
   await control(page, "apply").click();
   await page
     .locator(".ed-message-box:visible")
@@ -1431,16 +1610,14 @@ test("a manual preview failure can be repaired after editing and manually rerun"
   await expect(draft).toHaveText(proposal);
   expect(state.previews).toHaveLength(1);
   await run.click();
-  await expect(editor(page).locator(".table-scroll")).toContainText("200");
+  await expect(editor(page).locator(".table-scroll")).toContainText("row-secret");
   state.explain = true;
   await ask(page, "为什么订单重复");
   await expect(control(page, "panel").locator("article")).toHaveCount(2);
   await expect.poll(() => state.opens.length).toBe(2);
-  expect(state.opens[1]).toMatchObject({
-    sql: proposal,
-    preview: { outcome: "SUCCESS", evidence: "fixture-success-" + state.previews[1].previewRunId },
-  });
-  expect(JSON.stringify(state.opens[1])).not.toContain("200");
+  expect(state.opens[1].sql).toBe(proposal);
+  expect(state.opens[1].preview).toBeUndefined();
+  expect(JSON.stringify(state.opens[1])).not.toContain("row-secret");
   expect(state.previews).toHaveLength(2);
   expect(await page.evaluate(() => window.saved)).toBeUndefined();
 });
@@ -1466,11 +1643,11 @@ test("disabling AI during a manual preview preserves its table result", async ({
     state.availabilityReason = "disabled";
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     const panel = control(page, "panel");
-    await expect(panel.getByRole("status")).toContainText("AI 服务已关闭。");
+    await expect(panel.getByRole("status")).toContainText("AI 服务已关闭，请联系管理员。");
     await expect(panel.getByRole("status")).toContainText("恢复后可继续提问。");
     await control(page, "toggle").click();
     await expand(page);
-    await expect(panel.getByRole("status")).toContainText("AI 服务已关闭。");
+    await expect(panel.getByRole("status")).toContainText("AI 服务已关闭，请联系管理员。");
     await panel.getByRole("button", { name: "新对话", exact: true }).click();
     await expect(control(page, "toggle")).toHaveCount(0);
   } finally {
@@ -1524,10 +1701,9 @@ test("a late older preview cannot replace the newer result or cross datasource b
   await expand(page);
   await ask(page, "为什么订单重复");
   await expect(control(page, "apply")).toBeVisible();
-  expect(state.opens[0]).toMatchObject({
-    sql: proposal,
-    preview: { outcome: "SUCCESS" },
-  });
+  expect(state.opens[0].sql).toBe(proposal);
+  expect(state.opens[0].preview).toBeUndefined();
+  await expect(editor(page).locator(".table-scroll")).toContainText("200");
   await expect(draft).toHaveText(proposal);
   await editor(page).locator(".ds-list").click();
   await page.getByRole("treeitem", { name: "Warehouse B" }).click();
@@ -1548,7 +1724,7 @@ test("a late older preview cannot replace the newer result or cross datasource b
   expect(state.opens[2].previousSessionId).toBeUndefined();
 });
 
-test("old failed preview is repaired on its own source after switching the editor", async ({
+test("a repair for a failed preview stays bound to its own source after switching the editor", async ({
   page,
 }) => {
   const state = await backend(page);
@@ -1563,17 +1739,16 @@ test("old failed preview is repaired on its own source after switching the edito
   await draft.fill("SELECT missing_col FROM orders");
   await expand(page);
   await editor(page).getByRole("button", { name: "运行", exact: true }).click();
-  await expect(control(page, "panel").getByRole("option", { name: /预览.*失败/ })).toBeAttached();
-  await editor(page).locator(".ds-list").click();
-  await page.getByRole("treeitem", { name: "Warehouse B" }).click();
-  await draft.fill("SELECT 2");
+  await expect(page.getByText(/Unknown column 'missing_col'/)).toBeVisible();
   await ask(page, "刚才为什么报错");
   await expect(control(page, "apply")).toBeVisible();
   expect(state.opens[0]).toMatchObject({
     sql: "SELECT missing_col FROM orders",
-    preview: { outcome: "FAILED", evidence: "fixture-old-evidence", currentResourceId: "second" },
+    preview: { outcome: "FAILED", evidence: "fixture-old-evidence", currentResourceId: "source" },
   });
   expect(state.opens[0].resourceId).toBe(state.opens[0].preview.resourceId);
+  await selectSource(page, "Warehouse B");
+  await draft.fill("SELECT 2");
   await control(page, "apply").click();
   await expect(page.locator(".ed-message-box:visible")).toContainText(
     "Warehouse B"
@@ -1589,6 +1764,7 @@ test("old failed preview is repaired on its own source after switching the edito
     resourceId: "second",
     sql: "SELECT 2",
   });
+  expect(state.opens[1].preview).toBeUndefined();
 });
 
 test("stop during continuation keeps the new idle context for the following question", async ({
@@ -1873,14 +2049,9 @@ test("a new custom SQL node can apply its first suggestion before preview or sav
   await expect(editor(page).locator(".cm-content")).toHaveText(proposal);
   expect(state.opens[0].sql).toBe("");
   const panel = control(page, "panel");
-  await panel.getByRole("button", { name: "新对话" }).click();
-  await expect(panel.getByRole("article")).toHaveCount(0);
-  await expect(
-    panel.getByRole("combobox", { name: "本轮引用来源" }).locator("option:checked")
-  ).toContainText("编辑器当前 SQL");
-  await expect(panel.locator("footer code.reference-line")).toContainText(
-    proposal
-  );
+  await startNewConversation(page);
+  await expect(panel.locator(".assistant-reference")).toHaveCount(0);
+  await expect(citeDraft(page)).toBeVisible();
   await ask(page, "解释当前 SQL");
   await expect(control(page, "apply")).toHaveCount(1);
   expect(state.opens[1]).toMatchObject({ sql: proposal, resourceId: "source" });
@@ -1901,16 +2072,17 @@ test("inspect the selected SQL before sending and keep its exact snapshot on the
   await draft.press("Enter");
   await expand(page);
   const panel = control(page, "panel");
-  const source = panel.getByRole("combobox", { name: "本轮引用来源" });
-  const reference = panel.getByRole("button", {
+  const footer = panel.locator("footer.composer");
+  await expect(footer).not.toContainText("SELECT actual_amt");
+  await citeDraft(page).click();
+  await expect(composer(page)).toBeFocused();
+  const reference = footer.getByRole("button", {
     name: "查看 SQL",
     exact: true,
   });
-  const full = panel.locator("footer pre");
-  await expect(source.locator("option:checked")).toContainText("编辑器当前 SQL");
-  await expect(panel.locator("footer code.reference-line")).toContainText(
-    "SELECT actual_amt"
-  );
+  const full = footer.locator(".reference-detail pre");
+  await expect(reference).toContainText("编辑器当前 SQL");
+  await expect(footer).not.toContainText("SELECT actual_amt");
   await reference.hover();
   await expect(full).toBeHidden();
   await reference.focus();
@@ -1924,7 +2096,7 @@ test("inspect the selected SQL before sending and keep its exact snapshot on the
   await expect(full).toBeHidden();
   await reference.click();
   await expect(full).toBeVisible();
-  await expect(source.locator("option:checked")).toContainText("编辑器当前 SQL");
+  await expect(footer).toContainText("编辑器当前 SQL");
   await ask(page);
   const turn = panel.getByRole("article");
   const snapshot = turn.locator("details").filter({ hasText: "生成依据" });
@@ -1935,7 +2107,7 @@ test("inspect the selected SQL before sending and keep its exact snapshot on the
 
 test.describe("touch reference inspection", () => {
   test.use({ hasTouch: true, viewport: { width: 960, height: 720 } });
-  test("a long single-line SQL preview stays within the sidebar and opens in full on tap", async ({
+  test("a long single-line SQL reference stays within the sidebar and scrolls in full on tap", async ({
     page,
   }) => {
     await backend(page);
@@ -1944,29 +2116,29 @@ test.describe("touch reference inspection", () => {
     await editor(page).locator(".cm-content").fill(sql);
     await expand(page);
     const panel = control(page, "panel");
+    await citeDraft(page).tap();
     const reference = panel.getByRole("button", {
       name: "查看 SQL",
       exact: true,
     });
-    const line = panel.locator("footer code.reference-line");
-    expect(
-      await line.evaluate(
-        (el) =>
-          el.scrollWidth > el.clientWidth &&
-          getComputedStyle(el).textOverflow === "ellipsis"
-      )
-    ).toBe(true);
+    await expect(reference).toBeInViewport({ ratio: 1 });
+    await expect(panel.locator("footer.composer")).not.toContainText("actual_amt");
     await reference.tap();
-    const full = panel.locator("footer pre");
-    await expect(full).toBeVisible();
+    const full = panel.locator("footer.composer .reference-detail pre");
+    await expect(full).toBeInViewport({ ratio: 1 });
     expect(await full.textContent()).toBe(sql);
-    await expect(
-      panel.getByRole("combobox", { name: "本轮引用来源" }).locator("option:checked")
-    ).toContainText("编辑器当前 SQL");
+    expect(
+      await full.evaluate((el) => {
+        el.scrollLeft = 75;
+        return el.scrollLeft;
+      })
+    ).toBe(75);
+    await panel.getByRole("button", { name: "取消引用" }).tap();
+    await expect(panel.locator(".assistant-reference")).toHaveCount(0);
   });
 });
 
-async function checkCompletedSqlProcess(page, searchTool) {
+test("completed SQL process reads a large field result on expansion and pauses on denial", async ({ page }) => {
   const state = await backend(page);
   const scope = {
     sessionId: "session-1",
@@ -2006,7 +2178,7 @@ async function checkCompletedSqlProcess(page, searchTool) {
             type: "TOOL",
             tool: {
               callId: "tables",
-              name: searchTool,
+              name: "search_registered_tables",
               status: "SUCCEEDED",
               parameters: { terms: "订单" },
               result: '{"tables":["orders"]}',
@@ -2046,47 +2218,26 @@ async function checkCompletedSqlProcess(page, searchTool) {
   await expect(
     article.getByText("订单字段已核对。", { exact: true })
   ).toBeVisible();
-  await expect(process).not.toHaveAttribute("open", "");
-  const summary = process.locator(":scope > summary");
+  const summary = process.locator(":scope > button");
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
   await expect(summary).toHaveText("执行过程 · 总耗时 720 ms");
-  const evidence = article.getByText("用表与字段依据", { exact: true });
-  const answer = article.getByText("订单字段已核对。", { exact: true });
-  await expect(summary.or(evidence).or(answer)).toHaveText([
-    "执行过程 · 总耗时 720 ms",
-    "用表与字段依据",
-    "订单字段已核对。",
-  ]);
-  const answerTop = (await answer.boundingBox()).y;
-  for (const disclosure of [summary, evidence]) {
-    expect((await disclosure.boundingBox()).y).toBeLessThan(answerTop);
-  }
+  await expect(process.getByText("定位订单表。", { exact: true })).toBeVisible();
+  await expect(article.getByText("用表与字段依据", { exact: true })).toBeVisible();
   await expect(article.locator("footer")).toContainText("Token 未返回");
   await expect(article.locator("footer")).not.toContainText("总耗时");
   await summary.click();
-  await expect(summary).toHaveText("执行过程 · 总耗时 720 ms");
-  await expect(process.locator(":scope > :is(p,details)")).toHaveText([
+  await expect(process.locator(".assistant-answer, .tool-step > summary")).toHaveText([
     "定位订单表。",
-    new RegExp(searchTool),
+    "步骤 1 · 查找已登记的表 订单 · 成功",
     "核对订单表字段。",
-    /get_table_fields/,
+    "步骤 2 · 读取 orders 表结构 · 80 个字段",
   ]);
-  await expect(process.locator("details").first().locator("summary")).toHaveText(
-    "步骤 1 · 查找已登记的表 订单 · 成功"
-  );
-  const narration = process.getByText("定位订单表。", { exact: true });
-  const lineCount = await narration.evaluate(
-    (p) => p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight)
-  );
-  expect(lineCount).toBeCloseTo(1, 1);
   expect(reads).toBe(0);
   state.available = false;
   state.availabilityReason = "disabled";
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(control(page, "reference")).toBeDisabled();
   const fields = process.locator("details").last();
-  await expect(fields.locator("summary")).toHaveText(
-    "步骤 2 · 读取 orders 表结构 · 80 个字段"
-  );
   await fields.locator("summary").click();
   await expect(fields.getByText(new RegExp(field))).toBeVisible();
   const result = fields.locator("dd").filter({ hasText: field });
@@ -2102,13 +2253,60 @@ async function checkCompletedSqlProcess(page, searchTool) {
   await fields.locator("summary").click();
   expect(reads).toBe(2);
   expect(state.closes).toBe(0);
-}
+});
 
-for (const searchTool of ["search_registered_tables", "search_semantics"]) {
-  test(`completed SQL process renders ${searchTool} and reads a large field result when expanded`, async ({ page }) => {
-    await checkCompletedSqlProcess(page, searchTool);
+test("a checked card appears during explanation and stop catches up the same answer", async ({ page }) => {
+  const state = await backend(page);
+  const scope = { sessionId: "session-1", contextVersion: "context-session-1", executionId: "run-session-1" };
+  const suggestions = [{ type: "SQL_SUGGESTION", candidateId: "checked", sql: proposal, text: "" }];
+  const events = [
+    { sequence: 1, type: "TEXT", text: "仅汇总已支付订单。" },
+    { sequence: 2, type: "TOOL", tool: { callId: "1", name: "propose_sql", status: "SUCCEEDED", parameters: {}, outcome: "NOT_RUN" } },
+    { sequence: 3, type: "TEXT", text: "金额按订单计算" },
+    { sequence: 4, type: "CANCELLED", error: "cancelled" },
+  ];
+  let stopped = false;
+  await page.route("**/executions/*/events**", route => {
+    const cursor = stopped ? 4 : 2;
+    const after = Number(new URL(route.request().url()).searchParams.get("after"));
+    return route.fulfill({ json: {
+      ...scope, suggestions, cursor, status: stopped ? "CANCELLED" : "RUNNING",
+      events: events.slice(after, cursor),
+    } });
   });
-}
+  await page.route("**/executions/*/stop?*", route => {
+    stopped = true;
+    return route.fulfill({ json: { ...scope, suggestions, status: "CANCELLED", cursor: 4, events: events.slice(3) } });
+  });
+  await enter(page);
+  await expand(page);
+  await ask(page, "解释并优化这段 SQL");
+  const article = control(page, "panel").getByRole("article");
+  const apply = control(page, "apply");
+  const reference = control(page, "reference");
+  const copy = article.getByRole("button", { name: "复制 SQL" });
+  await expect(article.locator(".suggestion-code")).toContainText(proposal);
+  await expect(article.locator(".tool-step > summary")).toContainText("建议 SQL（未运行）");
+  await expect(apply).toHaveText("回答生成中");
+  await expect(apply).toContainClass("is-loading");
+  const loadingWidth = (await apply.boundingBox()).width;
+  await expect(apply).toBeDisabled();
+  await expect(reference).toBeDisabled();
+  await expect(copy).toBeDisabled();
+  await control(page, "stop").click();
+  await expect(article.locator(".assistant-answer")).toHaveText(["仅汇总已支付订单。", "金额按订单计算"]);
+  await expect(article.locator(".suggestion-code")).toHaveCount(1);
+  await expect(apply).toHaveText("应用到当前草稿");
+  await expect(apply).not.toContainClass("is-loading");
+  expect((await apply.boundingBox()).width).toBe(loadingWidth);
+  await expect(apply).toBeEnabled();
+  await expect(reference).toBeEnabled();
+  await expect(copy).toBeEnabled();
+  await expect(article.getByRole("alert")).toBeVisible();
+  expect(state.starts).toBe(1);
+  expect(state.checks).toBe(0);
+  await assertUnrun(page, state);
+});
 
 test("a truncated response keeps its partial SQL explanation and gives the reason", async ({ page }) => {
   await backend(page, { truncated: true });

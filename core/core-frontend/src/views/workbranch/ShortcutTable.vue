@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import icon_collection_outlined from '@/assets/svg/icon_collection_outlined.svg'
 import visualStar from '@/assets/svg/visual-star.svg'
 import icon_searchOutline_outlined from '@/assets/svg/icon_search-outline_outlined.svg'
@@ -591,6 +592,7 @@ const getEmptyDesc = (): string => {
   <el-empty
     class="dashboard-type"
     v-else
+    :image="emptyStateIcons['no-permission']"
     :description="t('work_branch.administrator_for_authorization')"
   />
   <TabPane v-if="appStore.getXpackValid" @loaded="loadedDataFilling" />

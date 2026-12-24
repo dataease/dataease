@@ -1,7 +1,6 @@
 package io.dataease.ai.scene.visualization;
 
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
-import io.dataease.ai.scene.calc.CalcFieldExpression;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
 import io.dataease.api.chart.request.ChartCalcFieldValidateRequest;
 import io.dataease.chart.manage.ChartDataManage;
@@ -49,7 +48,7 @@ public class NativePivotFormulas {
             try {
                 // The scalar parser admits only its supported functions, literals and verified field references.
                 // The native Provider receives a reconstructed expression, never model-authored SQL.
-                formula = CalcFieldExpression.bindPivot(input, token -> {
+                formula = PivotFormulaExpression.bind(input, token -> {
                     String id = encode ? token : field.apply(token);
                     if (id == null || encode && field.apply(id) == null) throw invalid();
                     return id;

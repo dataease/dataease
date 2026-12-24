@@ -5,18 +5,12 @@ import dvMin from '@/assets/svg/dv-min.svg'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { storeToRefs } from 'pinia'
 import { ref, onMounted, onUnmounted, nextTick } from 'vue'
-import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
-import {
-  changeSizeWithScale,
-  changeSizeWithScaleAdaptor
-} from '@/utils/changeComponentsSizeWithScale'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import { useI18n } from '@/hooks/web/useI18n'
 import { debounce } from 'lodash-es'
 
 const dvMainStore = dvMainStoreWithOut()
 const { canvasStyleData, editMode } = storeToRefs(dvMainStore)
-const snapshotStore = snapshotStoreWithOut()
 const scale = ref(60)
 const { t } = useI18n()
 
@@ -26,7 +20,6 @@ const emitRenderChartAll = debounce(() => {
 }, 300)
 
 const handleScaleChange = () => {
-  snapshotStore.recordSnapshotCache('handleScaleChange')
   // 画布比例设一个最小值，不能为 0
   scale.value = ~~scale.value || 10
   scale.value = scale.value < 10 ? 10 : scale.value

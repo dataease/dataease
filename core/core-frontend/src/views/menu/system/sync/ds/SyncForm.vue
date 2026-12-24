@@ -85,9 +85,9 @@ const getDsDirList = async () => {
 }
 watch(syncTargetToDatasourceFormVisible, visible => {
   if (visible) {
-    request.value = undefined
     getDsDirList()
   } else {
+    request.value = undefined
     directoryRequest++
   }
 })

@@ -39,31 +39,71 @@ public final class AiConversationDtos {
     public record Open(@NotBlank @Pattern(regexp = "sql|dataset-sql|dataset-calc-field|visualization-design|visualization-read") String scene,
                        @Pattern(regexp = "(?:[0-9]{1,20}|" + AiVisualizationDtos.UNSAVED_CANVAS + ")?") String resourceId,
                        @NotBlank @Size(max = 100) String editorId,
-                       @Size(max = 30000) String sql, @Size(max = 100) String openKey,
+                       // Admission checks the 30,000-character limit so lookups can replay the same refusal.
+                       String sql, @Size(max = 100) String openKey,
                        @Size(max = 100) String previousSessionId, Boolean isCross,
                        @Size(max = 64) java.util.List<@NotBlank @Size(max = 256) String> systemVariableNames, @Valid SqlPreview preview, CalcFieldDraft calcField,
-                       @Size(max = 100) String previousExecutionId, AiVisualizationDtos.Open visualization, AiVisualizationDtos.Read interpretation,
-                       @Valid SuggestionReference suggestionReference) {
+                       @Size(max = 100) String previousExecutionId, @Valid SuggestionReference suggestionReference,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) Boolean lookupOnly,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) String sqlVariableDetails,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) Long datasetId,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) java.util.UUID datasetDraftId,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 64)
+                       java.util.Map<@NotBlank @Size(max = 256) String, @NotBlank @Size(max = 64) String> systemVariableIds,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) AiVisualizationDtos.Open visualization,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) AiVisualizationDtos.Read interpretation) {
         public Open(String scene, String resourceId, String editorId, String sql, String openKey, String previousSessionId, Boolean isCross,
-                    java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField,
-                    String previousExecutionId, AiVisualizationDtos.Open visualization, AiVisualizationDtos.Read interpretation) {
+                    java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField, String previousExecutionId,
+                    AiVisualizationDtos.Open visualization, AiVisualizationDtos.Read interpretation, SuggestionReference suggestionReference) {
+            this(scene, resourceId, editorId, sql, openKey, previousSessionId, isCross, systemVariableNames, preview, calcField,
+                    previousExecutionId, suggestionReference, null, null, null, null, null, visualization, interpretation);
+        }
+        public Open(String scene, String resourceId, String editorId, String sql, String openKey, String previousSessionId, Boolean isCross,
+                    java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField, String previousExecutionId,
+                    AiVisualizationDtos.Open visualization, AiVisualizationDtos.Read interpretation) {
             this(scene, resourceId, editorId, sql, openKey, previousSessionId, isCross, systemVariableNames, preview, calcField,
                     previousExecutionId, visualization, interpretation, null);
         }
         public Open(String scene, String resourceId, String editorId, String sql, String openKey, String previousSessionId, Boolean isCross,
-                    java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField,
-                    String previousExecutionId, AiVisualizationDtos.Open visualization) {
-            this(scene, resourceId, editorId, sql, openKey, previousSessionId, isCross, systemVariableNames, preview, calcField, previousExecutionId, visualization, null);
+                    java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField, String previousExecutionId,
+                    AiVisualizationDtos.Open visualization) {
+            this(scene, resourceId, editorId, sql, openKey, previousSessionId, isCross, systemVariableNames, preview, calcField,
+                    previousExecutionId, visualization, null);
         }
         public Open(String scene, String resourceId, String editorId, String sql, String openKey, String previousSessionId, Boolean isCross,
-                    java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField,
-                    String previousExecutionId, SuggestionReference suggestionReference) {
+                    java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField, String previousExecutionId,
+                    SuggestionReference suggestionReference, Boolean lookupOnly, String sqlVariableDetails, Long datasetId,
+                    java.util.UUID datasetDraftId, java.util.Map<String, String> systemVariableIds) {
             this(scene, resourceId, editorId, sql, openKey, previousSessionId, isCross, systemVariableNames, preview, calcField,
-                    previousExecutionId, null, null, suggestionReference);
+                    previousExecutionId, suggestionReference, lookupOnly, sqlVariableDetails, datasetId, datasetDraftId, systemVariableIds, null, null);
+        }
+        public Open(String scene, String resourceId, String editorId, String sql, String openKey, String previousSessionId, Boolean isCross,
+                    java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField, String previousExecutionId,
+                    SuggestionReference suggestionReference, Boolean lookupOnly, String sqlVariableDetails, Long datasetId, java.util.UUID datasetDraftId) {
+            this(scene, resourceId, editorId, sql, openKey, previousSessionId, isCross, systemVariableNames, preview, calcField,
+                    previousExecutionId, suggestionReference, lookupOnly, sqlVariableDetails, datasetId, datasetDraftId, null);
+        }
+        public Open(String scene, String resourceId, String editorId, String sql, String openKey, String previousSessionId, Boolean isCross,
+                    java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField, String previousExecutionId,
+                    SuggestionReference suggestionReference, Boolean lookupOnly, String sqlVariableDetails) {
+            this(scene, resourceId, editorId, sql, openKey, previousSessionId, isCross, systemVariableNames, preview, calcField,
+                    previousExecutionId, suggestionReference, lookupOnly, sqlVariableDetails, null, null);
+        }
+        public Open(String scene, String resourceId, String editorId, String sql, String openKey, String previousSessionId, Boolean isCross,
+                    java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField, String previousExecutionId,
+                    SuggestionReference suggestionReference, Boolean lookupOnly) {
+            this(scene, resourceId, editorId, sql, openKey, previousSessionId, isCross, systemVariableNames, preview, calcField,
+                    previousExecutionId, suggestionReference, lookupOnly, null);
+        }
+        public Open(String scene, String resourceId, String editorId, String sql, String openKey, String previousSessionId, Boolean isCross,
+                    java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField, String previousExecutionId,
+                    SuggestionReference suggestionReference) {
+            this(scene, resourceId, editorId, sql, openKey, previousSessionId, isCross, systemVariableNames, preview, calcField,
+                    previousExecutionId, suggestionReference, null);
         }
         public Open(String scene, String resourceId, String editorId, String sql, String openKey, String previousSessionId, Boolean isCross,
                     java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField, String previousExecutionId) {
-            this(scene, resourceId, editorId, sql, openKey, previousSessionId, isCross, systemVariableNames, preview, calcField, previousExecutionId, null, null);
+            this(scene, resourceId, editorId, sql, openKey, previousSessionId, isCross, systemVariableNames, preview, calcField, previousExecutionId, (SuggestionReference) null);
         }
         public Open(String scene, String resourceId, String editorId, String sql, String openKey, String previousSessionId, Boolean isCross,
                     java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField) {
@@ -104,9 +144,15 @@ public final class AiConversationDtos {
                                   @JsonInclude(JsonInclude.Include.NON_NULL) Integer candidateNumber) {
         public GenerationBasis(BasisKind kind, Integer number, boolean matchesDraft) { this(kind, number, matchesDraft, null); }
     }
+    /** A shortcut reported by the editor. Its label and number are conversational input only. */
+    public record ReplyChoice(int answerNumber, int optionNumber, @NotBlank @Size(max = 30000) String text) {}
     public record Turn(@NotBlank @Size(max = 100) String contextVersion,
-                       @NotBlank @Size(max = 30000) String text, @Size(max = 100) String submissionKey, GenerationBasis generationBasis,
-                       @Size(max = 64) String subscription) {
+                       // Both turn paths enforce the same 30,000-character limit in the conversation service.
+                       @NotBlank String text, @Size(max = 100) String submissionKey, GenerationBasis generationBasis,
+                       @Size(max = 64) String subscription, @Valid @JsonInclude(JsonInclude.Include.NON_NULL) ReplyChoice choice) {
+        public Turn(String contextVersion, String text, String submissionKey, GenerationBasis generationBasis, String subscription) {
+            this(contextVersion, text, submissionKey, generationBasis, subscription, null);
+        }
         public Turn(String contextVersion, String text, String submissionKey, GenerationBasis generationBasis) {
             this(contextVersion, text, submissionKey, generationBasis, null);
         }
@@ -126,7 +172,12 @@ public final class AiConversationDtos {
     }
     public record RecoveryProgress(String stepId, String stepKind, int technicalRetries, int corrections, String reason) { }
     public record Execution(String sessionId, String executionId, String contextVersion, String status, long deadline, Session context,
-                            String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery) {
+                            String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery,
+                            Long acceptedAt, Long queueDeadline, Long startedAt, String question) {
+        public Execution(String sessionId, String executionId, String contextVersion, String status, long deadline, Session context,
+                         String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery) {
+            this(sessionId, executionId, contextVersion, status, deadline, context, taskId, attemptId, attemptNumber, sourceAttemptId, retryEligible, recovery, null, null, null, null);
+        }
         public Execution(String sessionId, String executionId, String contextVersion, String status, long deadline, Session context,
                          String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible) {
             this(sessionId, executionId, contextVersion, status, deadline, context, taskId, attemptId, attemptNumber, sourceAttemptId, retryEligible, null);
@@ -180,19 +231,33 @@ public final class AiConversationDtos {
     }
     public record Result(String type, String text, String sql, String resourceId, String resourceName,
                          String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence, CalcFieldSuggestion calcField,
-                         @JsonInclude(JsonInclude.Include.NON_NULL) AiVisualizationDtos.Plan visualization,
-                         @JsonInclude(JsonInclude.Include.NON_NULL) String candidateId) {
+                         @JsonInclude(JsonInclude.Include.NON_NULL) String candidateId,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) String sqlValidation,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) String sqlValidationReason,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) AiVisualizationDtos.Plan visualization) {
         public Result(String type, String text, String sql, String resourceId, String resourceName,
-                      String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence, CalcFieldSuggestion calcField,
-                      String candidateId) {
-            this(type, text, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence, calcField, null, candidateId);
+                      String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence,
+                      CalcFieldSuggestion calcField, AiVisualizationDtos.Plan visualization, String candidateId) {
+            this(type, text, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence, calcField,
+                    candidateId, null, null, visualization);
+        }
+        public Result(String type, String text, String sql, String resourceId, String resourceName,
+                      String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence,
+                      CalcFieldSuggestion calcField, String candidateId, String sqlValidation, String sqlValidationReason) {
+            this(type, text, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence, calcField,
+                    candidateId, sqlValidation, sqlValidationReason, null);
+        }
+        public Result(String type, String text, String sql, String resourceId, String resourceName,
+                      String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence,
+                      CalcFieldSuggestion calcField, String candidateId) {
+            this(type, text, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence, calcField, candidateId, null, null);
         }
         public Result(String type, String text, String sql, String resourceId, String resourceName,
                       String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence, CalcFieldSuggestion calcField) {
             this(type, text, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence, calcField, null);
         }
         public Result asCandidate(String id, String answer) {
-            return new Result(type, answer, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence, calcField, visualization, id);
+            return new Result(type, answer, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence, calcField, id, sqlValidation, sqlValidationReason, visualization);
         }
         public Result(String type, String text, String sql, String resourceId, String resourceName,
                       String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence) {
@@ -217,7 +282,20 @@ public final class AiConversationDtos {
     public record Metering(long elapsedMillis, Long inputTokens, Long outputTokens, String usageStatus) { }
     public record Events(String sessionId, String executionId, String contextVersion, String status, long cursor, java.util.List<Event> events, Result result,
                          String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery, Metering metering,
-                         @JsonInclude(JsonInclude.Include.NON_EMPTY) java.util.List<Result> suggestions) {
+                         @JsonInclude(JsonInclude.Include.NON_EMPTY) java.util.List<Result> suggestions, Long acceptedAt, Long queueDeadline, Long startedAt, Long deadline,
+                         String question, @JsonInclude(JsonInclude.Include.NON_NULL) String diagnosticId) {
+        public Events(String sessionId, String executionId, String contextVersion, String status, long cursor, java.util.List<Event> events, Result result,
+                      String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery, Metering metering,
+                      java.util.List<Result> suggestions, Long acceptedAt, Long queueDeadline, Long startedAt, Long deadline, String question) {
+            this(sessionId, executionId, contextVersion, status, cursor, events, result, taskId, attemptId, attemptNumber, sourceAttemptId, retryEligible,
+                    recovery, metering, suggestions, acceptedAt, queueDeadline, startedAt, deadline, question, null);
+        }
+        public Events(String sessionId, String executionId, String contextVersion, String status, long cursor, java.util.List<Event> events, Result result,
+                      String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery, Metering metering,
+                      java.util.List<Result> suggestions) {
+            this(sessionId, executionId, contextVersion, status, cursor, events, result, taskId, attemptId, attemptNumber, sourceAttemptId, retryEligible, recovery,
+                    metering, suggestions, null, null, null, null, null);
+        }
         public Events(String sessionId, String executionId, String contextVersion, String status, long cursor, java.util.List<Event> events, Result result,
                       String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery, Metering metering) {
             this(sessionId, executionId, contextVersion, status, cursor, events, result, taskId, attemptId, attemptNumber, sourceAttemptId, retryEligible, recovery, metering, java.util.List.of());

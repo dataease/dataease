@@ -1,4 +1,5 @@
 import {
+  ColorKit,
   CustomCommandExecutionError,
   Disposable,
   ICommandService,
@@ -8,6 +9,8 @@ import {
   type IMutationInfo,
   ObjectMatrix
 } from '@univerjs/core'
+import type { IColorPickerProps } from '@univerjs/design'
+import { EditorColorPicker } from '@univerjs/docs-ui'
 import {
   type ISetRangeValuesMutationParams,
   SetRangeValuesMutation,
@@ -61,6 +64,40 @@ import {
 import { SpreadsheetModeService } from '../../../services/spreadsheet-mode.service'
 import { TableUserStyleService } from '../../DataEaseRuntimePlugin/services/table'
 import { DATAEASE_BLOCKED_PROTECTION_COMMAND_IDS } from '../config/protection-config'
+
+function parsePickerColor(value?: string): ColorKit | undefined {
+  if (!value) return
+
+  try {
+    const color = new ColorKit(value)
+    if (!color.isValid) return
+
+    // ColorKit 对部分异常色值仍会返回 isValid，需排除 NaN 和越界通道。
+    const { r, g, b } = color.toRgb()
+    const validRgb = [r, g, b].every(
+      channel => Number.isInteger(channel) && channel >= 0 && channel <= 255
+    )
+    const alpha = color.getAlpha()
+    if (validRgb && alpha >= 0 && alpha <= 1) return color
+  } catch {
+    // 残缺的颜色字符串可能触发解析异常，交给选择器使用默认色。
+    return
+  }
+}
+
+function normalizeColorPickerProps(props: IColorPickerProps): IColorPickerProps {
+  // 网页粘贴的字色和背景色可能是 RGB 字符串，仅在打开面板时适配原生选择器的格式。
+  const color = parsePickerColor(props.value)
+  const useRgba = props.format === 'rgba' || (color?.getAlpha() ?? 1) < 1
+  return {
+    ...props,
+    format: useRgba ? 'rgba' : 'hex',
+    value: useRgba ? color?.toRgbString() : color?.toHexString(),
+    onChange: value => {
+      if (parsePickerColor(value)) props.onChange?.(value)
+    }
+  }
+}
 
 export class DataEaseToolbarUIController extends Disposable {
   constructor(
@@ -178,6 +215,14 @@ export class DataEaseToolbarUIController extends Disposable {
     )
     const insertIcon = this.componentManager.get('DataEaseInsertIcon')
     const { createElement } = this.componentManager.reactUtils
+    this.disposeWithMe(
+      this.componentManager.register(
+        EditorColorPicker.componentKey,
+        (props: IColorPickerProps) =>
+          createElement(EditorColorPicker, normalizeColorPickerProps(props)),
+        { override: true }
+      )
+    )
     // 复用 Vue 适配器，并由当前 Univer 实例提供语言，避免与页面语言状态分离。
     this.disposeWithMe(
       this.iconManager.register('DataEaseInsertIcon', props =>

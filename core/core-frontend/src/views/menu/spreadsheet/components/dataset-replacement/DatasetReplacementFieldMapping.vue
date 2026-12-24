@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { computed, ref } from 'vue'
 import { Search } from '@element-plus/icons-vue'
 import { useI18n } from '@/hooks/web/useI18n'
@@ -26,9 +27,10 @@ const targetKeywords = ref<Record<string, string>>({})
 const visibleFields = computed(() => {
   const text = keyword.value.trim().toLowerCase()
   if (!text) return props.mapping.fields
-  return props.mapping.fields.filter(item =>
-    item.source.name.toLowerCase().includes(text) ||
-    item.target?.name.toLowerCase().includes(text)
+  return props.mapping.fields.filter(
+    item =>
+      item.source.name.toLowerCase().includes(text) ||
+      item.target?.name.toLowerCase().includes(text)
   )
 })
 
@@ -164,6 +166,7 @@ const handleTargetVisibleChange = (fieldKey: string, visible: boolean) => {
       </div>
       <el-empty
         v-else
+        :image="emptyStateIcons['no-results']"
         :description="t('spreadsheet.dataset_replacement.no_search_result')"
         :image-size="72"
       />

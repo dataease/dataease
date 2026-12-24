@@ -155,7 +155,7 @@ if (showSystem.value) {
   >
     <div class="uinfo-container">
       <div class="uinfo-header de-container">
-        <span class="uinfo-name">{{ name }}</span>
+        <span class="uinfo-name" :title="name">{{ name }}</span>
         <span class="uinfo-id">{{ `ID: ${uid}` }}</span>
       </div>
       <el-divider />
@@ -263,6 +263,9 @@ if (showSystem.value) {
       font-size: 14px;
       font-weight: 500;
       color: #1f2329;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .uinfo-id {
       font-size: 14px;

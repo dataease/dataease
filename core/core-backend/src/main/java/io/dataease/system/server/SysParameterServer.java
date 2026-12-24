@@ -10,6 +10,7 @@ import io.dataease.constant.XpackSettingConstants;
 import io.dataease.i18n.LanguageUtils;
 import io.dataease.system.dao.auto.entity.CoreSysSetting;
 import io.dataease.system.manage.SysParameterManage;
+import io.dataease.utils.ImageContentGuard;
 import jakarta.annotation.Resource;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
@@ -77,6 +78,7 @@ public class SysParameterServer implements SysParameterApi {
         Map<String, Object> map = new HashMap<>();
         map.put(XpackSettingConstants.DEFAULT_SORT, "1");
         map.put(XpackSettingConstants.EMBEDDED_EXPORT_MODE, "sync");
+        map.put("image.maxFileSizeMb", ImageContentGuard.maxFileSizeMb());
 
         List<SettingItemVO> settingItemVOS = queryBasicSetting();
         for (SettingItemVO settingItemVO : settingItemVOS) {

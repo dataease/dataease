@@ -1,6 +1,7 @@
 package io.dataease.api.sync.summary.api;
 
 import io.dataease.auth.DeApiPath;
+import io.dataease.auth.DePermit;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -17,9 +18,11 @@ import static io.dataease.constant.AuthResourceEnum.SUMMARY;
 public interface SummaryApi {
 
     @GetMapping("/resourceCount")
+    @DePermit("m:read")
     Map<String, Long> resourceCount();
 
     @PostMapping("/logChartData")
+    @DePermit("m:read")
     Map<String, Object> logChartData(@RequestBody String executeTaskLogDate);
 
 

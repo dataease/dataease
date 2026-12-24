@@ -33,19 +33,19 @@ public final class DatasetSqlDialectSessionRegression {
                 return new TableFields(table, List.of(new Field("created_at", "DATE", "")));
             }
             @Override public Datasource resolve(String id) {
-                return new Datasource(id, "orders", "same-source-revision", "orders_fixture");
+                return new Datasource(id, "orders", "same-source-revision", "11".equals(id) ? "orders_fixture" : "mysql");
             }
         };
         var dialects = new AiQueryDialect(new EngineManage(), plugins);
         var scene = new AiDatasetSqlScene(metadata, dialects,
                 new DatasetSqlSemanticTools(metadata, DatasetSqlSemanticRegression.registry()),
-                DatasetSqlRelationRegression.registry(List.of()));
+                DatasetSqlRelationRegression.registry(List.of()), DatasetSqlPreviewRegression.assistantPreview());
         Context single = open(scene, false);
         Context cross = open(scene, true);
         var turn = scene.beginTurn(single, "Show the month of created_at from orders");
         turn.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE);
         var offered = turn.execute("propose_sql", Map.of("sql", "SELECT MONTH(created_at) FROM orders"), () -> {}, Long.MAX_VALUE);
-        if (!offered.contains("NOT_RUN")) throw new AssertionError("Expected an unrun MySQL proposal");
+        if (!offered.contains("PREVIEW_PASS")) throw new AssertionError("Expected a previewed MySQL proposal");
         scene.authorize(single);
 
         var monthly = Map.of("topic", "monthly");
@@ -81,6 +81,6 @@ public final class DatasetSqlDialectSessionRegression {
     }
 
     private static Context open(AiDatasetSqlScene scene, boolean cross) {
-        return scene.resolve(new Open("dataset-sql", "11", "node", "", null, null, cross));
+        return scene.resolve(new Open("dataset-sql", cross ? "12" : "11", "node", "", null, null, cross));
     }
 }

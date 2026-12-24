@@ -2,7 +2,6 @@ package io.dataease.ai.scene.sql;
 
 import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
-import io.dataease.ai.support.AiErrors;
 import io.dataease.ai.support.AiPromptResources;
 import io.dataease.ai.tool.AiTool;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
@@ -38,7 +37,7 @@ final class DatasetSqlGuide {
             if (example == null) {
                 if (dialect.modelOnly()) return AiToolProtocol.result(guide);
                 var article = dialect.topics().get(topic);
-                if (article == null) throw AiErrors.error("invalid");
+                if (article == null) throw AiToolProtocol.invalidArgumentValue();
                 // Retain the two legacy response keys. Other IDs can coincide with metadata keys.
                 guide.put("date".equals(topic) || "identifiers".equals(topic) ? topic : "body", article.body());
                 return AiToolProtocol.result(guide);
