@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ResourceMoveDialog from '@/views/common/ResourceMoveDialog.vue'
+import aiCreate from '@/assets/svg/ai-authoring-create.svg'
 import dvAi from '@/assets/svg/dv-ai.svg'
 import { getAiAvailability } from '@/api/aiConversation'
 import { useUserStoreWithOut } from '@/store/modules/user'
@@ -175,9 +176,7 @@ const aiAvailable = ref(false)
 const aiDestination = ref<{ pid?: string }>()
 const aiUser = useUserStoreWithOut()
 const aiCreateLabel = computed(() =>
-  t(
-    curCanvasType.value === 'dataV' ? 'ai_authoring.create_screen' : 'ai_authoring.create_dashboard'
-  )
+  t(curCanvasType.value === 'dataV' ? 'ai_authoring.create_screen' : 'ai_authoring.chat.create')
 )
 let aiAvailabilityRead: AbortController | undefined
 async function refreshAiAvailability() {
@@ -207,28 +206,27 @@ watch(
   }
 )
 
-const resourceTypeList = computed(() => {
-  const list = [
-    {
-      label: t('work_branch.new_empty'), //'空白新建',
-      svgName: dvSvgType.value,
-      command: 'newLeaf'
-    },
-    {
-      label: t('work_branch.new_using_template'),
-      svgName: dvUseTemplate,
-      command: 'newFromTemplate'
-    },
-    ...(aiAvailable.value ? [{ label: aiCreateLabel.value, svgName: dvAi, command: 'newAi' }] : []),
-    {
-      label: t('work_branch.new_folder'), //'新建文件夹'
-      divided: true,
-      svgName: dvFolder,
-      command: 'newFolder'
-    }
-  ]
-  return list
+const createOptions = computed(() => {
+  const blank = { label: t('work_branch.new_empty'), svgName: dvSvgType.value, command: 'newLeaf' }
+  const template = {
+    label: t('work_branch.new_using_template'),
+    svgName: dvUseTemplate,
+    command: 'newFromTemplate'
+  }
+  if (!aiAvailable.value) return [blank, template]
+  const dashboard = curCanvasType.value === 'dashboard'
+  const ai = { label: aiCreateLabel.value, svgName: dashboard ? aiCreate : dvAi, command: 'newAi' }
+  return dashboard ? [blank, ai, template] : [blank, template, ai]
 })
+const resourceTypeList = computed(() => [
+  ...createOptions.value,
+  {
+    label: t('work_branch.new_folder'),
+    divided: true,
+    svgName: dvFolder,
+    command: 'newFolder'
+  }
+])
 const { handleDrop, allowDrop, handleDragStart } = treeDraggbleChart(
   state,
   'resourceTree',
@@ -519,12 +517,22 @@ const addOperation = (
 ) => {
   // 新建子节点的操作流程为先进行创建 后面选择所在目录
   if (cmd === 'newAi') {
-    if (aiAvailable.value && (data ? !data.leaf && data.weight >= 7 : rootManage.value)) {
+    if (
+      !aiAvailable.value ||
+      isEmbedded.value ||
+      !(data ? !data.leaf && data.weight >= 7 : rootManage.value)
+    )
+      return
+    if (curCanvasType.value === 'dataV') {
       aiDestination.value = { pid: data ? String(data.id) : undefined }
+      return
     }
-  } else if (cmd === 'newLeaf') {
+  }
+  if (cmd === 'newLeaf' || cmd === 'newAi') {
     const baseUrl =
-      curCanvasType.value === 'dataV' ? '#/dvCanvas?opt=create' : '#/dashboard?opt=create'
+      curCanvasType.value === 'dataV'
+        ? '#/dvCanvas?opt=create'
+        : '#/dashboard?opt=create' + (cmd === 'newAi' ? '&createType=ai' : '')
     let newWindow = null
     if (isEmbedded.value) {
       embeddedStore.clearState()
@@ -763,23 +771,18 @@ defineExpose({
             </el-icon>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item @click="addOperation('newLeaf', null, 'leaf', true)">
-                  <el-icon :class="`handle-icon color-${curCanvasType}`">
-                    <Icon><component class="svg-icon" :is="dvSvgType"></component></Icon>
+                <el-dropdown-item
+                  v-for="item in createOptions"
+                  :key="item.command"
+                  @click="addOperation(item.command, null, 'leaf', true)"
+                >
+                  <el-icon
+                    class="handle-icon"
+                    :class="item.command === 'newLeaf' && `color-${curCanvasType}`"
+                  >
+                    <Icon><component class="svg-icon" :is="item.svgName" /></Icon>
                   </el-icon>
-                  {{ t('work_branch.new_empty') }}
-                </el-dropdown-item>
-                <el-dropdown-item @click="addOperation('newFromTemplate', null, 'leaf', true)">
-                  <el-icon class="handle-icon">
-                    <Icon name="dv-use-template"><dvUseTemplate class="svg-icon" /></Icon>
-                  </el-icon>
-                  {{ t('work_branch.new_using_template') }}
-                </el-dropdown-item>
-                <el-dropdown-item v-if="aiAvailable" @click="addOperation('newAi')">
-                  <el-icon class="handle-icon"
-                    ><Icon><dvAi class="svg-icon" /></Icon
-                  ></el-icon>
-                  {{ aiCreateLabel }}
+                  {{ item.label }}
                 </el-dropdown-item>
               </el-dropdown-menu>
             </template>

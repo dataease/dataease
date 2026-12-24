@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.ai.support.AiPromptResources;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Chart;
@@ -21,14 +22,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
-/** Geometry-only delegation for a reviewed plan from the native creation wizard. */
+/** Geometry-only delegation for a reviewed editor or wizard creation plan. */
 final class CreationLayoutAgent {
     private static final String INSTRUCTION = AiPromptResources.read("creation-layout-agent.md");
     private static final String RECOVER_ROWS = AiPromptResources.read("creation-layout-agent-recover-rows.md");
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
-    // The wizard uses the native default canvas and the row sizing rules in creationLayout.ts.
+    // Native design viewport and row sizing rules in creationLayout.ts.
     private static final int WIDTH = 1920;
     private static final int HEIGHT = 1080;
     private static final int COLUMNS = 72;
@@ -97,10 +98,16 @@ final class CreationLayoutAgent {
         directory.put("canvas", canvas);
         directory.put("pageTitle", plan.name());
         directory.put("layoutPreference", plan.layout());
-        directory.put("charts", plan.charts().stream()
-                .map(c -> Map.of("key", c.key(), "title", c.title(), "type", c.type(),
-                        "dimensions", c.dimensions() == null ? 0 : c.dimensions().size(),
-                        "metrics", c.metrics() == null ? 0 : c.metrics().size())).toList());
+        directory.put("charts", plan.charts().stream().map(chart -> {
+            var tile = new LinkedHashMap<String, Object>();
+            tile.put("key", chart.key());
+            tile.put("title", chart.title());
+            tile.put("type", chart.type());
+            tile.put("dimensions", chart.dimensions() == null ? 0 : chart.dimensions().size());
+            tile.put("metrics", chart.metrics() == null ? 0 : chart.metrics().size());
+            if (chart.limit() != null) tile.put("limit", chart.limit());
+            return tile;
+        }).toList());
         directory.put("queryTitles", plan.queries() == null ? List.of() : plan.queries().stream().map(Query::title).toList());
         return directory;
     }
@@ -116,19 +123,35 @@ final class CreationLayoutAgent {
         var conflicts = new HashSet<String>();
         for (var hint : hints) {
             String key = hint.path("key").textValue();
+            String type = hint.path("type").textValue();
             String quote = hint.path("quote").textValue();
             var value = hint.path("position");
-            if (!keys.contains(key) || quote == null || quote.isBlank() || quote.length() > 1000 || !userText.contains(quote)
-                    || hint.size() != (hint.has("equalWidth") ? 4 : 3)
+            if ((key == null) == (type == null)) continue;
+            boolean fullWidth = hint.path("fullWidth").isBoolean() && hint.get("fullWidth").booleanValue();
+            boolean positioned = "last".equals(value.textValue()) || value.isIntegralNumber() && value.canConvertToInt()
+                    && value.intValue() >= 1 && value.intValue() <= keys.size();
+            int expected = 2 + (positioned ? 1 : 0) + (hint.has("equalWidth") ? 1 : 0) + (hint.has("fullWidth") ? 1 : 0);
+            if (quote == null || quote.isBlank() || quote.length() > 1000 || !userText.contains(quote)
+                    || hint.size() != expected || !(positioned || fullWidth)
                     || hint.has("equalWidth") && !hint.get("equalWidth").isBoolean()
-                    || !("last".equals(value.textValue()) || value.isIntegralNumber() && value.canConvertToInt()
-                    && value.intValue() >= 1 && value.intValue() <= keys.size())) continue;
-            var prior = byKey.putIfAbsent(key, hint);
-            if (prior != null && !prior.get("position").equals(value)) conflicts.add(key);
+                    || hint.has("fullWidth") && !hint.get("fullWidth").isBoolean()) continue;
+            // A semantic group selected by the model expands only over this validated plan.
+            // The layout agent and fallback both receive the same concrete component keys.
+            var targets = type == null ? List.of(key) : plan.charts().stream()
+                    .filter(chart -> type.equals(chart.type())).map(Chart::key).toList();
+            for (String target : targets) {
+                if (!keys.contains(target)) continue;
+                var anchor = JSON.createObjectNode().put("key", target).put("quote", quote);
+                if (positioned) anchor.set("position", value);
+                if (fullWidth) anchor.put("fullWidth", true);
+                if (hint.has("equalWidth")) anchor.set("equalWidth", hint.get("equalWidth"));
+                var prior = byKey.putIfAbsent(target, anchor);
+                if (prior != null && !prior.path("position").equals(value)) conflicts.add(target);
+            }
         }
         // A filter occupies a whole row. Contradictory claims have no actionable shared placement.
         var filter = byKey.get("$query");
-        if (filter != null && !conflicts.contains("$query")) {
+        if (filter != null && filter.has("position") && !conflicts.contains("$query")) {
             for (var entry : byKey.entrySet()) {
                 if (!"$query".equals(entry.getKey()) && !conflicts.contains(entry.getKey())
                         && filter.get("position").equals(entry.getValue().get("position"))) {
@@ -141,8 +164,62 @@ final class CreationLayoutAgent {
         return accepted;
     }
 
-    static String instruction(JsonNode authorRows) {
-        return authorRows == null || authorRows.isEmpty() ? INSTRUCTION + "\n\n" + RECOVER_ROWS : INSTRUCTION;
+    static String instruction() {
+        return INSTRUCTION + "\n\n" + RECOVER_ROWS;
+    }
+
+    // Bind the quoted instructions independently to the completed chart directory. A key guessed
+    // while planning content must not bias the layout pass or override a corroborated correction.
+    static Map<JsonNode, Integer> rowHints(JsonNode anchors) {
+        var hints = new LinkedHashMap<JsonNode, Integer>();
+        if (anchors != null) for (var anchor : anchors) {
+            ObjectNode hint = anchor.deepCopy();
+            hint.remove("key");
+            hints.merge(hint, 1, Integer::sum);
+        }
+        return hints;
+    }
+
+    private static JsonNode reviewedRows(JsonNode content, JsonNode layout, String text, Plan plan,
+                                         TreeMap<Integer, List<Chart>> rows, Integer queryRow) {
+        var review = requirements(layout.get("authorRows"), text, plan);
+        if (content == null || content.isEmpty()) return review;
+        // Match the exact evidence, position, width and group size. A partial review cannot
+        // drop a group member or turn a quoted instruction into a different requirement.
+        if (layout.has("authorRows")) {
+            var verified = rowHints(review);
+            return verified.entrySet().containsAll(rowHints(content).entrySet()) ? review : content;
+        }
+        // Older replies can express an exclusive placement directly on a slot. Only trust
+        // an explicit fullWidth annotation at the requested physical row, never a lone chart
+        // by itself. Do not infer a target from chart names, ranked values or request words.
+        if (queryRow != null && rows.containsKey(queryRow)) return content;
+        var declared = new HashSet<String>();
+        for (var slot : layout.path("slots")) {
+            if (slot.path("fullWidth").asBoolean(false)) declared.add(slot.get("key").textValue());
+        }
+        if (declared.isEmpty()) return content;
+        var occupied = new HashSet<String>();
+        var positions = new HashMap<JsonNode, Integer>();
+        for (var anchor : content) {
+            occupied.add(anchor.get("key").textValue());
+            if (anchor.has("position")) positions.merge(anchor.get("position"), 1, Integer::sum);
+        }
+        var labels = new ArrayList<>(rows.keySet());
+        if (queryRow != null) labels.add(rows.headMap(queryRow).size(), queryRow);
+        var result = content.deepCopy();
+        for (var anchor : result) {
+            var position = anchor.get("position");
+            if (position == null || !anchor.path("fullWidth").asBoolean() || positions.get(position) != 1
+                    || "$query".equals(anchor.path("key").asText())) continue;
+            int index = position.isTextual() ? labels.size() - 1 : position.intValue() - 1;
+            if (index < 0 || index >= labels.size()) continue;
+            var row = rows.get(labels.get(index));
+            if (row == null || row.size() != 1) continue;
+            String key = row.getFirst().key();
+            if (declared.contains(key) && occupied.add(key)) ((ObjectNode) anchor).put("key", key);
+        }
+        return result;
     }
 
     static Plan merge(String canvasType, Plan original, String answer, JsonNode authorRows, String userText) {
@@ -171,16 +248,28 @@ final class CreationLayoutAgent {
         var remaining = new HashMap<String, Chart>();
         original.charts().forEach(c -> remaining.put(c.key(), c));
         var rows = new TreeMap<Integer, List<Chart>>();
+        var wholeRows = new HashSet<Integer>();
+        var equalRows = new HashSet<Integer>();
         for (var slot : slots) {
             require(slot.isObject() && slot.path("key").isTextual()
-                            && slot.size() == 3 + (slot.has("focus") ? 1 : 0) + (slot.has("overlay") ? 1 : 0)
+                            && slot.size() == 2 + (slot.has("weight") ? 1 : 0) + (slot.has("focus") ? 1 : 0)
+                                + (slot.has("overlay") ? 1 : 0) + (slot.has("fullWidth") ? 1 : 0)
+                                + (slot.has("equalWidth") ? 1 : 0)
+                            && (!slot.has("equalWidth") || slot.get("equalWidth").isBoolean())
+                            && (!slot.has("fullWidth") || slot.get("fullWidth").isBoolean())
                             && (!slot.has("focus") || slot.get("focus").isBoolean()),
                     "每项接受 key、row、weight，可选 focus 和大屏叠放 overlay。");
             var chart = remaining.remove(slot.get("key").textValue());
             require(chart != null, "只使用本页的图表 key，每个 key 恰好一次。");
             int row = integer(slot.path("row"), 1, 64);
-            int weight = integer(slot.path("weight"), 1, 12);
-            require(queryRow == null || queryRow != row, "请为查询栏保留独立的一行。");
+            // A single in-flow chart fills the row for any valid weight. Accept an omitted
+            // weight only in this unambiguous case, checked after collecting the whole row.
+            int weight = slot.has("weight") ? integer(slot.get("weight"), 1, 12) : 1;
+            if (!slot.has("weight") || slot.path("fullWidth").asBoolean(false)) {
+                require(!slot.has("overlay"), "全宽图表不能同时是悬浮卡片。");
+                wholeRows.add(row);
+            }
+            if (slot.path("equalWidth").asBoolean(false)) equalRows.add(row);
             CreationOverlay overlay = null;
             if (slot.has("overlay")) {
                 var layer = slot.path("overlay");
@@ -195,11 +284,20 @@ final class CreationLayoutAgent {
             var placement = new CreationSlot(row, weight, slot.path("focus").asBoolean() ? true : null, overlay);
             rows.computeIfAbsent(row, unused -> new ArrayList<>()).add(position(chart, placement));
         }
+        // Some models repeat a row-level constraint on individual slots. Only accept the
+        // annotation when the actual placement already satisfies it.
+        for (int row : equalRows) {
+            require(rows.get(row).stream().filter(chart -> chart.slot().overlay() == null)
+                    .map(chart -> chart.slot().weight()).distinct().count() == 1, "等宽组件需要相同的宽度权重。");
+        }
+        for (int row : wholeRows) {
+            require(rows.get(row).stream().filter(chart -> chart.slot().overlay() == null).count() == 1,
+                    "全宽图表需要独占一行。");
+        }
         require(VisualizationPlanValidator.validOverlays(canvasType, rows.values().stream().flatMap(List::stream).toList()),
                 "大屏悬浮指标应指定同一行的分析图为底图，每张底图最多关联一个悬浮指标。");
-        // The content stage has priority. Recover only missing evidence, under the same exact-quote checks.
-        if (authorRows == null || authorRows.isEmpty()) authorRows = requirements(layout.get("authorRows"), userText, original);
-        if (!authorRows.isEmpty()) {
+        authorRows = reviewedRows(authorRows, layout, userText, original, rows, queryRow);
+        if (!authorRows.isEmpty() || queryRow != null && rows.containsKey(queryRow)) {
             var anchored = applyAuthorRows(original, dashboard, rows, queryRow, authorRows);
             require(VisualizationPlanValidator.validOverlays(canvasType, anchored.charts()), "叠放的组件必须位于同一指定行。");
             return anchored;
@@ -217,13 +315,15 @@ final class CreationLayoutAgent {
     private static Plan applyAuthorRows(Plan plan, boolean dashboard, TreeMap<Integer, List<Chart>> rows, Integer queryRow,
                                         JsonNode anchors) {
         var byKey = new HashMap<String, Integer>();
-        var counts = new HashMap<Integer, Integer>();
         var equalWidths = new HashSet<Integer>();
+        var fullWidth = new HashSet<String>();
         for (var anchor : anchors) {
+            String key = anchor.get("key").textValue();
+            if (anchor.path("fullWidth").asBoolean(false)) fullWidth.add(key);
             var where = anchor.get("position");
+            if (where == null) continue;
             int at = where.isTextual() ? -1 : where.intValue();
-            byKey.put(anchor.get("key").textValue(), at);
-            counts.merge(at, 1, Integer::sum);
+            byKey.put(key, at);
             if (anchor.path("equalWidth").asBoolean(false)) equalWidths.add(at);
         }
         // A foreground card and its host are a single movable unit, including when splitting rows.
@@ -234,20 +334,48 @@ final class CreationLayoutAgent {
                 if (c.slot() == null || c.slot().overlay() == null) return false;
                 String host = c.slot().overlay().host();
                 layers.put(host, c);
+                if (fullWidth.remove(c.key())) fullWidth.add(host);
                 Integer pinned = byKey.remove(c.key());
                 if (pinned != null) {
                     Integer old = byKey.putIfAbsent(host, pinned);
                     require(old == null || pinned.equals(old), "悬浮指标与底图的指定行冲突。");
-                    if (old != null) counts.merge(pinned, -1, Integer::sum);
                 }
                 return true;
             });
         }
+        // An exclusive width must survive regrouping. If another placement claims that row,
+        // let the layout agent's order place the other chart. Multiple exclusive claims on the
+        // same row retain their separate rows without forcing an impossible position.
+        var exclusive = new HashMap<Integer, Integer>();
+        fullWidth.forEach(key -> {
+            var at = byKey.get(key);
+            if (at != null) exclusive.merge(at, 1, Integer::sum);
+        });
+        byKey.entrySet().removeIf(entry -> exclusive.containsKey(entry.getValue())
+                && (!fullWidth.contains(entry.getKey()) || exclusive.get(entry.getValue()) > 1));
+        var counts = new HashMap<Integer, Integer>();
+        byKey.values().forEach(at -> counts.merge(at, 1, Integer::sum));
         var pinned = new HashMap<Integer, List<Chart>>();
         var free = new ArrayList<List<Chart>>();
-        if (queryRow != null) rows.put(queryRow, List.of());
+        // A query bar always occupies its own row. Insert it before a tied chart row without
+        // replacing that row or discarding the specialist's remaining ordering and weights.
+        var groups = new ArrayList<List<Chart>>();
         for (var entry : rows.entrySet()) {
-            var row = entry.getValue();
+            if (queryRow != null && entry.getKey() >= queryRow) {
+                groups.add(List.of());
+                queryRow = null;
+            }
+            var peers = new ArrayList<Chart>();
+            for (var chart : entry.getValue()) {
+                if (fullWidth.contains(chart.key())) groups.add(List.of(chart));
+                else {
+                    if (peers.isEmpty()) groups.add(peers);
+                    peers.add(chart);
+                }
+            }
+        }
+        if (queryRow != null) groups.add(List.of());
+        for (var row : groups) {
             if (row.isEmpty()) {
                 var at = byKey.get("$query");
                 if (at == null) free.add(row);
@@ -409,7 +537,7 @@ final class CreationLayoutAgent {
 
     private static Chart position(Chart chart, CreationSlot slot) {
         return new Chart(chart.key(), chart.title(), chart.type(), chart.datasetId(), chart.dimensions(), chart.metrics(),
-                chart.filters(), chart.basis(), chart.questions(), slot);
+                chart.filters(), chart.basis(), chart.questions(), slot, chart.limit());
     }
 
     private static Plan withPositions(Plan original, List<Chart> ordered, Integer queryRow) {

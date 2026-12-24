@@ -24,6 +24,7 @@ import {
   DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK
 } from '@/views/chart/components/editor/util/dataVisualization'
 import { applyMetricFormats, axisFor, buildFilters, fieldFor } from './authoringChartOptions'
+import { adaptAuthoringLabelPosition } from './chartOptionFilter'
 export { applyMetricFormats, authoringUnit } from './authoringChartOptions'
 import { DEFAULT_BASIC_STYLE } from '@/views/chart/components/editor/util/chart'
 import { adaptComponentTheme, adaptCurTheme, adaptTitleFontFamily } from '@/utils/canvasStyle'
@@ -110,6 +111,10 @@ export async function hydrateAuthoringCatalog(plan: AuthoringPlan, catalog: Auth
 export function authoringNativeType(spec: AuthoringChart) {
   const d = spec.dimensions.length
   const m = spec.metrics.length
+  if (spec.type === 'detail') {
+    if (d && !m) return 'table-info'
+    return fail('incompatible', spec.title)
+  }
   if (!m) fail('invalid_chart', spec.title)
   switch (spec.type) {
     case 'indicator':
@@ -153,12 +158,33 @@ function buildChart(
   const view = cloneDeep(createUserView(component))
   adaptCurTheme(view.customStyle, view.customAttr, style)
   adaptTitleFontFamily(style.fontFamily, view)
-  const dims = spec.dimensions.map(d => axisFor(fieldFor(dataset, d.fieldId), d.dateStyle))
-  const metrics = spec.metrics.map(m => axisFor(fieldFor(dataset, m.fieldId), undefined, m))
+  // An explicit rank by measure replaces the implicit chronological order.
+  // Keep this identical to the native server-side draft binder.
+  const ordered = [...spec.dimensions, ...spec.metrics].some(field => field.sort != null)
+  const dims = spec.dimensions.map(d => {
+    const axis = axisFor(fieldFor(dataset, d.fieldId), d.dateStyle)
+    if (ordered) axis.sort = d.sort ?? 'none'
+    return axis
+  })
+  const metrics = spec.metrics.map(m => ({
+    ...axisFor(fieldFor(dataset, m.fieldId), undefined, m),
+    sort: m.sort ?? 'none'
+  }))
   const mix = type.startsWith('chart-mix')
   const series =
     ['line', 'bar-group', 'chart-mix-group', 'chart-mix-dual-line'].includes(type) &&
     dims.length === 2
+  if (spec.limit != null) {
+    if (
+      !Number.isInteger(spec.limit) ||
+      spec.limit < 1 ||
+      spec.limit > 1000000 ||
+      type === 'indicator'
+    )
+      fail('invalid_chart', spec.title)
+    view.resultMode = 'custom'
+    view.resultCount = spec.limit
+  }
   Object.assign(view, {
     tableId: dataset.id,
     title: spec.title,
@@ -297,7 +323,7 @@ function styleChart(
     fontStyle(attr.indicator, 'fontSize', 20)
     fontStyle(attr.indicatorName, 'fontSize', 18, 'color')
   }
-  if (view.type === 'table-normal') {
+  if (view.type === 'table-normal' || view.type === 'table-info') {
     fontStyle(attr.tableCell, 'tableItemFontSize', 12, 'tableFontColor')
     for (const key of ['tableTitleFontSize', 'tableTitleCornerFontSize', 'tableTitleColFontSize'])
       fontStyle(attr.tableHeader, key, 12)
@@ -376,7 +402,8 @@ function place(
   fixed: NativeComponent[],
   target: AuthoringCanvasType,
   style: NativeCanvasSnapshot['canvasStyleData'],
-  layout: string
+  layout: string,
+  deferScreenLayout?: () => void
 ) {
   const grid = target === 'dashboard'
   const cols = 18 * (Number(style.dashboard.matrixBase) || 4)
@@ -437,6 +464,12 @@ function place(
         }
       }
       if (found) break
+    }
+    // A filled screen still accepts a chart. Pass a bounded placeholder to the same
+    // arrangement pass as native component additions. It must not reach the editor.
+    if (!found && !grid && deferScreenLayout && height <= style.height) {
+      deferScreenLayout()
+      found = { x: (style.width - w) / 2, y: (style.height - height) / 2, w, h: height }
     }
     if (!found) fail('layout_limit', c.name)
     used.push(found)
@@ -951,7 +984,14 @@ export function prepareEditorChange(
   const bounded = target === 'dataV' && scope.container
   const style = bounded ? { ...rootStyle, ...canvasDesignBounds(result, canvasId) } : rootStyle
   const placeHere = (moving: NativeComponent[], fixed: NativeComponent[], layout: string) => {
-    place(moving, fixed, target, style, layout)
+    place(
+      moving,
+      fixed,
+      target,
+      style,
+      layout,
+      options.action === 'add' ? options.deferScreenLayout : undefined
+    )
     if (bounded) moving.forEach(c => groupStyleRevert(c, style))
   }
   if (options.nativeEdit || options.action === 'layout') {
@@ -1370,7 +1410,15 @@ export function prepareEditorChange(
   if (!old) {
     styleChart(view, component, plan.theme, plan.fontSize)
     component.canvasId = canvasId
-    const fixed = target === 'dashboard' ? dashboardLayerItems(items, canvasId) : items
+    const fixed =
+      target === 'dashboard'
+        ? dashboardLayerItems(items, canvasId)
+        : items.filter(
+            item =>
+              item.isShow !== false &&
+              item.category !== 'hidden' &&
+              !isScreenDecoration(item.component)
+          )
     placeHere([component], fixed, 'keep')
     if (target === 'dashboard') {
       const layer = [...fixed, component]
@@ -1419,8 +1467,10 @@ export function prepareEditorChange(
         )
       )
     )
-    if (wasType !== view.type) applyMetricFormats(before)
-    else if (changedFields.size) applyMetricFormats(before, changedFields)
+    if (wasType !== view.type) {
+      adaptAuthoringLabelPosition(before)
+      applyMetricFormats(before)
+    } else if (changedFields.size) applyMetricFormats(before, changedFields)
     if (spec.filters?.length && !isEqual(before.customFilter, view.customFilter)) {
       // Existing filter trees can contain OR and nested rules; grouping preserves their logic.
       const prior = before.customFilter as { items?: unknown[] }

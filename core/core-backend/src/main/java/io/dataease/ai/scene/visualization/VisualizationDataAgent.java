@@ -124,7 +124,7 @@ final class VisualizationDataAgent {
             }
             var c = plan.charts().get(i);
             charts.add(new Chart(c.key(), c.title(), c.type(), c.datasetId(), c.dimensions(), c.metrics(),
-                    c.filters(), basis, c.questions(), c.slot()));
+                    c.filters(), basis, c.questions(), c.slot(), c.limit()));
         }
         return new Plan(plan.name(), plan.layout(), plan.theme(), List.copyOf(charts), plan.queries(), plan.questions(),
                 List.copyOf(advice), plan.fontSize(), plan.placements(), plan.changes(), plan.contextReads(), plan.filterChoices(),

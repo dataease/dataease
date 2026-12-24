@@ -35,11 +35,30 @@ public final class AiVisualizationDtos {
         }
     }
     public record Dataset(String id, String name, List<Field> fields) { }
-    public record Dimension(String fieldId, String dateStyle) { }
-    public record Metric(String fieldId, String aggregation, String unit, Boolean percentPoints) {
+    public record Dimension(String fieldId, String dateStyle,
+                            @JsonInclude(JsonInclude.Include.NON_NULL) String sort) {
+        public Dimension(String fieldId, String dateStyle) { this(fieldId, dateStyle, null); }
+    }
+    public record Metric(String fieldId, String aggregation, String unit, Boolean percentPoints,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) String sort) {
+        public Metric(String fieldId, String aggregation, String unit, Boolean percentPoints) {
+            this(fieldId, aggregation, unit, percentPoints, null);
+        }
         public Metric(String fieldId, String aggregation, String unit) { this(fieldId, aggregation, unit, null); }
     }
-    public record Filter(String fieldId, String operator, List<String> values) { }
+    public record Filter(String fieldId, String operator, List<String> values) {
+        /** A native dynamic date is resolved at query time, including after a saved page is reopened. */
+        @JsonIgnore
+        public String periodGranularity() {
+            if (!"period".equals(operator) || values == null || values.size() != 1 || values.getFirst() == null) return null;
+            return switch (values.getFirst()) {
+                case "thisYear", "lastYear" -> "year";
+                case "thisMonth", "lastMonth" -> "month";
+                case "today", "yesterday" -> "date";
+                default -> null;
+            };
+        }
+    }
     public record CreationOverlay(String host, String corner) { }
     public record CreationSlot(int row, int weight, @JsonInclude(JsonInclude.Include.NON_NULL) Boolean focus,
                                @JsonInclude(JsonInclude.Include.NON_NULL) CreationOverlay overlay) {
@@ -49,7 +68,12 @@ public final class AiVisualizationDtos {
     }
     public record Chart(String key, String title, String type, String datasetId, List<Dimension> dimensions,
                         List<Metric> metrics, List<Filter> filters, String basis, List<String> questions,
-                        @JsonInclude(JsonInclude.Include.NON_NULL) CreationSlot slot) {
+                        @JsonInclude(JsonInclude.Include.NON_NULL) CreationSlot slot,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Integer limit) {
+        public Chart(String key, String title, String type, String datasetId, List<Dimension> dimensions,
+                     List<Metric> metrics, List<Filter> filters, String basis, List<String> questions, CreationSlot slot) {
+            this(key, title, type, datasetId, dimensions, metrics, filters, basis, questions, slot, null);
+        }
         public Chart(String key, String title, String type, String datasetId, List<Dimension> dimensions,
                      List<Metric> metrics, List<Filter> filters, String basis, List<String> questions) {
             this(key, title, type, datasetId, dimensions, metrics, filters, basis, questions, null);
@@ -91,7 +115,7 @@ public final class AiVisualizationDtos {
 
     public record ChartSelection(@NotNull @Valid Proof proof, @NotBlank String datasetId, @NotBlank String type,
                                  @NotNull @Size(max = 16) List<@NotNull @Valid Dimension> dimensions,
-                                 @NotNull @Size(min = 1, max = 16) List<@NotNull @Valid Metric> metrics) { }
+                                 @NotNull @Size(max = 16) List<@NotNull @Valid Metric> metrics) { }
 
     public record FilterChoice(String label, String datasetId, String fieldId, List<String> targetIds) { }
     public record FilterField(@NotBlank String datasetId, @NotBlank String fieldId) { }
@@ -119,7 +143,12 @@ public final class AiVisualizationDtos {
                         @JsonInclude(JsonInclude.Include.NON_NULL) Boolean rearrange,
                         @JsonInclude(JsonInclude.Include.NON_NULL) Boolean review,
                         @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 128) List<String> moveOnly,
-                        @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 20) String specialist) {
+                        @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 20) String specialist,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 100) String chartId) {
+        public Route(String action, String layer, String delivery, String layerName, String placementIntent,
+                     Boolean rearrange, Boolean review, List<String> moveOnly, String specialist) {
+            this(action, layer, delivery, layerName, placementIntent, rearrange, review, moveOnly, specialist, null);
+        }
         public Route(String action, String layer, String delivery, String layerName, String placementIntent,
                      Boolean rearrange, Boolean review, List<String> moveOnly) {
             this(action, layer, delivery, layerName, placementIntent, rearrange, review, moveOnly, null);

@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
+import MoreIcon from '@/assets/svg/icon_more_outlined.svg'
+import AddIcon from '@/assets/svg/icon_add_outlined.svg'
+import DoneIcon from '@/assets/svg/icon_done_outlined.svg'
 import { useI18n } from '@/hooks/web/useI18n'
 import AiThinkingIndicator from '@/views/common/ai-visualization/AiThinkingIndicator.vue'
 import {
@@ -17,15 +20,11 @@ import {
 } from '@/views/chart/components/editor/drag-item/components/compare'
 import { canvasItems, type NativeCanvasSnapshot } from './nativeCanvas'
 import { editableAuthoringAxes } from './authoringChartAxes'
-import { authoringUnit } from './authoringChartOptions'
+import { authoringUnit, filterDescription, periodLabel } from './authoringChartOptions'
 import type { SingleChartChoice } from './singleChartChoice'
 import AiChartMatchEditor from './AiChartMatchEditor.vue'
 import AiNativeInsertionPreview from './AiNativeInsertionPreview.vue'
-import {
-  chartPreviewCell as cell,
-  chartPreviewGrid as grid,
-  frameNativeChart
-} from './nativeChartPreview'
+import { chartPreviewCell, chartPreviewGrid as grid, frameNativeChart } from './nativeChartPreview'
 
 const props = defineProps<{
   view: ChartObj
@@ -48,6 +47,7 @@ const props = defineProps<{
   disabled?: boolean
   adjusting?: boolean
   applying?: boolean
+  applied?: boolean
   canReset?: boolean
   canAutoReset?: boolean
 }>()
@@ -61,13 +61,18 @@ const emit = defineEmits<{
 }>()
 const { t } = useI18n('ai_authoring')
 const { t: tr } = useI18n()
+const compact = computed(() => props.canvasType === 'dashboard')
+const detailsOpen = ref(false)
+const rendered = shallowRef<NativeCanvasSnapshot>()
 const editing = ref<string>()
 const modifying = computed(() => props.mode === 'modify')
 const heading = computed(() =>
   t(modifying.value ? 'editor.change_preview' : 'editor.chart_preview')
 )
 const autoDataset = 'auto'
-const locked = computed(() => Boolean(!props.fresh || props.disabled || props.applying))
+const locked = computed(() =>
+  Boolean(props.applied || !props.fresh || props.disabled || props.applying)
+)
 const dataset = computed(() => props.datasets.find(d => d.id === String(props.view.tableId)))
 const sourceBasis = computed(() => {
   if (!dataset.value) return t('dataset_required')
@@ -96,10 +101,26 @@ const component = computed(() =>
   )
 )
 const title = computed(() => props.view.title || component.value?.name)
+// Allow more vertical space for the native legend and labels in the narrow chat card.
+const cell = computed(() => (compact.value ? { width: 310, height: 222 } : chartPreviewCell))
 const preview = computed(() => {
   const item = component.value
-  return item && frameNativeChart(props.canvas, item, props.view)
+  return item && frameNativeChart(props.canvas, item, props.view, cell.value)
 })
+// Committing a chart advances the native selection and revision before the receipt is marked
+// applied. Keep the confirmed frame mounted during that interval, without enabling any controls.
+const showPreview = computed(
+  () => props.fresh || (props.applying && !!rendered.value && rendered.value === preview.value)
+)
+// The native renderer already draws a visible title, including its actual alignment and style.
+const nativeHeading = computed(
+  () =>
+    compact.value &&
+    showPreview.value &&
+    !props.adjusting &&
+    !detailsOpen.value &&
+    !!props.view.customStyle?.text?.show
+)
 const measureAxes = new Set(['yAxis', 'yAxisExt', 'extLabel', 'extTooltip'])
 const groupingAxes = new Set([
   'xAxis',
@@ -199,7 +220,7 @@ interface FilterBranch {
     term?: string
     value?: unknown
     enumValue?: unknown[]
-    dynamicTimeSetting?: object
+    dynamicTimeSetting?: { relativeToCurrent?: string }
     subTree?: FilterBranch
   }[]
 }
@@ -216,7 +237,11 @@ function boundFilters(tree: FilterBranch | undefined): string {
       : item.term
       ? tr('chart.filter_' + item.term)
       : ''
-    const value = item.enumValue || item.dynamicTimeSetting || item.value
+    const value =
+      periodLabel(item.dynamicTimeSetting?.relativeToCurrent) ||
+      item.enumValue ||
+      item.dynamicTimeSetting ||
+      item.value
     return [
       [field.name, operator, value !== undefined && diffValue('', value)]
         .filter(Boolean)
@@ -236,9 +261,7 @@ const appliedFilters = computed(() => {
   return filters
     .flatMap(filter => {
       const field = dataset.value?.fields.find(f => f.id === filter.fieldId)
-      return field
-        ? [field.name + ' · ' + t(filter.operator || 'eq') + ' · ' + filter.values.join(' / ')]
-        : []
+      return field ? [field.name + ' · ' + filterDescription(filter)] : []
     })
     .join(t('editor.list_separator'))
 })
@@ -417,18 +440,35 @@ watch([() => props.plan, () => props.fresh], () => {
 <template>
   <section
     class="single-chart-proposal"
+    :class="{ compact }"
     :data-mode="modifying ? 'modify' : 'add'"
-    :aria-label="heading"
+    :aria-label="title || heading"
   >
-    <header>
-      <div>
-        <span class="eyebrow">{{ heading }}</span>
+    <header
+      :class="{
+        'native-heading': nativeHeading,
+        leading: view.customStyle?.text?.hPosition === 'right'
+      }"
+    >
+      <div v-if="!nativeHeading">
+        <span v-if="!compact" class="eyebrow">{{ heading }}</span>
         <h3>{{ title }}</h3>
       </div>
       <AiThinkingIndicator v-if="adjusting" class="tag" :label="t('editor.loading')" />
+      <button
+        v-else-if="compact"
+        :aria-label="t('chat.details')"
+        :title="t('chat.details')"
+        :aria-expanded="detailsOpen"
+        class="chart-details"
+        type="button"
+        @click="detailsOpen = !detailsOpen"
+      >
+        <MoreIcon aria-hidden="true" />
+      </button>
       <span v-else-if="fresh" class="tag">{{ t('editor.pending') }}</span>
     </header>
-    <p class="scope">
+    <p v-if="!compact || detailsOpen" class="scope">
       {{
         (modifying
           ? [t('editor.modify_scope', { name: originalView?.title || scope }), dataset?.name]
@@ -438,7 +478,7 @@ watch([() => props.plan, () => props.fresh], () => {
           .join(' · ')
       }}
     </p>
-    <div v-if="!fresh" class="stale" role="status">
+    <div v-if="!showPreview" class="stale" role="status">
       {{ t('outdated') }}
       <button type="button" class="link" :disabled="applying" @click="emit('retry')">
         {{ t('retry') }}
@@ -446,164 +486,191 @@ watch([() => props.plan, () => props.fresh], () => {
     </div>
     <div class="candidate-chart">
       <AiNativeInsertionPreview
-        v-if="fresh && preview"
+        v-if="showPreview && preview"
         :key="view.id + '-' + view.type"
         :canvas="preview"
+        :require-rendered="compact"
+        :wait-for-chart-data="compact"
+        @rendered="page => (rendered = page)"
+        @unavailable="() => (rendered = undefined)"
         canvas-id="canvas-main"
         :canvas-type="canvasType"
         :cell="canvasType === 'dashboard' ? cell : undefined"
         :grid="canvasType === 'dashboard' ? grid : undefined"
         :existing-view-id="modifying ? String(view.id) : undefined"
         :live-ids="!modifying || queryLive ? [String(view.id)] : []"
-      />
+      >
+        <template #loading>
+          <div class="chart-loading">
+            <AiThinkingIndicator :label="t('editor.loading_preview')" />
+          </div>
+        </template>
+      </AiNativeInsertionPreview>
       <span v-else>{{ fresh ? t('empty_chart') : t('outdated') }}</span>
     </div>
-    <label class="type-row">
-      <span>{{ t('editor.proposal_type') }}</span>
-      <el-select
-        :model-value="view.type"
-        :aria-label="t('editor.suggested_chart_type')"
-        :effect="canvasType === 'dataV' ? 'dark' : 'light'"
-        :disabled="locked || !!editing || typeOptions.length < 2 || (!modifying && !choice)"
-        @change="emit('type-change', $event)"
-      >
-        <el-option
-          v-for="option in typeOptions"
-          :key="option.value"
-          :value="option.value"
-          :label="option.label"
+    <div v-show="!compact || detailsOpen" class="chart-options">
+      <label class="type-row">
+        <span>{{ t('editor.proposal_type') }}</span>
+        <el-select
+          :model-value="view.type"
+          :aria-label="t('editor.suggested_chart_type')"
+          :effect="canvasType === 'dataV' ? 'dark' : 'light'"
+          :disabled="locked || !!editing || typeOptions.length < 2 || (!modifying && !choice)"
+          @change="emit('type-change', $event)"
+        >
+          <el-option
+            v-for="option in typeOptions"
+            :key="option.value"
+            :value="option.value"
+            :label="option.label"
+          />
+        </el-select>
+      </label>
+      <details class="details">
+        <summary>{{ t('editor.match_details') }}</summary>
+        <AiChartMatchEditor
+          v-if="editing && choice"
+          :choice="choice"
+          :initial-dataset-id="editing"
+          :fixed-dataset="modifying"
+          :datasets="modifying ? (dataset ? [dataset] : []) : datasets"
+          :plan="plan"
+          :dark="canvasType === 'dataV'"
+          :disabled="locked"
+          @cancel="editing = undefined"
+          @confirm="confirmMatch"
         />
-      </el-select>
-    </label>
-    <details class="details">
-      <summary>{{ t('editor.match_details') }}</summary>
-      <AiChartMatchEditor
-        v-if="editing && choice"
-        :choice="choice"
-        :initial-dataset-id="editing"
-        :fixed-dataset="modifying"
-        :datasets="modifying ? (dataset ? [dataset] : []) : datasets"
-        :plan="plan"
-        :dark="canvasType === 'dataV'"
-        :disabled="locked"
-        @cancel="editing = undefined"
-        @confirm="confirmMatch"
-      />
-      <template v-else>
-        <label v-if="!modifying" class="dataset-choice">
-          <span>{{ t('dataset') }}</span>
-          <el-select
-            :model-value="datasetSelection || autoDataset"
-            :aria-label="t('dataset')"
-            :effect="canvasType === 'dataV' ? 'dark' : 'light'"
-            filterable
-            :disabled="locked || !choice"
-            @change="selectDataset"
-          >
-            <el-option
-              :value="autoDataset"
-              :label="t('editor.auto_match')"
-              :disabled="!!datasetSelection && !canAutoReset"
-            />
-            <el-option v-for="d in datasets" :key="d.id" :value="d.id" :label="d.name" />
-          </el-select>
-          <small>{{ t('editor.match_hint') }}</small>
-        </label>
-        <div class="evidence">
-          <div class="evidence-heading">
-            <span>{{ t('data_source') }}</span>
-            <button
-              v-if="choice && (!modifying || choice.datasetId === dataset?.id)"
-              type="button"
-              class="link"
-              :disabled="locked"
-              @click="editing = choice.datasetId"
+        <template v-else>
+          <label v-if="!modifying" class="dataset-choice">
+            <span>{{ t('dataset') }}</span>
+            <el-select
+              :model-value="datasetSelection || autoDataset"
+              :aria-label="t('dataset')"
+              :effect="canvasType === 'dataV' ? 'dark' : 'light'"
+              filterable
+              :disabled="locked || !choice"
+              @change="selectDataset"
             >
-              {{ t('editor.adjust_match') }}
+              <el-option
+                :value="autoDataset"
+                :label="t('editor.auto_match')"
+                :disabled="!!datasetSelection && !canAutoReset"
+              />
+              <el-option v-for="d in datasets" :key="d.id" :value="d.id" :label="d.name" />
+            </el-select>
+            <small>{{ t('editor.match_hint') }}</small>
+          </label>
+          <div class="evidence">
+            <div class="evidence-heading">
+              <span>{{ t('data_source') }}</span>
+              <button
+                v-if="choice && (!modifying || choice.datasetId === dataset?.id)"
+                type="button"
+                class="link"
+                :disabled="locked"
+                @click="editing = choice.datasetId"
+              >
+                {{ t('editor.adjust_match') }}
+              </button>
+            </div>
+            <strong v-if="dataset">{{ t('dataset') }} · {{ dataset.name }}</strong>
+            <p v-if="basis">{{ basis }}</p>
+            <p>{{ sourceBasis }}</p>
+            <details v-if="axes.length || appliedFilters">
+              <summary>{{ t('editor.match_evidence') }}</summary>
+              <dl v-for="a in axes" :key="a.axis">
+                <dt>{{ a.name }}</dt>
+                <dd v-for="({ name, summary, grain, description }, i) in a.fields" :key="i">
+                  {{ name }}<template v-if="summary"> · {{ tr('chart.' + summary) }}</template>
+                  <template v-if="grain"> · {{ grain }}</template>
+                  <small v-if="description">{{ description }}</small>
+                </dd>
+              </dl>
+              <dl v-if="units">
+                <dt>{{ t('unit') }}</dt>
+                <dd>{{ units }}</dd>
+              </dl>
+              <dl v-if="appliedFilters">
+                <dt>{{ t('filter') }}</dt>
+                <dd>{{ appliedFilters }}</dd>
+              </dl>
+            </details>
+            <button
+              v-if="canReset"
+              type="button"
+              class="link reset"
+              :disabled="locked"
+              @click="emit('reset-match')"
+            >
+              {{ t('editor.reset_chart_match') }}
             </button>
           </div>
-          <strong v-if="dataset">{{ t('dataset') }} · {{ dataset.name }}</strong>
-          <p v-if="basis">{{ basis }}</p>
-          <p>{{ sourceBasis }}</p>
-          <details v-if="axes.length || appliedFilters">
-            <summary>{{ t('editor.match_evidence') }}</summary>
-            <dl v-for="a in axes" :key="a.axis">
-              <dt>{{ a.name }}</dt>
-              <dd v-for="({ name, summary, grain, description }, i) in a.fields" :key="i">
-                {{ name }}<template v-if="summary"> · {{ tr('chart.' + summary) }}</template>
-                <template v-if="grain"> · {{ grain }}</template>
-                <small v-if="description">{{ description }}</small>
-              </dd>
-            </dl>
-            <dl v-if="units">
-              <dt>{{ t('unit') }}</dt>
-              <dd>{{ units }}</dd>
-            </dl>
-            <dl v-if="appliedFilters">
-              <dt>{{ t('filter') }}</dt>
-              <dd>{{ appliedFilters }}</dd>
-            </dl>
-          </details>
-          <button
-            v-if="canReset"
-            type="button"
-            class="link reset"
-            :disabled="locked"
-            @click="emit('reset-match')"
-          >
-            {{ t('editor.reset_chart_match') }}
-          </button>
-        </div>
-      </template>
-    </details>
-    <details v-if="modifying && diffRows.length" class="details">
-      <summary>{{ t('editor.chart_diff_count', { count: diffRows.length }) }}</summary>
-      <table>
-        <thead>
-          <tr>
-            <th>{{ t('editor.config_key') }}</th>
-            <th>{{ t('editor.before') }}</th>
-            <th>{{ t('editor.after') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(row, index) in diffRows" :key="index">
-            <td :title="row.path">{{ row.label }}</td>
-            <td>{{ row.from }}</td>
-            <td>{{ row.to }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </details>
-    <p v-else-if="modifying" class="scope">{{ t('editor.chart_unchanged') }}</p>
-    <details v-else class="details">
-      <summary>{{ t('editor.chart_config_count', { count: config.length }) }}</summary>
-      <table>
-        <thead>
-          <tr>
-            <th>{{ t('editor.config_key') }}</th>
-            <th>{{ t('editor.proposed_value') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="([name, value], index) in config" :key="index">
-            <td>{{ name }}</td>
-            <td>{{ value }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </details>
+        </template>
+      </details>
+      <details v-if="modifying && diffRows.length" class="details">
+        <summary>{{ t('editor.chart_diff_count', { count: diffRows.length }) }}</summary>
+        <table>
+          <thead>
+            <tr>
+              <th>{{ t('editor.config_key') }}</th>
+              <th>{{ t('editor.before') }}</th>
+              <th>{{ t('editor.after') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(row, index) in diffRows" :key="index">
+              <td :title="row.path">{{ row.label }}</td>
+              <td>{{ row.from }}</td>
+              <td>{{ row.to }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </details>
+      <p v-else-if="modifying" class="scope">{{ t('editor.chart_unchanged') }}</p>
+      <details v-else class="details">
+        <summary>{{ t('editor.chart_config_count', { count: config.length }) }}</summary>
+        <table>
+          <thead>
+            <tr>
+              <th>{{ t('editor.config_key') }}</th>
+              <th>{{ t('editor.proposed_value') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="([name, value], index) in config" :key="index">
+              <td>{{ name }}</td>
+              <td>{{ value }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </details>
+    </div>
     <footer>
-      <span>{{ t(modifying ? 'editor.modify_undo_note' : 'editor.undo_note') }}</span>
+      <span v-if="!compact">{{
+        t(modifying ? 'editor.modify_undo_note' : 'editor.undo_note')
+      }}</span>
       <el-button
         type="primary"
         :loading="applying"
-        :disabled="locked || !!editing || (modifying && !diffRows.length)"
+        :disabled="
+          locked ||
+          !!editing ||
+          (modifying && !diffRows.length) ||
+          (compact && (!rendered || rendered !== preview))
+        "
         @click="emit('apply')"
-        >{{ t(modifying ? 'editor.modify_apply' : 'editor.add_apply') }}</el-button
+        :class="{ applied }"
       >
+        <DoneIcon v-if="applied" aria-hidden="true" />
+        <AddIcon v-else-if="compact && !modifying" aria-hidden="true" />
+        {{
+          applied
+            ? t(modifying ? 'chat.modified' : 'chat.added')
+            : t(modifying ? 'editor.modify_apply' : 'editor.add_apply')
+        }}
+      </el-button>
     </footer>
-    <p class="draft-note">{{ t('editor.chart_preview_draft') }}</p>
+    <p v-if="!compact" class="draft-note">{{ t('editor.chart_preview_draft') }}</p>
   </section>
 </template>
 
@@ -674,6 +741,16 @@ h3 {
   overflow: hidden;
   border: 0;
   border-radius: 0;
+}
+
+.chart-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: var(--soft);
+  border-radius: 6px;
 }
 
 .type-row {
@@ -818,6 +895,92 @@ footer :deep(.ed-button) {
   gap: 8px;
   margin-bottom: 10px;
   color: var(--ed-color-danger);
+}
+
+.compact {
+  position: relative;
+  padding: 15px;
+  border-radius: 12px;
+}
+
+.compact header {
+  margin-bottom: 12px;
+  align-items: center;
+}
+
+.compact header.native-heading {
+  position: absolute;
+  top: 19px;
+  right: 19px;
+  z-index: 1;
+  margin: 0;
+  background: var(--surface);
+  border-radius: 4px;
+}
+
+.compact header.native-heading.leading {
+  right: auto;
+  left: 19px;
+}
+
+.compact h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.compact .chart-details {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  color: var(--muted);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+
+.compact .chart-details:hover,
+.compact .chart-details[aria-expanded='true'] {
+  color: var(--accent);
+  background: var(--soft);
+}
+
+.compact .chart-details svg,
+.compact footer svg {
+  width: 16px;
+  height: 16px;
+  fill: currentcolor;
+}
+
+.compact .candidate-chart {
+  padding: 0;
+  background: transparent;
+}
+
+.compact .candidate-chart :deep(.native-insertion-preview) {
+  scrollbar-gutter: auto;
+}
+
+.compact footer {
+  padding-top: 16px;
+  border: 0;
+}
+
+.compact footer :deep(.ed-button) {
+  width: 100%;
+  height: 32px;
+  font-size: 14px;
+}
+
+.compact footer :deep(.ed-button.applied) {
+  color: #fff;
+  background: #bbbfc4;
+  border-color: #bbbfc4;
 }
 
 @media (max-width: 700px) {

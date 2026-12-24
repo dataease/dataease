@@ -11,10 +11,11 @@ final class VisualizationPlanValidator {
     static final Set<String> LAYOUTS = Set.of("keep", "overview", "comparison", "trend");
     static final Set<String> THEMES = Set.of("keep", "business", "teal");
     static final Set<String> CREATION_THEMES = Set.of("keep", "business", "teal", "dark", "light");
-    private static final Set<String> TYPES = Set.of("indicator", "bar", "line", "pie", "table", "dual");
+    private static final Set<String> TYPES = Set.of("indicator", "bar", "line", "pie", "table", "detail", "dual");
     private static final Set<String> DATES = Set.of("y", "y_Q", "y_M", "y_W", "y_M_d", "H_m_s", "y_M_d_H", "y_M_d_H_m", "y_M_d_H_m_s");
     private static final Set<String> AGGREGATIONS = Set.of("sum", "avg", "min", "max", "count", "count_distinct");
-    private static final Set<String> OPERATORS = Set.of("eq", "not_eq", "in", "not_in", "between");
+    private static final Set<String> OPERATORS = Set.of("eq", "not_eq", "in", "not_in", "between", "period");
+    static final Set<String> SORTS = Set.of("asc", "desc", "none");
 
     private final Map<String, Dataset> datasets = new LinkedHashMap<>();
     private final Map<String, Map<String, Field>> fields = new LinkedHashMap<>();
@@ -55,7 +56,8 @@ final class VisualizationPlanValidator {
                 k = "newChart";
                 for (int i = 2; existing.contains(k); i++) k = "newChart" + i;
             }
-            selected = List.of(new Chart(k, c.title(), c.type(), c.datasetId(), c.dimensions(), c.metrics(), c.filters(), c.basis(), c.questions()));
+            selected = List.of(new Chart(k, c.title(), c.type(), c.datasetId(), c.dimensions(), c.metrics(),
+                    c.filters(), c.basis(), c.questions(), null, c.limit()));
         }
         String name = plan.name() == null || plan.name().isBlank() ? resourceName : plan.name();
         return new Plan(name, "keep", "keep", selected, List.of(), questions, advice, null);
@@ -66,10 +68,11 @@ final class VisualizationPlanValidator {
         check(proposed != null);
         var reviewed = new ArrayList<Chart>();
         var blocked = new HashSet<String>();
+        var warnings = new ArrayList<>(strings(proposed.advice(), 64, 1000));
         for (var item : items(proposed.charts(), 64)) {
             String key = key(item.key());
             try {
-                Chart chart = chart(item, false);
+                Chart chart = chart(rawDetail(item, proposed.charts(), warnings), false);
                 if (!chart.questions().isEmpty()) blocked.add(key);
                 reviewed.add(chart);
             } catch (AiErrors.Failure invalidBinding) {
@@ -84,7 +87,6 @@ final class VisualizationPlanValidator {
         if ("create".equals(opening.action()) && reviewed.stream().allMatch(c -> c.slot() != null)) {
             reviewed.sort(Comparator.comparingInt(c -> c.slot().row()));
         }
-        var warnings = new ArrayList<>(strings(proposed.advice(), 64, 1000));
         var queries = new ArrayList<Query>();
         for (var query : items(proposed.queries(), 32)) {
             var targets = items(query.targets(), 64);
@@ -96,6 +98,36 @@ final class VisualizationPlanValidator {
         }
         return validate(new Plan(proposed.name(), proposed.layout(), proposed.theme(), reviewed,
                 queries, proposed.questions(), warnings, proposed.fontSize()), false);
+    }
+
+    // A saved aggregate has no row-level value. The model may repeat it among the raw columns
+    // of an overview even when it has already placed it on a KPI card. Keep its real binding
+    // and disclose the projection. Never relax checks on an unknown field or application receipt.
+    private Chart rawDetail(Chart item, List<Chart> charts, List<String> warnings) {
+        if (!"create".equals(opening.action()) || !"detail".equals(item.type())
+                || !items(item.questions(), 12).isEmpty()) return item;
+        var columns = items(item.dimensions(), 16);
+        var raw = new ArrayList<Dimension>();
+        var omitted = new LinkedHashSet<String>();
+        for (var column : columns) {
+            var field = field(item.datasetId(), column.fieldId());
+            if (!field.agg()) {
+                raw.add(column);
+                continue;
+            }
+            if (column.dateStyle() != null || column.sort() != null && !"none".equals(column.sort())) return item;
+            boolean shown = charts.stream().anyMatch(chart -> !"detail".equals(chart.type())
+                    && Objects.equals(item.datasetId(), chart.datasetId()) && items(chart.questions(), 12).isEmpty()
+                    && items(chart.metrics(), 16).stream().anyMatch(metric -> field.id().equals(metric.fieldId())));
+            if (!shown) return item;
+            omitted.add(field.name());
+        }
+        if (omitted.isEmpty() || raw.isEmpty()) return item;
+        unique(columns, Dimension::fieldId);
+        warnings.add(io.dataease.i18n.Translator.get("i18n_ai_visualization_detail_aggregate",
+                text(item.title(), 100), String.join(", ", omitted)));
+        return new Chart(item.key(), item.title(), item.type(), item.datasetId(), List.copyOf(raw),
+                item.metrics(), item.filters(), item.basis(), item.questions(), item.slot(), item.limit());
     }
 
     static boolean validOverlays(String target, List<Chart> charts) {
@@ -242,8 +274,13 @@ final class VisualizationPlanValidator {
             check(!"-1".equals(f.id()) && !f.agg());
             String dateStyle = optional(d.dateStyle(), 32);
             if (dateStyle != null) check(f.deType() == 1 && DATES.contains(dateStyle));
-            dimensions.add(new Dimension(f.id(), dateStyle));
+            dimensions.add(new Dimension(f.id(), dateStyle, creationSort(d.sort())));
         }
+        // Connecting points in order of their values produces a fictitious trend. A time series
+        // defaults to its time axis. Explicitly opting that axis out allows a measure ranking.
+        boolean chronological = modelResponse && newChart() && !nativeType
+                && ("line".equals(type) || "dual".equals(type)) && !dimensions.isEmpty()
+                && !"none".equals(dimensions.getFirst().sort()) && field(ds, dimensions.getFirst().fieldId()).deType() == 1;
         var metrics = new ArrayList<Metric>();
         for (var m : items(c.metrics(), 16)) {
             Field f = field(ds, m.fieldId());
@@ -259,7 +296,8 @@ final class VisualizationPlanValidator {
             Boolean scale = m.percentPoints();
             if (modelResponse && !"%".equals(unit) && Boolean.FALSE.equals(scale)) scale = null;
             if (scale != null) check("%".equals(unit) && (f.percentPoints() == null || scale.equals(f.percentPoints())));
-            metrics.add(new Metric(f.id(), agg, unit, scale));
+            String sort = creationSort(m.sort());
+            metrics.add(new Metric(f.id(), agg, unit, scale, chronological ? null : sort));
         }
         unique(dimensions, Dimension::fieldId);
         unique(metrics, m -> List.of(m.fieldId(), m.aggregation()));
@@ -270,6 +308,7 @@ final class VisualizationPlanValidator {
                 case "pie" -> d == 1 && m == 1;
                 case "dual" -> d >= 1 && d <= 2 && m == 2;
                 case "table" -> d >= 1 && m >= 1;
+                case "detail" -> d >= 1 && m == 0;
                 default -> (d == 1 && m >= 1 || d == 2 && m == 1)
                         && metrics.stream().map(Metric::unit).filter(Objects::nonNull).distinct().count() <= 1;
             });
@@ -281,6 +320,7 @@ final class VisualizationPlanValidator {
             String op = choice(f.operator(), OPERATORS, "in");
             var values = strings(f.values(), 100, 512);
             check(!values.isEmpty());
+            if ("period".equals(op)) check(bound.deType() == 1 && f.periodGranularity() != null);
             if (Set.of("eq", "not_eq").contains(op)) check(values.size() == 1);
             if ("between".equals(op)) {
                 check(values.size() == 2);
@@ -293,7 +333,12 @@ final class VisualizationPlanValidator {
             }
             filters.add(new Filter(bound.id(), op, values));
         }
-        return new Chart(key, title, type, ds, List.copyOf(dimensions), List.copyOf(metrics), List.copyOf(filters), basis, questions, c.slot());
+        if (c.limit() != null) {
+            check(newChart() && !nativeType && !"indicator".equals(type)
+                    && c.limit() >= 1 && c.limit() <= 1_000_000);
+        }
+        return new Chart(key, title, type, ds, List.copyOf(dimensions), List.copyOf(metrics), List.copyOf(filters),
+                basis, questions, c.slot(), c.limit());
     }
 
     Component target() {
@@ -334,6 +379,16 @@ final class VisualizationPlanValidator {
         check(value != null && !value.isBlank() && value.length() <= limit && value.chars().noneMatch(c -> c < 32 && c != 10 && c != 13 && c != 9));
         return value.strip();
     }
+    private boolean newChart() {
+        return "create".equals(opening.action()) || "add".equals(opening.action());
+    }
+
+    private String creationSort(String value) {
+        if (value == null) return null;
+        check(newChart() && SORTS.contains(value));
+        return value;
+    }
+
     static String optional(String value, int limit) { return value == null || value.isBlank() ? null : text(value, limit); }
     static String choice(String value, Set<String> allowed, String fallback) {
         String v = value == null || value.isBlank() ? fallback : value;

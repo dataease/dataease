@@ -17,6 +17,7 @@ import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.*;
 /** The model chooses the workflow. This read-only step never produces an applicable canvas edit. */
 final class VisualizationIntentRouter {
     static final String INSTRUCTION = AiPromptResources.read("visualization-route.md");
+    private static final String EMPTY_DASHBOARD = AiPromptResources.read("visualization-route-blank.md");
     private static final Set<String> ACTIONS = Set.of("create", "add", "modify", "layout", "check", "arrange");
     private static final Set<String> DELIVERIES = Set.of("preview", "apply", "chooseFields");
     private static final Map<String, String> SPECIALISTS = Map.of(
@@ -27,6 +28,11 @@ final class VisualizationIntentRouter {
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
     private VisualizationIntentRouter() { }
+
+    static String instruction(Open open) {
+        return "dashboard".equals(open.canvasType()) && items(open.components(), 128).isEmpty()
+                && open.routeContext().layers().size() == 1 ? EMPTY_DASHBOARD : INSTRUCTION;
+    }
 
     static Map<String, Object> context(Open open, List<Dataset> sources) {
         return context(open, sources, new ArrayList<>());
@@ -88,7 +94,9 @@ final class VisualizationIntentRouter {
     static Map<String, Object> hint(Open open) {
         Route r = open.route();
         if (r == null) return Map.of();
-        check(valid(r));
+        // chartId is an output of routing only. The subsequent single-chart request
+        // must independently pass the selected chart, its fields and the native scope.
+        check(valid(r) && r.chartId() == null);
         if (r.specialist() != null) {
             check(r.action().equals(open.action()));
             check(!"mobile".equals(r.specialist()) || "dashboard".equals(open.canvasType()));
@@ -150,22 +158,30 @@ final class VisualizationIntentRouter {
                         throw new InvalidAnswer("moveOnly must list the explicitly permitted component refs of the chosen layer.");
                     var ids = new LinkedHashSet<String>();
                     for (var ref : scope) {
-                        var value = ref.asText("");
-                        if (!value.matches("c[1-9][0-9]{0,2}")) throw new InvalidAnswer("Use component refs from this layer.");
-                        int index = Integer.parseInt(value.substring(1)) - 1;
-                        if (index >= layer.components().size() || unavailable.contains(layer.components().get(index).id())
-                                || !ids.add(layer.components().get(index).id()))
+                        if (!ids.add(resolveComponent(layer, ref, unavailable)))
                             throw new InvalidAnswer("Use distinct component refs from this layer.");
                     }
                     moveOnly = List.copyOf(ids);
                 }
-                // A composite operation always goes through the preview, even if the primary edit is an addition.
-                String delivery = result.path("delivery").textValue();
+                String chartId = null;
+                if (result.has("target")) {
+                    String target = resolveComponent(layer, result.get("target"), unavailable);
+                    if ("modify".equals(action) && rearrange == null && review == null) chartId = target;
+                    // A repeat of the only allowed move cannot change the operation's scope.
+                    else if (!"arrange".equals(action) || !List.of(target).equals(moveOnly))
+                        throw new InvalidAnswer("只在修改单张图表时填写 target。布局调整用 moveOnly，删除等编辑省略 target。");
+                }
+                // If a model omits delivery on an addition or a targeted chart edit, a preview is safe.
+                // Do not infer permission to apply, even on a blank dashboard.
+                boolean defaultPreview = !result.has("delivery") && (chartId != null || "add".equals(action));
+                String delivery = defaultPreview ? "preview" : result.path("delivery").textValue();
                 if (DELIVERIES.contains(Objects.toString(delivery, "")) &&
-                        (specialist != null || rearrange != null || review != null || "arrange".equals(action))) delivery = "preview";
+                        (chartId != null || specialist != null || rearrange != null || review != null || "arrange".equals(action)))
+                    delivery = "preview";
                 Route route = new Route(action, layer.key(), delivery, null, positioned ? "specified" : null,
-                        rearrange, review, moveOnly, specialist);
-                if (result.size() == 3 + (positioned ? 1 : 0) + (result.has("review") ? 1 : 0)
+                        rearrange, review, moveOnly, specialist, chartId);
+                if (result.size() == (defaultPreview ? 2 : 3) + (positioned ? 1 : 0) + (result.has("review") ? 1 : 0)
+                        + (result.has("target") ? 1 : 0)
                         + (result.has("rearrange") ? 1 : 0) + (scope == null ? 0 : 1)
                         + (specialist == null ? 0 : 1) && valid(route)) {
                     return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(), List.of(), null,
@@ -176,6 +192,18 @@ final class VisualizationIntentRouter {
             throw new InvalidAnswer("Return a JSON routing object.");
         }
         throw new InvalidAnswer("Return action, a layer key from the directory and delivery, or a single clarification question.");
+    }
+
+    private static String resolveComponent(RouteLayer layer, JsonNode ref, List<String> unavailable) {
+        String value = ref.asText("");
+        if (value.matches("c[1-9][0-9]{0,2}")) {
+            int index = Integer.parseInt(value.substring(1)) - 1;
+            if (index < layer.components().size()) {
+                String id = layer.components().get(index).id();
+                if (!unavailable.contains(id)) return id;
+            }
+        }
+        throw new InvalidAnswer("请使用所选图层中可见的组件 ref。");
     }
 
     private static Boolean flag(JsonNode result, String name) {

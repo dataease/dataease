@@ -215,8 +215,12 @@ final class VisualizationArrangement {
         if ("batchCandidate".equals(node.path("status").asText())) {
             var summary = node.path("summary");
             var candidate = batchCandidate(baseline(previous));
-            require(candidate != null && only(node, Set.of("status", "summary")) && summary.isTextual()
-                    && !summary.asText().isBlank() && summary.asText().length() <= 1000, "只能选择本轮提供的整页候选并给出摘要。");
+            // Some providers retain the empty arrays of the general placement schema. No
+            // model-supplied coordinates or constraints may override this validated candidate.
+            require(candidate != null && only(node, Set.of("status", "summary", "placements", "constraints"))
+                    && absentOrEmptyArray(node, "placements") && absentOrEmptyArray(node, "constraints")
+                    && summary.isTextual() && !summary.asText().isBlank() && summary.asText().length() <= 1000,
+                    "只能选择本轮提供的整页候选并给出摘要。");
             return plan(name, candidate, List.of(summary.asText().strip()));
         }
         require(node.isObject() && only(node, Set.of("status", "placements", "constraints", "summary", "autoRowWidths", "overlayPairs")),
@@ -431,6 +435,11 @@ final class VisualizationArrangement {
         var route = open.route();
         return !dashboard && route != null && route.placementIntent() == null && route.moveOnly() == null
                 && slots.values().stream().anyMatch(Slot::addedInBatch);
+    }
+
+    private static boolean absentOrEmptyArray(JsonNode node, String key) {
+        var value = node.get(key);
+        return value == null || value.isArray() && value.isEmpty();
     }
 
     private static boolean only(JsonNode object, Set<String> allowed) {
