@@ -119,6 +119,10 @@ public final class EditorDialectProfileRegression {
             return result;
         }
 
+        List<String> firstPage(String query) throws Exception {
+            return call("list_dialect_topics", Map.of("query", query, "offset", "0")).path("topics").findValuesAsText("id");
+        }
+
         Set<String> topics(String query) throws Exception {
             var ids = new HashSet<String>();
             int offset = 0;
@@ -182,6 +186,7 @@ public final class EditorDialectProfileRegression {
         try {
             for (var scene : List.<AiConversationScene>of(sql, calc)) {
                 stringLength(source, scene);
+                guideLookup(source, scene);
                 imports(source, scene);
                 oracle(source, scene);
                 sqlServer(source, scene);
@@ -216,6 +221,8 @@ public final class EditorDialectProfileRegression {
             var known = source.open(scene, version, null, false);
             var unknown = source.open(scene, null, null, false);
             String body = known.discover("字符长度", "string-length");
+            check(known.firstPage("字节 长度 字符串").contains("string-length"), "Missing length guide on the first page");
+            check(known.firstPage("LENGTH").getFirst().equals("string-length"), "Prefer the LENGTH definition to a nested call");
             for (String query : List.of("字符长度", "字符串字节长度", "字符数", "CHARACTER_LENGTH", "OCTET_LENGTH")) {
                 check(known.discover(query, "string-length").equals(body) && unknown.discover(query, "string-length").equals(body),
                         type + " returned a different length guide for " + query);
@@ -236,6 +243,32 @@ public final class EditorDialectProfileRegression {
                     type + " returned different articles for the business term and the function name");
         }
         System.out.println("PASS " + scene.code() + " five product-specific length searches, MySQL/TiDB aliases and Calcite isolation");
+    }
+
+    private static void guideLookup(Source source, AiConversationScene scene) throws Exception {
+        source.connector = DatasourceType.mysql;
+        var mysql = source.open(scene, "8.0.46", null, false);
+        check(mysql.firstPage("LEFT RIGHT").getFirst().equals("text-transform"), "Prefer string functions to JOIN examples");
+        check(mysql.firstPage("LEFT JOIN").getFirst().equals("query-blocks"), "Prefer the JOIN phrase to the LEFT function");
+        check(mysql.firstPage("RLIKE TRIM").containsAll(List.of("text-search", "text-transform")),
+                "An infix operator can be in a different topic from the function");
+        check(mysql.firstPage("ST_Intersects ST_GeometryFromText").containsAll(List.of("spatial-analysis", "spatial-format")),
+                "Missing names in a table or alias list");
+        check(mysql.firstPage("SUBSTR CURRENT_DATE DATE_FORMAT").containsAll(List.of("text-transform", "datetime-arithmetic", "calendar")),
+                "Missing a standalone alias or optional signature");
+        source.connector = DatasourceType.TiDB;
+        var tidb = source.open(scene, null, null, false);
+        check(tidb.firstPage("计算 DATEDIFF").contains("datetime-arithmetic"), "Missing date arithmetic");
+        check(tidb.firstPage("计算 WEIGHT_STRING").contains("text-encoding"), "Nested parameters should not hide a function");
+        source.connector = DatasourceType.h2;
+        var h2 = source.open(scene, null, null, false);
+        check(h2.firstPage("LEFT RIGHT").getFirst().equals("string-upper"), "Prefer headings to JOIN options");
+        check(h2.firstPage("CAST SUBSTRING").containsAll(List.of("grammar-simple-case", "string-stringencode")),
+                "Examples should not displace function definitions");
+        check(h2.firstPage("TIMESTAMPADD TIMESTAMPDIFF").containsAll(List.of("datetime-current-date", "datetime-datediff")),
+                "Missing alternative function names from grammar signatures");
+        check(h2.firstPage("UNION ALL").getFirst().equals("queries-select"),
+                "A comparison with ALL should not displace the UNION ALL syntax");
     }
 
     private static void imports(Source source, AiConversationScene scene) throws Exception {
@@ -349,6 +382,7 @@ public final class EditorDialectProfileRegression {
 
         pagination(modern, true);
         pagination(old, false);
+        check(modern.firstPage("REF").contains("ref-reference-6"), "Topic ID prefixes displaced the REF definition");
         String safe = unknown.discover("分页", "pagination");
         check(NUMBERED_PAGE.matcher(safe).find() && safe.contains("12c"), "Unknown Oracle needs portable paging and the 12c boundary");
         check(cross.article("pagination").contains("Calcite"), "Cross-source pagination leaked Oracle");
@@ -524,6 +558,8 @@ public final class EditorDialectProfileRegression {
                             && date.contains("openGauss 5.0.0 A") == (type == DatasourceType.gaussdb),
                     type + " must keep its own date restrictions alongside the PostgreSQL example");
             String pagingTopic = type == DatasourceType.pg ? "paging" : "pagination";
+            if (type == DatasourceType.gaussdb)
+                check(editor.firstPage("日期 格式化").contains("cast-2"), "Missing guide matching both business keywords");
             String page = editor.discover("第二页", pagingTopic);
             check(page.contains("ORDER BY order_id LIMIT 2 OFFSET 2"), type + " needs a unique order for the second page");
             if (type == DatasourceType.pg)
@@ -548,8 +584,7 @@ public final class EditorDialectProfileRegression {
         editor.expectExample("identifiers", "o.`address.city`");
         String topic = "ref-information-functions";
         for (String query : List.of("BI Connector 产品版本", "协议兼容号")) {
-            var page = editor.call("list_dialect_topics", Map.of("query", query, "offset", "0"));
-            check(page.path("topics").findValuesAsText("id").contains(topic),
+            check(editor.firstPage(query).contains(topic),
                     scene.code() + " could not find MongoDB BI version information on the first page for " + query);
         }
         String body = editor.article(topic);
@@ -570,6 +605,8 @@ public final class EditorDialectProfileRegression {
         var cross = source.open(scene, "23.4.1.1943", null, true);
         int before = source.probes.get();
 
+        check(unknown.firstPage("SUM IF").containsAll(List.of("ref-aggregate-functions-5", "ref-conditional-functions")),
+                "Substrings should not displace SUM and IF");
         String current = modern.discover("formatDateTime", "date");
         String previous = old.discover("formatDateTime", "date");
         String fallback = unknown.discover("formatDateTime", "date");

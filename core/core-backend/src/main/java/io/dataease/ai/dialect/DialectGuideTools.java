@@ -4,8 +4,10 @@ import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.tool.AiTool;
 import io.dataease.extensions.datasource.vo.DatasourceAiTopic;
 
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
@@ -28,19 +30,22 @@ public final class DialectGuideTools {
 
     private static String directory(AiQueryDialect.Dialect dialect, Map<String, String> args) {
         if (dialect.modelOnly()) return AiToolProtocol.result(Map.of("dialect", dialect.displayName(),
-                "status", "NO_DIALECT_REFERENCE", "topics", java.util.List.of()));
+                "status", "NO_DIALECT_REFERENCE", "topics", List.of()));
         if (!dialect.supported()) return unavailable(dialect, "UNSUPPORTED_DIALECT");
         String query = args.get("query").strip().toLowerCase(Locale.ROOT);
         if (query.length() > 128 || !args.get("offset").matches("[0-9]{1,9}")) throw AiToolProtocol.invalidArgumentValue();
         int offset = Integer.parseInt(args.get("offset"));
         var topics = dialect.topics().values().stream();
         if (!"*".equals(query)) {
-            var function = Pattern.compile("(?i)(?<![a-z0-9_])" + Pattern.quote(query) + "(?![a-z0-9_])");
-            var heading = Pattern.compile("(?im)^#{2,6} [^\\n]*" + function.pattern());
-            record Match(DatasourceAiTopic topic, int rank) { }
-            topics = topics.map(topic -> new Match(topic, rank(topic, query, function, heading)))
-                    .filter(match -> match.rank() < 5)
-                    .sorted(Comparator.comparingInt(Match::rank).thenComparing(match -> match.topic().id()))
+            var terms = Arrays.stream(query.split("[\\s,，、]+")).filter(s -> !s.isBlank()).distinct().map(Term::of).toList();
+            var phrase = terms.size() > 1 ? Pattern.compile(Term.bounded(query.replaceAll("\\s+", " "))) : null;
+            topics = topics.map(topic -> match(topic, terms, phrase))
+                    .filter(match -> match.hits() > 0)
+                    .sorted(Comparator.comparing((Match match) -> match.topic().id().equals(query))
+                            .thenComparing(Match::phrase).thenComparingInt(Match::words)
+                            .thenComparingInt(Match::prominent).thenComparingInt(Match::hints)
+                            .thenComparingInt(Match::hits).reversed()
+                            .thenComparing(match -> match.topic().id()))
                     .map(Match::topic);
         }
         var matches = topics.skip(offset).limit(PAGE_SIZE + 1).toList();
@@ -52,14 +57,43 @@ public final class DialectGuideTools {
         return AiToolProtocol.result(page);
     }
 
-    private static int rank(DatasourceAiTopic topic, String query, Pattern function, Pattern heading) {
-        if (query.equals(topic.id())) return 0;
-        if (function.matcher(topic.title()).find() || function.matcher(topic.whenToRead()).find()
-                || heading.matcher(topic.body()).find()) return 1;
-        if (topic.id().contains(query) || topic.title().toLowerCase(Locale.ROOT).contains(query)
-                || topic.whenToRead().toLowerCase(Locale.ROOT).contains(query)) return 2;
-        if (function.matcher(topic.body()).find()) return 3;
-        return topic.body().toLowerCase(Locale.ROOT).contains(query) ? 4 : 5;
+    private record Term(String text, Pattern word, Pattern marked, boolean numeric) {
+        private static String bounded(String text) {
+            return "(?<![a-z0-9_])" + Pattern.quote(text) + "(?![a-z0-9_])";
+        }
+
+        static Term of(String text) {
+            String name = bounded(text);
+            return new Term(text, Pattern.compile(name), Pattern.compile("(?m)(?:^ {0,3}#{2,6}\\h+[^\\n]*|`)" + name),
+                    text.chars().allMatch(Character::isDigit));
+        }
+    }
+
+    private record Match(DatasourceAiTopic topic, boolean phrase, int words, int prominent, int hints, int hits) { }
+
+    private static Match match(DatasourceAiTopic topic, List<Term> terms, Pattern phrase) {
+        String title = topic.title().toLowerCase(Locale.ROOT);
+        String when = topic.whenToRead().toLowerCase(Locale.ROOT);
+        String body = topic.body().toLowerCase(Locale.ROOT);
+        int words = 0, prominent = 0, hints = 0, hits = 0;
+        for (var term : terms) {
+            String text = term.text();
+            if (!topic.id().contains(text) && !title.contains(text) && !when.contains(text) && !body.contains(text)) continue;
+            hits++;
+            // A page size alone should not match a query such as OFFSET 2 ROWS.
+            if (term.numeric()) continue;
+            var word = term.word();
+            boolean inTitle = word.matcher(title).find();
+            boolean inHint = word.matcher(when).find();
+            if (!inTitle && !inHint && !word.matcher(body).find()) continue;
+            words++;
+            if (inTitle || term.marked().matcher(body).find()) prominent++;
+            if (inHint || word.matcher(topic.id()).find()) hints++;
+        }
+        // Keep partial matches across topics, but require all terms for substring-only hits.
+        if (words == 0 && hits < terms.size()) hits = 0;
+        boolean exact = phrase != null && (phrase.matcher(title).find() || phrase.matcher(when).find() || phrase.matcher(body).find());
+        return new Match(topic, exact, words, prominent, hints, hits);
     }
 
     private static String article(AiQueryDialect.Dialect dialect, String id) {
