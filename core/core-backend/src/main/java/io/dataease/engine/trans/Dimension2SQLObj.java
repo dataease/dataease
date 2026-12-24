@@ -55,9 +55,9 @@ public class Dimension2SQLObj {
                     }
                 } else if (ObjectUtils.isNotEmpty(x.getExtField()) && Objects.equals(x.getExtField(), ExtFieldConstant.EXT_COPY)) {
                     if (StringUtils.equalsIgnoreCase(dsType, "es")) {
-                        originField = String.format(SQLConstants.FIELD_NAME, tableObj.getTableAlias(), io.dataease.engine.utils.FieldIdentifier.physical(x.getOriginName()));
+                        originField = String.format(SQLConstants.FIELD_NAME, tableObj.getTableAlias(), x.getOriginName());
                     } else {
-                        originField = String.format(SQLConstants.FIELD_NAME, tableObj.getTableAlias(), io.dataease.engine.utils.FieldIdentifier.alias(x.getDataeaseName()));
+                        originField = String.format(SQLConstants.FIELD_NAME, tableObj.getTableAlias(), x.getDataeaseName());
                     }
                 } else if (ObjectUtils.isNotEmpty(x.getExtField()) && Objects.equals(x.getExtField(), ExtFieldConstant.EXT_GROUP)) {
                     String groupFieldExp = Utils.transGroupFieldToSql(x, originFields, isCross, dsMap, pluginManage);
@@ -69,9 +69,9 @@ public class Dimension2SQLObj {
                     }
                 } else {
                     if (StringUtils.equalsIgnoreCase(dsType, "es")) {
-                        originField = String.format(SQLConstants.FIELD_NAME, tableObj.getTableAlias(), io.dataease.engine.utils.FieldIdentifier.physical(x.getOriginName()));
+                        originField = String.format(SQLConstants.FIELD_NAME, tableObj.getTableAlias(), x.getOriginName());
                     } else {
-                        originField = String.format(SQLConstants.FIELD_NAME, tableObj.getTableAlias(), io.dataease.engine.utils.FieldIdentifier.alias(x.getDataeaseName()));
+                        originField = String.format(SQLConstants.FIELD_NAME, tableObj.getTableAlias(), x.getDataeaseName());
                     }
                 }
                 String fieldAlias = String.format(SQLConstants.FIELD_ALIAS_X_PREFIX, i);
