@@ -9,17 +9,45 @@ import net.sf.jsqlparser.schema.Column;
 
 import java.util.Locale;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /** Shared execution boundary for dataset SQL and calculated expressions. */
 public final class SqlExpressionGuard {
-    private static final Pattern CALCITE_TIME_UNIT = Pattern.compile("(?i)\\s+TO\\s+[A-Z_]+\\s*(?=\\))");
-
     private SqlExpressionGuard() {}
 
     // JSqlParser does not recognize Calcite FLOOR(... TO unit). Only adapt the structural check.
     public static String forScopeParser(String sql) {
-        return CALCITE_TIME_UNIT.matcher(sql).replaceAll("");
+        StringBuilder result = null;
+        int copied = 0;
+        // Each backward scan stops before the previous ')' so the total work is linear.
+        for (int close = sql.indexOf(')'); close >= 0; close = sql.indexOf(')', close + 1)) {
+            int unitEnd = skipWhitespaceBefore(sql, close);
+            int unitStart = unitEnd;
+            while (unitStart > 0 && isUnitChar(sql.charAt(unitStart - 1))) unitStart--;
+            if (unitStart == unitEnd) continue;
+
+            int toEnd = skipWhitespaceBefore(sql, unitStart);
+            if (toEnd == unitStart || toEnd < 3 || !sql.regionMatches(true, toEnd - 2, "TO", 0, 2)) continue;
+            int start = skipWhitespaceBefore(sql, toEnd - 2);
+            if (start == toEnd - 2) continue;
+
+            if (result == null) result = new StringBuilder(sql.length());
+            result.append(sql, copied, start);
+            copied = close;
+        }
+        return result == null ? sql : result.append(sql, copied, sql.length()).toString();
+    }
+
+    private static int skipWhitespaceBefore(String sql, int end) {
+        while (end > 0) {
+            char c = sql.charAt(end - 1);
+            if (c != ' ' && (c < '\t' || c > '\r')) break;
+            end--;
+        }
+        return end;
+    }
+
+    private static boolean isUnitChar(char c) {
+        return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
     }
 
     /**
