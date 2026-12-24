@@ -8,7 +8,8 @@ import java.util.regex.Pattern;
 /** Validation at both persistence and SQL rendering boundaries, including historical fields. */
 public final class FieldIdentifier {
     private static final Pattern ALIAS = Pattern.compile("[A-Za-z0-9_]{1,64}");
-    private static final Pattern ILLEGAL = Pattern.compile("[\\p{Cntrl}\"'`\\[\\];\\\\]");
+    // 单引号是被引用列名的合法字符；仍拒绝标识符定界符和控制字符。
+    private static final Pattern ILLEGAL = Pattern.compile("[\\p{Cntrl}\"`\\[\\];\\\\]");
 
     private FieldIdentifier() {
     }
