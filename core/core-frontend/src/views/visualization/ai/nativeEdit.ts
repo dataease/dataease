@@ -739,8 +739,21 @@ export function applyNativeFields(
           format && (language === 'ch' || language === 'en')
             ? { ...format, unitLanguage: language as 'ch' | 'en' }
             : undefined
-        if (!applyAuthoringAxis(view, path, value, sources?.charts[id!], axisFormat))
-          return invalid()
+        // A type change runs first. An axis declared on the original chart may now
+        // be absent (e.g. the measures of a summary table switching to detail).
+        const axis = authoringAxisNames.find(name => '/' + name === path)
+        const source = sources?.charts[id!]
+        if (
+          axis &&
+          meta?.chartType &&
+          meta.chartType !== view.type &&
+          !editableAuthoringAxes(view).includes(axis) &&
+          source?.datasetId === String(view.tableId) &&
+          Array.isArray(value) &&
+          value.length === 0
+        ) {
+          view[axis] = []
+        } else if (!applyAuthoringAxis(view, path, value, source, axisFormat)) return invalid()
         rebound.add(id!)
         calc.add(id!)
       } else if (view && path === '/sortPriority') {
