@@ -7,6 +7,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class BeanUtils {
 
@@ -33,7 +34,7 @@ public class BeanUtils {
             if (StringUtils.isBlank(fieldName)) {
                 return null;
             }
-            String firstLetter = fieldName.substring(0, 1).toUpperCase();
+            String firstLetter = fieldName.substring(0, 1).toUpperCase(Locale.ROOT);
             String getter = "get" + firstLetter + fieldName.substring(1);
             Method method = bean.getClass().getMethod(getter);
             return method.invoke(bean);
@@ -48,7 +49,7 @@ public class BeanUtils {
             if (StringUtils.isBlank(fieldName)) {
                 return;
             }
-            String firstLetter = fieldName.substring(0, 1).toUpperCase();
+            String firstLetter = fieldName.substring(0, 1).toUpperCase(Locale.ROOT);
             String setter = "set" + firstLetter + fieldName.substring(1);
             Method method = bean.getClass().getMethod(setter, type);
             method.invoke(bean, value);
@@ -62,7 +63,7 @@ public class BeanUtils {
             if (StringUtils.isBlank(fieldName)) {
                 return null;
             }
-            String firstLetter = fieldName.substring(0, 1).toUpperCase();
+            String firstLetter = fieldName.substring(0, 1).toUpperCase(Locale.ROOT);
             String setter = "set" + firstLetter + fieldName.substring(1);
             return bean.getClass().getMethod(setter, type);
         } catch (Exception e) {
