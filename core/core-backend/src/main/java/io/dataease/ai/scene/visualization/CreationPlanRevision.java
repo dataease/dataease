@@ -55,4 +55,38 @@ final class CreationPlanRevision {
         var content = mapper.treeToValue(answer, Plan.class);
         return reflow || prior == null ? content : CreationLayoutAgent.reusePositions(target, content, prior);
     }
+
+    // Compare model references before decoding aliases, never field display names or database IDs.
+    static void normalizeBindings(ObjectNode answer) {
+        for (var chart : answer.path("charts")) {
+            if (!(chart instanceof ObjectNode node)) continue;
+            normalizeSort(node);
+            if (node.hasNonNull("limit")) {
+                var limit = node.get("limit");
+                if (!limit.isIntegralNumber() || !limit.canConvertToInt())
+                    throw new InvalidAnswer("图表 limit 需要填写整数。");
+            }
+        }
+    }
+
+    private static void normalizeSort(ObjectNode chart) {
+        var sort = chart.remove("sort");
+        if (sort == null || sort.isNull()) return;
+        String id = sort.path(sort.has("fieldId") ? "fieldId" : "field").textValue();
+        String order = sort.path("order").textValue();
+        if (sort.size() != 2 || id == null || order == null || !VisualizationPlanValidator.SORTS.contains(order))
+            throw new InvalidAnswer("请把 sort 写在需要排序的维度或指标中，值为 asc、desc 或 none。");
+        ObjectNode target = null;
+        for (String group : Set.of("dimensions", "metrics")) {
+            for (var binding : chart.path(group)) {
+                if (binding instanceof ObjectNode field && id.equals(field.path("fieldId").textValue())) {
+                    if (target != null || field.hasNonNull("sort") && !order.equals(field.path("sort").textValue()))
+                        throw new InvalidAnswer("排序字段有多个口径，请将 sort 直接写入目标字段。");
+                    target = field;
+                }
+            }
+        }
+        if (target == null) throw new InvalidAnswer("只能按本图已绑定的维度或指标排序。");
+        target.put("sort", order);
+    }
 }

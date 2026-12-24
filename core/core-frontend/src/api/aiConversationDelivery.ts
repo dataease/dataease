@@ -93,7 +93,8 @@ const reconnectDelay = (elapsed: number) =>
 // An editor owns a private subscription independently of each answer's delivery.
 export function createEditorConnection(
   changed?: (online: boolean, error?: unknown) => void,
-  timedOut?: () => void
+  timedOut?: () => void,
+  retainedSessions?: () => AiConversationSession[]
 ) {
   let session: AiConversationSession | undefined
   let socket: ReturnType<typeof subscribeConversationSocket>
@@ -151,13 +152,14 @@ export function createEditorConnection(
     const next = Math.min(recoveryLimit, (Math.floor(elapsed / 60_000) + 1) * 60_000)
     checkTimer = window.setTimeout(() => check(next), next - elapsed)
     checking?.abort()
-    const target = session
+    const target = retainedSessions ? retainedSessions().at(-1) : session
     if (!target || Date.now() - lastEvents < 5000) return
     const read = new AbortController()
     checking = read
     // A successful read confirms existence only. Only the editor binding can restore sending.
     void checkEditorSession(target, read.signal).catch(error => {
-      if (!read.signal.aborted && session === target && editorSessionFailure(error)) drop(error)
+      const latest = retainedSessions ? retainedSessions().at(-1) : session
+      if (!read.signal.aborted && latest === target && editorSessionFailure(error)) drop(error)
     })
   }
   const drop = (error?: unknown, tokenRenewed = false) => {
@@ -178,6 +180,8 @@ export function createEditorConnection(
   }
   const bind = async (target: AiConversationSession) => {
     if (closed || expired()) return false
+    // Reconnection may already have authenticated the newest retained session.
+    if (retainedSessions && subscription && session?.sessionId === target.sessionId) return true
     session = target
     binding?.abort()
     subscription = undefined
@@ -219,7 +223,20 @@ export function createEditorConnection(
             return drop()
           challenge = frame.subscription
           if (session) {
-            await bind(session)
+            // A temporary routing session may already have been released. Restore the latest live
+            // editor first. Each older canvas receipt must independently pass the usual HTTP bind.
+            const retained = retainedSessions?.()
+            const target = retained?.at(-1) ?? session
+            if (await bind(target)) {
+              const key = subscription
+              const signal = binding?.signal
+              if (key && signal && retained && retained.length > 1) {
+                // Expired history must neither authorize nor disable the active editor.
+                await Promise.allSettled(
+                  retained.slice(0, -1).map(item => bindEditorSubscription(item, key, signal))
+                )
+              }
+            }
             return
           }
           // The first handshake has no existing conversation to restore.
@@ -249,6 +266,9 @@ export function createEditorConnection(
     },
     rejected(key?: string) {
       if (key && key === subscription) drop()
+    },
+    get closed() {
+      return closed
     },
     get subscription() {
       return subscription

@@ -46,6 +46,7 @@ const interactiveStore = interactiveStoreWithOut()
 import { useRequestStoreWithOut } from '@/store/modules/request'
 import { usePermissionStoreWithOut } from '@/store/modules/permission'
 import eventBus from '@/utils/eventBus'
+import { provideInitialDashboardQueries } from '@/views/visualization/ai/initialDashboardQueries'
 import { useEditorAuthoring } from '@/views/visualization/ai/useEditorAuthoring'
 import EditorAssistantButton from '@/views/visualization/ai/EditorAssistantButton.vue'
 import { useI18n } from '@/hooks/web/useI18n'
@@ -98,6 +99,7 @@ const templateLoadError = ref(false)
 const appStore = useAppStoreWithOut()
 const isDataEaseBi = computed(() => appStore.getIsDataEaseBi)
 const { t } = useI18n()
+const dashboardStage = ref<HTMLElement>()
 const AiEditorPanel = defineAsyncComponent(
   () => import('@/views/visualization/ai/AiEditorPanel.vue')
 )
@@ -110,6 +112,7 @@ const {
   bindUnsavedCanvas,
   toggle: toggleAuthoring
 } = useEditorAuthoring()
+provideInitialDashboardQueries(authoringKey)
 const renderChartAllLoading = useRenderChartAllLoading()
 const pageLoading = computed(
   () => requestStore.loadingMap[permissionStore.currentPath] || renderChartAllLoading.value
@@ -527,6 +530,7 @@ onUnmounted(() => {
       <template #authoring>
         <EditorAssistantButton
           v-if="authoringReady"
+          compact
           :expanded="authoringOpen"
           :controls="authoringMounted ? 'editor-assistant-panel' : undefined"
           @click="toggleAuthoring"
@@ -539,7 +543,7 @@ onUnmounted(() => {
       element-loading-background="rgba(0, 0, 0, 0)"
     >
       <!-- 中间画布 -->
-      <main class="center" :class="{ 'de-screen-full': fullscreenFlag }">
+      <main ref="dashboardStage" class="center" :class="{ 'de-screen-full': fullscreenFlag }">
         <de-canvas
           style="overflow-x: hidden"
           v-if="dataInitState"
@@ -556,6 +560,8 @@ onUnmounted(() => {
         v-if="authoringMounted"
         v-show="authoringOpen"
         :visible="authoringOpen"
+        :dashboard-stage="dashboardStage"
+        :dataset-tree="state.datasetTree"
         :key="authoringKey"
         :resource-id="authoringResourceId"
         canvas-type="dashboard"

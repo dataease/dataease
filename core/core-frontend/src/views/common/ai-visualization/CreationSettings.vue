@@ -10,6 +10,7 @@ import type {
   AuthoringDataset,
   AuthoringQuery
 } from '@/api/visualization/authoringTypes'
+import { filterDescription } from '@/views/visualization/ai/authoringChartOptions'
 import { sampleOptions } from '@/views/visualization/ai/demoData'
 import {
   chartTypes,
@@ -45,6 +46,9 @@ const omitted = computed(() => props.charts.filter(c => !query.value?.targets.in
 const controls = computed(() => queryControls(queryField.value))
 const canConfirm = computed(
   () => chart.value && !issue({ ...chart.value, questions: [] }, props.catalog, props.charts)
+)
+const groups = computed<('dimensions' | 'metrics')[]>(() =>
+  chart.value?.type === 'detail' ? ['dimensions'] : ['dimensions', 'metrics']
 )
 const dates = ['y', 'y_Q', 'y_M', 'y_M_d', 'y_M_d_h', 'y_M_d_h_m', 'y_M_d_h_m_s']
 function chartChange(fn: (c: AuthoringChart) => void) {
@@ -165,8 +169,16 @@ function updateDefaultDate(index: number, value: string) {
             :value="type"
             :label="t(type)" /></el-select
       ></label>
-      <div v-for="kind in (['dimensions','metrics'] as const)" :key="kind" class="bindings">
-        <strong>{{ t(kind === 'dimensions' ? 'dimension' : 'metric') }}</strong>
+      <div v-for="kind in groups" :key="kind" class="bindings">
+        <strong>{{
+          t(
+            chart.type === 'detail'
+              ? 'detailColumns'
+              : kind === 'dimensions'
+              ? 'dimension'
+              : 'metric'
+          )
+        }}</strong>
         <div
           v-for="(binding, index) in chart[kind]"
           :key="binding.fieldId + '-' + index"
@@ -240,7 +252,7 @@ function updateDefaultDate(index: number, value: string) {
         <summary>{{ t('data_source') }}</summary>
         <p>{{ chart.basis || ds?.name }}</p>
         <p v-for="(f, i) in chart.filters" :key="i">
-          {{ fieldName(f.fieldId) }} · {{ t(f.operator || 'eq') }} · {{ f.values.join(' / ') }}
+          {{ fieldName(f.fieldId) }} · {{ filterDescription(f) }}
         </p>
       </details>
       <p v-for="v in chart.questions" :key="v" class="problem">{{ v }}</p>

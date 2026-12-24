@@ -9,6 +9,7 @@ import io.dataease.chart.util.PercentScale;
 import io.dataease.extensions.view.dto.ChartViewDTO;
 import io.dataease.extensions.view.dto.ChartViewFieldDTO;
 import io.dataease.extensions.view.dto.FormatterCfgDTO;
+import io.dataease.extensions.view.filter.DynamicTimeSetting;
 import io.dataease.extensions.view.filter.FilterTreeItem;
 import io.dataease.extensions.view.filter.FilterTreeObj;
 import org.springframework.beans.BeanUtils;
@@ -37,6 +38,7 @@ final class NativeAuthoringChart {
             case "line" -> "line";
             case "dual" -> "chart-mix-group";
             case "table" -> "table-normal";
+            case "detail" -> "table-info";
             case "pie", "indicator" -> c.type();
             default -> throw invalid();
         };
@@ -47,14 +49,20 @@ final class NativeAuthoringChart {
         check(type.equals(input.getType()) && render(type).equals(input.getRender())
                 && chart.title().equals(input.getTitle()) && chart.datasetId().equals(Objects.toString(input.getTableId())));
         emptyBindings(input, false);
+        boolean defaultOrder = chart.dimensions().stream().allMatch(d -> d.sort() == null)
+                && chart.metrics().stream().allMatch(m -> m.sort() == null);
         var dimensions = chart.dimensions().stream()
-                .map(d -> axis(fields.get(d.fieldId()), d.dateStyle(), null)).toList();
+                .map(d -> axis(fields.get(d.fieldId()), d.dateStyle(), null, d.sort(), defaultOrder)).toList();
         var metrics = chart.metrics().stream()
-                .map(m -> axis(fields.get(m.fieldId()), null, m)).toList();
+                .map(m -> axis(fields.get(m.fieldId()), null, m, m.sort(), false)).toList();
         boolean mix = type.startsWith("chart-mix");
         boolean series = Set.of("line", "bar-group", "chart-mix-group", "chart-mix-dual-line").contains(type)
                 && dimensions.size() == 2;
         var view = base(id, chart.title(), type);
+        if (chart.limit() != null) {
+            check("custom".equals(input.getResultMode()) && chart.limit().equals(input.getResultCount()));
+            view.setResultCount(chart.limit());
+        }
         view.setTableId(input.getTableId());
         view.setXAxis(match(series ? dimensions.subList(0, 1) : dimensions, input.getXAxis()));
         view.setXAxisExt(match(series ? dimensions.subList(1, 2) : List.of(), input.getXAxisExt()));
@@ -112,11 +120,11 @@ final class NativeAuthoringChart {
         return view;
     }
 
-    private static ChartViewFieldDTO axis(ChartViewFieldDTO source, String dateStyle, Metric metric) {
+    private static ChartViewFieldDTO axis(ChartViewFieldDTO source, String dateStyle, Metric metric, String sort, boolean defaultOrder) {
         check(source != null);
         var field = new ChartViewFieldDTO();
         BeanUtils.copyProperties(source, field);
-        field.setSort(metric == null && Objects.equals(source.getDeType(), 1) ? "asc" : "none");
+        field.setSort(Objects.requireNonNullElse(sort, defaultOrder && Objects.equals(source.getDeType(), 1) ? "asc" : "none"));
         field.setDateStyle(Objects.requireNonNullElse(dateStyle, "y_M_d"));
         field.setDatePattern("date_sub");
         field.setSummary(metric == null ? null : "none".equals(metric.aggregation()) ? "" : metric.aggregation());
@@ -189,6 +197,18 @@ final class NativeAuthoringChart {
                     items.add(item);
                 }
                 case "not_in" -> f.values().forEach(v -> items.add(rule(field, "not_eq", v)));
+                case "period" -> {
+                    String granularity = f.periodGranularity();
+                    check(granularity != null && Objects.equals(field.getDeType(), 1));
+                    var item = rule(field, "eq", null);
+                    var setting = new DynamicTimeSetting();
+                    setting.setTimeGranularity(granularity);
+                    setting.setRelativeToCurrent(f.values().getFirst());
+                    item.setFilterTypeTime("dynamicDate");
+                    item.setTimeType(granularity);
+                    item.setDynamicTimeSetting(setting);
+                    items.add(item);
+                }
                 case "between" -> {
                     check(f.values().size() == 2);
                     items.add(rule(field, "ge", f.values().getFirst()));
@@ -230,7 +250,7 @@ final class NativeAuthoringChart {
                 visual.withObject("/customAttr/indicator").put("fontSize", font);
                 visual.withObject("/customAttr/indicatorName").put("fontSize", font);
             }
-            if ("table-normal".equals(view.getType())) {
+            if (Set.of("table-normal", "table-info").contains(view.getType())) {
                 visual.withObject("/customAttr/tableCell").put("tableItemFontSize", font);
                 for (var key : List.of("tableTitleFontSize", "tableTitleCornerFontSize", "tableTitleColFontSize"))
                     visual.withObject("/customAttr/tableHeader").put(key, font);
