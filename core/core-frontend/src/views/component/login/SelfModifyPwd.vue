@@ -141,7 +141,7 @@
             show-password
             type="password"
             autocomplete="new-password"
-            :maxlength="20"
+            :maxlength="35"
             :placeholder="t('system.the_new_password')"
             :disabled="submitting"
           />
@@ -153,7 +153,7 @@
             show-password
             type="password"
             autocomplete="new-password"
-            :maxlength="20"
+            :maxlength="35"
             :placeholder="t('system.the_confirmation_password')"
             :disabled="submitting"
           />
