@@ -1,0 +1,450 @@
+package io.dataease.ai.scene.visualization;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
+import io.dataease.ai.support.AiErrors;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
+import io.dataease.i18n.Translator;
+
+import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import static io.dataease.ai.scene.visualization.NativeChartBindings.ADD_QUERY;
+import static io.dataease.ai.scene.visualization.NativeChartBindings.CONDITIONS;
+
+/** Candidate identities come from authorized metadata and the current editor layer. No business rows are needed. */
+final class NativeFilterSuggestions {
+    private static final Set<Integer> CONTROL_CODES = Set.of(0, 1, 2, 5, 7, 8, 22);
+    private static final Set<String> STATIC = Set.of("rich-text", "picture-group", "VQuery");
+    private record QueryIntent(String mode, String scope, String datasetId, Set<String> charts, List<String> fieldNames) {
+        private static final QueryIntent DEFAULT = new QueryIntent("auto", "compatible", null, Set.of(), List.of());
+
+        boolean allowsNew() {
+            return "compatible".equals(scope) || "new".equals(scope);
+        }
+    }
+    record Intent(List<QueryIntent> queries) {
+        static Intent automatic() { return new Intent(List.of()); }
+
+        private QueryIntent query(int index) {
+            return queries.isEmpty() ? QueryIntent.DEFAULT : queries.get(index);
+        }
+    }
+    private record Candidate(FilterChoice choice, Field field, int uses) { }
+    private final Open opening;
+    private final List<Dataset> datasets;
+    private final Set<String> denied;
+    private final Set<String> nativeTargets;
+
+    NativeFilterSuggestions(Open opening, List<Dataset> datasets, List<String> denied) {
+        this.opening = opening;
+        this.datasets = datasets;
+        this.denied = Set.copyOf(denied);
+        this.nativeTargets = opening.nativeEdit() == null || opening.nativeEdit().items() == null ? null : opening.nativeEdit().items().stream()
+                .filter(item -> "UserView".equals(item.kind()) && !STATIC.contains(Objects.toString(item.chartType(), ""))
+                        && (item.values() == null || !Boolean.FALSE.equals(item.values().get("/isShow"))))
+                .map(NativeItem::id).collect(Collectors.toSet());
+    }
+
+    boolean eligible(Component c) {
+        return (nativeTargets == null || nativeTargets.contains(c.id())) && !denied.contains(c.id()) && !Boolean.FALSE.equals(c.filterTarget())
+                && c.datasetId() != null
+                && !c.datasetId().isBlank() && !STATIC.contains(Objects.toString(c.type(), ""))
+                && (Boolean.TRUE.equals(c.filterTarget()) || c.fieldIds() != null && !c.fieldIds().isEmpty());
+    }
+
+    private List<Candidate> candidates(List<NativeChange> changes, boolean includeMeasures, QueryIntent intent) {
+        var chartsInScope = currentCharts(changes);
+        if ("listed".equals(intent.scope()) && !chartsInScope.stream().map(Component::id).collect(Collectors.toSet()).containsAll(intent.charts()))
+            throw new InvalidAnswer("The requested filter targets must remain available after the other changes.");
+        var groups = chartsInScope.stream()
+                .filter(c -> !"new".equals(intent.scope()) && (!"listed".equals(intent.scope()) || intent.charts().contains(c.id())))
+                .collect(Collectors.groupingBy(Component::datasetId));
+        var future = intent.allowsNew() ? NativeChartBindings.newChartBindings(changes) : List.<Map<?, ?>>of();
+        return rankedCandidates(groups, future, includeMeasures, intent.datasetId());
+    }
+
+    private List<Component> currentCharts(List<NativeChange> changes) {
+        var excluded = new HashSet<String>();
+        for (var change : changes) if (NativeStructureEdits.DELETE.equals(change.op())
+                || "canvasViewInfo".equals(change.scope()) && change.values() != null && change.values().containsKey("/tableId")
+                || "componentData".equals(change.scope()) && change.values() != null && Boolean.FALSE.equals(change.values().get("/isShow"))) {
+            excluded.add(change.id());
+        }
+        return Objects.requireNonNullElse(opening.components(), List.<Component>of()).stream()
+                .filter(this::eligible).filter(c -> !excluded.contains(c.id())).toList();
+    }
+
+    private List<Candidate> rankedCandidates(Map<String, List<Component>> groups, List<Map<?, ?>> future,
+                                             boolean includeMeasures, String datasetId) {
+        var options = new ArrayList<Candidate>();
+        for (var ds : datasets) {
+            if (datasetId != null && !datasetId.equals(ds.id())) continue;
+            var charts = groups.getOrDefault(ds.id(), List.of());
+            var additions = future.stream().filter(binding -> ds.id().equals(binding.get("datasetId"))).toList();
+            if (charts.isEmpty() && additions.isEmpty()) continue;
+            var targetIds = charts.stream().map(Component::id).sorted().toList();
+            var uses = new HashMap<String, Integer>();
+            for (var addition : additions) {
+                for (var axis : ((Map<?, ?>)addition.get("axes")).values()) {
+                    if (axis instanceof List<?> refs)
+                        for (var fieldId : refs) if (fieldId instanceof String id) uses.put(id, 1);
+                }
+            }
+            for (var chart : charts) if (chart.fieldIds() != null)
+                new HashSet<>(chart.fieldIds()).forEach(id -> uses.merge(id, 1, Integer::sum));
+            for (var field : ds.fields()) {
+                if (!NativeChartBindings.queryField(field) || !includeMeasures && !"d".equalsIgnoreCase(field.groupType())
+                        || field.name() == null || field.name().isBlank() || field.name().length() > 128
+                        || field.deType() < 0 || field.deType() > 4) continue;
+                options.add(new Candidate(new FilterChoice(field.name()+" · "+ds.name(), ds.id(), field.id(), targetIds), field, uses.getOrDefault(field.id(), 0)));
+            }
+        }
+        // Prefer dimensions already used across charts, then the greatest number of compatible targets.
+        options.sort(Comparator.comparingInt(Candidate::uses).reversed()
+                .thenComparing(Comparator.comparingInt((Candidate c) -> c.choice().targetIds().size()).reversed())
+                .thenComparing(c -> c.choice().datasetId()).thenComparing(c -> c.choice().fieldId()));
+        return options;
+    }
+
+    List<Map<String, Object>> modelDirectory(java.util.function.Function<String, String> dataset,
+                                            java.util.function.Function<String, String> field) {
+        return candidates(List.of(), false, QueryIntent.DEFAULT).stream().limit(12).map(c -> Map.<String, Object>of("name", c.field().name(),
+                "datasetId", dataset.apply(c.choice().datasetId()), "fieldId", field.apply(c.field().id()),
+                "targetCount", c.choice().targetIds().size(), "boundChartCount", c.uses())).toList();
+    }
+
+    /** Normalize the generic VQuery factory only on newly decoded model answers; older receipts keep their exact shape. */
+    Intent normalize(JsonNode object, Function<String, String> datasetId, Function<String, String> chartId) {
+        var queries = new ArrayList<QueryIntent>();
+        var changes = object.path("changes").isArray() ? object.get("changes") : List.of(object);
+        for (var entry : changes) {
+            if (!(entry instanceof ObjectNode change) || !(change.get("values") instanceof ObjectNode values)) continue;
+            if (NativeComponentAdditions.OP.equals(change.path("op").asText()) && "VQuery".equals(values.path("/component").asText())
+                    && "VQuery".equals(values.path("/innerType").asText())) {
+                change.put("op", ADD_QUERY);
+                values.remove(List.of("/component", "/innerType"));
+            }
+            if (!ADD_QUERY.equals(change.path("op").asText())) continue;
+            if (values.has(NativeChartBindings.INCLUDE_NEW))
+                throw new InvalidAnswer("Use /targetScope to select filter targets. /includeNewCharts is assigned by the editor.");
+            String mode = option(values.remove("/bindingMode"), Set.of("auto", "blank", "choose"), "auto");
+            String scope = option(values.remove("/targetScope"), Set.of("compatible", "existing", "new", "listed"), "compatible");
+            var source = values.remove("/sourceDataset");
+            String dataset = source == null ? null : reference(source, datasetId);
+            var targets = values.remove("/targetCharts");
+            if ("listed".equals(scope) != (targets != null) || targets != null && (!targets.isArray() || targets.isEmpty() || targets.size() > 128))
+                throw new InvalidAnswer("Use /targetScope listed with a nonempty array of current chart references in /targetCharts.");
+            var charts = new LinkedHashSet<String>();
+            if (targets != null) {
+                for (var target : targets) charts.add(reference(target, chartId));
+                var eligible = Objects.requireNonNullElse(opening.components(), List.<Component>of()).stream().filter(this::eligible)
+                        .map(Component::id).collect(Collectors.toSet());
+                if (!eligible.containsAll(charts)) throw new InvalidAnswer("Choose only available filter target charts on the current layer.");
+            }
+            if (dataset != null && datasets.stream().noneMatch(ds -> dataset.equals(ds.id())))
+                throw new InvalidAnswer("Choose an authorized dataset reference from the field directory.");
+            var named = values.remove("/requestedFields");
+            var single = values.remove("/requestedField");
+            if (named != null && (single != null || !named.isArray() || named.isEmpty() || named.size() > 64))
+                throw new InvalidAnswer("Use /requestedFields with one to 64 separate field names.");
+            var names = new LinkedHashSet<String>();
+            if (named != null) for (var name : named) names.add(fieldName(name));
+            if (single != null) names.add(fieldName(single));
+            if (!values.has(CONDITIONS)) values.putArray(CONDITIONS);
+            if (values.has("/emptyRequest"))
+                throw new InvalidAnswer("Use /bindingMode blank to create a filter without conditions.");
+            var rows = values.path(CONDITIONS);
+            if ("blank".equals(mode) && (!rows.isArray() || !rows.isEmpty() || !names.isEmpty() || source != null || !"compatible".equals(scope)))
+                throw new InvalidAnswer("A blank filter has no conditions, field or target selection.");
+            var intent = new QueryIntent(mode, scope, dataset, Set.copyOf(charts), List.copyOf(names));
+            for (var row : rows) {
+                if (intent.allowsNew() && row.path("targets").isObject() && row.path("targets").isEmpty()) {
+                    // Provisional only. NativeChartBindings must find an authorized same-batch data chart for this row.
+                    values.put(NativeChartBindings.INCLUDE_NEW, true);
+                }
+                var code = row.path("displayType");
+                if (row instanceof ObjectNode condition && code.isIntegralNumber() && code.canConvertToInt()
+                        && CONTROL_CODES.contains(code.intValue())) condition.put("displayType", code.asText());
+            }
+            queries.add(intent);
+        }
+        return new Intent(List.copyOf(queries));
+    }
+
+    private static String option(JsonNode node, Set<String> allowed, String fallback) {
+        if (node == null) return fallback;
+        if (!node.isTextual() || !allowed.contains(node.textValue()))
+            throw new InvalidAnswer("Use one of the declared filter modes or target scopes.");
+        return node.textValue();
+    }
+
+    private static String reference(JsonNode node, Function<String, String> resolve) {
+        String result = node.isTextual() ? resolve.apply(node.textValue()) : null;
+        if (result == null || result.isBlank()) throw new InvalidAnswer("Use a current chart or authorized dataset reference.");
+        return result;
+    }
+
+    private static String fieldName(JsonNode node) {
+        if (!node.isTextual() || node.textValue().isBlank() || node.textValue().length() > 128
+                || node.textValue().chars().anyMatch(Character::isISOControl))
+            throw new InvalidAnswer("Use one field name per entry in /requestedFields.");
+        return node.textValue().strip();
+    }
+
+    Plan bind(Plan plan, Intent intent, Plan pending) {
+        if (plan.changes() == null || plan.changes().stream().noneMatch(c -> ADD_QUERY.equals(c.op()))) return plan;
+        var changes = new ArrayList<>(plan.changes());
+        long queryCount = changes.stream().filter(change -> ADD_QUERY.equals(change.op())).count();
+        if (!intent.queries().isEmpty() && intent.queries().size() != queryCount)
+            throw new InvalidAnswer("Filter selection must correspond to a query addition in this batch.");
+        List<?> previousRows = List.of();
+        if (queryCount == 1 && pending != null && pending.changes() != null && pending.questions().isEmpty()) {
+            var previous = pending.changes().stream().filter(c -> ADD_QUERY.equals(c.op())).toList();
+            if (previous.size() == 1 && previous.getFirst().values().get(CONDITIONS) instanceof List<?> bound)
+                previousRows = bound;
+        }
+        int queryIndex = 0;
+        List<Candidate> offered = List.of();
+        List<String> questions = plan.questions();
+        var eligible = currentCharts(changes).stream().map(Component::id).collect(Collectors.toSet());
+        for (int i = 0; i < changes.size(); i++) {
+            var change = changes.get(i);
+            if (!ADD_QUERY.equals(change.op())) continue;
+            var rows = (List<?>)change.values().get(CONDITIONS);
+            var selection = intent.query(queryIndex++);
+            var names = selection.fieldNames();
+            var available = candidates(changes, true, selection);
+            var scoped = available.stream()
+                    .filter(c -> "d".equalsIgnoreCase(c.field().groupType()) || names.stream().anyMatch(c.field().name()::equalsIgnoreCase))
+                    .toList();
+            String requested = names.isEmpty() ? null : String.join("、", names);
+            if ("blank".equals(selection.mode())) continue;
+            if ("choose".equals(selection.mode())) {
+                if (queryCount != 1) throw new InvalidAnswer("Offer a field choice for one filter at a time.");
+                questions = List.of(Translator.get("i18n_ai_filter_select_fields"));
+            }
+            if (selection.equals(QueryIntent.DEFAULT) && rows.isEmpty() && change.values().containsKey("/placement") && !previousRows.isEmpty()) {
+                rows = previousRows;
+                changes.set(i, withRows(change, rows));
+            }
+            for (var row : rows) {
+                if (!(row instanceof Map<?, ?> fields) || !(fields.get("targets") instanceof Map<?, ?> targets)
+                        || !eligible.containsAll(targets.keySet()) || "listed".equals(selection.scope()) && !selection.charts().containsAll(targets.keySet())
+                        || "new".equals(selection.scope()) && !targets.isEmpty() || selection.datasetId() != null && !selection.datasetId().equals(fields.get("datasetId")))
+                    throw new InvalidAnswer("Use only authorized fields and visible charts in the declared filter source and target scope.");
+            }
+            if (requested == null) {
+                if (rows.isEmpty()) {
+                    if (scoped.isEmpty()) return new Plan(plan.name(), "keep", "keep", List.of(), List.of(),
+                            List.of(Translator.get("i18n_ai_filter_no_match")), List.of(), null);
+                    rows = List.of(condition(scoped.getFirst(), null));
+                    changes.set(i, withRows(change, rows));
+                }
+                // Re-selecting same-dataset candidates would discard explicit cross-dataset targets and defaults.
+                if (opening.route() == null || !"filters".equals(opening.route().specialist())) offered = choicesForRows(scoped, rows);
+                includeNewTargets(changes, i, selection, available);
+                continue;
+            }
+
+            var bound = new ArrayList<Object>();
+            var ambiguous = new ArrayList<Candidate>();
+            // A follow-up may explicitly add one field while returning already authenticated unchanged conditions.
+            for (var row : rows) {
+                if (names.stream().anyMatch(name -> namesField(row, name))) continue;
+                if (!previousRows.contains(row)) return clarify(plan, requested);
+                bound.add(row);
+            }
+            for (var name : names) {
+                var matching = scoped.stream().filter(c -> c.field().name().equalsIgnoreCase(name)).toList();
+                var supplied = rows.stream().filter(row -> namesField(row, name)).toList();
+                if (matching.isEmpty()) return clarify(plan, name);
+                if (supplied.stream().anyMatch(r -> matching.stream().noneMatch(c -> inScope(r, c))))
+                    return clarify(plan, name);
+                if (matching.size() > 1 && !matching.stream().allMatch(c -> supplied.stream().anyMatch(r -> inScope(r, c)))) {
+                    if (queryCount != 1) return clarify(plan, name);
+                    ambiguous.addAll(matching);
+                }
+                if (supplied.isEmpty()) bound.add(condition(matching.getFirst(), null));
+                else bound.addAll(supplied);
+            }
+            if (bound.size() > 64) throw new InvalidAnswer("Return at most 64 filter conditions.");
+            if (!bound.equals(rows)) changes.set(i, withRows(change, bound));
+            includeNewTargets(changes, i, selection, available);
+            if (ambiguous.isEmpty()) {
+                offered = choicesForRows(scoped, bound);
+            } else {
+                // Keep the other requested conditions in the authenticated template while the author picks the source.
+                offered = choicesForRows(ambiguous, bound);
+                questions = List.of(Translator.get("i18n_ai_filter_choose_source", requested));
+            }
+        }
+        var choices = queryCount == 1 && (offered.size() > 1 || !questions.isEmpty() && !offered.isEmpty()) ? offered.stream().map(Candidate::choice).toList() : null;
+        return withChanges(plan, changes, choices, questions);
+    }
+
+    private static void includeNewTargets(List<NativeChange> changes, int index, QueryIntent intent, List<Candidate> options) {
+        var change = changes.get(index);
+        if (!intent.allowsNew() || !(change.values().get(CONDITIONS) instanceof List<?> rows) || rows.isEmpty()) return;
+        var newSources = newSources(changes);
+        boolean include = rows.stream().anyMatch(row -> newSources.contains(((Map<?, ?>)row).get("datasetId")))
+                && rows.stream().allMatch(row -> options.stream().anyMatch(c -> matches(row, c)));
+        if (!include && rows.stream().anyMatch(row -> ((Map<?, ?>)((Map<?, ?>)row).get("targets")).isEmpty()))
+            throw new InvalidAnswer("A condition with no current targets requires a matching new data chart and a consistent target scope.");
+        if (include == Boolean.TRUE.equals(change.values().get(NativeChartBindings.INCLUDE_NEW))) return;
+        var values = new LinkedHashMap<>(change.values());
+        if (include) values.put(NativeChartBindings.INCLUDE_NEW, true);
+        else values.remove(NativeChartBindings.INCLUDE_NEW);
+        changes.set(index, new NativeChange(change.op(), change.scope(), change.id(), values, change.relativeTo(), change.place()));
+    }
+
+    private static Set<Object> newSources(List<NativeChange> changes) {
+        return NativeChartBindings.newChartBindings(changes).stream().map(binding -> (Object)binding.get("datasetId"))
+                .collect(Collectors.toSet());
+    }
+
+    private static boolean sameField(Object row, Candidate candidate) {
+        return row instanceof Map<?, ?> r && candidate.choice().datasetId().equals(r.get("datasetId"))
+                && candidate.field().id().equals(r.get("fieldId"));
+    }
+
+    private static boolean inScope(Object row, Candidate candidate) {
+        return sameField(row, candidate) && ((Map<?, ?>)row).get("targets") instanceof Map<?, ?> targets
+                && targets.isEmpty() == candidate.choice().targetIds().isEmpty()
+                && candidate.choice().targetIds().containsAll(targets.keySet());
+    }
+
+    private static List<Candidate> choicesForRows(List<Candidate> options, List<?> rows) {
+        var selected = new ArrayList<Candidate>();
+        var additional = new ArrayList<Candidate>();
+        for (var candidate : options) {
+            var related = rows.stream().filter(r -> sameField(r, candidate)).toList();
+            if (related.isEmpty()) {
+                additional.add(candidate);
+                continue;
+            }
+            var row = (Map<?, ?>)related.getFirst();
+            if (!(row.get("targets") instanceof Map<?, ?> targets) || !inScope(row, candidate)
+                    || !targets.values().stream().allMatch(candidate.field().id()::equals)
+                    || related.stream().anyMatch(r -> !targets.equals(((Map<?, ?>)r).get("targets"))))
+                continue;
+            // A checkbox represents exactly one source and target mapping. Retain a chart-specific mapping verbatim.
+            var c = candidate.choice();
+            var ids = c.targetIds().stream().filter(targets::containsKey).toList();
+            selected.add(new Candidate(new FilterChoice(c.label(), c.datasetId(), c.fieldId(), ids), candidate.field(), candidate.uses()));
+        }
+        // Keep every selected entry representable even when the regular five suggestions are full.
+        additional.stream().limit(Math.max(0, 5 - selected.size())).forEach(selected::add);
+        return selected;
+    }
+
+    private boolean namesField(Object row, String requested) {
+        return row instanceof Map<?, ?> condition && datasets.stream().filter(ds -> ds.id().equals(condition.get("datasetId")))
+                .flatMap(ds -> ds.fields().stream()).anyMatch(f -> f.id().equals(condition.get("fieldId")) && requested.equalsIgnoreCase(f.name()));
+    }
+
+    private static Plan clarify(Plan p, String fieldName) {
+        return new Plan(p.name(), "keep", "keep", List.of(), List.of(), List.of(Translator.get("i18n_ai_filter_unresolved", fieldName)), List.of(), null);
+    }
+
+    private static boolean matches(Object row, Candidate candidate) {
+        return row instanceof Map<?, ?> r && candidate.choice().datasetId().equals(r.get("datasetId"))
+                && candidate.field().id().equals(r.get("fieldId")) && r.get("targets") instanceof Map<?, ?> targets
+                && targets.size() == candidate.choice().targetIds().size() && candidate.choice().targetIds().stream()
+                .allMatch(id -> candidate.field().id().equals(targets.get(id)));
+    }
+
+    static List<FilterField> selectionFields(FilterSelection selection) {
+        List<FilterField> input = selection.fields();
+        if (input == null) {
+            input = List.of(new FilterField(selection.datasetId(), selection.fieldId()));
+        } else if (selection.datasetId() != null || selection.fieldId() != null || input.isEmpty() || input.size() > 64) {
+            throw AiErrors.error("invalid");
+        }
+        var fields = new LinkedHashSet<FilterField>();
+        for (var field : input) {
+            if (field == null || field.datasetId() == null || field.datasetId().isBlank()
+                    || field.fieldId() == null || field.fieldId().isBlank()) throw AiErrors.error("invalid");
+            fields.add(field);
+        }
+        return List.copyOf(fields);
+    }
+
+    private static FilterField key(FilterChoice choice) {
+        return new FilterField(choice.datasetId(), choice.fieldId());
+    }
+
+    Plan selected(Plan previous, FilterSelection selection) {
+        var fields = selectionFields(selection);
+        if (previous.filterChoices() == null || previous.changes() == null || previous.questions() == null
+                || previous.questions().size() > 1 || previous.changes().stream().filter(c -> ADD_QUERY.equals(c.op())).count() != 1)
+            throw AiErrors.error("scope_changed");
+        var options = candidates(previous.changes(), true, QueryIntent.DEFAULT).stream().collect(Collectors.toMap(c -> key(c.choice()), c -> c));
+        var newTargets = previous.changes().stream().anyMatch(c -> ADD_QUERY.equals(c.op()) && Boolean.TRUE.equals(c.values().get(NativeChartBindings.INCLUDE_NEW)))
+                ? newSources(previous.changes()) : Set.of();
+        var offers = new LinkedHashMap<FilterField, Candidate>();
+        for (var offer : previous.filterChoices()) {
+            var field = key(offer);
+            var current = options.get(field);
+            if (current == null || !current.choice().label().equals(offer.label())
+                    || offer.targetIds().isEmpty() && !newTargets.contains(offer.datasetId())
+                    || !current.choice().targetIds().containsAll(offer.targetIds()) || offers.containsKey(field))
+                throw AiErrors.error("scope_changed");
+            offers.put(field, new Candidate(offer, current.field(), current.uses()));
+        }
+        if (!offers.keySet().containsAll(fields)) throw AiErrors.error("scope_changed");
+        var changes = new ArrayList<>(previous.changes());
+        for (int i = 0; i < changes.size(); i++) {
+            var change = changes.get(i);
+            if (!ADD_QUERY.equals(change.op())) continue;
+            var old = (List<?>)change.values().get(CONDITIONS);
+            var rows = new ArrayList<Object>();
+            for (var key : fields) {
+                var candidate = offers.get(key);
+                var existing = old.stream().filter(r -> matches(r, candidate)).toList();
+                if (!existing.isEmpty()) {
+                    rows.addAll(existing);
+                } else {
+                    // Legacy single-field substitutions can inherit a compatible custom control and label.
+                    var template = fields.size() == 1 && old.size() == 1 && offers.values().stream().anyMatch(c -> matches(old.getFirst(), c))
+                            ? old.getFirst() : null;
+                    rows.add(condition(candidate, template));
+                }
+            }
+            for (var row : old) {
+                if (offers.values().stream().noneMatch(option -> matches(row, option))) rows.add(row);
+            }
+            if (rows.size() > 64) throw AiErrors.error("invalid");
+            changes.set(i, withRows(change, rows));
+        }
+        return withChanges(previous, changes, previous.filterChoices(), List.of());
+    }
+
+    private Map<String, Object> condition(Candidate candidate, Object template) {
+        var f = candidate.field();
+        var targets = new LinkedHashMap<String, String>();
+        candidate.choice().targetIds().forEach(id -> targets.put(id, f.id()));
+        String display = f.deType() == 1 ? "7" : Set.of(2, 3, 4).contains(f.deType()) ? "2" : "0";
+        String name = f.name();
+        if (template instanceof Map<?, ?> old) {
+            if (old.get("name") instanceof String oldName && !namesField(old, oldName)) name = oldName;
+            var compatible = f.deType() == 1 ? Set.of("1", "7") : Set.of(2, 3, 4).contains(f.deType()) ? Set.of("2", "5", "22") : Set.of("0", "8");
+            if (old.get("displayType") instanceof String previous && compatible.contains(previous)) display = previous;
+        }
+        return Map.of("name", name, "datasetId", candidate.choice().datasetId(), "fieldId", f.id(),
+                "displayType", display, "targets", targets);
+    }
+
+    private static NativeChange withRows(NativeChange change, List<?> rows) {
+        var values = new LinkedHashMap<>(change.values());
+        values.put(CONDITIONS, List.copyOf(rows));
+        return new NativeChange(change.op(), change.scope(), change.id(), values, change.relativeTo(), change.place());
+    }
+
+    private static Plan withChanges(Plan p, List<NativeChange> changes, List<FilterChoice> choices, List<String> questions) {
+        return new Plan(p.name(), p.layout(), p.theme(), p.charts(), p.queries(), questions, p.advice(), p.fontSize(),
+                p.placements(), List.copyOf(changes), p.contextReads(), choices);
+    }
+}

@@ -1,27 +1,28 @@
 import request from '@/config/axios'
 
-let plugins, p
-const queue = []
-let loading = false
+export interface ViewPluginCategory {
+  category: string
+  title: string
+  render: string
+  chartValue: string
+  chartTitle: string
+  icon: string
+  staticMap: object
+}
 
-export async function loadViewCategory() {
-    return new Promise((resolve, reject) => {
-        if (plugins) {
-            resolve(plugins)
-        }
-        if (loading) {
-            queue.push({ resolve, reject })
-        }
-        if (!loading && !plugins) {
-            loading = true
-            request.get({ url: '/xpackComponent/viewPlugins' }).then(res => {
-                plugins = res.data
-                loading = false
-                resolve(plugins)
-                while (p = queue.shift()) {
-                    p.resolve(plugins)
-                }
-            })
-        }
-    })
+let pending: Promise<ViewPluginCategory[]>
+
+// The native picker and the assistant can open together. Retry a failed lookup
+// on the next open instead of leaving all readers waiting on a pending promise.
+export function loadViewCategory() {
+  if (!pending) {
+    pending = request
+      .get({ url: '/xpackComponent/viewPlugins' })
+      .then(res => (Array.isArray(res.data) ? res.data : []))
+      .catch(() => {
+        pending = undefined
+        return []
+      })
+  }
+  return pending
 }

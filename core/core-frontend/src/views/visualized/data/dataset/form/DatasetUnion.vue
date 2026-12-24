@@ -909,7 +909,11 @@ const dragenter_handler = ev => {
 
 const drop_handler = ev => {
   ev.preventDefault()
-  let data = ev.dataTransfer.getData('text')
+  const table = JSON.parse(ev.dataTransfer.getData('text')) as Table
+  addTableNode(table)
+}
+
+const addTableNode = (table: Table) => {
   const {
     tableName,
     type,
@@ -918,7 +922,7 @@ const drop_handler = ev => {
     semanticDescription,
     semanticGrain,
     semanticConfirmed
-  } = JSON.parse(data) as Table
+  } = table
   const extraData = {
     info: JSON.stringify({
       table: tableName,
@@ -1104,6 +1108,9 @@ const getNodeList = () => {
 }
 
 defineExpose({
+  openNewSql(table: Table) {
+    if (table.type === 'sql' && table.datasourceId && !state.nodeList.length) addTableNode(table)
+  },
   nodeNameList,
   getNodeList,
   rememberSqlOutputFields,

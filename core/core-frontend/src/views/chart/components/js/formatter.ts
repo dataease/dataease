@@ -38,10 +38,16 @@ export const unitEnType = [
   { name: 'Billion (B)', value: 1000000000 }
 ]
 
-export function getUnitTypeList(lang) {
-  if (isEnLocal) {
-    return unitEnType
-  }
+export function getUnitTypeList(
+  language: string | Partial<Pick<BaseFormatter, 'unitLanguage' | 'explicitUnitLanguage'>>
+) {
+  // Style forms normally pass their initialized language. Series selectors can also receive a raw format.
+  const lang =
+    typeof language === 'object' && language
+      ? isEnLocal && !language.explicitUnitLanguage
+        ? 'en'
+        : language.unitLanguage
+      : language
   if (lang === 'ch') {
     return unitType
   }
@@ -58,17 +64,15 @@ export function getUnitTypeValue(lang, value) {
 }
 
 export function initFormatCfgUnit(cfg) {
-  if (cfg && cfg.unitLanguage === undefined) {
-    cfg.unitLanguage = 'ch'
-  }
-  if (cfg && isEnLocal) {
-    cfg.unitLanguage = 'en'
-  }
+  if (!cfg) return
+  if (cfg.unitLanguage === undefined) cfg.unitLanguage = 'ch'
+  if (isEnLocal && !cfg.explicitUnitLanguage) cfg.unitLanguage = 'en'
   onChangeFormatCfgUnitLanguage(cfg, cfg.unitLanguage)
 }
 
 export function onChangeFormatCfgUnitLanguage(cfg, lang) {
-  cfg.unit = getUnitTypeValue(lang, cfg.unit)
+  const unitLanguage = isEnLocal && !cfg.explicitUnitLanguage ? 'en' : lang
+  cfg.unit = getUnitTypeValue(unitLanguage, cfg.unit)
 }
 
 // 格式化方式
@@ -156,7 +160,9 @@ function transSeparatorAndSuffix(value, formatter) {
     const unit = formatter.unit
 
     if (formatter.unitLanguage === 'ch') {
-      if (unit === 1000) {
+      if (formatter.explicitUnitLanguage && isEnLocal) {
+        str += { 1000: '千', 10000: '万', 1000000: '百万', 100000000: '亿' }[unit] || ''
+      } else if (unit === 1000) {
         str += t('chart.unit_thousand')
       } else if (unit === 10000) {
         str += t('chart.unit_ten_thousand')

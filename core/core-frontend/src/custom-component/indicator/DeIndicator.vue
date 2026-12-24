@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { getData } from '@/api/chart'
+import { useI18n } from '@/hooks/web/useI18n'
+import { useChartDataLoader, useChartQueryFailure } from '@/hooks/web/useChartDataLoader'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { provideChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
 import { ref, reactive, shallowRef, computed, CSSProperties, toRefs, PropType } from 'vue'
@@ -72,6 +73,7 @@ const props = defineProps({
 
 const { view, scale, terminal, showPosition, commonParams } = toRefs(props)
 
+const { t } = useI18n()
 const dvMainStore = dvMainStoreWithOut()
 const dataVMobile = !isDashboard() && isMobile()
 const { embeddedCallBack, nowPanelTrackInfo, nowPanelJumpInfo, mobileInPc, inMobile } =
@@ -83,8 +85,6 @@ const mobileResponsive = computed(
 )
 const viewTrack = ref(null)
 const indicatorRef = ref(null)
-const errMsg = ref('')
-const isError = ref(false)
 const state = reactive({
   pointParam: null,
   data: null,
@@ -397,27 +397,36 @@ const chartRuntime = provideChartRuntimeCache(
   () => props.view as Chart,
   () => props.showPosition
 )
+const failure = useChartQueryFailure(chartRuntime, () => props.showPosition)
+const { isError, errMsg, retrying, retry } = failure
+const loadChartData = useChartDataLoader()
 const dataQuery = useLatestQuery('chart-data')
-const invalidateQuery = () => dataQuery.invalidate()
+const invalidateQuery = () => {
+  failure.clear()
+  dataQuery.invalidate()
+}
 
 const calcData = (view, callback) => {
   const request = dataQuery.start()
+  if (props.showPosition !== 'ai-preview') chartRuntime.beginReading()
   try {
     if (view.tableId || view['dataFrom'] === 'template') {
       state.loading = true
-      isError.value = false
+      failure.clear()
       const v = JSON.parse(JSON.stringify(view))
-      return getData(v, request)
+      const report = (message?: string) =>
+        failure.capture(request, message, () => calcData(v, undefined))
+      return loadChartData(v, request)
         .then(res => {
           if (!request.isCurrent()) return
           if (res.code && res.code !== 0) {
-            isError.value = true
-            errMsg.value = res.msg
+            report(res.msg)
           } else {
             chartData.value = res?.data as Partial<Chart['data']>
             emit('onDrillFilters', res?.drillFilters)
 
             chartRuntime.setDetails(res)
+            if (props.showPosition !== 'ai-preview') chartRuntime.finishReading(v)
 
             if (chartRuntime.publishToStore) dvMainStore.setViewDataDetails(view.id, res)
             renderChart(res)
@@ -425,6 +434,7 @@ const calcData = (view, callback) => {
           callback?.()
         })
         .catch(() => {
+          report()
           if (!request.isCurrent()) return
           callback?.()
         })
@@ -440,6 +450,7 @@ const calcData = (view, callback) => {
 }
 
 const trackClick = trackAction => {
+  if (props.showPosition === 'ai-preview') return
   const param = state.pointParam
   if (!param?.data?.dimensionList && !param?.data?.quotaList) {
     return
@@ -626,9 +637,10 @@ defineExpose({
 </script>
 
 <template>
-  <chart-error v-if="isError" :err-msg="errMsg" />
+  <chart-error v-if="isError" :err-msg="errMsg" :retry="retry" />
   <div
     v-else
+    v-loading="retrying"
     ref="indicatorRef"
     :class="{ 'menu-point': showCursor, 'mobile-indicator': mobileResponsive }"
     :style="contentStyle"

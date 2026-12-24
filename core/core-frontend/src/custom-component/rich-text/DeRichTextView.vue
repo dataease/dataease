@@ -346,7 +346,7 @@ watch(
       canEdit.value = false
       reShow()
       myValue.value = assignment(element.value.propValue.textValue)
-      ed.setContent(myValue.value)
+      ed?.setContent(myValue.value)
     }
   }
 )
@@ -401,7 +401,7 @@ const initCurFieldsChange = () => {
   if (!canEdit.value) {
     myValue.value = assignment(element.value.propValue.textValue)
     const ed = tinymce.get(tinymceId)
-    ed.setContent(myValue.value)
+    ed?.setContent(myValue.value)
   }
 }
 
@@ -459,6 +459,25 @@ const assignment = (templateHtml: string) => {
   initFontFamily(content)
   return content
 }
+
+// Applying an editor proposal and restoring history replace the component object. TinyMCE
+// keeps its own document; typing in the mounted editor mutates the current object in place.
+watch(
+  () => element.value,
+  (current, previous) => {
+    const html = current.propValue?.textValue
+    if (html === previous?.propValue?.textValue) return
+    const next = canEdit.value ? sanitizeRichTextHtml(html) : assignment(html)
+    const ed = tinymce.get(tinymceId)
+    const bookmark = canEdit.value && ed?.hasFocus() ? ed.selection.getBookmark(2, true) : null
+    if (ed?.initialized && ed.getContent() !== next) {
+      ed.setContent(next)
+      if (bookmark) ed.selection.moveToBookmark(bookmark)
+    }
+    myValue.value = next
+  },
+  { flush: 'post' }
+)
 
 const encodeHTMLEntities = (text: unknown): string =>
   String(text ?? '')

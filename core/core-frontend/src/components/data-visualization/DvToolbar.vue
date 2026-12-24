@@ -415,6 +415,7 @@ const fullScreenPreview = () => {
                 </Icon>
               </el-icon>
             </el-tooltip>
+            <div class="authoring-toolbar-entry"><slot name="authoring" /></div>
           </div>
         </div>
         <div class="middle-area">
@@ -651,12 +652,23 @@ const fullScreenPreview = () => {
     }
 
     .opt-area {
+      position: relative;
       width: 300px;
       text-align: left;
       color: #a6a6a6;
 
       .opt-icon-redo {
         margin-left: 12px;
+      }
+
+      .authoring-toolbar-entry {
+        position: absolute;
+        top: 0;
+        left: 68px;
+
+        :deep(.editor-assistant-button) {
+          height: 24px;
+        }
       }
     }
   }

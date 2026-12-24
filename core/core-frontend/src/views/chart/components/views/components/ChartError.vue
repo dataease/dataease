@@ -4,7 +4,8 @@ import { ref } from 'vue'
 
 const { t } = useI18n()
 
-const props = defineProps({
+defineProps({
+  retry: Function,
   errMsg: {
     type: String,
     required: true,
@@ -27,6 +28,9 @@ function showInfo() {
       }}</a
       >]</span
     >
+    <el-button v-if="retry" link type="primary" @click.stop="retry()">{{
+      t('ai_authoring.retry')
+    }}</el-button>
     <el-dialog
       :append-to-body="true"
       v-model="dialogVisible"

@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Lexer } from 'marked'
 import { uuid } from 'vue-uuid'
+import {
+  authoringCalcQuestion,
+  authoringSqlQuestion
+} from '@/views/common/ai-visualization/datasetHandoff'
 import iconAiFilled from '@/assets/svg/icon_ai_filled.svg'
 import iconNewChatOutlined from '@/assets/svg/icon_new-chat_outlined.svg'
 import iconRightOutlined12 from '@/assets/svg/icon_right_outlined_12.svg'
@@ -159,6 +163,28 @@ const available = ref(false)
 const availabilityReason = ref<AiAvailabilityReason>()
 const expanded = ref(false)
 const input = ref('')
+const handoffQuestion = inject(
+  props.calcFieldDraft ? authoringCalcQuestion : authoringSqlQuestion,
+  undefined
+)
+if (handoffQuestion) {
+  watch(
+    [available, handoffQuestion],
+    ([ready, question]) => {
+      if (ready && question && !input.value) {
+        expanded.value = true
+        input.value = question
+        handoffQuestion.value = ''
+        // The author explicitly launched the linked assistant. Suggestions still require
+        // the normal receipt, field validation, confirmation and native dataset save.
+        void nextTick(() => {
+          if (expanded.value && input.value === question) void send()
+        })
+      }
+    },
+    { immediate: true }
+  )
+}
 const failure = ref('')
 const boundaryIssue = ref<AnswerFailure & { messageKey?: string }>()
 const crossSourceNotice = computed(() =>

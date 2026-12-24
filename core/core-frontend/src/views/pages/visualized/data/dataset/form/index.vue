@@ -49,6 +49,7 @@ import FieldMore from '@/views/visualized/data/dataset/form/FieldMore.vue'
 import EmptyBackground from '@/components/empty-background/src/EmptyBackground.vue'
 import { Icon } from '@/components/icon-custom'
 import { useWindowSize } from '@vueuse/core'
+import { useAuthoringDatasetHandoff } from '@/views/common/ai-visualization/datasetHandoff'
 import DatasetEditorAssistant from '@/views/visualized/data/dataset/form/DatasetEditorAssistant.vue'
 import { provideAssistantDataset } from '@/views/visualized/data/dataset/form/assistantDataset'
 import type { AiCalcFieldDraft } from '@/api/aiConversation'
@@ -121,6 +122,10 @@ const fieldSemanticLabel = (field: {
 }) => field.semanticBusinessName || field.semanticDescription
 
 const route = useRoute()
+const handoff = useAuthoringDatasetHandoff(
+  !appStore.getIsDataEaseBi ? route.query.aiAuthoring : undefined,
+  route.query.id
+)
 const { push } = useRouter() || {
   push: val => {
     if (embeddedStore.getToken) return
@@ -140,6 +145,28 @@ const readCalcDraft = (): AiCalcFieldDraft => {
   const sqlOutputEvidence: Record<string, SqlOutputEvidence> = {}
   dfsNodeList(union, canvasNodes.value, sqlOutputEvidence)
   const fields = allfields.value.filter(item => item.id !== field.id)
+  if (handoff.calculation) {
+    // Persisted physical fields may omit datasourceId. Only recover it from their
+    // own table and exact field in this native draft, never from an AI suggestion.
+    const collect = (nodes: typeof union) => {
+      for (const node of nodes) {
+        for (const column of node.currentDsFields || []) {
+          const index = fields.findIndex(
+            item =>
+              item.extField === 0 &&
+              !item.datasourceId &&
+              item.datasetTableId === node.currentDs.id &&
+              item.id === column.id &&
+              item.originName === column.originName
+          )
+          if (index !== -1)
+            fields[index] = { ...fields[index], datasourceId: node.currentDs.datasourceId }
+        }
+        if (node.childrenDs?.length) collect(node.childrenDs)
+      }
+    }
+    collect(union)
+  }
   const pid = appStore.getIsDataEaseBi ? embeddedStore.datasetPid : route.query.pid || nodeInfo.pid
   return cloneDeep({
     fieldId: String(field.id),
@@ -462,6 +489,10 @@ const getDsName = (id: string) => {
 }
 
 const pushDataset = () => {
+  if (handoff.enabled && handoff.saved.value) {
+    handoff.returnToWizard()
+    return
+  }
   wsCache.set(`dataset-info-id`, nodeInfo.id)
   if (appStore.isDataEaseBi) {
     embeddedStore.clearState()
@@ -580,6 +611,7 @@ const editeSave = (returnAfterSave: boolean) => {
   })
     .then(() => {
       isUpdate = false
+      if (handoff.calculation) handoff.finish(nodeInfo.id)
       ElMessage.success(t('data_set.saved_successfully'))
       if (returnAfterSave) {
         pushDataset()
@@ -921,6 +953,11 @@ const dsChange = (val: string) => {
     })
 }
 
+const selectDatasetSource = async (id: string) => {
+  await dsChange(id)
+  if (handoff.enabled && !handoff.calculation && dataSource.value === id)
+    datasetDrag.value?.openNewSql(sqlNode)
+}
 const getTableName = async (datasourceId, tableName) => {
   await dsChange(datasourceId)
   if (!!tableName) {
@@ -929,6 +966,14 @@ const getTableName = async (datasourceId, tableName) => {
 }
 const isEdit = ref(false)
 const datasetCheckRef = ref()
+const datasourceListReady = ref(false)
+watch(
+  [datasetCheckRef, datasourceListReady],
+  ([checker, ready]) => {
+    if (checker && ready) checker.execute(null)
+  },
+  { flush: 'post' }
+)
 const initEdite = async () => {
   let { id, datasourceId, tableName } = route.query
   let { id: copyId } = route.params
@@ -1680,6 +1725,24 @@ const handleResize = debounce(() => {
 }, 60)
 let p = null
 const XpackLoaded = () => p(true)
+if (handoff.calculation) {
+  const stopPreparation = watch(
+    [
+      handoff.purpose,
+      currentDsId,
+      isEdit,
+      () => allfields.value.length,
+      () => state.dataSourceList.length
+    ],
+    ([question, source, editing, fields, sources]) => {
+      if (!question || !source || !editing || !fields || !sources || editCalcField.value) return
+      stopPreparation()
+      addCalcField('q')
+    },
+    { flush: 'post' }
+  )
+}
+
 onMounted(async () => {
   isEdit.value = false
   if (appStore.getXpackValid) {
@@ -1719,9 +1782,7 @@ const getDatasource = (weight?: number) => {
     } else {
       state.dataSourceList = dfsChild(_list)
     }
-    nextTick(() => {
-      datasetCheckRef.value?.execute(null)
-    })
+    datasourceListReady.value = true
   })
 }
 
@@ -2033,6 +2094,7 @@ const confirmExecutionMode = (isCrossMode: boolean) => {
 
 const finish = res => {
   const { id, pid, name } = res
+  handoff.finish(id)
   isUpdate = false
   datasetName.value = name
   nodeInfo = {
@@ -2144,6 +2206,9 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
         </el-button>
       </nav>
       <span class="operate">
+        <el-button v-if="handoff.saved.value" @click="handoff.returnToWizard">{{
+          t('ai_authoring.return_to_wizard')
+        }}</el-button>
         <el-button
           v-if="editorStep === 'relation'"
           type="primary"
@@ -2214,7 +2279,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
           </p>
           <el-tree-select
             :check-strictly="false"
-            @change="dsChange"
+            @change="selectDatasetSource"
             :placeholder="t('dataset.pls_slc_data_source')"
             class="ds-list"
             :filter-node-method="filterNode"
@@ -2288,7 +2353,13 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
             <el-icon class="icon-color">
               <Icon name="icon_sql_outlined_1"><icon_sql_outlined_1 class="svg-icon" /></Icon>
             </el-icon>
-            <span class="label">{{ t('data_set.custom_sql') }}</span>
+            <el-button
+              v-if="handoff.enabled && !state.nodeNameList.length"
+              link
+              @click="datasetDrag?.openNewSql(sqlNode)"
+              >{{ t('ai_authoring.open_dataset') }}</el-button
+            >
+            <span v-else class="label">{{ t('data_set.custom_sql') }}</span>
           </div>
           <FixedSizeList
             :itemSize="40"

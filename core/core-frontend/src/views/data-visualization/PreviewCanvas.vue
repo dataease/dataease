@@ -36,6 +36,7 @@ import { useAppStoreWithOut } from '@/store/modules/app'
 const NewWindowHandler = defineAsyncComponent(
   () => import('@/views/component/embedded-iframe/NewWindowHandler.vue')
 )
+const AiReading = defineAsyncComponent(() => import('@/views/visualization/ai/AiReading.vue'))
 const Entrances = defineAsyncComponent(
   () => import('@/views/component/embedded-iframe/Entrances.vue')
 )
@@ -294,11 +295,32 @@ defineExpose({
 <template>
   <div
     class="content"
+    data-reading-canvas
     v-loading="!state.initState"
     :class="{ 'canvas_keep-size': dataVKeepSize }"
     ref="previewCanvasContainer"
     :style="freezeStyle"
   >
+    <AiReading
+      v-if="
+        state.initState &&
+        state.dvInfo?.id &&
+        state.dvInfo.status &&
+        !state.editPreview &&
+        !downloadStatus &&
+        !isLink() &&
+        !props.isSelector &&
+        !props.publicLinkStatus &&
+        !props.ticketArgs &&
+        !appStore.getIsIframe &&
+        !appStore.getIsDataEaseBi &&
+        routeWatch?.path === '/preview'
+      "
+      class="standalone-reading"
+      :key="state.dvInfo.id"
+      :resource-id="String(state.dvInfo.id)"
+      :canvas-type="state.dvInfo.type === 'dataV' ? 'dataV' : 'dashboard'"
+    />
     <canvas-opt-bar
       style="position: fixed"
       canvas-id="canvas-main"
@@ -338,6 +360,13 @@ defineExpose({
 <style lang="less" scoped>
 ::-webkit-scrollbar {
   display: none;
+}
+
+.standalone-reading {
+  position: fixed;
+  inset-block-start: 12px;
+  inset-inline-end: 12px;
+  z-index: 10;
 }
 
 .content {
