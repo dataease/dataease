@@ -43,7 +43,9 @@ public class Utils {
                     Pattern.compile("\\b\\d+\\s*=\\s*\\d+\\b", Pattern.CASE_INSENSITIVE),
                     Pattern.compile("\\b1'\\s*=\\s*'1\\b", Pattern.CASE_INSENSITIVE));
 
+    // 分组字段数值边界只允许数值字面量，避免黑名单绕过导致的 SQL 注入。
     private static final Pattern NUMERIC_GROUP_BOUND = Pattern.compile("^-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?$");
+    // 分组字段时间边界统一为 yyyy-MM-dd HH:mm:ss。
     private static final Pattern DATE_GROUP_BOUND = Pattern.compile("^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$");
 
     public static boolean joinSort(String sort) {
@@ -643,6 +645,27 @@ public class Utils {
             return value.replace("\\", "\\\\").replace("'", "''").replace("\n", "\\n");
         }
         return value.replace("'", "''");
+    }
+
+    /**
+     * 分组字段数值边界必须是数值字面量，直接拒绝任何非数值内容，
+     * 避免黑名单校验被 CASE 表达式注入绕过。
+     */
+    private static void validateNumericGroupBound(String value) {
+        String normalized = StringUtils.defaultString(value);
+        if (StringUtils.isBlank(normalized) || !NUMERIC_GROUP_BOUND.matcher(normalized).matches()) {
+            DEException.throwException("Illegal group bound value");
+        }
+    }
+
+    /**
+     * 分组字段时间边界必须是 yyyy-MM-dd HH:mm:ss，避免时间字符串中夹带 SQL 片段。
+     */
+    private static void validateDateGroupBound(String value) {
+        String normalized = StringUtils.defaultString(value);
+        if (StringUtils.isBlank(normalized) || !DATE_GROUP_BOUND.matcher(normalized).matches()) {
+            DEException.throwException("Illegal group date bound value");
+        }
     }
 
     /**
