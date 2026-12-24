@@ -40,17 +40,14 @@ const findings = computed(() => {
     const point = leadingPoint(view, store.canvasViewDataInfo[id]?.data)
     if (!point) continue
     const format = view.yAxis[0].formatterCfg
-    const value =
-      point.share != null
-        ? (point.share * 100).toFixed(2) + '%'
-        : format
-        ? valueFormatter(point.value, { ...format })
-        : point.value
+    let value = String(point.value)
+    if (point.share != null) value = (point.share * 100).toFixed(2) + '%'
+    else if (format) value = String(valueFormatter(point.value, { ...format }))
     facts.push(
       t(point.share != null ? 'chat.largestShare' : 'chat.highest', {
         name: view.title,
         label: point.label,
-        value: String(value)
+        value
       })
     )
     if (facts.length === 2) break

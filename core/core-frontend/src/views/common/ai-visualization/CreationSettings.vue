@@ -50,6 +50,9 @@ const canConfirm = computed(
 const groups = computed<('dimensions' | 'metrics')[]>(() =>
   chart.value?.type === 'detail' ? ['dimensions'] : ['dimensions', 'metrics']
 )
+const dimensionLabel = computed(() =>
+  chart.value?.type === 'detail' ? 'detailColumns' : 'dimension'
+)
 const dates = ['y', 'y_Q', 'y_M', 'y_M_d', 'y_M_d_h', 'y_M_d_h_m', 'y_M_d_h_m_s']
 function chartChange(fn: (c: AuthoringChart) => void) {
   if (chart.value) {
@@ -170,15 +173,7 @@ function updateDefaultDate(index: number, value: string) {
             :label="t(type)" /></el-select
       ></label>
       <div v-for="kind in groups" :key="kind" class="bindings">
-        <strong>{{
-          t(
-            chart.type === 'detail'
-              ? 'detailColumns'
-              : kind === 'dimensions'
-              ? 'dimension'
-              : 'metric'
-          )
-        }}</strong>
+        <strong>{{ t(kind === 'dimensions' ? dimensionLabel : 'metric') }}</strong>
         <div
           v-for="(binding, index) in chart[kind]"
           :key="binding.fieldId + '-' + index"

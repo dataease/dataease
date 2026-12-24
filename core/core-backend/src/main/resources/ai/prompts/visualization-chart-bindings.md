@@ -6,11 +6,19 @@
 
 时间维度可用 dateStyle 取 y、y_Q、y_M、y_W、y_M_d、y_M_d_H、y_M_d_H_m 或 y_M_d_H_m_s，其他类型省略 dateStyle。日期、币种、状态含义、筛选字面值均需有依据。只有要求或已确认的口径明确给出含义及值时，才添加固定筛选。支持 eq、not_eq、in、not_in、between 和下述 period。图表固定筛选与交互式查询默认值分别处理。
 
-作者指定会随当前日期变化的自然时间范围时，必须在每张相关图表的 filters 中绑定时间字段。例如本年按月统计，在时间维度使用 dateStyle="y_M"，同时加入 {"fieldId":"对应的时间字段别名","operator":"period","values":["thisYear"]}。period 仅可用于时间字段，值取 thisYear、lastYear、thisMonth、lastMonth、today、yesterday 之一，由原生编辑器动态计算。时间粒度、标题和未选值的查询栏都不能限定范围。作者指定具体年份时，按该年份等值筛选。
+作者指定会随当前日期变化的自然时间范围时，必须在每张相关图表的 filters 中绑定时间字段。
+例如本年按月统计，在时间维度使用 dateStyle="y_M"，
+同时加入 {"fieldId":"对应的时间字段别名","operator":"period","values":["thisYear"]}。
+period 仅可用于时间字段，值取 thisYear、lastYear、thisMonth、lastMonth、today、yesterday 之一，
+由原生编辑器动态计算。时间粒度、标题和未选值的查询栏都不能限定范围。作者指定具体年份时，按该年份等值筛选。
 
 图表方案的 type 取 indicator、bar、line、pie、table、detail、dual。按下面的口径选择。
 - indicator 只需一个指标，无维度；pie 需要一个维度和一个指标。
 - bar 和 line 可以有一个维度及一个或多个同单位指标，也可以有两个维度和一个指标。
 - dual 需要一至两个维度及恰好两个指标。要求分组统计的汇总表用 table，至少有一个维度和一个聚合指标。
-- 逐行明细、原始记录、流水清单用 detail，不能用分组汇总代替。按展示顺序把每一列都放入 dimensions（包括金额等数值列），只选 1 至 16 个非聚合字段，不含系统计数，metrics 必须是空数组。保留原始行，即使多行内容完全相同。例如 {"key":"c2","title":"支付明细","type":"detail","datasetId":"D1","dimensions":[{"fieldId":"D1F1"},{"fieldId":"D1F2"}],"metrics":[],"filters":[],"questions":[]}。
+- 逐行明细、原始记录、流水清单用 detail，不能用分组汇总代替。
+  按展示顺序把每一列都放入 dimensions（包括金额等数值列），只选 1 至 16 个非聚合字段，不含系统计数，metrics 必须是空数组。
+  保留原始行，即使多行内容完全相同。例如 {"key":"c2","title":"支付明细","type":"detail",
+  "datasetId":"D1","dimensions":[{"fieldId":"D1F1"},{"fieldId":"D1F2"}],
+  "metrics":[],"filters":[],"questions":[]}。
 - 超过两种单位且需要拆图时明确询问。不要悄悄丢弃维度或指标。某张图未完成时，在该图的 questions 中提问，缺失的 datasetId 和相应绑定留空。仅当整份建议都受阻时使用顶层 questions；提示或限制写入 advice。
