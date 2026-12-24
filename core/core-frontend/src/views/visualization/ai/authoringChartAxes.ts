@@ -1,5 +1,6 @@
 import { cloneDeep, merge } from 'lodash-es'
 import { getFieldByDQ, type Field } from '@/api/chart'
+import { newMetric } from '@/custom-component/metric-board/model'
 import { authoringAxisNames, type NativeEditChange } from '@/api/visualization/authoringTypes'
 import { chartSortPriority } from '@/views/chart/components/editor/util/sortPriority'
 import chartViewManager from '@/views/chart/components/js/panel'
@@ -173,7 +174,11 @@ export function applyAuthoringAxis(
     if (index >= 0) {
       fields.push(existing.splice(index, 1)[0])
     } else {
-      const item = cloneDeep(field) as unknown as Axis
+      // 与原生拖入保持一致。仅新绑定的看板指标需要生成 uid，已有指标保留主副关系。
+      const item =
+        chart.type === 'metric-board' && axis === 'yAxis'
+          ? newMetric(field as unknown as Axis)
+          : (cloneDeep(field) as unknown as Axis)
       item.formatterCfg = merge({}, item.formatterCfg, formatter)
       fields.push(item)
     }

@@ -24,7 +24,7 @@ import { isMaterialReference } from '@/components/material/useMaterialLibrary'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { loadViewCategory } from '@/views/component/plugins-handler/viewCategoryApi'
-import { CHART_TYPE_CONFIGS } from '@/views/chart/components/editor/util/chart'
+import { CHART_TYPE_CONFIGS, selectableCharts } from '@/views/chart/components/editor/util/chart'
 import { CANVAS_MATERIAL } from '@/custom-component/common/ComponentConfig'
 import components, { findNewComponentFromList } from '@/custom-component/component-list'
 import { createQueryView, createUserView } from '@/views/chart/components/editor/util/newChartView'
@@ -90,7 +90,7 @@ export async function loadNativeInsertionCatalog(
     definitions.set(key(component, innerType), entry)
   }
   for (const group of CHART_TYPE_CONFIGS) {
-    for (const chart of group.details) {
+    for (const chart of selectableCharts(group.details)) {
       // Rich text and picture groups are offered in the text and media menus.
       if (group.display === 'hidden' && !['rich-text', 'picture-group'].includes(chart.value))
         continue

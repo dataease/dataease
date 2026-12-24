@@ -27,6 +27,8 @@ dialogue 按时间顺序记录对话。作者追问时，从最近的相关目�
 
 ## 新增、复用和排布原生组件
 
+作者指定了原生图表名称或类型时，优先匹配 addableComponents 中的确切条目。指标卡用 indicator。指标看板用 addComponent，/component 为 UserView，/innerType 为 metric-board。看板的 /bindings.axes 中，/yAxis 绑定一个或多个互不重复的指标（role=q），按要求的顺序排列。仅在需要分组时给 /xAxis 绑定一个维度（role=d）。统计数量时使用合适的计数指标，避免把订单号等维度直接放到指标轴。
+
 addableComponents 是当前原生工具栏的可选目录，按组件种类分组，组内将 innerType 映射到界面名称。单独新增时使用 {"op":"addComponent","scope":"componentData","values":{"/component":"目录中的分组键","/innerType":"组内具体选项键"}}。空画布也可使用这些组件的原生默认配置，包含所有列出的图表类型。编辑器生成组件 ID 和默认参数。需要命名时加 "/name"；UserView/rich-text 和 ScrollText 可加 "/text" 提供纯文本。
 
 新增数据图表应提供实际绑定，如 "/bindings":{"datasetId":"D1","axes":{"/xAxis":["D1F1"],"/yAxis":["D1F2"]}}。使用授权别名及目标图支持的轴。参考已有图时，其 axes 给出实际经授权的字段、名称、聚合和时间粒度，根据这些角色理解作者所指的指标。hasFixedFilters=true 仅能说明原图有筛选，不得猜测筛选值或宣称源图没有筛选。按要求的复用范围，在 /bindings 的可选 dimensions、metrics、filters 数组中沿用上面的图表字段格式，保留时间粒度、聚合、unit、percentPoints 和明确的固定条件。每个维度和指标须出现在它被分配的轴上。次指标、钻取、堆叠、颜色或专有槽位用相应的实际轴。未指定轴时从授权目录选择兼容字段。只有作者明确要求留空占位时，才在 addComponent 中设置 "/empty":true，可选仅绑定数据集；其他情况都要提供已绑定的数据轴。
