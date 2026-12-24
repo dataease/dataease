@@ -6355,6 +6355,7 @@
         "gauge",
         "liquid",
         "indicator",
+        "metric-board",
         "table-info",
         "table-normal",
         "table-pivot",

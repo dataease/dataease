@@ -148,6 +148,7 @@ export function selectedPlan(view: ChartObj, name: string): AuthoringPlan | unde
     line: 'line',
     pie: 'pie',
     'table-normal': 'table',
+    'table-info': 'detail',
     'chart-mix-group': 'dual',
     'chart-mix-dual-line': 'dual'
   }
@@ -167,7 +168,7 @@ export function selectedPlan(view: ChartObj, name: string): AuthoringPlan | unde
       ? { percentPoints: true }
       : {})
   }))
-  if (!metrics.length) return
+  if (type === 'detail' ? !dimensions.length || metrics.length : !metrics.length) return
   return {
     name,
     layout: 'keep',

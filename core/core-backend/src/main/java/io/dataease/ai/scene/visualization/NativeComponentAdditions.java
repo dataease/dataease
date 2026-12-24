@@ -264,7 +264,7 @@ final class NativeComponentAdditions {
             if (!(input.get("axes") instanceof Map<?,?> axes) || axes.containsKey("/sortPriority") || !NativeChartBindings.axisPaths().containsAll(axes.keySet())) throw invalid();
             var available = directory.get(new Key("UserView",type)).axes();
             if (available != null && !available.containsAll(axes.keySet())) throw NativeChartSpec.invalid();
-            var mapped = new LinkedHashMap<String,Object>();
+            var mapped = new LinkedHashMap<String,List<String>>();
             for (var axis : axes.entrySet()) {
                 if (!(axis.getValue() instanceof List<?> refs) || refs.size() > 64) throw invalid();
                 var ids = new ArrayList<String>();
@@ -279,9 +279,21 @@ final class NativeComponentAdditions {
                 }
                 mapped.put((String)axis.getKey(), ids);
             }
+            if (!encode && "metric-board".equals(type)) validateMetricBoard(source, mapped);
             result.put("axes", mapped);
         }
         NativeChartSpec.options(options, result, field, type, encode ? null : validator, mode == BindingMode.MODEL_RESPONSE);
         return result;
+    }
+
+    private void validateMetricBoard(String dataset, Map<String, List<String>> axes) {
+        var dimensions = axes.getOrDefault("/xAxis", List.of());
+        var metrics = axes.getOrDefault("/yAxis", List.of());
+        if (dimensions.isEmpty() && metrics.isEmpty()) return; // Explicit empty placeholder.
+        if (dimensions.size() > 1 || metrics.isEmpty() || new HashSet<>(metrics).size() != metrics.size()
+                || dimensions.stream().anyMatch(id -> !"d".equals(validator.field(dataset, id).groupType()))
+                || metrics.stream().anyMatch(id -> !"q".equals(validator.field(dataset, id).groupType()))) {
+            throw new InvalidAnswer("指标看板的 /yAxis 需要至少一个不重复的指标（role=q），/xAxis 可省略或绑定一个维度（role=d）。");
+        }
     }
 }

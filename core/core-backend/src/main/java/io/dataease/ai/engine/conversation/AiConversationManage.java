@@ -100,15 +100,48 @@ public class AiConversationManage implements AiToolConversationFeature {
         private final String subscription;
         private final BooleanSupplier connected;
         private volatile State state;
+        // A visualization editor retains a few independent, frozen proposals. Only their transport
+        // is shared. Authorization, execution limits, offline clocks and proofs remain per activity.
+        private final Map<EditorActivity, State> retained = new ConcurrentHashMap<>();
 
         public EditorBinding(String subscription, BooleanSupplier connected) {
             this.subscription = subscription;
             this.connected = connected;
         }
-        public boolean current() { return state == null || state.editor.binding == this && !state.closed; }
+        private boolean live(State target) {
+            return target.editor.binding == this && !target.closed;
+        }
+        public boolean current() {
+            State latest = state;
+            return latest == null || live(latest) || retained.values().stream().anyMatch(this::live);
+        }
+        private boolean sameCanvas(State prior, State next) {
+            return "visualization-design".equals(prior.view.scene()) && prior.view.scene().equals(next.view.scene())
+                    && prior.owner.equals(next.owner) && prior.view.editorId().equals(next.view.editorId())
+                    && Objects.equals(prior.view.resourceId(), next.view.resourceId())
+                    && prior.opening.visualization() != null && next.opening.visualization() != null
+                    && Objects.equals(prior.opening.visualization().canvasType(), next.opening.visualization().canvasType());
+        }
+        // The socket serializes bind and close. A reused challenge still requires a fresh, authorized
+        // bind for every session. Never let another canvas or a different assistant inherit it.
+        private void attach(State next) {
+            State prior = state;
+            if (prior != null && prior.editor != next.editor) {
+                if (!sameCanvas(prior, next) || !current()) throw AiErrors.error("editor_disconnected");
+                retained.values().removeIf(target -> !live(target));
+                retained.remove(next.editor);
+                if (live(prior)) {
+                    if (retained.size() >= MAX_TURNS - 1) throw AiErrors.error("session_capacity");
+                    retained.put(prior.editor, prior);
+                }
+            }
+            state = next;
+        }
         @Override public void close() {
             if (state == null) return;
             state.editor.disconnect(this);
+            retained.keySet().forEach(editor -> editor.disconnect(this));
+            retained.clear();
         }
     }
     private static void requireConnection(State state, String subscription) {
@@ -970,8 +1003,16 @@ public class AiConversationManage implements AiToolConversationFeature {
             return execution(run, state.single);
         } catch (RuntimeException failure) { state.executing.set(false); throw failure; }
     }
+    // Called under the same state lock as completion. Publish only the stage, never a partial
+    // model answer, dataset metadata or unverified chart bindings.
+    private void visualizationStage(Run run, String stage) {
+        run.checkEventCapacity();
+        run.events.add(new Event(++run.sequence, stage, null, null));
+    }
+
     private void delegateDataReview(Run run, AiRuntimeManage.Streaming stream, AiVisualizationScene scene,
                                     AiVisualizationScene.DataReview review, String content) {
+        visualizationStage(run, "VISUALIZATION_DATA_REVIEW");
         var options = new OpenAiChatOptions();
         options.setResponseFormat(ResponseFormat.builder().type(ResponseFormat.Type.JSON_OBJECT).build());
         var prompt = new Prompt(List.of(new SystemMessage(review.instruction()), new UserMessage(review.input())), options);
@@ -997,6 +1038,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
 
     private void delegateLayout(Run run, AiRuntimeManage.Streaming stream, AiVisualizationScene.CreationLayout layout) {
+        visualizationStage(run, "VISUALIZATION_LAYOUT");
         var options = new OpenAiChatOptions();
         options.setResponseFormat(ResponseFormat.builder().type(ResponseFormat.Type.JSON_OBJECT).build());
         var prompt = new Prompt(List.of(new SystemMessage(layout.instruction()), new UserMessage(layout.input())), options);
@@ -1041,6 +1083,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 recovery.execute("TOOL", run.stream.deadline(), () -> progress(run), () -> true, () ->
                         recovery.tool(UUID.randomUUID().toString(), "use_default_creation_layout", Map.of("reason", code),
                                 () -> AiToolProtocol.result(Map.of("status", "FALLBACK", "layout", fallback.mode()))));
+                visualizationStage(run, "VISUALIZATION_DEFAULT_LAYOUT");
                 complete(run, AnswerSource.MODEL_TEXT, null, fallback.result());
             } catch (RuntimeException denied) {
                 fail(run, denied);
@@ -1112,9 +1155,8 @@ public class AiConversationManage implements AiToolConversationFeature {
             synchronized (state.editor) {
                 // Authentication may have crossed the deadline. Check under the same lock as replacement.
                 requireLive(state);
-                if (binding.order < state.editor.lastConnection || binding.state != null && binding != state.editor.binding)
-                    throw AiErrors.error("editor_disconnected");
-                binding.state = state;
+                if (binding.order < state.editor.lastConnection) throw AiErrors.error("editor_disconnected");
+                binding.attach(state);
                 state.editor.lastConnection = binding.order;
                 state.editor.binding = binding;
             }

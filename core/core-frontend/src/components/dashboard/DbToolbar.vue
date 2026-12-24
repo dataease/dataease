@@ -600,7 +600,6 @@ const userGroupShow = ref(false)
                 <Icon name="icon_redo_outlined"><icon_redo_outlined class="svg-icon" /></Icon>
               </el-icon>
             </el-tooltip>
-            <slot v-if="!linkageSettingStatus" name="authoring" />
           </div>
         </div>
         <div class="left-area" v-if="batchOptStatus">
@@ -703,6 +702,7 @@ const userGroupShow = ref(false)
             <component-button @custom-click="openHiddenList" :icon-name="dvHidden" />
           </el-tooltip>
           <div class="divider"></div>
+          <slot name="authoring" />
           <template v-if="!desktop">
             <el-tooltip
               :offset="14"
@@ -957,14 +957,40 @@ const userGroupShow = ref(false)
       .opt-icon-redo {
         margin-left: 12px;
       }
-      :slotted(.editor-assistant-button) {
-        position: absolute;
-        inset-inline-start: 68px;
-        top: 0;
-        height: 24px;
+    }
+  }
+  // Reserve the full width of the actions when the AI entry is present.
+  // The original 400px right column lets its icons spill over the component picker.
+  &:has(.editor-assistant-button) {
+    .left-area {
+      flex: 1;
+      min-width: 96px;
+
+      .name-area,
+      .opt-area {
+        width: 100%;
+        max-width: 300px;
+      }
+    }
+
+    .middle-area {
+      flex: none;
+    }
+
+    .right-area {
+      flex: 1;
+      min-width: max-content;
+      padding-inline-start: 12px;
+
+      @media (max-width: 1080px) {
+        :deep(.ed-button) {
+          min-width: 64px;
+          padding-inline: 10px;
+        }
       }
     }
   }
+
   .middle-area {
     flex: 1;
     display: flex;

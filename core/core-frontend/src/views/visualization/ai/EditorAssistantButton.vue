@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import AssistantMark from '@/assets/svg/icon_ai_filled.svg'
 import aiIcon from '@/assets/svg/dv-ai.svg'
 import { useI18n } from '@/hooks/web/useI18n'
 
-defineProps<{ expanded: boolean; controls?: string }>()
+defineProps<{ expanded: boolean; controls?: string; compact?: boolean }>()
 const emit = defineEmits<{ click: [] }>()
 const { t } = useI18n()
 </script>
@@ -10,14 +11,19 @@ const { t } = useI18n()
 <template>
   <button
     class="editor-assistant-button"
+    :class="{ compact }"
+    :aria-label="t('ai_authoring.assistant')"
     type="button"
     :aria-expanded="expanded"
     :aria-controls="controls"
     :title="t('ai_authoring.assistant')"
     @click="emit('click')"
   >
-    <ai-icon class="assistant-icon" aria-hidden="true" />
-    {{ t('ai_authoring.assistant') }}
+    <AssistantMark v-if="compact" width="20" height="20" aria-hidden="true" />
+    <template v-else>
+      <ai-icon class="assistant-icon" aria-hidden="true" />
+      {{ t('ai_authoring.assistant') }}
+    </template>
   </button>
 </template>
 
@@ -38,13 +44,29 @@ const { t } = useI18n()
   white-space: nowrap;
   cursor: pointer;
 
+  &.compact {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    margin-right: 12px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+
+    &:hover,
+    &:focus-visible {
+      background: rgb(255 255 255 / 12%);
+    }
+  }
+
   &:hover,
   &:focus-visible {
     border-color: #82a8ff;
     background: #1c2940;
   }
 
-  &[aria-expanded='true'] {
+  &:not(.compact)[aria-expanded='true'] {
     border-color: #82a8ff;
     background: #243d73;
   }

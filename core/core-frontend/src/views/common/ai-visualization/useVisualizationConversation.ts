@@ -9,6 +9,7 @@ import {
   startConversationExecution,
   stopConversationExecution,
   type AiConversationExecution,
+  type AiConversationSession,
   type AiConversationEvents
 } from '@/api/aiConversation'
 import {
@@ -16,6 +17,7 @@ import {
   createEditorConnection,
   editorSessionFailure,
   followConversation,
+  lostBinding,
   submitEditorExecution,
   temporaryReadConflict,
   uncertainResponse
@@ -36,16 +38,35 @@ export type VisualizationContext = NonNullable<
   resourceId: string
 }
 
-export function useVisualizationConversation() {
+export function useVisualizationConversation(
+  onProgress?: (action: VisualizationContext['action'], page?: AiConversationEvents) => void
+) {
   const { t } = useI18n('ai_authoring')
   const { t: editorText } = useI18n('ai_conversation')
   const busy = ref(false)
   const dialogueEditorId = uuid.v4()
   let editorId = dialogueEditorId
   let history: { scope: string; sessionId: string } | undefined
-  const sessions = new Map<string, ReturnType<typeof createEditorConnection>>()
+  type Connection = ReturnType<typeof createEditorConnection>
+  const sessions = new Map<
+    string,
+    { session: AiConversationSession; channel: Connection; scope: string }
+  >()
+  function attach(session: AiConversationSession, canvasType: VisualizationContext['canvasType']) {
+    // Per editor instance, never shared across tabs. A proof outlives its temporary route or
+    // layout session but must not reserve another editor socket for the next six turns.
+    const scope = JSON.stringify([session.editorId, session.resourceId, canvasType])
+    const retained = () => Array.from(sessions.values()).filter(entry => entry.scope === scope)
+    const active = retained().find(entry => !entry.channel.closed)
+    const channel =
+      active?.channel ??
+      createEditorConnection(undefined, undefined, () => retained().map(entry => entry.session))
+    sessions.set(session.sessionId, { session, channel, scope })
+    return channel
+  }
   const wake = () => {
-    for (const channel of new Set(sessions.values())) channel.wake()
+    for (const channel of new Set(Array.from(sessions.values(), entry => entry.channel)))
+      channel.wake()
   }
   useEventListener(window, 'online', wake)
   useEventListener(document, 'visibilitychange', () => {
@@ -55,10 +76,10 @@ export function useVisualizationConversation() {
   let executing: { sessionId: string; executionId: string } | undefined
   function release(id: string) {
     if (history?.sessionId === id) history = undefined
-    const channel = sessions.get(id)
-    if (!channel) return
+    const entry = sessions.get(id)
+    if (!entry) return
     sessions.delete(id)
-    if (![...sessions.values()].includes(channel)) channel.close()
+    if (![...sessions.values()].some(item => item.channel === entry.channel)) entry.channel.close()
     return closeConversation(id).catch(() => undefined)
   }
   function stop() {
@@ -85,6 +106,7 @@ export function useVisualizationConversation() {
     const read = new AbortController()
     request = read
     busy.value = true
+    onProgress?.(context.action)
     let sessionId: string | undefined
     const current = () => !read.signal.aborted && request === read
     const checkCurrent = () => {
@@ -136,21 +158,28 @@ export function useVisualizationConversation() {
           throw error
         })
         sessionId = session.sessionId
-        // Continuations share an editor activity. Independent frozen drafts retain their own
-        // authenticated channel until the panel releases their preview or dialogue proof.
-        const channel = (previous && sessions.get(previous)) || createEditorConnection()
-        sessions.set(sessionId, channel)
+        const channel = attach(session, visualization.canvasType)
         checkCurrent()
         const unsent = () => new Error(editorText('connection_failed_unsent'))
-        if (!(await channel.connect())) {
+        // One recovery attempt before admission. Once submitted, only the shared delivery
+        // protocol can decide whether a request was accepted, using its submission key.
+        async function ensureBound() {
+          for (let attempt = 0; attempt < 2 && !channel.closed; attempt++) {
+            try {
+              const connected = await channel.connect()
+              checkCurrent()
+              if (connected && (await channel.bind(session)) && channel.subscription) return
+            } catch (error) {
+              checkCurrent()
+              if (attempt || channel.closed || !(lostBinding(error) || uncertainResponse(error)))
+                throw error
+            }
+            checkCurrent()
+          }
           checkCurrent()
           throw unsent()
         }
-        checkCurrent()
-        if (!(await channel.bind(session))) {
-          checkCurrent()
-          throw unsent()
-        }
+        await ensureBound()
         checkCurrent()
         async function submit(send: (subscription?: string) => Promise<AiConversationExecution>) {
           const run = await submitEditorExecution(channel, send, current, () => undefined)
@@ -197,6 +226,7 @@ export function useVisualizationConversation() {
                 page.contextVersion !== session.contextVersion
               )
                 return
+              if (current()) onProgress?.(context.action, page)
               channel.receivedEvents(page.sessionId)
               cursor = page.cursor
               if (!conversationActive(page.status)) terminal = page

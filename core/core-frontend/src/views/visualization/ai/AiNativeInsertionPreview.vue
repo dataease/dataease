@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { initialDashboardQueries } from './initialDashboardQueries'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useElementSize } from '@vueuse/core'
 import { useI18n } from '@/hooks/web/useI18n'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
@@ -17,6 +18,7 @@ import type { AuthoringCanvasType, DashboardGrid } from '@/api/visualization/aut
 import {
   previewData,
   previewFailed,
+  previewProgress,
   previewReady,
   previewRendered,
   type NativePreviewScene
@@ -35,11 +37,15 @@ const props = defineProps<{
   fullPage?: boolean
   requireRendered?: boolean
   waitForChartData?: boolean
+  firstRender?: boolean
 }>()
 const emit = defineEmits<{
   rendered: [canvas: NativeCanvasSnapshot]
+  progress: [canvas: NativeCanvasSnapshot, remaining: number]
+  failed: [canvas: NativeCanvasSnapshot]
   unavailable: [canvas: NativeCanvasSnapshot]
 }>()
+const initialQueries = inject(initialDashboardQueries, undefined)
 const store = dvMainStoreWithOut()
 const { t } = useI18n('ai_authoring')
 const { t: translate } = useI18n()
@@ -94,6 +100,7 @@ function send() {
   active = undefined
   if (props.requireRendered) {
     emit('unavailable', props.canvas)
+    if (props.waitForChartData) hasRendered.value = false
     if (failed.value) {
       retry()
       return
@@ -142,6 +149,7 @@ function sendScene(target: Window, requestId?: number) {
     } catch (error) {
       if (!(error instanceof FixedTimeError || error instanceof DynamicTimeError)) throw error
       filterError.value = translate(error.key)
+      emit('failed', props.canvas)
       active = undefined
       return
     }
@@ -164,9 +172,14 @@ function sendScene(target: Window, requestId?: number) {
   }
   // The same persisted native data used by Apply crosses into a separate renderer and Pinia store.
   if (requestId !== undefined) waitForFrame()
+  const port =
+    props.firstRender && props.waitForChartData && requestId !== undefined
+      ? initialQueries?.connect(props.canvas)
+      : undefined
   target.postMessage(
     { type: previewData, scene: JSON.parse(JSON.stringify(scene)), requestId },
-    location.origin
+    location.origin,
+    port ? [port] : []
   )
 }
 function receive(event: MessageEvent) {
@@ -177,6 +190,9 @@ function receive(event: MessageEvent) {
     clearTimeout(readyTimeout)
     hasRendered.value = true
     emit('rendered', active.canvas)
+  } else if (event.data?.type === previewProgress && current && props.waitForChartData) {
+    const remaining = event.data.remaining
+    if (Number.isInteger(remaining) && remaining >= 0) emit('progress', active.canvas, remaining)
   } else if (event.data?.type === previewFailed) {
     if (props.requireRendered ? current : event.data.requestId === undefined) fail()
   } else if (event.data?.type === previewReady) {
@@ -193,6 +209,7 @@ function fail() {
   clearTimeout(readyTimeout)
   failed.value = true
   ready.value = false
+  emit('failed', props.canvas)
 }
 function waitForFrame() {
   clearTimeout(readyTimeout)
@@ -276,7 +293,9 @@ watch(
           transform: 'scale(' + scale + ')'
         }"
       />
-      <p v-if="!showScene" role="status">{{ t('editor.loading_preview') }}</p>
+      <slot v-if="!showScene" name="loading" :scale="scale">
+        <p role="status">{{ t('editor.loading_preview') }}</p>
+      </slot>
     </div>
   </div>
 </template>

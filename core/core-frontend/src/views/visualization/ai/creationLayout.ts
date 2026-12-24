@@ -136,7 +136,7 @@ export function creationLayout(
           ? 0
           : tiles.some(tile => tile.focus)
           ? 2
-          : tiles.length === 1 && ['line', 'table', 'dual'].includes(tiles[0].type)
+          : tiles.length === 1 && ['line', 'table', 'detail', 'dual'].includes(tiles[0].type)
           ? 1.25
           : 1
       return { tiles, min: Math.ceil(minHeight / unitY), widths, stretch }

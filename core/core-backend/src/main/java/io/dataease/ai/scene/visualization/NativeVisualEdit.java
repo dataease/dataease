@@ -619,9 +619,12 @@ final class NativeVisualEdit {
         var values = new LinkedHashMap<String,Object>();
         var groups = new TreeSet<String>();
         boolean accessible = target.id() == null || !denied.contains(target.id());
+        boolean singleChart = accessible && VIEW.equals(target.scope()) && VisualizationChartRevision.applies(open);
         fields.forEach((path,cell) -> {
             String group = cell.field().group();
-            if (GEOMETRY.equals(group) || "chartType".equals(group) || expanded.contains(new NativeRead(target.scope(), target.id(), group))) {
+            if (GEOMETRY.equals(group) || "chartType".equals(group)
+                    || (singleChart && ("/title".equals(path) || "/customAttr/basicStyle/colors".equals(path)))
+                    || expanded.contains(new NativeRead(target.scope(), target.id(), group))) {
                 boolean location = Set.of("url", "asset", "orderValues").contains(cell.field().kind());
                 if (NativeRichText.SELECTION.equals(path)) {
                     values.put(path, NativeRichText.excerpt(cell.current()));

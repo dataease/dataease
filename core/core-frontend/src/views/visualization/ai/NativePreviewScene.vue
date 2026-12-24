@@ -11,6 +11,7 @@ import { canvasItems, dashboardLayerItems } from './nativeCanvas'
 import {
   previewData,
   previewFailed,
+  previewProgress,
   previewReady,
   previewRendered,
   type NativePreviewScene
@@ -21,17 +22,40 @@ const scene = ref<NativePreviewScene>()
 const chartRevision = ref(0)
 const renderer = ref<HTMLElement>()
 let requestId: number | undefined
+let firstRender: MessagePort | undefined
 let renderFailed = false
 let wrappersReady = false
 const awaitingData = new Set<string>()
+let rendering: MutationObserver | undefined
+
+function stopObserving() {
+  rendering?.disconnect()
+  rendering = undefined
+}
 
 function notifyReady() {
   if (requestId === undefined || !wrappersReady || renderFailed || awaitingData.size) return
+  const root = renderer.value
+  if (scene.value?.waitForChartData && root) {
+    // A successful HTTP response precedes the native chart's render callback. Observe the
+    // same completion marker used for reports, including charts with an empty result.
+    if (root.querySelector('.canvas-content.error-info')) return notifyFailure()
+    if (root.querySelector('.report-load:not(.report-load-finish)')) {
+      if (!rendering) {
+        rendering = new MutationObserver(notifyReady)
+        rendering.observe(root, { subtree: true, attributes: true, attributeFilter: ['class'] })
+      }
+      return
+    }
+  }
+  stopObserving()
   wrappersReady = false
   window.parent.postMessage({ type: previewRendered, requestId }, location.origin)
 }
 
 function notifyFailure() {
+  if (renderFailed) return
+  stopObserving()
   renderFailed = true
   if (window.parent !== window)
     window.parent.postMessage({ type: previewFailed, requestId }, location.origin)
@@ -46,10 +70,10 @@ provide(chartDataLoaderKey, (view, request) => {
       drillFilters: view.drillFilters || []
     })
   const filters = scene.value?.chartFilters?.[String(view.id)]
-  const load = getData(
-    filters ? { ...view, chartExtRequest: { ...view.chartExtRequest, ...filters } } : view,
-    request
-  )
+  const input = filters
+    ? { ...view, chartExtRequest: { ...view.chartExtRequest, ...filters } }
+    : view
+  const load = getData(input, request)
   const requested = requestId
   if (requested === undefined) return load
   return load.then(
@@ -57,7 +81,28 @@ provide(chartDataLoaderKey, (view, request) => {
       // Native charts also surface backend failures as resolved nonzero result codes.
       if (requested === requestId && (!request || request.isCurrent())) {
         if (result?.code && result.code !== 0) notifyFailure()
-        else if (awaitingData.delete(String(view.id))) notifyReady()
+        else if (awaitingData.delete(String(view.id))) {
+          // Only the initiating editor receives data. Other previews report a count only.
+          if (firstRender) {
+            try {
+              firstRender.postMessage({ view: input, result })
+            } catch {
+              // Uncloneable plugin results are queried normally on mount.
+              firstRender.close()
+              firstRender = undefined
+            }
+          }
+          window.parent.postMessage(
+            { type: previewProgress, requestId, remaining: awaitingData.size },
+            location.origin
+          )
+          // Let the consumer process its result and Vue patch any local error state first.
+          if (!awaitingData.size) {
+            window.setTimeout(() => {
+              if (requestId === requested) notifyReady()
+            }, 0)
+          }
+        }
       }
       return result
     },
@@ -103,10 +148,13 @@ async function receive(event: MessageEvent) {
   )
     return
   const requested: number | undefined = event.data.requestId
+  stopObserving()
   requestId = requested
   renderFailed = false
   wrappersReady = false
   awaitingData.clear()
+  firstRender?.close()
+  firstRender = event.ports[0]
   const next: NativePreviewScene = event.data.scene
   if (!next?.canvas || !Array.isArray(next.canvas.componentData)) {
     if (requested !== undefined) notifyFailure()
@@ -184,6 +232,8 @@ onMounted(() => {
   window.parent.postMessage({ type: previewReady }, location.origin)
 })
 onBeforeUnmount(() => {
+  stopObserving()
+  firstRender?.close()
   window.removeEventListener('message', receive)
   if (requestId !== undefined) notifyFailure()
   requestId = undefined

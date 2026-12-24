@@ -23,9 +23,14 @@ dialogue 按时间顺序记录对话。作者追问时，从最近的相关目�
 
 {{chartBindings}}
 
-以上六类图表若单独添加且未指定位置或重排，返回单图方案，layout、theme 均取 keep，queries 为空。其余原生图表使用 addComponent，并选择 chartAxisGroups 中该类型支持的实际轴。
+上述图表若单独添加且未指定位置或重排，返回单图方案，layout、theme 均取 keep，queries 为空。单图新增时，把排序写在要排序的维度或指标上，sort 取 asc、desc 或 none。排名按衡量指标排序，前 N 名还需在对应图表上填整数 limit。例如按销售额取前 5 名，销售额指标填 "sort":"desc"，图表填 "limit":5。没有行数要求时省略 limit。指标卡不设置 limit。其余原生图表使用 addComponent，并选择 chartAxisGroups 中该类型支持的实际轴。
 
 ## 新增、复用和排布原生组件
+
+作者指定了原生图表名称或类型时，优先匹配 addableComponents 中的确切条目。指标卡用 indicator。
+指标看板用 addComponent，/component 为 UserView，/innerType 为 metric-board。
+看板的 /bindings.axes 中，/yAxis 绑定一个或多个互不重复的指标（role=q），按要求的顺序排列。
+仅在需要分组时给 /xAxis 绑定一个维度（role=d）。统计数量时使用合适的计数指标，避免把订单号等维度直接放到指标轴。
 
 addableComponents 是当前原生工具栏的可选目录，按组件种类分组，组内将 innerType 映射到界面名称。单独新增时使用 {"op":"addComponent","scope":"componentData","values":{"/component":"目录中的分组键","/innerType":"组内具体选项键"}}。空画布也可使用这些组件的原生默认配置，包含所有列出的图表类型。编辑器生成组件 ID 和默认参数。需要命名时加 "/name"；UserView/rich-text 和 ScrollText 可加 "/text" 提供纯文本。
 
