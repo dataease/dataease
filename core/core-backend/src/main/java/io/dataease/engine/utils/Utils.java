@@ -174,7 +174,7 @@ public class Utils {
                     // 计算字段允许二次引用，这里递归查询完整引用链
                     if (Objects.equals(ele.getExtField(), ExtFieldConstant.EXT_NORMAL)) {
                         if (isCross) {
-                            originField = originField.replace("[" + ele.getId() + "]", String.format(SQLConstants.FIELD_NAME, tableObj.getTableAlias(), ele.getDataeaseName()));
+                            originField = originField.replace("[" + ele.getId() + "]", String.format(SQLConstants.FIELD_NAME, tableObj.getTableAlias(), io.dataease.engine.utils.FieldIdentifier.alias(ele.getDataeaseName())));
                         } else if ("es".equalsIgnoreCase(datasourceType.getType())) {
                             // The ES inner projection exports the index column name without a DataEase alias.
                             String column = ele.getOriginName().replace("\"", "\"\"");

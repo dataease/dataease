@@ -156,7 +156,7 @@ public class DatasetSqlCompiler {
     private static String fieldAlias(DatasetTableFieldDTO field) {
         return StringUtils.isEmpty(field.getDataeaseName())
                 ? TableUtils.fieldNameShort(field.getDatasetTableId() + "_" + field.getOriginName())
-                : field.getDataeaseName();
+                : io.dataease.engine.utils.FieldIdentifier.alias(field.getDataeaseName());
     }
 
     // A root SELECT may expose the physical name directly. Joined children always emit AS.
@@ -246,9 +246,11 @@ public class DatasetSqlCompiler {
                         }
                         projectedColumns.add(projectedName(f, datasourceType.getType(), true));
                         if (usesPhysicalName(datasourceType.getType(), true)) {
-                            return table.getTableAlias() + "." + prefix + f.getOriginName() + suffix;
+                            return table.getTableAlias() + "." + prefix + (Objects.equals(f.getExtField(), ExtFieldConstant.EXT_NORMAL)
+                                    ? io.dataease.engine.utils.FieldIdentifier.physical(f.getOriginName()) : f.getOriginName()) + suffix;
                         } else {
-                            return table.getTableAlias() + "." + prefix + f.getOriginName() + suffix + " AS " + prefix + alias + suffix;
+                            return table.getTableAlias() + "." + prefix + (Objects.equals(f.getExtField(), ExtFieldConstant.EXT_NORMAL)
+                                    ? io.dataease.engine.utils.FieldIdentifier.physical(f.getOriginName()) : f.getOriginName()) + suffix + " AS " + prefix + alias + suffix;
                         }
                     })
                     .toArray(String[]::new);
@@ -433,7 +435,8 @@ public class DatasetSqlCompiler {
                             }
                         }
                         projectedColumns.add(alias);
-                        return table.getTableAlias() + "." + prefix + f.getOriginName() + suffix + " AS " + prefix + alias + suffix;
+                        return table.getTableAlias() + "." + prefix + (Objects.equals(f.getExtField(), ExtFieldConstant.EXT_NORMAL)
+                                    ? io.dataease.engine.utils.FieldIdentifier.physical(f.getOriginName()) : f.getOriginName()) + suffix + " AS " + prefix + alias + suffix;
                     })
                     .toArray(String[]::new);
             checkedInfo.put(table.getTableAlias(), array);
