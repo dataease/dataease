@@ -181,6 +181,8 @@ final class PluginTopicEditorRegression {
                         check(directory.size() == 1, "Unexpected native topics in independent catalog");
                     } else {
                         check(list(turn, "ORDER_LENGTH").path("topics").get(0).path("id").asText().equals("string-length"), "Missing plugin function");
+                        check(list(turn, "ORDER_LENGTH SUM").path("topics").findValuesAsText("id").contains("string-length"),
+                                "Combined search lost the plugin function");
                         check(read(turn, "string-length").path("body").asText().equals("ORDER_LENGTH('abc') returns 3 code units."), "Inherited body overrides the plugin");
                         check(!read(turn, "identifiers").path("body").asText().isBlank(), "Missing inherited identifier topic");
                     }

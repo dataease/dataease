@@ -305,7 +305,7 @@ sequenceDiagram
 
 服务端按[实际执行引擎](../../core/core-backend/src/main/java/io/dataease/ai/dialect/AiQueryDialect.java)选择方言。跨源使用 Apache Calcite，单源直连使用原生方言，Excel 和 API 等导入源使用配置的数据引擎。[单源插件](plugin-dialect.md)可声明基础方言，也可按注册的定界符和授权物理表生成建议。大小写折叠规则不明时，按元数据原名逐段加定界符。无法核对标识符、内置方言未适配或插件声明无效时，工具返回 `UNSUPPORTED_DIALECT`。详见[场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-dataset-sql.md)。
 
-两个编辑器可以直接起草常规投影、筛选或算术。涉及专有语法、版本差异、易算错的口径或方言报错时，先复用本轮已取得的资料。已知当前方言的专题 ID 可直接用 `read_dialect_guide` 读取。需要定位专题时，用 `list_dialect_topics` 分页检索 ID、标题和读取条件。遇到 `UNKNOWN_TOPIC` 时先核对已有目录，需要更多线索再换词或翻页。
+两个编辑器可以直接起草常规投影、筛选或算术。涉及专有语法、版本差异、易算错的口径或方言报错时，先复用本轮已取得的资料。已知当前方言的专题 ID 可直接用 `read_dialect_guide` 读取。用 `list_dialect_topics` 检索专题时，可用空格组合业务关键词、函数名和别名。优先展示精确匹配的专题 ID、完整短语和命中更多完整词的专题。不同专题可分别命中所查函数或运算符。标题、章节、行内代码和读取条件帮助排序。按目录 ID 读取时返回该专题全文。遇到 `UNKNOWN_TOPIC` 时先核对已有目录，需要更多线索再换词或翻页。
 
 `read_sql_guide` 提供 DataEase 的粒度、关联及参数等示例。`monthly` 会按方言能力附带 `date` 专题或月份表达式示例。已有资料足够区分跨年同月时，无需再次请求日期专题。
 
