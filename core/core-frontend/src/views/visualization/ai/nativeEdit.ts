@@ -21,7 +21,7 @@ import {
 } from './nativePivotFormulas'
 import { chartSupportsJumps, projectNativeJumps } from './nativeJumps'
 import { applyNativeLinkagePreview, projectNativeLinkages } from './nativeLinkages'
-import { makeChartOptionFilter } from './chartOptionFilter'
+import { adaptAuthoringLabelPosition, makeChartOptionFilter } from './chartOptionFilter'
 import { applyAuthoringChartType } from '@/views/chart/components/editor/util/changeChartType'
 import {
   richTextStyles,
@@ -463,7 +463,10 @@ export function applyNativeFields(
       )
         return invalid()
       const oldType = chart.type
-      if (type !== oldType && !applyAuthoringChartType(item, chart, type)) return invalid()
+      if (type !== oldType) {
+        if (!applyAuthoringChartType(item, chart, type)) return invalid()
+        adaptAuthoringLabelPosition(chart)
+      }
       const axes = { ...binding.axes }
       for (const axis of editableAuthoringAxes(chart)) {
         if (
@@ -830,6 +833,13 @@ export function applyNativeFields(
         )
           calc.add(id)
       }
+      if (
+        view &&
+        (path === '/type' ||
+          path === '/customAttr/basicStyle/layout' ||
+          path.startsWith('/customAttr/label/'))
+      )
+        adaptAuthoringLabelPosition(view)
       if (id) affected.add(id)
       if (
         id &&

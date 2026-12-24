@@ -6,9 +6,12 @@
       "ink": "#192D47",
       "secondary": "#516784",
       "grid": "#DFE7F1",
+      "piePosition": "outer",
+      "pieLabelColor": "#516784",
       "metric": "#174EB8",
       "button": "#225FCB",
-      "colors": ["#2966DE", "#099787", "#E49036", "#8360D5", "#D55876", "#299EC6", "#72974A", "#CC6B3B", "#5865A8"]
+      "colors": ["#2966DE", "#099787", "#E49036", "#8360D5", "#D55876", "#299EC6", "#72974A", "#CC6B3B", "#5865A8"],
+      "subColors": ["#C45A16", "#7048BB", "#037F76", "#AD3A65", "#3077BA", "#477939", "#814E32", "#A26C14", "#575FAA"]
     },
     "teal": {
       "page": "#E7F2F3",
@@ -16,9 +19,12 @@
       "ink": "#113B46",
       "secondary": "#426872",
       "grid": "#D6E8EB",
+      "piePosition": "outer",
+      "pieLabelColor": "#426872",
       "metric": "#00756F",
       "button": "#00756F",
-      "colors": ["#008C89", "#3675D6", "#E49736", "#765BC3", "#CC5D75", "#1B9FBA", "#77983C", "#D5773A", "#566799"]
+      "colors": ["#008C89", "#3675D6", "#E49736", "#765BC3", "#CC5D75", "#1B9FBA", "#77983C", "#D5773A", "#566799"],
+      "subColors": ["#B85019", "#4658B6", "#9D3466", "#26753F", "#0D6C9B", "#7C439C", "#8D5616", "#59659A", "#B73A43"]
     },
     "dark": {
       "page": "#081324",
@@ -26,9 +32,12 @@
       "ink": "#F0F6FF",
       "secondary": "#B2C6E2",
       "grid": "#2C435F",
+      "piePosition": "inner",
+      "pieLabelColor": "#0A2242",
       "metric": "#50E5D0",
       "button": "#2668DB",
-      "colors": ["#55B7FF", "#41D8BD", "#FFBC65", "#AF96FB", "#FF879A", "#52D9F7", "#B2DB73", "#FF9567", "#7794FF"]
+      "colors": ["#55B7FF", "#41D8BD", "#FFBC65", "#AF96FB", "#FF879A", "#52D9F7", "#B2DB73", "#FF9567", "#7794FF"],
+      "subColors": ["#FFBD63", "#FF879A", "#AF96FB", "#B2DB73", "#52D9F7", "#FF9567", "#A9B8FF", "#57E2C7", "#E9E787"]
     }
   },
   "style": {
@@ -76,6 +85,20 @@
         "indicatorName": { "show": false, "color": "$secondary" }
       },
       "customStyle": { "text": { "hPosition": "center" } }
+    },
+    "pie": {
+      "customAttr": {
+        "label": {
+          "show": true, "showDimension": false, "showQuota": false, "showProportion": true,
+          "position": "$piePosition", "color": "$pieLabelColor"
+        }
+      },
+      "customStyle": { "legend": { "show": true, "vPosition": "bottom", "orient": "horizontal" } }
+    },
+    "dual": {
+      "customAttr": {
+        "basicStyle": { "subColors": "$subColors", "lineWidth": 3, "lineSymbolSize": 5, "lineSmooth": false }
+      }
     },
     "line": { "customAttr": { "basicStyle": { "lineWidth": 3, "lineSymbolSize": 5, "lineSmooth": false } } },
     "bar": { "customAttr": { "basicStyle": { "radiusColumnBar": "topRoundAngle", "columnBarRightAngleRadius": 5 } } },

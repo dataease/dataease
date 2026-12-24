@@ -29,6 +29,7 @@ const basicTypes = new Map<string, AuthoringChartType>([
   ['pie', 'pie'],
   ['indicator', 'indicator'],
   ['table-normal', 'table'],
+  ['table-info', 'detail'],
   ['chart-mix-group', 'dual'],
   ['chart-mix-dual-line', 'dual']
 ])
@@ -84,7 +85,7 @@ export function singleChartChoice(
     ...(binding.axes['/yAxis'] || []),
     ...(mixed.has(type) ? binding.axes['/yAxisExt'] || [] : [])
   ]
-  if (!metrics.length) return
+  if (type === 'table-info' ? !dims.length || metrics.length : !metrics.length) return
   const viewDims = [...(view?.xAxis || []), ...(view?.xAxisExt || [])]
   const viewMetrics = [...(view?.yAxis || []), ...(view?.yAxisExt || [])]
   const resolvedMetrics: AuthoringMetric[] = []

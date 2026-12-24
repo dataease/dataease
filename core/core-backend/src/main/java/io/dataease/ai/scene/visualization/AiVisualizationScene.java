@@ -29,6 +29,7 @@ public class AiVisualizationScene implements AiConversationScene {
     private static final String ARRANGEMENT_PRESET = AiPromptResources.read("canvas-arrangement-preset.md");
     private static final String ARRANGEMENT = AiPromptResources.read("canvas-arrangement.md");
     private static final String NATIVE_EDIT = AiPromptResources.read("native-visual-edit.md");
+    private static final String CHART_REVISION = AiPromptResources.read("visualization-modify.md");
     private static final Map<String, String> EDIT_INSTRUCTIONS = Map.of(
             "mobile", AiPromptResources.read("visualization-mobile.md"),
             "style", AiPromptResources.read("visualization-style.md"),
@@ -85,8 +86,10 @@ public class AiVisualizationScene implements AiConversationScene {
             check(last != null && "previous".equals(last.state()) && choice.proof() != null && choice.proof().equals(last.proof()));
             VisualizationCatalog.id(choice.datasetId());
             key(choice.type());
-            check(choice.dimensions() != null && choice.metrics() != null && !items(choice.metrics(), 16).isEmpty());
-            items(choice.dimensions(), 16);
+            check(choice.dimensions() != null && choice.metrics() != null);
+            var dimensions = items(choice.dimensions(), 16);
+            var metrics = items(choice.metrics(), 16);
+            check("table-info".equals(choice.type()) ? !dimensions.isEmpty() && metrics.isEmpty() : !metrics.isEmpty());
         }
         if (initial.filterChoice()!=null) {
             var selection = initial.filterChoice();
@@ -129,7 +132,7 @@ public class AiVisualizationScene implements AiConversationScene {
             var metadata = VisualizationIntentRouter.context(initial, snapshot.datasets(), unavailable);
             var state = new Draft(initial, destination, snapshot, Map.of(), List.copyOf(unavailable));
             String revision = AiPromptFingerprint.of(new Prompt(json(List.of(destination, snapshot))));
-            return new Context(request.resourceId(), destination.name(), revision, VisualizationIntentRouter.INSTRUCTION,
+            return new Context(request.resourceId(), destination.name(), revision, VisualizationIntentRouter.instruction(initial),
                     null, false, null, new Input(state, json(metadata), null, null));
         }
         check(initial.routeContext() == null);
@@ -236,9 +239,7 @@ public class AiVisualizationScene implements AiConversationScene {
             if (input.length() > 160_000) throw AiErrors.error("input_limit");
             var state = new Draft(initial, destination, snapshot, Map.of(), List.copyOf(unresolved));
             String revision = AiPromptFingerprint.of(new Prompt(json(List.of(destination, snapshot))));
-            String instructions = VisualizationChartRevision.applies(initial) ? NATIVE_EDIT +
-                    "\n本轮只修改选中的现有图表。保留数据集和组件 ID，用原生 set 操作表达修改。" +
-                    "如果历史中已有 reviseChart，表示作者手动确认过图表配置。服务端会保留这项选择，本轮只返回新增的 set 操作。"
+            String instructions = VisualizationChartRevision.applies(initial) ? CHART_REVISION
                     : EDIT_INSTRUCTIONS.getOrDefault(edit.specialist(), NATIVE_EDIT);
             return new Context(request.resourceId(), destination.name(), revision, instructions, null, false, null,
                     new Input(state, input, edit, additions));
@@ -577,10 +578,10 @@ public class AiVisualizationScene implements AiConversationScene {
         var directory = CreationLayoutAgent.context(open.canvasType(), plan);
         if (open.plan() != null) directory.put("previousSlots", CreationLayoutAgent.previousSlots(open.plan()));
         String input = json(Map.of("request", question, "context", directory,
-                "authorRows", authorRows));
+                "rowHints", CreationLayoutAgent.rowHints(authorRows).keySet()));
         java.util.function.Function<Plan, AiConversationDtos.Result> deliver = layout -> layout == plan ? original
                 : response(context, layout, original.editorId(), original.draftVersion());
-        return new CreationLayout(CreationLayoutAgent.instruction(authorRows), input,
+        return new CreationLayout(CreationLayoutAgent.instruction(), input,
                 answer -> deliver.apply(CreationLayoutAgent.merge(open.canvasType(), plan, answer, authorRows, question, open.plan())),
                 () -> {
                     var fallback = CreationLayoutAgent.fallback(open.canvasType(), plan, authorRows);
@@ -768,6 +769,15 @@ public class AiVisualizationScene implements AiConversationScene {
                 throw AiErrors.error("response_invalid");
             boolean dashboardLayout = DashboardLayoutSuggestion.applies(scope.opening());
             JsonNode row = dashboardLayout ? object.remove("indicatorRow") : null;
+            // Some models return just one note as a string. Keep the same length and
+            // content checks as for an array and never coerce operations or bindings.
+            if (object.path("advice").isTextual()) {
+                var note = object.remove("advice").textValue();
+                var notes = object.putArray("advice");
+                if (!note.isBlank()) notes.add(note);
+            }
+            if ("create".equals(scope.opening().action()) || "add".equals(scope.opening().action()))
+                CreationPlanRevision.normalizeBindings(object);
             decode(object, scope.aliases());
             var validator = new VisualizationPlanValidator(scope.snapshot().datasets(), scope.opening());
             var proposed = "create".equals(scope.opening().action())

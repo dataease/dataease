@@ -79,14 +79,40 @@ export function axisFor(field: AuthoringField, dateStyle?: string, metric?: Auth
   }
 }
 
+const periods = {
+  thisYear: 'year',
+  lastYear: 'year',
+  thisMonth: 'month',
+  lastMonth: 'month',
+  today: 'date',
+  yesterday: 'date'
+} as const
+
+export function periodLabel(period?: string) {
+  if (!period || !Object.hasOwn(periods, period)) return
+  return useI18n('ai_authoring').t('datePeriod.' + period)
+}
+
+export function filterDescription(filter: NonNullable<AuthoringChart['filters']>[number]) {
+  const { t } = useI18n('ai_authoring')
+  if (filter.operator === 'period') return periodLabel(filter.values[0])
+  return t(filter.operator ?? 'in') + ' · ' + filter.values.join(' / ')
+}
+
 type NativeFilterItem = {
   type: 'item'
   fieldId: string
   subTree: null
-  filterTypeTime: 'dateValue'
 } & (
-  | { filterType: 'enum'; enumValue: string[] }
-  | { filterType: 'logic'; term: string; value: string }
+  | { filterTypeTime: 'dateValue'; filterType: 'enum'; enumValue: string[] }
+  | { filterTypeTime: 'dateValue'; filterType: 'logic'; term: string; value: string }
+  | {
+      filterTypeTime: 'dynamicDate'
+      filterType: 'logic'
+      term: 'eq'
+      timeType: string
+      dynamicTimeSetting: { relativeToCurrent: string; timeGranularity: string }
+    }
 )
 
 export function buildFilters(filters: AuthoringChart['filters'], dataset: AuthoringDataset) {
@@ -101,6 +127,21 @@ export function buildFilters(filters: AuthoringChart['filters'], dataset: Author
       filterType: 'logic',
       filterTypeTime: 'dateValue'
     } as const
+    if (op === 'period') {
+      const period = filter.values[0]
+      if (field.deType !== 1 || filter.values.length !== 1 || !Object.hasOwn(periods, period))
+        return invalidChart(field.name)
+      const timeType = periods[period as keyof typeof periods]
+      return [
+        {
+          ...item,
+          filterTypeTime: 'dynamicDate',
+          term: 'eq',
+          timeType,
+          dynamicTimeSetting: { relativeToCurrent: period, timeGranularity: timeType }
+        }
+      ]
+    }
     if (op === 'in') return [{ ...item, filterType: 'enum', enumValue: [...filter.values] }]
     if (op === 'not_in') return filter.values.map(value => ({ ...item, term: 'not_eq', value }))
     if (op === 'between' && filter.values.length === 2) {

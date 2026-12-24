@@ -1,0 +1,96 @@
+import { reactive } from 'vue'
+import type { AiAnswerMetering, AiConversationEvents } from '@/api/aiConversation'
+import type { VisualizationContext } from '@/views/common/ai-visualization/useVisualizationConversation'
+
+type ModelAction = VisualizationContext['action']
+const delegateStages = {
+  VISUALIZATION_DATA_REVIEW: 'dataReview',
+  VISUALIZATION_LAYOUT: 'design',
+  VISUALIZATION_DEFAULT_LAYOUT: 'fallback'
+} as const
+
+type Stage =
+  | ModelAction
+  | (typeof delegateStages)[keyof typeof delegateStages]
+  | 'catalog'
+  | 'build'
+  | 'query'
+  | 'verify'
+  | 'rules'
+  | 'queue'
+  | 'retry'
+
+export interface AuthoringProgress {
+  started: number
+  ended?: number
+  steps: { stage: Stage; started: number }[]
+  queried: number
+  total: number
+  usage: Map<string, AiAnswerMetering | null>
+}
+
+export function startProgress(): AuthoringProgress {
+  return reactive({
+    started: Date.now(),
+    steps: [],
+    queried: 0,
+    total: 0,
+    usage: new Map<string, AiAnswerMetering | null>()
+  })
+}
+
+export function advance(progress: AuthoringProgress, stage: Stage) {
+  if (progress.ended || progress.steps.at(-1)?.stage === stage) return
+  progress.steps.push({ stage, started: Date.now() })
+}
+
+// Exclude the time the author spent deciding whether to retry. The original model work
+// is still part of this turn, so keep the steps and metering that preceded the failure.
+export function resumeProgress(progress: AuthoringProgress) {
+  const delay = progress.ended ? Math.max(0, Date.now() - progress.ended) : 0
+  progress.started += delay
+  for (const step of progress.steps) step.started += delay
+  progress.ended = undefined
+  if (progress.steps.at(-1)?.stage === 'query') progress.steps.pop()
+}
+
+// A turn can involve routing, a specialist, retries and more than one delivery of a page.
+// Count each execution once. The runtime already meters its delegates in that execution.
+export function recordProgress(
+  progress: AuthoringProgress,
+  action: ModelAction,
+  page?: AiConversationEvents
+) {
+  if (progress.ended) return
+  if (!page) {
+    advance(progress, action)
+    return
+  }
+  const previous = progress.usage.get(page.executionId)
+  if (!previous || page.metering)
+    progress.usage.set(page.executionId, page.metering || previous || null)
+  if (page.status === 'QUEUED') advance(progress, 'queue')
+  else if (progress.steps.at(-1)?.stage === 'queue') advance(progress, action)
+  if (!previous && (page.attemptNumber ?? 1) > 1 && progress.steps.at(-1)?.stage === action) {
+    advance(progress, 'retry')
+  }
+  for (const event of page.events) {
+    if (Object.hasOwn(delegateStages, event.type))
+      advance(progress, delegateStages[event.type as keyof typeof delegateStages])
+  }
+}
+
+export function turnUsage(progress: AuthoringProgress) {
+  let input: number | undefined
+  let output: number | undefined
+  let partial = false
+  for (const usage of progress.usage.values()) {
+    if (usage?.usageStatus !== 'COMPLETE') partial = true
+    if (!usage || usage.usageStatus === 'MISSING') continue
+    if (usage.inputTokens == null || usage.outputTokens == null) partial = true
+    if (usage.inputTokens != null) input = (input ?? 0) + usage.inputTokens
+    if (usage.outputTokens != null) output = (output ?? 0) + usage.outputTokens
+  }
+  if (input == null && output == null) return
+  return { input: input ?? '—', output: output ?? '—', partial }
+}

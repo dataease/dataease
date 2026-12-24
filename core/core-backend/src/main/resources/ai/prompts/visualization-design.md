@@ -23,7 +23,7 @@ dialogue 按时间顺序记录对话。作者追问时，从最近的相关目�
 
 {{chartBindings}}
 
-以上六类图表若单独添加且未指定位置或重排，返回单图方案，layout、theme 均取 keep，queries 为空。其余原生图表使用 addComponent，并选择 chartAxisGroups 中该类型支持的实际轴。
+上述图表若单独添加且未指定位置或重排，返回单图方案，layout、theme 均取 keep，queries 为空。单图新增时，把排序写在要排序的维度或指标上，sort 取 asc、desc 或 none。排名按衡量指标排序，前 N 名还需在对应图表上填整数 limit。例如按销售额取前 5 名，销售额指标填 "sort":"desc"，图表填 "limit":5。没有行数要求时省略 limit。指标卡不设置 limit。其余原生图表使用 addComponent，并选择 chartAxisGroups 中该类型支持的实际轴。
 
 ## 新增、复用和排布原生组件
 

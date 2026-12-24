@@ -106,6 +106,48 @@ final class NativeLayoutPreset {
         return null;
     }
 
+    // On a full screen prefer resizing a single compatible row over shortening every chart.
+    // A mixed row (for example bar + pie) can also take a sibling of either chart.
+    private Map<String, Rect> shareChartRow(Map<String, Rect> original) {
+        var added = layer.stream().filter(Slot::addedInBatch).toList();
+        if (added.size() != 1 || !charts.contains(added.getFirst())) return null;
+        var next = added.getFirst();
+        var metric = metrics.contains(next);
+        if (next.type().startsWith("table")) return null;
+        var bands = new TreeMap<Double, List<Slot>>();
+        for (var item : layer) {
+            if (item.addedInBatch() || NativeScreenLayers.decoration(item.kind())) continue;
+            bands.computeIfAbsent(original.get(item.alias()).y(), ignored -> new ArrayList<>()).add(item);
+        }
+        var peers = metric ? metrics : analysis;
+        int minimumWidth = metric ? CreationLayoutAgent.INDICATOR_WIDTH : CreationLayoutAgent.CHART_WIDTH;
+        int minimumHeight = metric ? CreationLayoutAgent.INDICATOR_HEIGHT : CreationLayoutAgent.CHART_HEIGHT;
+        for (var row : bands.values()) {
+            if (!row.stream().allMatch(peers::contains) || row.stream().anyMatch(s -> s.type().startsWith("table"))
+                    || !metric && row.stream().noneMatch(s -> s.type().equals(next.type()))) continue;
+            row.sort(Comparator.comparingDouble(s -> original.get(s.alias()).x()));
+            var first = original.get(row.getFirst().alias());
+            var last = original.get(row.getLast().alias());
+            if (first.height() < minimumHeight || row.stream().anyMatch(s -> original.get(s.alias()).height() != first.height())) continue;
+            double right = last.x() + last.width();
+            double gap = 16;
+            double content = right - first.x() - gap * row.size();
+            if (content < (row.size() + 1) * minimumWidth) continue;
+            var band = new Rect(first.x(), first.y(), right - first.x(), first.height());
+            if (layer.stream().anyMatch(s -> !s.addedInBatch() && !row.contains(s)
+                    && !NativeScreenLayers.decoration(s.kind()) && original.get(s.alias()).overlaps(band))) continue;
+            var result = new LinkedHashMap<>(original);
+            row.add(next);
+            for (int i = 0; i < row.size(); i++) {
+                double start = Math.floor(content * i / row.size());
+                double end = Math.floor(content * (i + 1) / row.size());
+                result.put(row.get(i).alias(), new Rect(first.x() + start + gap * i, first.y(), end - start, first.height()));
+            }
+            return result;
+        }
+        return null;
+    }
+
     Map<String, Rect> batchCandidate(Map<String, Rect> original) {
         return batchCandidate(original, Map.of());
     }
@@ -114,6 +156,7 @@ final class NativeLayoutPreset {
     Map<String, Rect> batchCandidate(Map<String, Rect> original, Map<String, Double> queryWidths) {
         if (dashboard) return null;
         var shared = shareQueryRow(original, queryWidths);
+        if (shared == null) shared = shareChartRow(original);
         if (shared != null) return shared;
         var content = layer.stream().filter(s -> !NativeScreenLayers.decoration(s.kind()))
                 .sorted(Comparator.comparingDouble((Slot s) -> original.get(s.alias()).y())
