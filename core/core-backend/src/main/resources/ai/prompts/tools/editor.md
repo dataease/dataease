@@ -2,7 +2,7 @@
 
 ## find_historical_step
 
-按编号或线索查找本会话的历史步骤。只读取作者所问的原有证据。
+查找本会话的原始步骤证据。例如查某表的时间字段用 get_table_fields，查上一次校验的公式用 propose_calc_field 和 latest。
 
 ## find_historical_step.action
 
@@ -18,11 +18,11 @@
 
 ## find_historical_step.selection
 
-最近一次回答的第 N 步用 last.N，第 A 次回答的第 N 步用 A.N。按其他线索查找时用 any；取最近一次匹配用 latest；按数据源查找用 `source:<确切数据源名>`；指定回答时填回答编号。
+第 N 步用 last.N，第 A 次回答的第 N 步用 A.N。按线索查找用 any，取最近一次匹配用 latest，限定数据源用 `source:<确切数据源名>`，限定回答用回答编号。
 
 ## list_dialect_topics
 
-检索本次执行方言的专题。返回稳定 ID、标题、读取条件；有下一页时返回 nextOffset。
+检索本次执行方言的专题，返回稳定 ID、标题、读取条件和可选的 nextOffset。
 
 ## list_dialect_topics.query
 
@@ -38,19 +38,19 @@
 
 ## read_dialect_guide.topic
 
-填 list_dialect_topics 返回的确切 ID。遇到 UNKNOWN_TOPIC 时重新检索当前目录。
+当前方言的确切专题 ID。遇到 UNKNOWN_TOPIC 时核对已返回的 ID，信息不足再换关键词或翻页检索。
 
 ## revalidate_current_formula
 
-复核发问时固定的原公式，返回预览结论或手动校验提示。
+单独复核发问时的编辑器草稿，返回校验结论或无法预览的原因。
 
 ## followUp
 
-默认省略，生成可应用的建议卡后立即结束回答。作者要求解释且尚未说明，或需要结合工具结果继续回答时，填 true，在工具返回后补充正文。
+需要在建议卡后解释或追问时填 true。默认省略，通常生成可应用的卡片后即结束回答。
 
 ## propose_calc_field
 
-提交一个明细或聚合公式，核对字段引用。支持自动校验时在草稿副本中预览，否则返回待手动校验的草稿。
+提交单个明细或聚合表达式，核对引用并在草稿副本中预览。
 
 ## propose_calc_field.expression
 
@@ -67,3 +67,7 @@
 ## propose_calc_field.deType
 
 按结果类型填写字符串。文本用 `"0"`，日期用 `"1"`，整数用 `"2"`，小数用 `"3"`，地理用 `"5"`，URL 用 `"7"`。
+
+## calc_argument_invalid
+
+当前公式中有单独作为参数的单词不能直接使用。若需要修正，请保留用户要求的字段和计算含义，改用等价表达式并验证。涉及单位换算时可改用更小的单位，求完整单位数时优先考虑当前方言的整数除法运算符，核对负值的取整方向。不要重复原式或提交无关的常量试探。

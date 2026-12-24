@@ -31,7 +31,7 @@ final class CalcFieldCanvas {
     private final AiDatasourceTools metadata;
     private final SqlOutputFieldProof sqlOutputProof;
     boolean hasDraftSql;
-    boolean requiresManualValidation;
+    boolean sqlPreviewUnavailable;
     private final AiDatasourceTools.Scope scope;
     private final boolean directElasticsearch;
     final Map<String, AiDatasourceTools.Scope> sources = new LinkedHashMap<>();
@@ -49,6 +49,7 @@ final class CalcFieldCanvas {
     }
 
     private AiDatasourceTools.Scope registerSource(AiDatasourceTools.Datasource resource, boolean isCross) {
+        resource.checkExecutionMode(isCross);
         if (DatasourceConfiguration.usesDeEngine(resource.type())) importedSources.add(resource.id());
         return AiDatasourceTools.Scope.editor(resource.id(), resource.revision(), isCross);
     }
@@ -104,7 +105,7 @@ final class CalcFieldCanvas {
                 if (original != null && !Objects.equals(original.getDatasourceId(), table.getDatasourceId())) throw AiErrors.error("scope_changed");
                 if (original != null && info.equals(JSON.readTree(original.getInfo()))
                         && Objects.equals(table.getSqlVariableDetails(), original.getSqlVariableDetails())) {
-                    checkSavedCalls(query);
+                    checkSqlCalls(query);
                     name = original.getTableName();
                     table.setTableName(name);
                     unchangedSql = stored;
@@ -124,6 +125,7 @@ final class CalcFieldCanvas {
                     var projection = projection(query, table, source);
                     if (projection == null) {
                         verifiedOutput = verifyOutput(table, source, sqlOutputEvidence.get(table.getId()));
+                        checkSqlCalls(query);
                         allowed.addAll(verifiedOutput.keySet());
                     } else {
                         allowed.addAll(projection.outputs());
@@ -191,12 +193,12 @@ final class CalcFieldCanvas {
         if (unchangedSql != null) table.setInfo(unchangedSql.getCurrentDs().getInfo());
     }
 
-    // Unchanged saved SQL runs verbatim. Inspect call names without restricting it to the projection parser's dialects.
-    private void checkSavedCalls(String query) {
+    // Saved SQL and drafts with verified output columns both retain the original query for preview.
+    private void checkSqlCalls(String query) {
         try {
             if (SqlExpressionGuard.hasDangerousCall(query)) throw AiErrors.error("calc_sql_manual");
         } catch (TokenMgrException unsupported) {
-            requiresManualValidation = true;
+            sqlPreviewUnavailable = true;
         }
     }
 
@@ -211,9 +213,7 @@ final class CalcFieldCanvas {
 
     private Map<String, SqlOutputFields.Column> verifyOutput(DatasetTableDTO table, AiDatasourceTools.Scope source,
                                                             SqlOutputFields.Evidence evidence) {
-        var columns = sqlOutputProof.verify(table, scope.isCross(), metadata.authorize(source), evidence);
-        requiresManualValidation = true;
-        return columns;
+        return sqlOutputProof.verify(table, scope.isCross(), metadata.authorize(source), evidence);
     }
 
     private static void addSavedKeys(Set<String> names, UnionParamDTO join, boolean parent) {

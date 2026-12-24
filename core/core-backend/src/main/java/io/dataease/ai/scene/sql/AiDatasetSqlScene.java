@@ -19,6 +19,7 @@ import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.time.ZonedDateTime;
 import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -38,7 +39,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     @Autowired
     private DatasetSqlPreviewEvidence previews;
 
-    private record SqlState(PreviewTurn preview, String variables) implements SceneState {}
+    private record SqlState(PreviewTurn preview, String variables, Map<String, String> systemVariableIds) implements SceneState {}
 
     record PreviewTurn(DatasetSqlPreviewEvidence.Diagnosis diagnosis, int revision, int currentRevision) {
         PreviewOutcome outcome() { return diagnosis.currentOutcome(); }
@@ -140,9 +141,10 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             authorize(context);
             if (rejection != null) return AiToolProtocol.result(rejection);
             active.run();
-            String variables = context.sceneState() instanceof SqlState state ? state.variables() : null;
+            var state = context.sceneState() instanceof SqlState editor ? editor : new SqlState(null, null, Map.of());
             String engine = context.isCross() ? source.type() : identifiers.engine();
-            var verdict = DatasetSqlValidation.preview(datasets, context, sql, variables, engine, source.type(), candidate, deadline);
+            var verdict = DatasetSqlValidation.preview(datasets, context, sql, state.variables(), state.systemVariableIds(),
+                    engine, source.type(), candidate, deadline);
             active.run();
             authorize(context);
             return AiToolProtocol.result(verdict);
@@ -176,6 +178,8 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         var sql = Objects.toString(editor.sql(), "");
         var context = resolve(Objects.toString(editor.resourceId(), ""), sql, Boolean.TRUE.equals(editor.isCross()));
         var names = editor.systemVariableNames() == null ? List.of() : editor.systemVariableNames();
+        var ids = editor.systemVariableIds();
+        if (ids != null && !names.containsAll(ids.keySet())) throw AiErrors.error("invalid");
         var preview = editor.preview();
         if (preview != null) validatePreview(editor, preview);
         ResourceRevision currentEditor = null;
@@ -193,12 +197,14 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         return new Context(context.resourceId(), context.resourceName(), context.revision(),
                 context.instruction() + "\n" + JsonUtil.toJSONString(Map.of("systemVariableNames", names)),
                 context.selectedTables(), Boolean.TRUE.equals(editor.isCross()), currentEditor,
-                new SqlState(run, editor.sqlVariableDetails()), context.executionVersion(), context.sqlBasis());
+                new SqlState(run, editor.sqlVariableDetails(), ids == null ? Map.of() : ids), context.executionVersion(), context.sqlBasis());
     }
 
     @Override public TurnFacts turnFacts(Context context) {
+        var now = ZonedDateTime.now();
+        var date = Map.<String, Object>of("serverDate", now.toLocalDate().toString(), "serverTimeZone", now.getZone().getId());
         var preview = preview(context);
-        if (preview == null) return TurnFacts.EMPTY;
+        if (preview == null) return new TurnFacts(date, Map.of());
         var outcome = preview.outcome();
         var summary = new LinkedHashMap<String, Object>();
         summary.put("outcome", Objects.toString(outcome, "UNVERIFIED"));
@@ -214,7 +220,10 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         var current = new LinkedHashMap<>(summary);
         if (outcome != null && preview.diagnosis().databaseError() != null)
             current.put("databaseError", preview.diagnosis().databaseError());
-        return new TurnFacts(Map.of("manualPreview", current),
+        var facts = new LinkedHashMap<String, Object>();
+        facts.put("manualPreview", current);
+        facts.putAll(date);
+        return new TurnFacts(facts,
                 Map.of("manualPreview", summary, "sqlBasis", EditorDialogue.excerpt(context.sqlBasis())));
     }
 
@@ -257,6 +266,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     }
 
     @Override protected Context boundContext(AiDatasourceTools.Datasource source, String sql, boolean isCross) {
+        source.checkExecutionMode(isCross);
         var execution = dialects.execution(source.type(), isCross);
         var version = metadata.editorDatabaseVersion(source, execution);
         var dialect = dialects.withVersion(execution, version);

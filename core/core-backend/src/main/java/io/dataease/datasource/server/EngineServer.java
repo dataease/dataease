@@ -11,6 +11,9 @@ import io.dataease.datasource.manage.EngineManage;
 import io.dataease.datasource.provider.CalciteProvider;
 import io.dataease.datasource.type.*;
 import io.dataease.extensions.datasource.dto.DatasourceDTO;
+import io.dataease.extensions.datasource.dto.DatasourceRequest;
+import io.dataease.extensions.datasource.factory.ProviderFactory;
+import io.dataease.extensions.datasource.provider.Provider;
 import io.dataease.extensions.datasource.vo.Configuration;
 import jakarta.annotation.Resource;
 import org.apache.commons.lang3.StringUtils;
@@ -92,6 +95,17 @@ public class EngineServer implements EngineApi {
                 }
             }
         });
+    }
+
+    @Override
+    public List<String> getSchema(DatasourceDTO datasourceDTO) throws Exception {
+        if (StringUtils.isNotEmpty(datasourceDTO.getConfiguration())) {
+            datasourceDTO.setConfiguration(restoreConfiguration(datasourceDTO));
+        }
+        DatasourceRequest request = new DatasourceRequest();
+        request.setDatasource(datasourceDTO);
+        Provider provider = ProviderFactory.getProvider(datasourceDTO.getType());
+        return provider.getSchema(request);
     }
 
     @Override

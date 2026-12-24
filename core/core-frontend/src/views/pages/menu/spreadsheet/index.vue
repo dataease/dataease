@@ -1179,7 +1179,10 @@ onBeforeUnmount(() => {
         </div>
       </template>
       <template v-else-if="mounted">
-        <empty-background :description="t('spreadsheet.preview_select_tips')" img-type="select" />
+        <empty-background
+          :description="t('spreadsheet.preview_select_tips')"
+          img-type="select-left-resource"
+        />
       </template>
     </div>
 

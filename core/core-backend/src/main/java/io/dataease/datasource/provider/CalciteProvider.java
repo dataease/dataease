@@ -1,8 +1,11 @@
 package io.dataease.datasource.provider;
+
+import java.util.Locale;
 import io.dataease.utils.LogUtil;
 
 import com.google.common.collect.MapMaker;
 import com.jcraft.jsch.*;
+import io.dataease.ai.support.AiPreviewFailure;
 import io.dataease.constant.SQLConstants;
 import io.dataease.dao.auto.entity.CoreDatasource;
 import io.dataease.dataset.utils.FieldUtils;
@@ -42,6 +45,7 @@ import org.apache.commons.dbcp2.DelegatingConnection;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.stereotype.Component;
 
@@ -80,6 +84,7 @@ public class CalciteProvider extends Provider {
     private static final class RegisteredPool extends BasicDataSource {
         private final String type;
         private final byte[] configDigest;
+        private String databaseSchema;
 
         RegisteredPool(DatasourceDTO source) {
             type = source.getType();
@@ -507,13 +512,10 @@ public class CalciteProvider extends Provider {
         }
     }
 
-    /** Missing parameters prevent running the candidate, but the suggestion still needs a verified target. */
-    public void verifyPreviewNamespace(SqlPreviewRequest request, DatasourceSchemaDTO source) {
-        var config = JsonUtil.parseObject(source.getConfiguration(), DatasourceConfiguration.class);
-        try (var connection = captureEngineDataSource(source).getConnection()) {
-            request.verify(connection, source.getType(), previewQueryTimeout(config.getQueryTimeout(), request.getExecutionDeadline()));
-        } catch (SQLException failure) {
-            throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_error_internal").causedBy(failure);
+    /** A driver rejecting statement options has not rejected the query itself. */
+    public static final class StatementSetupFailure extends RuntimeException {
+        private StatementSetupFailure(Throwable cause) {
+            super(cause.getMessage(), cause);
         }
     }
 
@@ -539,6 +541,38 @@ public class CalciteProvider extends Provider {
         }
     }
 
+    private static void continueWithoutReadOnly(DatasourceDTO source, Exception failure, Connection transaction) {
+        var setup = new ReadOnlySetupFailure(source, false, failure);
+        // A driver can report unsupported read-only mode as a plain SQLException. Preserve access and transport failures.
+        if (failure instanceof SecurityException || AiPreviewFailure.classify(setup, source.getType()) != AiPreviewFailure.READ_ONLY_SETUP)
+            throw setup;
+        if (transaction != null) {
+            // PostgreSQL-like engines reject further statements until the failed transaction is rolled back.
+            try {
+                transaction.rollback();
+            } catch (SQLException | RuntimeException recoveryFailure) {
+                throw new ReadOnlySetupFailure(source, false, recoveryFailure);
+            }
+        }
+        LogUtil.warn("Assistant preview continuing without read-only mode for " + source.getType()
+                + " (" + failure.getClass().getSimpleName() + ")");
+    }
+
+    private static boolean beginPreviewTransaction(Connection connection, DatasourceDTO source) {
+        try {
+            if (!connection.getAutoCommit()) return false;
+        } catch (SQLException | RuntimeException failure) {
+            throw new ReadOnlySetupFailure(source, false, failure);
+        }
+        try {
+            connection.setAutoCommit(false);
+            return true;
+        } catch (SQLException | RuntimeException failure) {
+            continueWithoutReadOnly(source, failure, null);
+            return false;
+        }
+    }
+
     // Nest the transactions in alias order so every physical connection stays pinned through Calcite execution.
     private <T> T readOnlyQuery(DatasourceRequest request, Iterator<DatasourceSchemaDTO> sources,
                                 Connection calcite, ResultReader<T> reader) throws Exception {
@@ -556,26 +590,25 @@ public class CalciteProvider extends Provider {
             throw new ReadOnlySetupFailure(source, true, failure);
         }
         try (connection) {
-            try {
-                if (!connection.getAutoCommit()) throw new SQLFeatureNotSupportedException();
-                connection.setAutoCommit(false);
-            } catch (SQLException | RuntimeException failure) {
-                throw new ReadOnlySetupFailure(source, false, failure);
-            }
-            try (AutoCloseable transaction = () -> {
+            boolean started = beginPreviewTransaction(connection, source);
+            try (AutoCloseable transaction = started ? () -> {
                 try {
                     connection.rollback();
                     connection.setAutoCommit(true);
-                } catch (SQLException resetFailure) {
+                } catch (SQLException | RuntimeException resetFailure) {
                     if (pool instanceof BasicDataSource dbcp) dbcp.invalidateConnection(connection);
-                    throw resetFailure;
+                    throw new ReadOnlySetupFailure(source, false, resetFailure);
                 }
-            }) {
-                try (Statement guard = connection.createStatement()) {
-                    guard.setQueryTimeout(previewQueryTimeout(config.getQueryTimeout(), deadline));
-                    guard.execute(READ_ONLY_TRANSACTION.get(source.getType()));
-                } catch (SQLException | RuntimeException failure) {
-                    throw new ReadOnlySetupFailure(source, false, failure);
+            } : null) {
+                if (started) {
+                    try (Statement guard = connection.createStatement()) {
+                        previewTimeout(guard, config.getQueryTimeout(), deadline);
+                        try {
+                            guard.execute(READ_ONLY_TRANSACTION.get(source.getType()));
+                        } catch (SQLException | RuntimeException failure) {
+                            continueWithoutReadOnly(source, failure, connection);
+                        }
+                    }
                 }
                 if (calcite != null) {
                     attachReadOnlySchema(request, calcite, connection, source, config);
@@ -586,10 +619,14 @@ public class CalciteProvider extends Provider {
                     preview.verify(connection, source.getType(), previewQueryTimeout(config.getQueryTimeout(), deadline));
                 String sql = request.getQuery();
                 var values = request.getTableFieldWithValues();
-                try (Statement query = CollectionUtils.isEmpty(values) ? connection.createStatement() : connection.prepareStatement(sql)) {
-                    query.setMaxRows(1);
-                    bindPreparedStatementValues(query, values, DatasourceConfiguration.DatasourceType.valueOf(source.getType()), null, null);
-                    query.setQueryTimeout(previewQueryTimeout(config.getQueryTimeout(), deadline));
+                try (Statement query = getPreparedStatement(connection, null, sql, values, null)) {
+                    try {
+                        query.setMaxRows(1);
+                    } catch (SQLException | RuntimeException failure) {
+                        throw new StatementSetupFailure(failure);
+                    }
+                    bindPreparedStatementValues(query, request, DatasourceConfiguration.DatasourceType.valueOf(source.getType()), null, null);
+                    previewTimeout(query, config.getQueryTimeout(), deadline);
                     try (ResultSet rows = executeQuery(query, sql)) {
                         return reader.read(rows);
                     }
@@ -633,9 +670,9 @@ public class CalciteProvider extends Provider {
         Long deadline = request.getExecutionDeadline();
         previewQueryTimeout(0, deadline);
         try (var statement = query.prepareStatement(request.getQuery())) {
-            bindPreparedStatementValues(statement, request.getTableFieldWithValues(), null, null, null);
+            bindPreparedStatementValues(statement, request, null, null, null);
             if (deadline != null) {
-                statement.setQueryTimeout(previewQueryTimeout(statement.getQueryTimeout(), deadline));
+                previewTimeout(statement, null, deadline);
             }
             try (var rows = statement.executeQuery()) {
                 return reader.read(rows);
@@ -667,7 +704,25 @@ public class CalciteProvider extends Provider {
             access.acquire(sourceLock(alias).asReadLock());
             SchemaPlus source = registeredSchema(registry, alias);
             if (source != null) {
-                root.add(alias, CalciteSchema.from(source).schema.snapshot(version));
+                var schema = CalciteSchema.from(source).schema;
+                if (request.isRetainSqlFailureCause() && schema instanceof JdbcSchema jdbc
+                        && jdbc.getDataSource() instanceof RegisteredPool pool) {
+                    // Calcite borrows physical connections itself for metadata and pushdown.
+                    var preview = new DelegatingDataSource(pool) {
+                        @Override public Connection getConnection() throws SQLException {
+                            try {
+                                return super.getConnection();
+                            } catch (SQLException | RuntimeException failure) {
+                                throw new SQLTransientConnectionException(failure.getMessage(), failure);
+                            }
+                        }
+                    };
+                    var expression = Schemas.subSchemaExpression(root, alias, JdbcSchema.class);
+                    var convention = JdbcConvention.of(jdbc.dialect, expression, alias);
+                    root.add(alias, new JdbcSchema(preview, jdbc.dialect, convention, null, pool.databaseSchema));
+                } else {
+                    root.add(alias, schema.snapshot(version));
+                }
             }
         }
         return guarded.values();
@@ -814,7 +869,7 @@ public class CalciteProvider extends Provider {
             try (Connection con = queryConnection(datasourceRequest);
                  var readOnly = previewReadOnly(datasourceRequest, con)) {
                 Statement statement = getStatement(datasourceSchemaDTO, con, datasourceRequest, datasourceConfiguration, null);
-                bindPreparedStatementValues(statement, datasourceRequest.getTableFieldWithValues(), DatasourceConfiguration.DatasourceType.valueOf(datasourceSchemaDTO.getType()), oracleCharset, oracleTargetCharset);
+                bindPreparedStatementValues(statement, datasourceRequest, DatasourceConfiguration.DatasourceType.valueOf(datasourceSchemaDTO.getType()), oracleCharset, oracleTargetCharset);
                 resultSet = executeQuery(statement, datasourceRequest.getQuery());
                 datasetTableFields.addAll(getField(resultSet, datasourceRequest));
             } catch (Exception e) {
@@ -886,9 +941,10 @@ public class CalciteProvider extends Provider {
         return datasetTableFields;
     }
 
-    private void bindPreparedStatementValues(Statement statement, List<TableFieldWithValue> tableFieldWithValues,
+    private void bindPreparedStatementValues(Statement statement, DatasourceRequest request,
                                              DatasourceConfiguration.DatasourceType datasourceType,
                                              String oracleCharset, String oracleTargetCharset) throws SQLException {
+        var tableFieldWithValues = request.getTableFieldWithValues();
         if (!(statement instanceof PreparedStatement preparedStatement) || CollectionUtils.isEmpty(tableFieldWithValues)) {
             return;
         }
@@ -913,7 +969,9 @@ public class CalciteProvider extends Provider {
                     preparedStatement.setObject(i + 1, valueObject);
                 }
             } catch (SQLException | UnsupportedEncodingException e) {
-                throw new SQLException(e.getMessage() + ". VALUE: " + String.valueOf(tableFieldWithValue.getValue()) + " , TARGET TYPE: " + tableFieldWithValue.getColumnTypeName(), e);
+                if (request.getExecutionDeadline() != null) throw new StatementSetupFailure(e);
+                throw new SQLException(e.getMessage() + ". VALUE: " + String.valueOf(tableFieldWithValue.getValue()) + " , TARGET TYPE: " + tableFieldWithValue.getColumnTypeName(),
+                        request.isRetainSqlFailureCause() ? new StatementSetupFailure(e) : e);
             }
         }
     }
@@ -1051,17 +1109,20 @@ public class CalciteProvider extends Provider {
         return drivers;
     }
 
-    // Both automatic editor previews use this JDBC hint. Drivers can ignore it or report it unsupported.
+    // Both automatic previews skip the JDBC hint on Impala, whose drivers can reject mode changes.
     private AutoCloseable previewReadOnly(DatasourceRequest request, Connection connection) throws SQLException {
-        if (request.getExecutionDeadline() == null) return null;
+        if (request.getExecutionDeadline() == null || "impala".equalsIgnoreCase(request.getDatasource().getType())) return null;
         try {
-            if (!connection.getAutoCommit() || connection.isReadOnly()) return null;
+            if (!connection.getAutoCommit()) return null;
+        } catch (SQLException | RuntimeException failure) {
+            throw new ReadOnlySetupFailure(request.getDatasource(), false, failure);
+        }
+        try {
+            if (connection.isReadOnly()) return null;
             connection.setReadOnly(true);
         } catch (SQLException | RuntimeException failure) {
-            if (failure.getCause() == null && (failure instanceof UnsupportedOperationException
-                    || failure instanceof SQLFeatureNotSupportedException sql && sql.getNextException() == null
-                    && sql.getErrorCode() == 0 && (sql.getSQLState() == null || sql.getSQLState().startsWith("0A")))) return null;
-            throw new ReadOnlySetupFailure(request.getDatasource(), false, failure);
+            continueWithoutReadOnly(request.getDatasource(), failure, null);
+            return null;
         }
         return () -> {
             try {
@@ -1069,14 +1130,22 @@ public class CalciteProvider extends Provider {
             } catch (SQLException | RuntimeException resetFailure) {
                 if (captureEngineDataSource(request.getDatasource()) instanceof BasicDataSource pool)
                     pool.invalidateConnection(connection);
-                throw resetFailure;
+                throw new ReadOnlySetupFailure(request.getDatasource(), false, resetFailure);
             }
         };
     }
 
     private Connection queryConnection(DatasourceRequest request) throws SQLException {
-        return request instanceof SqlPreviewRequest ? captureEngineDataSource(request.getDatasource()).getConnection()
-                : getConnectionFromPool(request.getDatasource().getId());
+        try {
+            return request instanceof SqlPreviewRequest ? captureEngineDataSource(request.getDatasource()).getConnection()
+                    : getConnectionFromPool(request.getDatasource().getId());
+        } catch (SQLException | RuntimeException failure) {
+            if (request.getExecutionDeadline() == null) {
+                if (!request.isRetainSqlFailureCause()) throw failure;
+                throw queryFailure(request, failure.getMessage(), new ReadOnlySetupFailure(request.getDatasource(), true, failure));
+            }
+            throw new ReadOnlySetupFailure(request.getDatasource(), true, failure);
+        }
     }
 
     public Map<String, Object> jdbcFetchResultField(DatasourceRequest datasourceRequest) throws DEException {
@@ -1122,8 +1191,11 @@ public class CalciteProvider extends Provider {
                         }
                         if (datasourceRequest.getExecutionDeadline() == null) LogUtil.info("execWithPreparedStatement param[" + (i + 1) + "](" + datasourceRequest.getTableFieldWithValues().get(i).getColumnTypeName() + "): " + datasourceRequest.getTableFieldWithValues().get(i).getValue());
                     } catch (SQLException e) {
-                        if (datasourceRequest.getExecutionDeadline() != null) throw e;
-                        throw new SQLException(e.getMessage() + ". VALUE: " + datasourceRequest.getTableFieldWithValues().get(i).getValue().toString() + " , TARGET TYPE: " + datasourceRequest.getTableFieldWithValues().get(i).getColumnTypeName());
+                        if (datasourceRequest.getExecutionDeadline() != null) throw new StatementSetupFailure(e);
+                        var parameter = datasourceRequest.getTableFieldWithValues().get(i);
+                        var failure = new SQLException(e.getMessage() + ". VALUE: " + parameter.getValue() + " , TARGET TYPE: " + parameter.getColumnTypeName());
+                        if (datasourceRequest.isRetainSqlFailureCause()) failure.initCause(new StatementSetupFailure(e));
+                        throw failure;
                     }
                 }
                 resultSet = ((PreparedStatement) statement).executeQuery();
@@ -1221,8 +1293,16 @@ public class CalciteProvider extends Provider {
     private Statement getStatement(DatasourceSchemaDTO value, Connection con, DatasourceRequest datasourceRequest, DatasourceConfiguration datasourceConfiguration, String autoIncrementPkName) throws Exception {
         Statement statement;
         if (DatasourceConfiguration.DatasourceType.valueOf(value.getType()) == DatasourceConfiguration.DatasourceType.oracle) {
-            statement = getStatement(con, datasourceConfiguration.getQueryTimeout());
-            statement.executeUpdate("ALTER SESSION SET CURRENT_SCHEMA = " + quoteName(datasourceConfiguration.getSchema(), '"'));
+            try {
+                statement = getStatement(con, datasourceConfiguration.getQueryTimeout());
+                statement.executeUpdate("ALTER SESSION SET CURRENT_SCHEMA = " + quoteName(datasourceConfiguration.getSchema(), '"'));
+            } catch (SQLException | RuntimeException failure) {
+                if (!datasourceRequest.isRetainSqlFailureCause()) throw failure;
+                var setup = new StatementSetupFailure(failure);
+                // The manual editor uses different prefixes for SQL and provider errors.
+                if (failure instanceof SQLException) throw new SQLException(failure.getMessage(), setup);
+                throw setup;
+            }
 
             //调整字符集
             if (StringUtils.isNotEmpty(datasourceConfiguration.getCharset()) && StringUtils.isNotEmpty(datasourceConfiguration.getTargetCharset())) {
@@ -1232,8 +1312,26 @@ public class CalciteProvider extends Provider {
         if (datasourceRequest instanceof SqlPreviewRequest preview)
             preview.verify(con, value.getType(), previewQueryTimeout(datasourceConfiguration.getQueryTimeout(), datasourceRequest.getExecutionDeadline()));
         int timeout = previewQueryTimeout(datasourceConfiguration.getQueryTimeout(), datasourceRequest.getExecutionDeadline());
+        if (datasourceRequest.isRetainSqlFailureCause()) {
+            try {
+                statement = getPreparedStatement(con, null, datasourceRequest.getQuery(), datasourceRequest.getTableFieldWithValues(), null);
+            } catch (SQLException | RuntimeException failure) {
+                throw queryFailure(datasourceRequest, failure.getMessage(), failure);
+            }
+            previewTimeout(statement, timeout, null);
+            return statement;
+        }
         statement = getPreparedStatement(con, timeout, datasourceRequest.getQuery(), datasourceRequest.getTableFieldWithValues(), autoIncrementPkName, datasourceConfiguration);
         return statement;
+    }
+
+    private static void previewTimeout(Statement statement, Integer configured, Long deadline) {
+        try {
+            int timeout = configured == null ? statement.getQueryTimeout() : configured;
+            statement.setQueryTimeout(previewQueryTimeout(timeout, deadline));
+        } catch (SQLException | RuntimeException failure) {
+            throw new StatementSetupFailure(failure);
+        }
     }
 
     private static int previewQueryTimeout(int configured, Long deadline) throws SQLTimeoutException {
@@ -1329,7 +1427,7 @@ public class CalciteProvider extends Provider {
                 continue;
             }
             String l = StringUtils.isNotEmpty(metaData.getColumnLabel(j + 1)) ? metaData.getColumnLabel(j + 1) : f;
-            String t = metaData.getColumnTypeName(j + 1).toUpperCase();
+            String t = metaData.getColumnTypeName(j + 1).toUpperCase(Locale.ROOT);
             TableField field = new TableField();
             field.setOriginName(l);
             field.setName(l);
@@ -1385,7 +1483,7 @@ public class CalciteProvider extends Provider {
                         String columnTypeName = metaData.getColumnTypeName(j + 1);
                         if ("blob".equalsIgnoreCase(columnTypeName) || "bytea".equalsIgnoreCase(columnTypeName) || "binary".equalsIgnoreCase(columnTypeName) || "varbinary".equalsIgnoreCase(columnTypeName)) {
                             row[j] = readBinaryValue(rs, j + 1, columnTypeName);
-                        } else if ("bfile".equalsIgnoreCase(columnTypeName) || columnTypeName.toUpperCase().endsWith("XMLTYPE")) {
+                        } else if ("bfile".equalsIgnoreCase(columnTypeName) || columnTypeName.toUpperCase(Locale.ROOT).endsWith("XMLTYPE")) {
                             row[j] = "";
                         } else if (targetCharset != null && StringUtils.isNotEmpty(rs.getString(j + 1)) && columnType == Types.CLOB) {
                             if (originCharset == null) {
@@ -1589,7 +1687,7 @@ public class CalciteProvider extends Provider {
     private TableField getTableFieldDesc(DatasourceRequest datasourceRequest, ResultSet resultSet, int commentIndex) throws SQLException {
         TableField tableField = new TableField();
         tableField.setOriginName(resultSet.getString(1));
-        tableField.setType(resultSet.getString(2).toUpperCase());
+        tableField.setType(resultSet.getString(2).toUpperCase(Locale.ROOT));
         tableField.setFieldType(tableField.getType());
         int deType = transType2DeType(tableField.getType(), datasourceRequest);
         tableField.setDeExtractType(deType);
@@ -1949,6 +2047,7 @@ public class CalciteProvider extends Provider {
                 dataSource.setUrl(configuration.getJdbc());
                 databaseSchema = configuration.getDataBase();
         }
+        if (dataSource instanceof RegisteredPool pool) pool.databaseSchema = databaseSchema;
         if (datasourceType == DatasourceConfiguration.DatasourceType.impala) {
             return createKnownDialectSchema(rootSchema, ds, dataSource, databaseSchema);
         }
@@ -1990,7 +2089,7 @@ public class CalciteProvider extends Provider {
                             String columnTypeName = metaData.getColumnTypeName(j + 1);
                             if ("blob".equalsIgnoreCase(columnTypeName) || "bytea".equalsIgnoreCase(columnTypeName) || "binary".equalsIgnoreCase(columnTypeName) || "varbinary".equalsIgnoreCase(columnTypeName)) {
                                 row[j] = readBinaryValue(rs, j + 1, columnTypeName);
-                            } else if ("bfile".equalsIgnoreCase(columnTypeName) || columnTypeName.toUpperCase().endsWith("XMLTYPE")) {
+                            } else if ("bfile".equalsIgnoreCase(columnTypeName) || columnTypeName.toUpperCase(Locale.ROOT).endsWith("XMLTYPE")) {
                                 row[j] = "";
                             } else {
                                 row[j] = rs.getString(j + 1);
@@ -2498,7 +2597,7 @@ public class CalciteProvider extends Provider {
                 && db2.getUrlType().equalsIgnoreCase("jdbcUrl")) {
             String[] params = db2.getJdbcUrl().split(";");
             for (String param : params) {
-                if (param.toLowerCase().startsWith("user=")) {
+                if (param.toLowerCase(Locale.ROOT).startsWith("user=")) {
                     username = param.substring(param.indexOf("=") + 1);
                     break;
                 }
@@ -2551,6 +2650,11 @@ public class CalciteProvider extends Provider {
         if (connection == null) {
             throw new Exception("Failed to get connection!");
         }
+        return getPreparedStatement(connection, queryTimeout, sql, values, autoIncrementPkName);
+    }
+
+    // Previews defer the timeout to previewTimeout so a driver setup error stays distinct from a SQL error.
+    private Statement getPreparedStatement(Connection connection, Integer queryTimeout, String sql, List<TableFieldWithValue> values, String autoIncrementPkName) throws SQLException {
         if (CollectionUtils.isNotEmpty(values)) {
             PreparedStatement stat = null;
             String pkName = autoIncrementPkName;
@@ -2561,13 +2665,18 @@ public class CalciteProvider extends Provider {
                 } else {
                     stat = connection.prepareStatement(sql);
                 }
-                stat.setQueryTimeout(queryTimeout);
+                if (queryTimeout != null) stat.setQueryTimeout(queryTimeout);
             } catch (Exception e) {
+                if (queryTimeout == null) throw e;
                 DEException.throwException(e);
             }
             return stat;
-        } else {
-            return getStatement(connection, queryTimeout);
+        }
+        if (queryTimeout != null) return getStatement(connection, queryTimeout);
+        try {
+            return connection.createStatement();
+        } catch (SQLException | RuntimeException failure) {
+            throw new StatementSetupFailure(failure);
         }
     }
 

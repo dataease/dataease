@@ -10,6 +10,7 @@ import io.dataease.api.dataset.dto.PreviewSqlDTO;
 import io.dataease.commons.utils.DeSqlparserUtils;
 import io.dataease.commons.utils.SqlparserUtils;
 import io.dataease.dataset.manage.DatasetDataManage;
+import io.dataease.extensions.datasource.utils.SqlUtil;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -17,62 +18,62 @@ import java.sql.SQLException;
 import java.util.Base64;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
-import java.util.TreeSet;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Only the verdict and a checked query diagnostic may leave the preview boundary. */
 final class DatasetSqlValidation {
-    static final Set<String> OUTCOMES = Set.of("PREVIEW_PASS", "NO_PREVIEW_ROWS", "MANUAL_VALIDATION_REQUIRED");
+    static final Set<String> OUTCOMES = Set.of("PREVIEW_PASS", "NO_PREVIEW_ROWS");
     static final Set<String> NAMESPACE_FAILURES = Set.of("CONNECTION", "TIMEOUT");
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Pattern SYSTEM_VARIABLE = Pattern.compile(DeSqlparserUtils.sysVariableRegex);
     private static final Pattern PARAMETER = Pattern.compile(SqlparserUtils.regex);
     private static final Pattern OPTIONAL_PARAMETER = Pattern.compile(DeSqlparserUtils.sqlParamsRegex);
 
     private DatasetSqlValidation() {}
 
-    static String manualReason(JsonNode result) {
-        if (!"MANUAL_VALIDATION_REQUIRED".equals(result.path("status").asText())) return null;
-        return switch (result.path("reason").asText()) {
-            case "parameters_required", "TIMEOUT", "CONNECTION", "FAILED" -> result.path("reason").asText();
-            default -> null;
-        };
+    static String previewReason(JsonNode result) {
+        return OUTCOMES.contains(result.path("status").asText()) && "parameters_skipped".equals(result.path("reason").asText())
+                ? "parameters_skipped" : null;
     }
 
     static Map<String, Object> preview(DatasetDataManage datasets, Context context, String sql, String variables,
-                                       String engine, String sourceType, DatasetSqlProposal candidate, long deadline) {
+                                       Map<String, String> systemVariableIds, String engine, String sourceType,
+                                       DatasetSqlProposal candidate, long deadline) {
+        var previewSql = bindVariableNames(SqlUtil.removeSqlComments(sql), systemVariableIds);
+        if (previewSql == null) return DatasetSqlProposal.rejected("parameters_invalid");
+        var details = previewVariables(previewSql, variables);
+        if (details == null) return DatasetSqlProposal.rejected("parameters_invalid");
         var result = new LinkedHashMap<>(candidate.evidence());
-        result.put("status", "MANUAL_VALIDATION_REQUIRED");
-        boolean missing = !hasBindings(sql, variables);
-        if (missing) result.put("reason", "parameters_required");
-        var scoped = candidate.scopedPreview(missing);
-        if (missing && scoped == null) {
-            result.put("referencesVerified", true);
-            return result;
-        }
+        var scoped = candidate.scopedPreview();
         var request = new PreviewSqlDTO();
         request.setDatasourceId(Long.valueOf(context.resourceId()));
         request.setIsCross(context.isCross());
-        request.setSql(Base64.getEncoder().encodeToString(sql.getBytes(StandardCharsets.UTF_8)));
-        request.setSqlVariableDetails(variables == null ? "[]" : variables);
+        request.setSql(Base64.getEncoder().encodeToString(previewSql.getBytes(StandardCharsets.UTF_8)));
+        request.setSqlVariableDetails(details);
         try {
-            String status = scoped == null ? datasets.previewAssistantSql(request, deadline)
+            var preview = scoped == null ? datasets.previewAssistantSql(request, deadline)
                     : datasets.previewAssistantSql(request, deadline, scoped);
-            if (status == null || !OUTCOMES.contains(status)) throw AiErrors.error("tool_result_invalid");
-            result.put("status", status);
+            if ("PREVIEW_UNAVAILABLE".equals(preview.status()))
+                return Map.of("status", "INVALID", "code", "preview_failed", "reason", "PREVIEW_UNAVAILABLE",
+                        "message", AiPromptResources.section("tools/dataset-sql.md", "preview.unavailable"));
+            if (!OUTCOMES.contains(preview.status())) throw AiErrors.error("tool_result_invalid");
+            result.put("status", preview.status());
+            if (preview.parametersSkipped()) result.put("reason", "parameters_skipped");
         } catch (AiErrors.Failure failure) {
             throw failure;
         } catch (DatasetDataManage.UnsafePreviewQuery unsafe) {
             return DatasetSqlProposal.rejected("read_query");
         } catch (Exception failure) {
-            var diagnosis = AiPreviewFailure.diagnose(failure, engine, sql);
+            var diagnosis = AiPreviewFailure.diagnose(failure, engine, context.isCross());
             var reason = diagnosis.reason();
             // A plugin can reuse SQL Server syntax without sharing its driver's error codes.
             String executionType = failure instanceof DatasetDataManage.PreviewQueryFailure preview && preview.executionType() != null
                     ? preview.executionType() : sourceType;
-            boolean invalidOrder = reason == AiPreviewFailure.FAILED && !context.isCross()
+            boolean invalidOrder = reason == AiPreviewFailure.VALIDATION && !context.isCross()
                     && "sqlServer".equals(executionType) && sqlServerOrderError(failure, new HashSet<>());
             if (invalidOrder) reason = AiPreviewFailure.SYNTAX;
             String code = switch (reason) {
@@ -82,14 +83,16 @@ final class DatasetSqlValidation {
                 case UNKNOWN_COLUMN -> "column_unchecked";
                 case AMBIGUOUS_COLUMN -> "ambiguous";
                 case SYNTAX, FUNCTION, TYPE, DATA, GROUPING, VALIDATION -> "native_syntax";
-                default -> null;
+                case FAILED, CONNECTION, TIMEOUT, READ_ONLY_SETUP -> "preview_failed";
             };
-            if (code != null) {
-                result = new LinkedHashMap<>(DatasetSqlProposal.rejected(code));
-                if (diagnosis.databaseError() != null) result.put("databaseError", diagnosis.databaseError());
-            }
+            result = new LinkedHashMap<>(DatasetSqlProposal.rejected(code));
+            if (diagnosis.databaseError() != null) result.put("databaseError", diagnosis.databaseError());
+            if (context.isCross() && failure instanceof DatasetDataManage.PreviewQueryFailure
+                    && (!"preview_failed".equals(code) || reason == AiPreviewFailure.FAILED))
+                result.put("message", result.get("message") + "\n" + AiPromptResources.section("tools/dataset-sql.md", "cross.execution"));
             if (invalidOrder) result.put("message", AiPromptResources.section("tools/dataset-sql.md", "propose_sql.sqlserver_order_by"));
-            if (reason != AiPreviewFailure.READ_ONLY_SETUP) result.put("reason", reason.name());
+            result.put("reason", reason.name());
+            if (reason == AiPreviewFailure.READ_ONLY_SETUP) return result;
         }
         if (scoped != null && scoped.unconfirmedTable() != null) {
             var rejection = candidate.wrongNamespace(scoped.unconfirmedTable());
@@ -110,41 +113,57 @@ final class DatasetSqlValidation {
         return sqlServerOrderError(failure.getCause(), seen);
     }
 
-    // The editor can omit an optional predicate with no default. That would not validate the proposed expression.
-    private static boolean hasBindings(String sql, String variables) {
-        if (sql.contains("$f2cde[")) return false;
-        // Match $[name] only inside optional predicates, just like the editor. '$[0]' can be a JSON path.
-        var required = new TreeSet<String>();
+    // Match AddSql.parseVariable before the binder looks up defaults case-insensitively.
+    private static String previewVariables(String sql, String variables) {
+        var names = new LinkedHashSet<String>();
         var predicates = DatasetSqlProposal.OPTIONAL_PREDICATE.matcher(sql);
-        var parameters = PARAMETER.matcher(sql);
+        var legacy = PARAMETER.matcher(sql);
         if (predicates.find()) {
-            if (parameters.find()) return false; // The editor binds only the optional syntax in this mode.
+            if (legacy.find()) return null;
             do {
-                var optional = OPTIONAL_PARAMETER.matcher(predicates.group(1));
-                if (!optional.find()) return false;
-                do {
-                    required.add(optional.group(1));
-                } while (optional.find());
+                var predicate = predicates.group(1);
+                var optional = OPTIONAL_PARAMETER.matcher(predicate);
+                boolean hasParameter = SYSTEM_VARIABLE.matcher(predicate).find();
+                while (optional.find()) {
+                    names.add(optional.group(1));
+                    hasParameter = true;
+                }
+                if (!hasParameter) return null;
             } while (predicates.find());
+            // In optional mode the editor only binds system variables inside a block.
+            if (SYSTEM_VARIABLE.matcher(predicates.replaceAll("")).find()) return null;
         } else {
-            while (parameters.find()) required.add(parameters.group(1));
+            while (legacy.find()) names.add(legacy.group(1));
         }
-        if (required.isEmpty()) return true;
-        if (variables == null) return false;
+        if (names.stream().anyMatch(String::isBlank)) return null;
+        if (names.isEmpty() || variables == null) return "[]";
         try {
-            var details = JSON.readTree(variables);
-            if (!details.isArray()) return false;
-            // AddSql keeps exact names on apply. The SQL binder takes the first case-insensitive match.
-            // Only an unambiguous default with the original spelling survives both steps.
-            var bindings = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
-            for (var detail : details) {
-                String name = detail.path("variableName").asText("");
-                boolean usable = !bindings.containsKey(name) && !detail.path("defaultValue").asText("").isEmpty();
-                bindings.put(name, usable ? name : null);
+            var configured = JSON.readTree(variables);
+            if (!configured.isArray()) return null;
+            var byName = new LinkedHashMap<String, JsonNode>();
+            for (var item : configured) byName.put(item.path("variableName").asText(), item);
+            var details = JSON.createArrayNode();
+            for (var name : names) {
+                if (byName.containsKey(name)) details.add(byName.get(name));
+                else details.addObject().put("variableName", name);
             }
-            return required.stream().allMatch(name -> name.equals(bindings.get(name)));
+            return details.toString();
         } catch (IOException invalid) {
-            return false;
+            return null;
         }
+    }
+
+    // Only the preview uses system IDs. Keep the editor's names and placeholders in the suggestion.
+    private static String bindVariableNames(String sql, Map<String, String> ids) {
+        if (!sql.contains("$f2cde[")) return sql;
+        var system = SYSTEM_VARIABLE.matcher(sql);
+        var preview = new StringBuilder();
+        while (system.find()) {
+            String name = system.group(1);
+            String id = ids.getOrDefault(name, name);
+            if (!SqlparserUtils.isSystemVariableId(id)) return null;
+            system.appendReplacement(preview, Matcher.quoteReplacement("$f2cde[" + id + "]"));
+        }
+        return system.appendTail(preview).toString();
     }
 }

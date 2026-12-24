@@ -107,8 +107,8 @@ const copyExample = async (event: MouseEvent) => {
   overflow-wrap: anywhere;
   color: #1f2329;
   font-weight: 400;
-  font-size: 16px;
-  line-height: 28px;
+  font-size: 14px;
+  line-height: 24px;
 
   :deep(> *) {
     margin-block: 0;

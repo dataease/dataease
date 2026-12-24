@@ -71,14 +71,12 @@ const verdict = (tool: AiConversationTool, error?: string) => {
       return tr('empty_preview')
     case 'AGGREGATE_PLACEHOLDER':
       return tr('aggregate_placeholder')
-    case 'MANUAL_VALIDATION_REQUIRED':
-      return tr('calc_manual_validation_required')
-    case 'NOT_RUN':
-      return tr('unrun_sql')
     case 'CLARIFY_ROLE':
     case 'CLARIFY_FIELD':
       return tr('validation_clarify')
     default:
+      if (['propose_sql', 'propose_calc_field', 'revalidate_current_formula'].includes(tool.name))
+        return tr('validation_unknown')
       return tr('tool_succeeded')
   }
 }
@@ -287,10 +285,10 @@ details[open] > summary .expand-icon {
 
 .tool-step > summary {
   display: flex;
-  height: 22px;
+  min-height: 22px;
   padding: 0 8px 0 0;
   font-size: 12px;
-  line-height: 20px;
+  line-height: 22px;
   color: var(--ed-text-color-secondary);
   list-style: none;
   border-radius: inherit;

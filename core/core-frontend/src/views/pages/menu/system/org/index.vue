@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { ArrowDownBold } from '@element-plus/icons-vue'
 import icon_add_outlined from '@/assets/svg/icon_add_outlined.svg'
 import icon_searchOutline_outlined from '@/assets/svg/icon_search-outline_outlined.svg'
@@ -555,7 +556,10 @@ onMounted(async () => {
       </template>
       <template v-else>
         <div class="member-empty">
-          <el-empty :description="t('org.select_org_first')" />
+          <el-empty
+            :image="emptyStateIcons['select-left-resource']"
+            :description="t('org.select_org_first')"
+          />
         </div>
       </template>
     </div>
@@ -634,6 +638,10 @@ onMounted(async () => {
     flex: 1;
     min-height: 0;
     padding: 0 8px;
+
+    :deep(.ed-tree__empty-text) {
+      color: var(--N600, #646a73);
+    }
 
     :deep(.ed-tree-node__content) {
       height: 40px;

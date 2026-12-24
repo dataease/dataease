@@ -1,5 +1,7 @@
 package io.dataease.datasource.type;
 
+import java.util.Locale;
+
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.dataease.datasource.security.JdbcUrlSecurityPolicy;
 import io.dataease.exception.DEException;
@@ -58,7 +60,7 @@ public class Pg extends DatasourceConfiguration {
 
         }
         for (String illegalParameter : illegalParameters) {
-            if (URLDecoder.decode(jdbcUrl).toLowerCase().contains(illegalParameter.toLowerCase()) || URLDecoder.decode(jdbcUrl).contains(illegalParameter.toLowerCase())) {
+            if (URLDecoder.decode(jdbcUrl).toLowerCase(Locale.ROOT).contains(illegalParameter.toLowerCase(Locale.ROOT)) || URLDecoder.decode(jdbcUrl).contains(illegalParameter.toLowerCase(Locale.ROOT))) {
                 DEException.throwException("Illegal parameter: " + illegalParameter);
             }
         }

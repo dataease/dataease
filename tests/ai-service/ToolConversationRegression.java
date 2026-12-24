@@ -354,6 +354,45 @@ public final class ToolConversationRegression {
         }
     }
 
+    private static void verifyEditorResultLimit(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> sent) throws Exception {
+        mode.set("editor-result-limit");
+        sent.clear();
+        var session = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"scene\":\"dataset-sql\",\"resourceId\":\"11\",\"editorId\":\"wide-table\",\"sql\":\"\"}"))
+                .andReturn().getResponse().getContentAsByteArray());
+        try {
+            var run = start(mvc, session, "Read AI_PROBE and select ID0 and ID22");
+            var page = terminal(mvc, run);
+            var failed = page.path("events").findParents("tool").stream()
+                    .filter(event -> "FAILED".equals(event.at("/tool/status").asText())).findFirst().orElseThrow();
+            var steps = audit(mvc, run, "entries").path("items");
+            if (!"COMPLETED".equals(page.path("status").asText())
+                    || !"tool_result_limit".equals(failed.path("error").asText()) || failed.at("/tool").hasNonNull("result")
+                    || steps.findParents("toolName").stream().noneMatch(step -> "TOOL".equals(step.path("kind").asText())
+                    && "get_table_fields".equals(step.path("toolName").asText()) && "FAILED".equals(step.path("status").asText())
+                    && "tool_result_limit".equals(step.path("errorCode").asText())))
+                throw new AssertionError("The oversized read must fail without ending the editor turn: " + page.path("status"));
+            var replies = sent.getLast().path("messages").findParents("tool_call_id");
+            var feedback = JSON.readTree(replies.getFirst().path("content").asText());
+            if (!"all".equals(replies.getFirst().path("tool_call_id").asText())
+                    || !"TOOL_RESULT_LIMIT".equals(feedback.path("status").asText()) || feedback.has("fields"))
+                throw new AssertionError("The model must receive the limit status without the oversized metadata");
+            int bytes = 0;
+            for (var reply : replies.subList(1, replies.size() - 1)) {
+                String content = reply.path("content").asText();
+                if (JSON.readTree(content).path("fields").size() != 11) throw new AssertionError("Missing named fields");
+                bytes += content.getBytes(StandardCharsets.UTF_8).length;
+            }
+            if (bytes <= 32 * 1024) throw new AssertionError("Expected over 32 KiB across the two successful reads");
+            var proposal = JSON.readTree(replies.getLast().path("content").asText());
+            if (!"PREVIEW_PASS".equals(proposal.path("status").asText())
+                    || !JSON.valueToTree(List.of("ID0")).equals(proposal.at("/references/AI_PROBE")))
+                throw new AssertionError("Only delivered fields may count as evidence for the proposal");
+        } finally {
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+        }
+    }
+
     private static void verifyRevalidationFailure(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> sent,
                                                    CalcFieldRegression calculated) throws Exception {
         mode.set("recheck-invalid");
@@ -526,6 +565,19 @@ public final class ToolConversationRegression {
                     String input = sent.size() == 1 ? "{}" : sent.size() == 2 ? "{\"table\":null}" :
                             mode.get().endsWith("parse") ? "{private-value" : "{\"table\":3}";
                     content = call("repair-" + sent.size(), "get_table_fields", input);
+                } else if (mode.get().equals("editor-result-limit")) {
+                    content = switch (sent.size()) {
+                        case 1 -> call("all", "get_table_fields", "{\"table\":\"AI_PROBE\"}");
+                        case 2, 3 -> {
+                            int start = sent.size() == 2 ? 0 : 11;
+                            var fields = java.util.stream.IntStream.range(start, start + 11).mapToObj(i -> "ID" + i).toList();
+                            yield call("part-" + start, "get_named_table_fields",
+                                    JSON.writeValueAsString(Map.of("table", "AI_PROBE", "fields", String.join(",", fields))));
+                        }
+                        case 4 -> call("proposal", "propose_sql", JSON.writeValueAsString(Map.of(
+                                "sql", "SELECT ID0, ID22 FROM AI_PROBE", "followUp", true)));
+                        default -> frame(Map.of("content", "The proposal is ready."), "stop");
+                    };
                 } else if (mode.get().equals("recheck-invalid")) {
                     content = call("recheck-" + sent.size(), "revalidate_current_formula", "{}");
                 } else if (mode.get().startsWith("event-limit-")) {
@@ -903,6 +955,13 @@ public final class ToolConversationRegression {
                         var field = new TableField(); field.setOriginName(text.column()); field.setFieldType("VARCHAR");
                         yield List.of(field);
                     }
+                    if ("editor-result-limit".equals(mode.get())) yield java.util.stream.IntStream.range(0, 23).mapToObj(i -> {
+                        var field = new TableField();
+                        field.setOriginName("ID" + i);
+                        field.setName("列".repeat(500)); // The two successful reads exceed 32 KiB together.
+                        field.setFieldType("BIGINT");
+                        return field;
+                    }).toList();
                     if (Set.of("input-results", "dataset-tool-detail").contains(mode.get())) {
                         var fields = new ArrayList<TableField>();
                         boolean authorDetails = mode.get().equals("dataset-tool-detail");
@@ -920,6 +979,11 @@ public final class ToolConversationRegression {
                     if ("sql-delivery-new-output".equals(mode.get())) {
                         yield List.of("ID", "ORDER_NOTE", "PRIVATE_NOTE").stream().map(name -> {
                             var field = new TableField(); field.setOriginName(name); field.setType("ID".equals(name) ? "BIGINT" : "VARCHAR"); return field;
+                        }).toList();
+                    }
+                    if (mode.get().startsWith("formula-batch-projection-acl")) {
+                        yield List.of("ID", "HOUR", "PRIVATE_CODE").stream().map(name -> {
+                            var field = new TableField(); field.setOriginName(name); field.setType("BIGINT"); return field;
                         }).toList();
                     }
                     var field = new TableField(); field.setOriginName("ID"); field.setName("Identifier"); field.setType("BIGINT"); field.setValue(List.of("sample-secret")); yield List.of(field);
@@ -1050,6 +1114,7 @@ public final class ToolConversationRegression {
                 verifyMalformedCalls(probeMvc, mode, sent, reads);
                 verifyArguments(probeMvc, mode, sent, reads);
                 verifyToolExecution(probeMvc, mode, sent, reads);
+                verifyEditorResultLimit(probeMvc, mode, sent);
                 verifyMissingVerdict(probeMvc, mode, sent, calculated);
                 verifyRevalidationFailure(probeMvc, mode, sent, calculated);
                 verifyRevokedTool(diagnosticMvc, mode, sent, reads, operationAllowed);
@@ -1324,19 +1389,31 @@ public final class ToolConversationRegression {
             var editor = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "dataset-node",
                             "sql", "SELECT COUNT(*) AS row_count FROM AI_PROBE", "systemVariableNames", List.of("账号", "订单租户"),
+                            "systemVariableIds", Map.of("订单租户", "123456789012345678"),
                             "systemVariableValues", Map.of("订单租户", "private-fixture-value"))))).andReturn().getResponse().getContentAsString());
+            var dateBefore = java.time.LocalDate.now();
             var editorRun = start(mvc, editor, "Count the rows using my tenant and a dashboard filter");
             var proposed = terminal(mvc, editorRun);
+            var facts = JSON.readTree(sent.getFirst().at("/messages/0/content").asText().lines()
+                    .filter(line -> line.startsWith("{") && line.contains("\"serverDate\":")).findFirst().orElseThrow());
+            var serverDate = java.time.LocalDate.parse(facts.path("serverDate").asText());
+            if (serverDate.isBefore(dateBefore) || serverDate.isAfter(java.time.LocalDate.now())
+                    || !java.time.ZoneId.systemDefault().getId().equals(facts.path("serverTimeZone").asText()))
+                throw new AssertionError("Expected the server date and time zone for this SQL turn");
             String modelRequest = sent.getFirst().path("messages").toString();
-            if (!modelRequest.contains("订单租户") || !modelRequest.contains("账号") || modelRequest.contains("private-fixture-value"))
+            if (!modelRequest.contains("订单租户") || !modelRequest.contains("账号") || modelRequest.contains("private-fixture-value")
+                    || modelRequest.contains("123456789012345678"))
                 throw new AssertionError("The formal model request needs editor-visible names only");
             var application = post(editorRun + "/check-application").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("contextVersion", editor.path("contextVersion").asText(),
                             "draftVersion", editor.path("draftVersion").asText())));
             var replacement = JSON.readTree(mvc.perform(application).andReturn().getResponse().getContentAsString());
-            if (!"SQL_SUGGESTION".equals(proposed.path("result").path("type").asText())
+            if (!"SQL_SUGGESTION".equals(proposed.path("result").path("type").asText()) || proposed.path("suggestions").size() != 1
+                    || !"PREVIEW_PASS".equals(proposed.at("/suggestions/0/sqlValidation").asText())
+                    || !"parameters_skipped".equals(proposed.at("/suggestions/0/sqlValidationReason").asText())
+                    || sent.size() != 2 || !editorProposal.get().equals(proposed.at("/result/sql").asText())
                     || !editorProposal.get().equals(replacement.path("sql").asText()) || !reads.equals(List.of("tables", "fields")))
-                throw new AssertionError("editor must offer the complete unrun query without running a preview or a Demo validation: " + proposed);
+                throw new AssertionError("Preview must skip the unbound filter in one proposal and keep the original SQL for application: " + proposed);
             var deniedTarget = post(editorRun + "/check-application").contentType(MediaType.APPLICATION_JSON)
                     .content(JSON.writeValueAsBytes(Map.of("contextVersion", editor.path("contextVersion").asText(),
                             "draftVersion", editor.path("draftVersion").asText(), "targetResourceId", "13", "targetIsCross", false)));
@@ -1358,7 +1435,7 @@ public final class ToolConversationRegression {
                         throw new AssertionError("Corrections must retain the UI language and SQL draft without private variable values");
                 }
                 if ("SQL_SUGGESTION".equals(checked.path("result").path("type").asText()))
-                    throw new AssertionError("only a single unrun read-only query may be applied: " + candidateSql);
+                    throw new AssertionError("only a single read-only query may be applied: " + candidateSql);
             }
             var editorContexts = new ArrayList<String>();
             var parentId = editor.path("sessionId").asText();

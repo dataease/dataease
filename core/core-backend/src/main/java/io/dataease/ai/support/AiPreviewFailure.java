@@ -1,7 +1,9 @@
 package io.dataease.ai.support;
 
+import io.dataease.constant.SQLConstants;
 import io.dataease.dataset.manage.DatasetDataManage.PreviewQueryFailure;
 import io.dataease.datasource.provider.CalciteProvider.ReadOnlySetupFailure;
+import io.dataease.datasource.provider.CalciteProvider.StatementSetupFailure;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
 import io.dataease.exception.ErrorResponses;
@@ -9,6 +11,8 @@ import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import org.apache.calcite.sql.parser.SqlParseException;
 import org.apache.calcite.sql.validate.SqlValidatorException;
 
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
 import java.sql.*;
 import java.util.*;
 import java.util.regex.Pattern;
@@ -23,19 +27,24 @@ public enum AiPreviewFailure {
     }
 
     public static AiPreviewFailure classify(Throwable failure, String dialect) {
-        return diagnose(failure, dialect, null).reason();
+        return diagnose(failure, dialect).reason();
     }
 
-    public static Diagnosis diagnose(Throwable failure, String dialect, String candidate) {
+    public static Diagnosis diagnose(Throwable failure, String dialect) {
+        return diagnose(failure, dialect, "calcite".equalsIgnoreCase(dialect));
+    }
+
+    public static Diagnosis diagnose(Throwable failure, String dialect, boolean cross) {
         // Drivers can attach the actionable exception to either edge, including the cause of a next exception.
         var pending = new ArrayDeque<Throwable>();
         var seen = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>());
         pending.add(failure);
         var query = FAILED;
-        String message = null;
-        String compilerMessage = null;
+        var messages = new LinkedHashSet<String>();
+        boolean queryFailure = false;
         var transport = FAILED;
-        boolean setup = false;
+        boolean readOnlySetup = false;
+        boolean statementSetup = false;
         while (!pending.isEmpty()) {
             Throwable cause = pending.removeFirst();
             if (!seen.add(cause)) continue;
@@ -49,25 +58,33 @@ public enum AiPreviewFailure {
                 if (category == ErrorCategory.FORBIDDEN || category == ErrorCategory.UNAUTHENTICATED) return new Diagnosis(ACCESS_DENIED);
                 if (category == ErrorCategory.CONFLICT || category == ErrorCategory.NOT_FOUND) return new Diagnosis(SCOPE_CHANGED);
                 if (category == ErrorCategory.UPSTREAM_TIMEOUT) transport = TIMEOUT;
-                // Some plugins retain only the compiler text, without a JDBC cause or SQLState.
-                if (query == FAILED && failure instanceof PreviewQueryFailure && de.getCause() == null) {
-                    var compiler = COMPILER_ERROR.matcher(Objects.toString(de.getMessage(), ""));
-                    if (compiler.matches()) compilerMessage = compiler.group(1);
+                // A plugin may expose only the provider's message, without a JDBC cause or SQLState.
+                if (failure instanceof PreviewQueryFailure && de.getCause() == null
+                        && de.getCategory() == null && de.getMessageKey() == null) {
+                    queryFailure = true;
+                    messages.add(de.getMessage());
                 }
             }
             if (cause instanceof ReadOnlySetupFailure source) {
                 dialect = source.executionType();
-                setup = true;
+                readOnlySetup = true;
                 if (source.acquiringConnection() && transport != TIMEOUT) transport = CONNECTION;
             }
+            if (cause instanceof StatementSetupFailure) statementSetup = true;
+            if (cause instanceof SocketTimeoutException || cause instanceof org.apache.http.conn.ConnectTimeoutException) transport = TIMEOUT;
+            if (transport != TIMEOUT && (cause instanceof ConnectException || cause instanceof SQLTransientConnectionException
+                    || cause instanceof SQLNonTransientConnectionException || cause instanceof SQLRecoverableException))
+                transport = CONNECTION;
             if (cause instanceof SqlValidatorException || cause instanceof SqlParseException) {
                 query = SYNTAX;
-                message = cause.getMessage();
+                messages.add(cause.getMessage());
             }
             if (!(cause instanceof SQLException jdbc)) continue;
+            queryFailure = true;
             if (jdbc.getNextException() != null) pending.add(jdbc.getNextException());
             String state = Objects.toString(jdbc.getSQLState(), "");
             int code = jdbc.getErrorCode();
+            if (!wrapsDiagnostic(jdbc)) messages.add(jdbc.getMessage());
             boolean mysql = "mysql".equalsIgnoreCase(dialect) || "mariadb".equalsIgnoreCase(dialect);
             if (jdbc instanceof SQLInvalidAuthorizationSpecException || state.startsWith("28") || mysql && code == 1045)
                 return new Diagnosis(AUTHENTICATION);
@@ -77,51 +94,56 @@ public enum AiPreviewFailure {
             else if (state.startsWith("08") && transport != TIMEOUT) transport = CONNECTION;
             if (query == FAILED || query == SYNTAX) {
                 var specific = queryError(jdbc, state, dialect, mysql);
-                if (specific != FAILED) {
-                    query = specific;
-                    message = jdbc.getMessage();
-                }
+                if (specific != FAILED) query = specific;
             }
         }
         if (transport != FAILED) return new Diagnosis(transport);
-        if (failure instanceof PreviewQueryFailure wrapped && wrapped.templateFailure()) return new Diagnosis(FAILED);
-        if (setup) return new Diagnosis(READ_ONLY_SETUP);
-        if (query == FAILED && compilerMessage != null) {
-            String detail = description(compilerMessage, candidate);
-            return detail == null ? new Diagnosis(FAILED) : new Diagnosis(VALIDATION, detail);
+        if (statementSetup || failure instanceof PreviewQueryFailure wrapped && wrapped.templateFailure()) return new Diagnosis(FAILED);
+        if (readOnlySetup) {
+            if (messages.stream().filter(Objects::nonNull).anyMatch(DENIAL.asPredicate())) return new Diagnosis(PERMISSION);
+            return new Diagnosis(READ_ONLY_SETUP);
         }
-        return new Diagnosis(query, query == DATA ? null : description(message, candidate));
+        // A message-only denial cannot establish a platform permission or a defect in the SQL.
+        messages.remove(null);
+        if (query == FAILED && messages.stream().anyMatch(DENIAL.asPredicate())) return new Diagnosis(FAILED);
+        // The engine can reject a query with a vendor-specific code we have never seen.
+        if (query == FAILED && queryFailure) query = VALIDATION;
+        return new Diagnosis(query, description(messages, cross));
     }
 
-    private static final Pattern COMPILER_ERROR = Pattern.compile(
-            "SQL ERROR: .*?\\b(?:Semantic|Parse|Validation)Exception(?: \\[Error \\d+])?:\\s*"
-                    + "((?i:invalid|unknown|ambiguous|unresolved) (?:function|column|field|identifier) [\\p{L}_][\\p{L}\\d_]*)");
-    private static final Pattern UNSAFE = Pattern.compile(
-            "(?i)\\b(select|where|jdbc|password|passwd|token|secret|authorization|bearer|credentials?|values?|input)\\b|[=/@;{}\\\\]");
-    private static final Pattern REFERENCE = Pattern.compile(
-            "['`\"\\[]([^'`\"\\]]*)['`\"\\]]"
-                    + "|(?i:\\b(?:function(?: signature)?|column|field|table|relation|identifier)\\s+)([\\p{L}_][\\p{L}\\d_.]*)");
+    private static final Pattern SCHEMA_ALIAS = Pattern.compile("(?i)\\b" + SQLConstants.SCHEMA.formatted("\\d+") + "\\b");
+    private static final Pattern DENIAL = Pattern.compile("(?i)permission denied|access denied|lacks privileges");
+    private static final Pattern INTERNAL = Pattern.compile(
+            "(?i)jdbc:|://|password|passwd|secret|authorization|bearer|credential|private[ _-]?key"
+                    + "|(?:token|api[ _-]?key|host|port|username|\\b(?:user|uid|pwd))[\"']?\\s*[:=]"
+                    + "|\\bselect(?:\\s+|$)|\\b(?:sql|query)\\s*[:=]\\s*(?:with\\s+|$)|^SQL statement:"
+                    + "|\\bat\\s+[\\w.$/]+\\(|^(?:caused by|suppressed):|^stack\\s*trace\\b");
 
-    private static String description(String message, String candidate) {
-        if (message == null || candidate == null || candidate.isBlank()) return null;
-        // Driver hints can suggest names outside the draft. Keep only the principal diagnostic.
-        String line = message.lines().filter(s -> !s.isBlank() && !s.matches("Found \\d+ problems?")).findFirst().orElse("").strip();
-        if (line.length() > 384) return null;
-        line = line.split("(?i), did you mean ", 2)[0];
-        if (UNSAFE.matcher(line).find()) return null;
-        // Only keep numbers in locations, argument counts or identifiers verified against the original draft.
-        String text = line.replaceFirst("(?i)^line \\d+:\\d+:?\\s*", "")
-                .replaceAll("(?i)\\b\\d{1,2}(?= (?:arguments?|parameters?)\\b)", "");
-        var references = REFERENCE.matcher(text);
-        String draft = candidate.replaceAll("'[^']*'", " ");
-        boolean matched = false;
-        while (references.find()) {
-            String name = references.group(1) != null ? references.group(1) : references.group(2);
-            if (!name.matches("[\\p{L}_][\\p{L}\\d_.]*")
-                    || !Pattern.compile("(?iU)\\b" + Pattern.quote(name) + "\\b").matcher(draft).find()) return null;
-            matched = true;
+    // A JDBC wrapper can echo generated SQL. Its cause, unlike its next exception, supersedes that text.
+    private static boolean wrapsDiagnostic(SQLException jdbc) {
+        Throwable cause = jdbc.getCause();
+        for (int depth = 0; cause != null && depth < 64; depth++, cause = cause.getCause()) {
+            if ((cause instanceof SQLException || cause instanceof SqlValidatorException || cause instanceof SqlParseException)
+                    && cause.getMessage() != null && !cause.getMessage().isBlank()) return true;
         }
-        return matched && references.replaceAll("").matches("[\\p{L} .,:()<>]*") ? line : null;
+        return false;
+    }
+
+    private static String description(Set<String> messages, boolean cross) {
+        // Keep related diagnostics in driver order. Once driver context starts, discard the rest of that message.
+        var result = new StringBuilder();
+        for (String message : messages) {
+            var lines = message.split("(?i);\\s*SQL statement:|\\. VALUE:", 2)[0].lines().iterator();
+            while (lines.hasNext()) {
+                String line = lines.next().strip();
+                if (line.isEmpty() || line.matches("Found \\d+ problems?")) continue;
+                if (INTERNAL.matcher(line).find() || DENIAL.matcher(line).find()) break;
+                if (!result.isEmpty()) result.append('\n');
+                result.append(cross ? SCHEMA_ALIAS.matcher(line).replaceAll("<schema>") : line);
+                if (result.length() > 512) return result.substring(0, 512) + "…";
+            }
+        }
+        return result.isEmpty() ? null : result.toString();
     }
 
     private static AiPreviewFailure queryError(SQLException jdbc, String state, String dialect, boolean mysql) {

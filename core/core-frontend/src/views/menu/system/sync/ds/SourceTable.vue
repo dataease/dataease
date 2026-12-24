@@ -364,7 +364,8 @@ void listSyncPlugin().catch(() => undefined)
           <el-button
             @click="drawerMainOpen"
             :plain="!!state.conditions.length"
-            :class="state.conditions.length ? 'filter-condition-button' : 'filter-button'"
+            :secondary="!state.conditions.length"
+            :class="{ 'filter-condition-button': state.conditions.length }"
           >
             <template #icon>
               <Icon name="icon-filter">

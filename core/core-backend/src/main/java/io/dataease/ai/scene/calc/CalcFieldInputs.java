@@ -3,6 +3,7 @@ package io.dataease.ai.scene.calc;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.api.dataset.union.UnionDTO;
+import io.dataease.dataset.manage.DatasetSqlCompiler;
 import io.dataease.engine.calc.CalcFieldValidator;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import java.util.*;
@@ -16,6 +17,8 @@ final class CalcFieldInputs {
     private final Map<String, Integer> nameCounts = new HashMap<>();
     private final Map<String, List<String>> choices = new HashMap<>();
     final DatasetTableFieldDTO target;
+    final Set<String> candidateArguments = new HashSet<>();
+    final Set<String> dependencyArguments = new HashSet<>();
     final List<Map<String,Object>> projection = new ArrayList<>();
 
     static void checkFieldList(List<DatasetTableFieldDTO> fields, Map<Long, DatasetTableFieldDTO> physical) {
@@ -145,23 +148,23 @@ final class CalcFieldInputs {
         var f = available.get(id);
         if (f == null || path.size() >= 8 || ++expanded[0] > 128 || !path.add(id)) throw new IllegalArgumentException("invalid_formula");
         if (Objects.equals(f.getExtField(), 2)) {
-            CalcFieldValidator.bind(f.getOriginName(), ref -> {
+            CalcFieldValidator.bindAndCollectArguments(f.getOriginName(), ref -> {
                 if (!ownsParameter(id, ref)) dependencies(ref, path, expanded);
                 return ref;
-            });
+            }, dependencyArguments);
         }
         path.remove(id);
     }
 
     void bindCandidate(String expression, int deType, boolean preserveType) {
         var expanded = new int[]{0};
-        var binding = CalcFieldValidator.bind(expression, label -> {
+        var binding = CalcFieldValidator.bindAndCollectArguments(expression, label -> {
             var id = labels.get(label);
             if (id == null && choices.getOrDefault(label, List.of()).size() > 1) throw new Ambiguous(choices.get(label));
             if (id == null) throw new IllegalArgumentException("invalid_formula");
             if (!ownsParameter(target.getId().toString(), id)) dependencies(id, new HashSet<>(), expanded);
             return id;
-        });
+        }, candidateArguments);
         target.setOriginName(binding);
         if (!preserveType) {
             target.setDeType(deType);
@@ -170,11 +173,17 @@ final class CalcFieldInputs {
         target.setChecked(true);
     }
 
-    /** The preview runs the entire projection. Validate every visible sibling before executing it. */
+    /** Only visible fields may execute, but a hidden calculation can still invalidate the saved canvas. */
     void bindPreviewFields(DatasetGroupInfoDTO draft) {
         available.put(target.getId().toString(), target);
-        var fields = draft.getAllFields().stream().filter(f -> !hidden.contains(f.getId())).toList();
-        for (var field : fields) {
+        var fields = new ArrayList<DatasetTableFieldDTO>();
+        for (var field : draft.getAllFields()) {
+            if (hidden.contains(field.getId())) {
+                if (Objects.equals(field.getExtField(), 2) && !Boolean.FALSE.equals(field.getChecked()))
+                    CalcFieldValidator.bindAndCollectArguments(field.getOriginName(), ref -> ref, dependencyArguments);
+                continue;
+            }
+            fields.add(field);
             if (field == target) continue;
             if (Objects.equals(field.getExtField(), 3)) {
                 if (!validGroup(field)) throw new IllegalArgumentException("invalid_formula");
@@ -227,11 +236,21 @@ final class CalcFieldInputs {
         return value != null && value.matches("-?[0-9]{1,32}(?:\\.[0-9]{1,16})?");
     }
 
-    static void checkNodes(UnionDTO node, CalcFieldAccess.Grant grant) {
+    static Set<String> checkNodes(UnionDTO node, CalcFieldAccess.Grant grant, String sourceType) {
+        Set<String> originalOutputs = new TreeSet<>();
+        checkNodes(node, grant, sourceType, true, originalOutputs);
+        return originalOutputs;
+    }
+
+    private static void checkNodes(UnionDTO node, CalcFieldAccess.Grant grant, String sourceType, boolean root,
+                                   Set<String> originalOutputs) {
         for (var f : node.getCurrentDsFields()) {
             f.setDataeaseName(grant.aliases().get(f.getId()));
+            if (grant.hidden().isEmpty() || !Boolean.TRUE.equals(f.getChecked())) continue;
+            // A hidden formula can conflict with either a visible or a hidden output.
+            originalOutputs.add(DatasetSqlCompiler.projectedName(f, sourceType, root).toUpperCase(Locale.ROOT));
             if (grant.hidden().contains(f.getId())) f.setChecked(false);
         }
-        for (var child : node.getChildrenDs()) checkNodes(child, grant);
+        for (var child : node.getChildrenDs()) checkNodes(child, grant, sourceType, false, originalOutputs);
     }
 }

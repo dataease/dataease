@@ -360,6 +360,7 @@ public class DatasourceServer implements DatasourceApi {
             dataSourceDTO.setConfiguration(restoreConfiguration(dataSourceDTO.getConfiguration(),
                     credentialSourceId(busiDsRequest), busiDsRequest.getType()));
         }
+        validateSyncSetting(dataSourceDTO.getSyncSetting());
         validateExcelFiles(dataSourceDTO, null);
         preCheckDs(dataSourceDTO);
         dataSourceDTO.setId(IDUtils.snowID());
@@ -433,6 +434,7 @@ public class DatasourceServer implements DatasourceApi {
         dataSourceDTO.setConfiguration(restoreConfiguration(dataSourceDTO.getConfiguration(),
                 credentialSourceId(busiDsRequest), busiDsRequest.getType()));
         dataSourceDTO.setPid(sourceData.getPid());
+        validateSyncSetting(dataSourceDTO.getSyncSetting());
         normalizeExcelAppendRule(dataSourceDTO, sourceData.getConfiguration());
         validateExcelFiles(dataSourceDTO, sourceData);
         preCheckDs(dataSourceDTO);
@@ -846,7 +848,8 @@ public class DatasourceServer implements DatasourceApi {
         DatasourceDTO datasourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(datasourceDTO, coreDatasource);
         datasourceDTO.setConfiguration(configuration);
-        if (coreDatasource.getType().equals(DatasourceConfiguration.DatasourceType.Excel.name())) {
+        if (coreDatasource.getType().equals(DatasourceConfiguration.DatasourceType.Excel.name())
+                || coreDatasource.getType().equals(DatasourceConfiguration.DatasourceType.ExcelRemote.name())) {
             DatasourceRequest datasourceRequest = new DatasourceRequest();
             datasourceRequest.setDatasource(datasourceDTO);
             List<DatasetTableDTO> tables = ExcelUtils.getTables(datasourceRequest);
@@ -858,6 +861,7 @@ public class DatasourceServer implements DatasourceApi {
                     DEException.throwException("Failed to drop table " + datasourceRequest.getTable());
                 }
             }
+            datasourceTaskServer.deleteByDSId(datasourceId);
         }
         if (coreDatasource.getType().contains(DatasourceConfiguration.DatasourceType.API.name())) {
             DatasourceRequest datasourceRequest = new DatasourceRequest();
@@ -1491,7 +1495,14 @@ public class DatasourceServer implements DatasourceApi {
         }
         String fileKey = request.getFileKey();
         String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
-        ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName);
+        String originalFileName = StringUtils.defaultIfBlank(request.getFileName(), fileName);
+        if (StringUtils.isBlank(request.getFileName()) && request.getSheets() != null
+                && !request.getSheets().isEmpty()
+                && StringUtils.isNotBlank(request.getSheets().get(0).getSheetName())) {
+            // CSV 的 excelLabel 来自文件名；重读时若没有原文件名，使用选中表名作为稳定标识。
+            originalFileName = request.getSheets().get(0).getSheetName();
+        }
+        ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName, originalFileName);
         ExcelAppendBatchResult batch = datasourceSyncManage.validateSourceFile(fileData, request.getSheets());
         if (batch != null && batch.getSheets() != null) {
             for (ExcelSheetAppendResult sheet : batch.getSheets()) {
@@ -1842,6 +1853,19 @@ public class DatasourceServer implements DatasourceApi {
                 : configurationForEdit(type, stored.getConfiguration()));
     }
 
+    private void validateSyncSetting(TaskDTO syncSetting) {
+        if (syncSetting == null || syncSetting.getStartTime() == null || syncSetting.getEndTime() == null) {
+            return;
+        }
+        // 立即执行不使用开始/结束时间调度，避免复制场景带过来的旧时间误报。
+        if (RIGHTNOW.name().equalsIgnoreCase(syncSetting.getSyncRate())) {
+            return;
+        }
+        if (syncSetting.getEndTime() > 0 && syncSetting.getStartTime() > syncSetting.getEndTime()) {
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_sync_start_after_end");
+        }
+    }
+
     private void validateExcelFiles(DatasourceDTO requested, DatasourceDTO stored) {
         if (!"Excel".equalsIgnoreCase(requested.getType())) return;
         if (V3UserUtil.getUid() == null || V3UserUtil.getLink() != null) {
@@ -2067,11 +2091,13 @@ public class DatasourceServer implements DatasourceApi {
         BeanUtils.copyBean(datasourceSchemaDTO, engineConfigManage.getDeEngine());
 
         Configuration configuration = JsonUtil.parseObject(datasourceSchemaDTO.getConfiguration(), Configuration.class);
-        String schema = StringUtils.isNotEmpty(configuration.getSchema()) ? configuration.getSchema() + "." : "";
         Map<Long, DatasourceSchemaDTO> dsMap = new HashMap<>();
         datasourceSchemaDTO.setSchemaAlias(String.format(SQLConstants.SCHEMA, datasourceSchemaDTO.getId()));
         dsMap.put(datasourceSchemaDTO.getId(), datasourceSchemaDTO);
         DsTypeDTO datasourceType = datasetSQLManage.getDatasourceType(dsMap, datasourceSchemaDTO.getId());
+        String schema = StringUtils.isNotEmpty(configuration.getSchema())
+                ? quoteIdentifier(configuration.getSchema(), datasourceType.getPrefix(), datasourceType.getSuffix()) + "."
+                : "";
         String quotedTable = quoteIdentifier(tableName, datasourceType.getPrefix(), datasourceType.getSuffix());
         String sql = "SELECT * FROM " + schema + quotedTable;
         Provider provider = ProviderFactory.getProvider(datasourceSchemaDTO.getType());

@@ -1,5 +1,7 @@
 package io.dataease.extensions.datasource.dto;
 
+import java.util.Locale;
+
 import lombok.Data;
 import org.springframework.util.StringUtils;
 
@@ -49,7 +51,7 @@ public class DatasourceRequest implements Serializable {
     }
 
     private String rebuildSqlWithFragment(String sql) {
-        if (!sql.toLowerCase().startsWith("with")) {
+        if (!sql.toLowerCase(Locale.ROOT).startsWith("with")) {
             Matcher matcher = this.WITH_SQL_FRAGMENT.matcher(sql);
             if (matcher.find()) {
                 String withFragment = matcher.group();

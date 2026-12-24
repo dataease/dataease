@@ -139,7 +139,7 @@ public class DatasourceSyncManage {
             datasourceRequest.setTable(tableDTO.getTableName());
             List<TableField> tableFields = ExcelUtils.getTableFields(datasourceRequest);
             try {
-                datasetTableTaskLog.setInfo(datasetTableTaskLog.getInfo() + "/n Begin to sync datatable: " + datasourceRequest.getTable());
+                datasetTableTaskLog.setInfo("");
                 createEngineTable(datasourceRequest.getTable(), tableFields);
                 if (updateType.equals(DatasourceServer.UpdateType.all_scope)) {
                     createEngineTable(TableUtils.tmpName(datasourceRequest.getTable()), tableFields);
@@ -148,7 +148,7 @@ public class DatasourceSyncManage {
                 if (updateType.equals(DatasourceServer.UpdateType.all_scope)) {
                     replaceTable(datasourceRequest.getTable());
                 }
-                datasetTableTaskLog.setInfo(datasetTableTaskLog.getInfo() + "/n End to sync datatable: " + datasourceRequest.getTable());
+                datasetTableTaskLog.setInfo("");
                 datasetTableTaskLog.setTaskStatus(TaskStatus.Completed.toString());
                 datasetTableTaskLog.setInsertedRows(rows);
                 datasetTableTaskLog.setUpdatedRows(0);
@@ -161,7 +161,7 @@ public class DatasourceSyncManage {
                 } catch (Exception ignore) {
                 }
                 datasetTableTaskLog.setTaskStatus(TaskStatus.Error.toString());
-                datasetTableTaskLog.setInfo(datasetTableTaskLog.getInfo() + "/n Failed to sync datatable: " + datasourceRequest.getTable() + ", " + e.getMessage());
+                datasetTableTaskLog.setInfo(datasetTableTaskLog.getInfo() + "Failed to sync datatable: " + datasourceRequest.getTable() + ", " + e.getMessage());
                 if (e.getMessage().contains("Duplicate entry")) {
                     DEException.throwException("不能追加主键相同的数据, " + e.getMessage());
                 } else {
@@ -295,6 +295,7 @@ public class DatasourceSyncManage {
                     Set<String> existingPrimaryKeys = primaryKeys.isEmpty() ? Set.of()
                         : loadExistingKeys(provider, engineRequest, target.getTableName(), primaryKeys);
                     Set<String> seenKeys = new HashSet<>();
+                    Set<String> seenPrimaryKeys = new HashSet<>();
                     List<String[]> rows = new ArrayList<>();
                     List<ExcelAppendError> errors = new ArrayList<>();
                     int readRows = 0;
@@ -366,6 +367,9 @@ public class DatasourceSyncManage {
                                     pkJoiner.add(pkIdx == null || row[pkIdx] == null ? "" : row[pkIdx]);
                                 }
                                 String primaryKey = pkJoiner.toString();
+                                if (!seenPrimaryKeys.add(primaryKey)) {
+                                    throw new IllegalArgumentException(Translator.get("i18n_excel_duplicate_primary_key"));
+                                }
                                 if (existingPrimaryKeys.contains(primaryKey)) {
                                     updated++;
                                 } else {
@@ -399,9 +403,16 @@ public class DatasourceSyncManage {
                         mergeAppendFailure(coreDatasource.getId(), result.getSheetName(), result);
                         if (!dryRun) {
                             CoreDatasourceTaskLog log = datasourceTaskServer.initTaskLog(coreDatasource.getId(), null,
-                                result.getSheetName(), triggerType);
+                                target.getTableName(), triggerType);
                             log.setTaskStatus(TaskStatus.Error.toString());
-                            log.setInfo("append uploaded excel failed: " + errors.size() + " rows invalid");
+                            String errorDetail = errors.stream()
+                                    .map(ExcelAppendError::getMessage)
+                                    .filter(StringUtils::isNotBlank)
+                                    .distinct()
+                                    .limit(3)
+                                    .collect(Collectors.joining("; "));
+                            log.setInfo("append uploaded excel failed: " + errors.size() + " rows invalid"
+                                    + (StringUtils.isNotBlank(errorDetail) ? ": " + errorDetail : ""));
                             log.setFileFingerprint(fileFingerprint);
                             log.setInsertedRows(0);
                             log.setUpdatedRows(0);
@@ -637,6 +648,13 @@ public class DatasourceSyncManage {
             int readRows = 0;
             int blankRows = 0;
             int errorRows = 0;
+            List<String> primaryKeyFields = reqSheet.getFields() == null ? List.of()
+                    : reqSheet.getFields().stream()
+                        .filter(f -> f != null && Boolean.TRUE.equals(f.getPrimaryKey())
+                                && StringUtils.isNotBlank(f.getName()))
+                        .map(ExcelSourceFieldValidate::getName)
+                        .toList();
+            Set<String> seenPrimaryKeys = new HashSet<>();
             List<String[]> data = sheet.getData();
             if (reqSheet.getFields() != null && data != null) {
                 for (int r = 0; r < data.size(); r++) {
@@ -677,6 +695,28 @@ public class DatasourceSyncManage {
                             errors.add(error);
                         }
                     }
+                    if (!primaryKeyFields.isEmpty()) {
+                        StringJoiner pkJoiner = new StringJoiner("\u0000");
+                        boolean allBlank = true;
+                        for (String pkField : primaryKeyFields) {
+                            Integer pkIdx = colIndex.get(pkField);
+                            String pkValue = pkIdx != null && pkIdx < row.length ? StringUtils.defaultString(row[pkIdx]) : "";
+                            if (StringUtils.isNotBlank(pkValue)) {
+                                allBlank = false;
+                            }
+                            pkJoiner.add(pkValue);
+                        }
+                        if (!allBlank && !seenPrimaryKeys.add(pkJoiner.toString())) {
+                            errorRows++;
+                            ExcelAppendError error = new ExcelAppendError();
+                            error.setSheet(sheet.getExcelLabel());
+                            error.setRowNumber(r + 2);
+                            error.setField(String.join(",", primaryKeyFields));
+                            error.setErrorType("DUPLICATE_PRIMARY_KEY");
+                            error.setMessage(Translator.get("i18n_excel_duplicate_primary_key"));
+                            errors.add(error);
+                        }
+                    }
                 }
             } else {
                 readRows = data == null ? 0 : data.size();
@@ -692,6 +732,27 @@ public class DatasourceSyncManage {
                 result.setStatus("SUCCESS");
             }
             results.add(result);
+        }
+        if (requestSheets != null && !requestSheets.isEmpty()) {
+            for (ExcelSourceSheetValidate requested : requestSheets) {
+                if (requested == null || StringUtils.isBlank(requested.getSheetName())) {
+                    continue;
+                }
+                boolean matched = results.stream()
+                        .anyMatch(result -> requested.getSheetName().equals(result.getSheetName()));
+                if (!matched) {
+                    ExcelSheetAppendResult result = new ExcelSheetAppendResult();
+                    result.setSheetName(requested.getSheetName());
+                    result.setStatus("FAILED");
+                    ExcelAppendError error = new ExcelAppendError();
+                    error.setSheet(requested.getSheetName());
+                    error.setErrorType("MATCH_FAILED");
+                    error.setMessage(Translator.get("i18n_excel_sheet_match_failed", requested.getSheetName()));
+                    result.setErrors(List.of(error));
+                    results.add(result);
+                    failed = true;
+                }
+            }
         }
         batch.setSheets(results);
         if (failed) {
@@ -800,6 +861,11 @@ public class DatasourceSyncManage {
             return;
         }
         datasourceTaskServer.checkTaskIsStopped(coreDatasourceTask);
+        Long taskEndTime = coreDatasourceTask.getEndTime();
+        if (taskEndTime != null && taskEndTime > 0 && System.currentTimeMillis() > taskEndTime) {
+            LogUtil.info("Skip synchronization task: {} ,due to end time reached", coreDatasourceTask.getId());
+            return;
+        }
         if (StringUtils.isNotEmpty(coreDatasourceTask.getTaskStatus()) && (coreDatasourceTask.getTaskStatus().equalsIgnoreCase(TaskStatus.Stopped.name()) || coreDatasourceTask.getTaskStatus().equalsIgnoreCase(TaskStatus.Suspend.name()))) {
             LogUtil.info("Skip synchronization task: {} ,due to task status is {}", coreDatasourceTask.getId(), coreDatasourceTask.getTaskStatus());
             return;
@@ -878,7 +944,7 @@ public class DatasourceSyncManage {
             datasourceRequest.setTable(api.getTableName());
             List<TableField> tableFields = (List<TableField>) datasourceInvokeManage.invokeMethod(coreDatasource.getType(), "getTableFields", DatasourceRequest.class, datasourceRequest);
             try {
-                datasetTableTaskLog.setInfo(datasetTableTaskLog.getInfo() + "/n Begin to sync datatable: " + datasourceRequest.getTable());
+                datasetTableTaskLog.setInfo("");
                 createEngineTable(datasourceRequest.getTable(), tableFields);
                 if (updateType.equals(DatasourceServer.UpdateType.all_scope)) {
                     createEngineTable(TableUtils.tmpName(datasourceRequest.getTable()), tableFields);
@@ -887,7 +953,7 @@ public class DatasourceSyncManage {
                 if (updateType.equals(DatasourceServer.UpdateType.all_scope)) {
                     replaceTable(datasourceRequest.getTable());
                 }
-                datasetTableTaskLog.setInfo(datasetTableTaskLog.getInfo() + "/n End to sync datatable: " + datasourceRequest.getTable());
+                datasetTableTaskLog.setInfo("");
                 datasetTableTaskLog.setTaskStatus(TaskStatus.Completed.toString());
                 datasetTableTaskLog.setInsertedRows(counts[0]);
                 datasetTableTaskLog.setUpdatedRows(counts[1]);
@@ -900,7 +966,7 @@ public class DatasourceSyncManage {
                     }
                 } catch (Exception ignore) {
                 }
-                datasetTableTaskLog.setInfo(datasetTableTaskLog.getInfo() + "/n Failed to sync datatable: " + datasourceRequest.getTable() + ", " + e.getMessage());
+                datasetTableTaskLog.setInfo(datasetTableTaskLog.getInfo() + "Failed to sync datatable: " + datasourceRequest.getTable() + ", " + e.getMessage());
                 datasetTableTaskLog.setTaskStatus(TaskStatus.Error.toString());
                 datasetTableTaskLog.setEndTime(System.currentTimeMillis());
             } finally {
@@ -919,7 +985,7 @@ public class DatasourceSyncManage {
             ExcelUtils.getTableFields(datasourceRequest);
             List<TableField> tableFields = ExcelUtils.getTableFields(datasourceRequest);
             try {
-                datasetTableTaskLog.setInfo(datasetTableTaskLog.getInfo() + "/n Begin to sync datatable: " + datasourceRequest.getTable());
+                datasetTableTaskLog.setInfo("");
                 createEngineTable(datasourceRequest.getTable(), tableFields);
                 if (updateType.equals(DatasourceServer.UpdateType.all_scope)) {
                     createEngineTable(TableUtils.tmpName(datasourceRequest.getTable()), tableFields);
@@ -928,7 +994,7 @@ public class DatasourceSyncManage {
                 if (updateType.equals(DatasourceServer.UpdateType.all_scope)) {
                     replaceTable(datasourceRequest.getTable());
                 }
-                datasetTableTaskLog.setInfo(datasetTableTaskLog.getInfo() + "/n End to sync datatable: " + datasourceRequest.getTable());
+                datasetTableTaskLog.setInfo("");
                 datasetTableTaskLog.setTaskStatus(TaskStatus.Completed.toString());
                 datasetTableTaskLog.setInsertedRows(rows);
                 datasetTableTaskLog.setUpdatedRows(0);
@@ -941,7 +1007,7 @@ public class DatasourceSyncManage {
                     }
                 } catch (Exception ignore) {
                 }
-                datasetTableTaskLog.setInfo(datasetTableTaskLog.getInfo() + "/n Failed to sync datatable: " + datasourceRequest.getTable() + ", " + e.getMessage());
+                datasetTableTaskLog.setInfo(datasetTableTaskLog.getInfo() + "Failed to sync datatable: " + datasourceRequest.getTable() + ", " + e.getMessage());
                 datasetTableTaskLog.setTaskStatus(TaskStatus.Error.toString());
                 datasetTableTaskLog.setEndTime(System.currentTimeMillis());
 
@@ -969,7 +1035,7 @@ public class DatasourceSyncManage {
                 datasourceRequest.setTable(api.getTableName());
                 List<TableField> tableFields = (List<TableField>) datasourceInvokeManage.invokeMethod(coreDatasource.getType(), "getTableFields", DatasourceRequest.class, datasourceRequest);
                 try {
-                    datasetTableTaskLog.setInfo(datasetTableTaskLog.getInfo() + "/n Begin to sync datatable: " + datasourceRequest.getTable());
+                    datasetTableTaskLog.setInfo("");
                     createEngineTable(datasourceRequest.getTable(), tableFields);
                     if (updateType.equals(DatasourceServer.UpdateType.all_scope)) {
                         createEngineTable(TableUtils.tmpName(datasourceRequest.getTable()), tableFields);
@@ -978,7 +1044,7 @@ public class DatasourceSyncManage {
                     if (updateType.equals(DatasourceServer.UpdateType.all_scope)) {
                         replaceTable(datasourceRequest.getTable());
                     }
-                    datasetTableTaskLog.setInfo(datasetTableTaskLog.getInfo() + "/n End to sync datatable: " + datasourceRequest.getTable());
+                    datasetTableTaskLog.setInfo("");
                     datasetTableTaskLog.setTaskStatus(TaskStatus.Completed.name());
                     datasetTableTaskLog.setInsertedRows(counts[0]);
                     datasetTableTaskLog.setUpdatedRows(counts[1]);
@@ -991,7 +1057,7 @@ public class DatasourceSyncManage {
                         }
                     } catch (Exception ignore) {
                     }
-                    datasetTableTaskLog.setInfo(datasetTableTaskLog.getInfo() + "/n Failed to sync datatable: " + datasourceRequest.getTable() + ", " + e.getMessage());
+                    datasetTableTaskLog.setInfo(datasetTableTaskLog.getInfo() + "Failed to sync datatable: " + datasourceRequest.getTable() + ", " + e.getMessage());
                     datasetTableTaskLog.setTaskStatus(TaskStatus.Error.name());
                     datasetTableTaskLog.setEndTime(System.currentTimeMillis());
                 } finally {
@@ -1084,26 +1150,47 @@ public class DatasourceSyncManage {
     private int extractExcelData(DatasourceRequest request, DatasourceServer.UpdateType extractType, List<TableField> tableFields) throws Exception {
         CoreDeEngine engine = engineConfigManage.info();
         Provider provider = ProviderFactory.getProvider(engine.getType());
-        DatasourceRequest datasourceRequest = new DatasourceRequest();
         DatasourceDTO coreDatasource = new DatasourceDTO();
         BeanUtils.copyBean(coreDatasource, engine);
-        datasourceRequest.setDatasource(coreDatasource);
         EngineProvider engineProvider = ProviderUtil.getEngineProvider(engine.getType());
         boolean starRocks = engine.getType().equalsIgnoreCase("StarRocks");
         final int pageNumber = engine.getType().equalsIgnoreCase(DatasourceConfiguration.DatasourceType.oracle.name()) ? 1 : 1000;
         final List<Integer> includeColumnIndexes = buildSelectedColumnIndexes(tableFields);
         java.util.concurrent.atomic.AtomicInteger rows = new java.util.concurrent.atomic.AtomicInteger();
         ExcelUtils excelUtils = new ExcelUtils();
-        excelUtils.consumeDataByBatch(request, tableFields.size(), pageNumber, includeColumnIndexes, batch -> {
-            rows.addAndGet(batch.size());
-            if (starRocks) {
+        if (starRocks) {
+            excelUtils.consumeDataByBatch(request, tableFields.size(), pageNumber, includeColumnIndexes, batch -> {
+                rows.addAndGet(batch.size());
                 ((StarRocksEngineProvider) engineProvider).streamLoadInsert(request.getTable(), extractType, batch, tableFields, engine);
-                return;
+            });
+            return rows.get();
+        }
+        int queryTimeout = JsonUtil.parseObject(engine.getConfiguration(), DatasourceConfiguration.class).getQueryTimeout();
+        try (ConnectionObj connectionObj = provider.getConnection(coreDatasource);
+             Statement statement = connectionObj.getConnection().createStatement()) {
+            statement.setQueryTimeout(queryTimeout);
+            boolean autoCommit = connectionObj.getConnection().getAutoCommit();
+            connectionObj.getConnection().setAutoCommit(false);
+            try {
+                excelUtils.consumeDataByBatch(request, tableFields.size(), pageNumber, includeColumnIndexes, batch -> {
+                    rows.addAndGet(batch.size());
+                    statement.execute(engineProvider.insertSql(DatasourceConfiguration.DatasourceType.Excel.name(), request.getTable(), extractType, batch, 1, pageNumber, tableFields, engine));
+                });
+                connectionObj.getConnection().commit();
+            } catch (Exception failure) {
+                try {
+                    connectionObj.getConnection().rollback();
+                } catch (Exception rollbackFailure) {
+                    failure.addSuppressed(rollbackFailure);
+                }
+                throw failure;
+            } finally {
+                try {
+                    connectionObj.getConnection().setAutoCommit(autoCommit);
+                } catch (Exception ignore) {
+                }
             }
-            datasourceRequest.setQuery(engineProvider.insertSql(DatasourceConfiguration.DatasourceType.Excel.name(), request.getTable(), extractType, batch, 1, pageNumber, tableFields, engine));
-            LogUtil.debug(datasourceRequest.getQuery());
-            provider.execDDL(datasourceRequest);
-        });
+        }
         return rows.get();
     }
 
@@ -1185,37 +1272,106 @@ public class DatasourceSyncManage {
         DatasourceDTO coreDatasource = new DatasourceDTO();
         BeanUtils.copyBean(coreDatasource, engine);
         try (Connection connection = engineConnection(provider, coreDatasource)) {
-            boolean autoCommit = connection.getAutoCommit();
-            try {
-                connection.setAutoCommit(false);
-                for (String tableName : replaces) {
-                    for (String sql : engineProvider.replaceTable(tableName, engine).split(";")) {
-                        if (StringUtils.isNotEmpty(sql)) {
-                            try (Statement statement = connection.createStatement()) {
-                                statement.execute(sql);
-                            }
-                        }
-                    }
+            switchTablesInTransaction(connection, engineProvider, replaces, drops, engine);
+        }
+    }
+
+    /**
+     * 在同一连接内批量换表。任一步失败时：
+     * <ul>
+     *     <li>先执行 JDBC rollback；</li>
+     *     <li>若方言的 DDL 支持事务回滚，则回滚成功后不再重复补偿；</li>
+     *     <li>否则按逆序执行已记录步骤的 inverse，且补偿失败立即停止，避免盲目改名。</li>
+     * </ul>
+     * 旧表数据在全部切换提交前只暂存在 tmp_ 表中，提交成功后才延迟清理。
+     */
+    static void switchTablesInTransaction(Connection connection, EngineProvider engineProvider,
+                                          List<String> replacedTables, List<String> dropTables,
+                                          CoreDeEngine engine) throws Exception {
+        List<String> replaces = replacedTables == null ? Collections.emptyList() : replacedTables;
+        List<String> drops = dropTables == null ? Collections.emptyList() : dropTables;
+        if (replaces.isEmpty() && drops.isEmpty()) {
+            return;
+        }
+        Deque<EngineProvider.TableSwitchStep> executed = new ArrayDeque<>();
+        List<String> switched = new ArrayList<>();
+        boolean autoCommit = connection.getAutoCommit();
+        try {
+            connection.setAutoCommit(false);
+            for (String tableName : replaces) {
+                List<EngineProvider.TableSwitchStep> steps = engineProvider.switchSteps(tableName, engine);
+                if (steps.isEmpty()) {
+                    executeSwitchScript(connection, engineProvider.replaceTable(tableName, engine));
+                    continue;
                 }
-                for (String tableName : drops) {
-                    for (String sql : engineProvider.dropTable(tableName, engine).split(";")) {
-                        if (StringUtils.isNotEmpty(sql)) {
-                            try (Statement statement = connection.createStatement()) {
-                                statement.execute(sql);
-                            }
-                        }
+                switched.add(tableName);
+                for (EngineProvider.TableSwitchStep step : steps) {
+                    executeSwitchScript(connection, step.forward());
+                    if (StringUtils.isNotEmpty(step.inverse())) {
+                        executed.push(step);
                     }
-                }
-                connection.commit();
-            } catch (Exception e) {
-                connection.rollback();
-                throw e;
-            } finally {
-                try {
-                    connection.setAutoCommit(autoCommit);
-                } catch (Exception ignore) {
                 }
             }
+            for (String tableName : drops) {
+                executeSwitchScript(connection, engineProvider.dropTable(tableName, engine));
+            }
+            connection.commit();
+        } catch (Exception failure) {
+            boolean rolledBack = false;
+            try {
+                connection.rollback();
+                rolledBack = true;
+            } catch (Exception rollbackFailure) {
+                failure.addSuppressed(rollbackFailure);
+            }
+            if (!rolledBack || !engineProvider.transactionalDdl()) {
+                try {
+                    compensateSwitchSteps(connection, executed);
+                } catch (Exception compensationFailure) {
+                    failure.addSuppressed(compensationFailure);
+                    LogUtil.error("Failed to compensate table switch steps", compensationFailure);
+                }
+            }
+            throw failure;
+        } finally {
+            try {
+                connection.setAutoCommit(autoCommit);
+            } catch (Exception ignore) {
+            }
+        }
+        // 切换已提交，暂存在 tmp_ 中的旧表数据不再需要；清理失败不影响已提交的切换结果。
+        for (String tableName : switched) {
+            try {
+                executeSwitchScript(connection, engineProvider.dropTable(TableUtils.tmpName(tableName), engine));
+            } catch (Exception cleanupFailure) {
+                LogUtil.warn("Failed to clean up switched table backup " + TableUtils.tmpName(tableName), cleanupFailure);
+            }
+        }
+    }
+
+    private static void executeSwitchScript(Connection connection, String script) throws Exception {
+        if (StringUtils.isBlank(script)) {
+            return;
+        }
+        for (String part : script.split(";")) {
+            String sql = part.trim();
+            if (StringUtils.isEmpty(sql)) {
+                continue;
+            }
+            try (Statement statement = connection.createStatement()) {
+                statement.execute(sql);
+            }
+        }
+    }
+
+    private static void compensateSwitchSteps(Connection connection,
+                                              Deque<EngineProvider.TableSwitchStep> executed) throws Exception {
+        while (!executed.isEmpty()) {
+            EngineProvider.TableSwitchStep step = executed.pop();
+            if (StringUtils.isBlank(step.inverse())) {
+                continue;
+            }
+            executeSwitchScript(connection, step.inverse());
         }
     }
 
@@ -1302,18 +1458,32 @@ public class DatasourceSyncManage {
             } else {
                 try (ConnectionObj connection = created.connect(); Statement statement = connection.getConnection().createStatement()) {
                     statement.setQueryTimeout(created.timeout);
+                    boolean autoCommit = connection.getConnection().getAutoCommit();
+                    connection.getConnection().setAutoCommit(false);
                     try {
                         excel.consumeDataByBatch(request, fields.size(), pageSize, indexes, batch -> {
                             statement.execute(dialect.insertSql("Excel", request.getTable(), append, batch, 1, pageSize, fields, engine));
                             inserted[0] += batch.size();
                         });
+                        connection.getConnection().commit();
                     } catch (Exception failure) {
+                        inserted[0] = 0;
+                        try {
+                            connection.getConnection().rollback();
+                        } catch (Exception rollbackFailure) {
+                            failure.addSuppressed(rollbackFailure);
+                        }
                         if ("Excel".equalsIgnoreCase(request.getDatasource().getType())
                             && fields.stream().anyMatch(field -> field.isChecked() && field.isPrimaryKey())
                             && isDuplicateImportKey(failure, engine.getType())) {
                             throw DEException.of(ErrorCategory.VALIDATION, "i18n_excel_duplicate_primary_key").causedBy(failure);
                         }
                         throw failure;
+                    } finally {
+                        try {
+                            connection.getConnection().setAutoCommit(autoCommit);
+                        } catch (Exception ignore) {
+                        }
                     }
                 }
             }
@@ -1326,7 +1496,7 @@ public class DatasourceSyncManage {
             log.setInsertedRows(inserted[0]);
             log.setUpdatedRows(0);
             log.setSkippedRows(0);
-            log.setInfo(log.getInfo() + "/n Failed to sync datatable: " + request.getTable());
+            log.setInfo(log.getInfo() + "Failed to sync datatable: " + request.getTable() + ","  + failure.getMessage());
             throw failure;
         } finally {
             log.setEndTime(System.currentTimeMillis());
@@ -1397,11 +1567,15 @@ public class DatasourceSyncManage {
             JobKey job = new JobKey(task.getId().toString(), task.getDsId().toString());
             TriggerKey trigger = new TriggerKey(job.getName(), job.getGroup());
             var data = scheduleManager.getDefaultJobDataMap(job.getGroup(), task.getCron(), job.getName(), task.getUpdateType());
+            boolean immediate = StringUtils.equalsIgnoreCase(task.getSyncRate(), DatasourceTaskServer.ScheduleType.RIGHTNOW.toString());
             Date start = task.getStartTime() == null ? new Date() : new Date(task.getStartTime());
-            if (StringUtils.equalsIgnoreCase(task.getSyncRate(), DatasourceTaskServer.ScheduleType.RIGHTNOW.toString())) {
+            Date end = task.getEndTime() == null || task.getEndTime() == 0 ? null : new Date(task.getEndTime());
+            if (!immediate && end != null && start.after(end)) {
+                throw DEException.of(ErrorCategory.VALIDATION, "i18n_sync_start_after_end");
+            }
+            if (immediate) {
                 scheduleManager.addSingleJob(job, trigger, ExtractDataJob.class, start, data);
             } else {
-                Date end = task.getEndTime() == null || task.getEndTime() == 0 ? null : new Date(task.getEndTime());
                 if (end != null && end.before(new Date())) {
                     datasourceTaskServer.markScheduleRegistered(task.getId());
                     return;
@@ -1481,6 +1655,9 @@ public class DatasourceSyncManage {
             return;
         }
         var start = new Date(datasourceTask.getStartTime() == null ? System.currentTimeMillis() : datasourceTask.getStartTime());
+        if (!immediate && endTime != null && start.after(endTime)) {
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_sync_start_after_end");
+        }
         var triggerData = new JobDataMap();
         Runnable publish = immediate
             ? () -> scheduleManager.addOrUpdateSingleJob(job, trigger, ExtractDataJob.class, start, data, triggerData)

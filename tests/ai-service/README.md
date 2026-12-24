@@ -241,7 +241,21 @@ npm --prefix tests/browser test -- --config=playwright.dataset-calc-assistant.co
 - [SQL 引用用例](../browser/specs/dataset-sql-assistant-reference.spec.cjs)同时检查两个编辑器。核对「引用到助手」位于代码区下方，收起助手或确认 AI 停用后按钮消失，多行原文可展开。SQL 用例还核对发送时固定的版本，以及修改草稿后排除旧预览。
 - [计算字段引用用例](../browser/specs/dataset-calc-assistant-reference.spec.cjs)检查切换引用、定位原提问和保留待发追问。[计算字段多轮对话用例](../browser/specs/dataset-calc-assistant-turns.spec.cjs)检查取消指定后能否自动沿用仍适用的建议。
 
-计算字段的定向后端入口为 `uv run python tests/ai-service/run.py --recovery-tools --ai-classpath /path/to/current-runtime-classpath.txt`。受控模型覆盖正文示例与建议卡、同名字段澄清和本轮纠正、参数归属、候选顺序校验、失败反馈、建议应用、方言及画布限制。实际模型能否按自然提问选择解释、生成或修正，需要在编辑器中另行核对。脚本随后运行 `CalcFieldPreviewRegression`，用合成数据在 H2 的 MySQL 兼容模式和 Calcite 上区分一行 SQL `NULL`、一行空文本、零行和执行错误，并核对文本公式的实际预览值。上面的 `playwright.dataset-calc-assistant.config.cjs` 覆盖入口可见性、手动校验、零行建议的应用以及三种界面语言的无样本提示。
+计算字段的定向后端入口为 `uv run python tests/ai-service/run.py --recovery-tools --ai-classpath /path/to/current-runtime-classpath.txt`。受控模型覆盖正文示例与建议卡、同名字段澄清和本轮纠正、参数归属、候选顺序校验、失败反馈、建议应用、方言及画布限制。实际模型能否按自然提问选择解释、生成或修正，需要在编辑器中另行核对。脚本随后运行 `CalcFieldPreviewRegression`，用合成数据在 H2 的 MySQL 兼容模式和 Calcite 上区分一行 SQL `NULL`、一行空文本、零行和执行错误，并核对文本公式的实际预览值。上面的 `playwright.dataset-calc-assistant.config.cjs` 覆盖入口可见性、明细预览、零行建议的应用以及三种界面语言的无样本提示。
+
+原生函数参数回归先手写 `TIMESTAMPDIFF(HOUR, [开始时间], [结束时间])`，再由另一个计算字段引用它并用 `/ 24.0` 换算为天。直连和跨源预览都要从 23:00 到次日 01:00 算出 2 小时，保存前校验通过后，助手预览应返回 `DETAIL_PASS`。这里用常量构造时间列，未覆盖 Calcite 将计算下推到物理表的行为。另用 [CalcFieldValidatorTest](../../core/core-backend/src/test/java/io/dataease/engine/calc/CalcFieldValidatorTest.java) 检查原文保留、嵌套引用、图表独立保存、隐藏列重名以及无法确认查询输出范围时的拒绝行为。
+
+输出列名回归应同时覆盖直接输出物理列和使用别名的查询。用 ES 验证 `CONVERT([金额], INTEGER)`，用插件比较自动别名和保留的同名别名。将同名列分别设为未选、内层已输出、仅在外层隐藏。后两种情况即使引用字段列表里没有这列，也必须在查询前拒绝。
+
+关闭 AI 后，在图表中新建计算字段 A，再用 B 引用 A，C 引用 B。保存、清空持久化会话后重读并实际取数。修改 A 的时间单位，核对 B、C 的结果、参数覆盖和无关存量公式。再让内层输出列与单位重名，分别验证直接保存、引用保存、编辑及引用数据集计算字段均被拒绝，重读确认未写入。检查重复引用只编译一次，无独立参数时不编译。表目录查询应在写事务外，写入失败后应能回滚。
+
+用[受控会话](CalcFieldCorrectionBatchRegression.java)一次提交两个候选。首条自身与输出列重名时应返回 `INVALID / invalid_formula`，同批第二条通过后仅有一条建议。将同样的冲突放到其他字段或引用链中，预期首条 `PREVIEW_FAILED / dataset_preview_failed`、第二条 `DEFERRED`，没有可应用建议。[未保存的 SQL 节点](CalcFieldRegression.java)复用已核验的输出列，检查预览保留原 SQL 和参数、应用成功建议不重复查询、失败候选不可应用，以及凭据失效或调用危险函数时拒绝预览。
+
+在[列权限回归](CalcFieldRegression.java)中同时隐藏同名列和包含冲突参数的存量计算字段。候选即使只引用可见列，也应返回 `dataset_preview_failed`，不执行查询、不给出建议。另用[实际编译器](CalcFieldPreviewRegression.java)验证草稿省略已保存的别名时，手动预览与保存校验都在查询前拒绝重名参数，每次只读取一次对应字段。
+
+用真实模型核对纠错时，分别验证正确公式、错误单位 `HOURR`、自主选择函数和目标参数与输出列重名。以 MySQL 或 MariaDB 为例，保留两个可见时间字段，让第三列以 `hour` 输出并保持勾选，分别设置禁用和脱敏。草稿中省略第三列的别名。按编辑器当前草稿传入 `TIMESTAMPDIFF(HOUR, [开始时间], [结束时间])`，只要求复核、计算完整小时数并在需要时修正和验证。提问中不指定替代函数、单位或引号。
+
+检查下一次模型请求。目标参数冲突和无法确认输出列的独立参数应收到相同的 `invalid_formula` 和等价改写提示，拼写错误应收到可披露的数据库诊断。检查受限字段没有进入模型上下文或助手预览 SQL。建议通过后，将同一条预览 SQL 放到不同样本上核对。09:50 到 14:10 应得 4，反向应得 -4。09:50 到 10:10 正反向均应得 0，23:25 到次日 01:26 应得 2。记录建议、应用检查和回填原画布后的手动预览及保存校验结果。用未勾选列和已更名的输出列作为对照。H2 的带引号时间单位写法仅适用于支持该语法的引擎。
 
 When reusing an older `CoreApplication.jar`, `--ai-classpath` may include current compiled SDK/dependency directories as well as jars. The runner prioritizes the compiled test/source overlay and those current directories before the packaged baseline. The installed license SDK must match the current parent version. No product Maven lifecycle or dependency download is performed by the runner.
 

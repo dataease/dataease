@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus-secondary'
 import searchIcon from '@/assets/svg/icon_search-outline_outlined.svg'
@@ -248,7 +249,11 @@ onBeforeUnmount(() => {
               t('material.retry')
             }}</el-button>
           </div>
-          <el-empty v-else-if="loaded && !items.length" :description="t('material.empty')" />
+          <el-empty
+            v-else-if="loaded && !items.length"
+            :image="emptyStateIcons['no-data']"
+            :description="t('material.empty')"
+          />
           <article
             v-for="item in items"
             v-else

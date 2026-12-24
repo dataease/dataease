@@ -602,7 +602,7 @@ public class ExportCenterDownLoadManage {
                     provider = ProviderFactory.getProvider(dsList.getFirst());
                 }
                 SQLMeta sqlMeta = new SQLMeta();
-                Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
+                Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
                 Field2SQLObj.field2sqlObj(sqlMeta, allFields, allFields, crossDs, dsMap, Utils.getParams(allFields), null, pluginManage);
                 WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, allFields, crossDs, dsMap, Utils.getParams(allFields), null, pluginManage);
                 List<DeSortField> sortFields = new ArrayList<>();
@@ -620,6 +620,7 @@ public class ExportCenterDownLoadManage {
                 Long totalCount = datasetDataManage.getDatasetTotal(dto, replaceSql, null);
                 Long curLimit = ExportCenterUtils.getExportLimit("dataset");
                 totalCount = totalCount > curLimit ? curLimit : totalCount;
+                totalCount = Math.max(totalCount, 1L);
 
                 Long sheetCount = (totalCount / sheetLimit) + (totalCount % sheetLimit > 0 ? 1 : 0);
                 Workbook wb = new SXSSFWorkbook();
@@ -811,6 +812,9 @@ public class ExportCenterDownLoadManage {
 
                     request.getViewInfo().getChartExtRequest().setPageSize(Long.valueOf(extractPageSize));
                     ChartViewDTO chartViewDTO = exportContentService.findExcelData(request);
+                    if (chartViewDTO != null && chartViewDTO.getTotalPage() == 0) {
+                        chartViewDTO.setTotalPage(1);
+                    }
                     for (long i = 1; i < chartViewDTO.getTotalPage() + 1; i++) {
                         request.getViewInfo().getChartExtRequest().setGoPage(i);
                         request.getViewInfo().setExtStack(request.getViewInfo().getExtStack().stream().filter(ele -> !ele.isHide()).collect(Collectors.toList()));
@@ -1105,7 +1109,7 @@ public class ExportCenterDownLoadManage {
                 provider = ProviderFactory.getProvider(dsList.getFirst());
             }
             SQLMeta sqlMeta = new SQLMeta();
-            Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
+            Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
             Field2SQLObj.field2sqlObj(sqlMeta, allFields, allFields, crossDs, dsMap, Utils.getParams(allFields), null, pluginManage);
             WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, allFields, crossDs, dsMap, Utils.getParams(allFields), null, pluginManage);
             Order2SQLObj.getOrders(sqlMeta, dto.getSortFields(), allFields, crossDs, dsMap, Utils.getParams(allFields), null, pluginManage);
@@ -1113,6 +1117,7 @@ public class ExportCenterDownLoadManage {
             Long totalCount = datasetDataManage.getDatasetTotal(dto, replaceSql, null);
             Long curLimit = ExportCenterUtils.getExportLimit("dataset");
             totalCount = totalCount > curLimit ? curLimit : totalCount;
+            totalCount = Math.max(totalCount, 1L);
 
             Long sheetCount = (totalCount / sheetLimit) + (totalCount % sheetLimit > 0 ? 1 : 0);
             Workbook wb = new SXSSFWorkbook();

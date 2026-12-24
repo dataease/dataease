@@ -9,4 +9,6 @@ public class ExcelSourceFieldValidate {
     private String fieldType;
     /** TEXT 字段的最大长度，未设置时为空 */
     private Integer length;
+    /** 是否为主键，用于源文件预检时校验主键值重复 */
+    private Boolean primaryKey;
 }

@@ -144,9 +144,9 @@ public final class DatasetSqlPhysicalRegression {
         };
         var preview = new io.dataease.dataset.manage.DatasetDataManage() {
             boolean allowed;
-            @Override public String previewAssistantSql(io.dataease.api.dataset.dto.PreviewSqlDTO request, long deadline) {
+            @Override public AssistantSqlPreview previewAssistantSql(io.dataease.api.dataset.dto.PreviewSqlDTO request, long deadline) {
                 if (!allowed) throw new AssertionError("Rejected SQL reached preview");
-                return "PREVIEW_PASS";
+                return new AssistantSqlPreview("PREVIEW_PASS", false);
             }
         };
         var scene = new AiDatasetSqlScene(metadata, new AiQueryDialect(new EngineManage(), null),
@@ -233,7 +233,7 @@ public final class DatasetSqlPhysicalRegression {
                 + "SELECT x.\"Total\" AS sales FROM x ORDER BY sales", "PREVIEW_PASS");
         assertStatus(turn, "propose_sql", "sql", "SELECT \"NetAmount\" FROM \"Sales\".\"Orders\" "
                 + "WHERE $DE_PARAM{\"NetAmount\" = $[amount]} AND \"NetAmount\" > ${minimum} "
-                + "AND \"NetAmount\" <> $f2cde[visible]", "MANUAL_VALIDATION_REQUIRED");
+                + "AND \"NetAmount\" <> $f2cde[visible]", "parameters_invalid");
 
         String draft = "SELECT \"NetAmount\" AS subtotal FROM \"Sales\".\"Orders\"";
         var editing = scene.resolve("11", draft);

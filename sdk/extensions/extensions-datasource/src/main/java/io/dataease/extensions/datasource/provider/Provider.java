@@ -204,7 +204,11 @@ public abstract class Provider {
                     value.setDsVersion(connection.getConnection().getMetaData().getDatabaseMajorVersion());
                 }
             } catch (Exception e) {
-                if (!value.isRetainSqlFailureCause()) LogUtil.error(e);
+                if (value.isRetainSqlFailureCause()) {
+                    // No SQL has been translated yet. The driver may omit SQLState when opening a connection.
+                    DEException.throwException(new java.net.ConnectException().initCause(e));
+                }
+                LogUtil.error(e);
                 DEException.throwException(e);
             }
         }

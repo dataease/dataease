@@ -224,7 +224,7 @@ onBeforeMount(() => {
           <empty-background
             v-else
             :description="t('visualization.no_selected_component')"
-            img-type="select"
+            img-type="component"
           />
         </div>
       </div>

@@ -1,4 +1,4 @@
-按自然月汇总时，在 SELECT 和 GROUP BY 中使用同一个月份表达式。将示例中的日期列、金额列和表名替换为已核对的物理名称。
+按自然年月汇总时，在 SELECT 和 GROUP BY 使用同一个包含年份的月份表达式，避免合并不同年份的同一个月。
 
 ```sql
 SELECT {{month_bucket}} AS month_bucket, SUM(amount) AS total

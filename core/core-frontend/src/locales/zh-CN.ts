@@ -62,7 +62,7 @@ export default {
     scope_changed: '数据或使用范围已变化，请重新确认。',
     unknown_failure: '尚未确认具体原因。请联系 AI 服务管理员排查。',
     no_formula: '尚未生成公式。',
-    check_proposal: '请核对建议及校验结果后重试。',
+    check_proposal: '这条建议无法应用到草稿。',
     copy_diagnostic: '复制诊断信息',
     retry_answer: '重试',
     previous_answer: '上次回答',
@@ -86,7 +86,6 @@ export default {
     new_formula: '另写公式',
     replace_formula: '用这条建议替换当前公式？',
     detail_pass: '预览校验通过',
-    calc_manual_validation_required: '公式尚未校验。应用到草稿后，请点击「校验」。',
     calc_sql_manual: '请重新取得自定义 SQL 节点的输出字段或先保存节点，再使用计算字段助手。',
     no_preview_rows: '预览没有返回数据行，无法验证明细公式。',
     empty_preview: '预览查询成功，未返回数据行。请在有数据时核对计算结果。',
@@ -94,13 +93,13 @@ export default {
     calc_failed: '预览校验失败',
     copy_formula: '复制公式',
     unsupported_formula_function: '计算字段助手暂不支持函数 {name}。',
-    invalid_formula: '请检查字段引用、函数和公式语法。',
-    formula_execution_failed: '数据源执行此公式时失败，请检查函数参数、类型或数值运算。',
-    dataset_preview_failed: '无法预览当前数据集草稿，请检查其他字段和关联。',
-    preview_authentication_failed: '数据库认证失败，请检查数据源配置中的账号和凭据后重新校验。',
-    preview_permission_denied: '数据库拒绝执行预览，请检查数据源账号的读取权限。',
-    preview_connection_failed: '数据源连接失败，请恢复数据库连接后重新校验。',
-    preview_timeout: '数据集预览超时，请缩小查询范围后重新校验。',
+    invalid_formula: '公式或字段设置未通过校验。',
+    formula_execution_failed: '数据源执行此公式时出错。',
+    dataset_preview_failed: '当前数据集草稿预览失败，无法判断公式是否正确。',
+    preview_authentication_failed: '数据库认证失败，无法完成预览。',
+    preview_permission_denied: '数据库账号无权执行本次预览。',
+    preview_connection_failed: '预览时无法连接数据源。',
+    preview_timeout: '数据集预览超时，无法判断公式是否正确。',
     preview_unavailable: '数据集预览失败，原因尚未确认。',
     failed_preview: '上次预览的 SQL · 失败',
     successful_preview: '上次预览的 SQL · 成功',
@@ -149,13 +148,9 @@ export default {
     suggested_sql: '建议 SQL',
     sql_preview_pass: '建议 SQL（1 行预览通过）',
     sql_preview_empty: '建议 SQL（预览成功，未返回数据行）',
-    sql_preview_parameters_required:
-      '建议 SQL 需要参数值。请应用到草稿，核对参数和系统变量后点击「运行」。',
-    sql_preview_timeout: '建议 SQL 预览超时。请应用到草稿，缩小查询范围后点击「运行」。',
-    sql_preview_connection_failed:
-      '预览时无法连接数据源。连接恢复后，请将建议 SQL 应用到草稿并点击「运行」。',
-    sql_preview_failed: '建议 SQL 预览失败。请应用到草稿，检查 SQL 后点击「运行」。',
-    sql_manual_validation_required: '建议 SQL 需手动验证。应用到草稿后，请点击「运行」。',
+    sql_preview_pass_parameters_skipped: '建议 SQL（1 行预览通过）。因缺少参数而略过的条件未校验。',
+    sql_preview_empty_parameters_skipped:
+      '建议 SQL（预览成功，未返回数据行）。因缺少参数而略过的条件未校验。',
     unrun_sql: '建议 SQL（未运行）',
     mutex_accepted: '受控后台任务 {id} 已受理，请在后台任务列表查看结果。',
     mutex_execute: '受控后台结构说明',
@@ -522,10 +517,9 @@ export default {
     failure_provider_gateway_timeout: '模型网关等待服务响应超时，请稍后重试。',
     failure_calc_sql_manual:
       '请重新取得自定义 SQL 节点的输出字段或先保存节点，再使用计算字段助手。',
-    failure_calc_dialect_manual:
-      '当前执行方言暂不支持计算字段自动校验。请在计算字段编辑器中手动校验。',
-    failure_calc_canvas_manual:
-      '自动校验需要一棵由物理表或自定义 SQL 节点组成的数据集关联树。请检查数据源和画布，或在计算字段编辑器中手动校验。',
+    failure_calc_dialect_manual: '当前执行方言暂不支持计算字段自动校验。',
+    failure_calc_canvas_manual: '当前数据集的画布结构或执行模式不支持自动预览计算字段。',
+    failure_cross_unsupported: '当前数据源不支持跨源查询。',
     failure_calc_parameter_conflict:
       '多个计算字段中的同一参数使用了不同的默认值。请检查这些字段并统一参数默认值。',
     failure_calc_parameter_duplicate:
@@ -541,7 +535,7 @@ export default {
     failure_calc_field_type_mismatch:
       '字段类型与数据集画布不一致。请在数据集编辑器中核对原始字段和计算字段后重试。',
     failure_calc_fields_invalid: '数据集字段列表缺失或无效。请在数据集编辑器中检查所选字段后重试。',
-    failure_calc_field_limit: '计算字段助手最多支持 256 个字段。请减少所选字段，或手动校验公式。',
+    failure_calc_field_limit: '计算字段助手最多支持 256 个字段。请减少所选字段。',
     failure_calc_join_invalid: '助手无法核实表关联。请检查关联方式和两侧的关联字段后重试。',
     failure_calc_date_format_invalid: '助手不支持当前字段的日期格式，请检查日期格式后重试。',
     failure_interactive_queue_full: '助手繁忙，本次请求未开始，请稍后重新提交。',
@@ -578,8 +572,7 @@ export default {
     failure_invalid: 'AI 配置参数不合法。',
     failure_table_outside_task:
       '助手在本轮查询中还没有找到或确认这一步要用的表。可以换个关键词，或说明想查哪类业务数据，例如订单或客户。',
-    failure_sql_validation_failed:
-      '助手生成的 SQL 未通过校验。请明确要查询的表、字段或筛选条件后重试。',
+    failure_sql_validation_failed: '助手生成的 SQL 未通过校验。',
     failure_sql_read_query_required:
       '助手生成的 SQL 不符合单条只读查询要求。请缩小查询范围，并让助手只生成一条只读查询。',
     failure_sql_references_unverified:
@@ -1376,7 +1369,7 @@ export default {
     append_result_error: '报错',
     append_status_success: '成功',
     append_status_failed: '失败',
-    append_status_duplicate: '重复跳过',
+    append_status_duplicate: '已追加过',
     append_status_empty: '无数据',
     append_duplicate_source: '同一来源字段不可重复映射',
     append_unmatched_sheet: '「{sheet}」存在未匹配字段，请先处理差异',
@@ -1776,6 +1769,8 @@ export default {
       '例如：{\'{\'}"account": "oauth2Account", "name": "oauth2Name", "email": "email"{\'}\'}',
     saml2name:
       '例如：{\'{\'}"account": "saml2Account", "name": "saml2Name", "email": "email"{\'}\'}',
+    oidc_token_auth_method: 'Token 端点认证方式',
+    oidc_gateway_default: '沿用网关默认',
     oidc_settings: 'OIDC设置',
     test_mail_recipient: '仅用来作为测试邮件收件人',
     to_enable_ssl: '如果SMTP端口是 465 ，通常需要启用SSL',
@@ -1927,7 +1922,7 @@ export default {
     switch_success: '切换成功',
     user_name_pattern_error: "只允许数字字母以及{'@'}._-且必须数字或字母开头",
     initial_password_policy: '系统启用“禁用初始密码”时，新密码不能与系统初始密码相同。',
-    pwd_pattern_error: '8-20位且至少一位大写字母、小写字母、数字、特殊字符',
+    pwd_pattern_error: '8-35位且至少一位大写字母、小写字母、数字、特殊字符',
     special_characters_are_not_supported: '不允许特殊字符',
     phone_format: '请填写正确格式手机号',
     email_format_is_incorrect: '请填写正确格式邮箱',
@@ -5826,6 +5821,11 @@ export default {
     saved_definition: '任务保存配置',
     actual_definition: '数据库实际结构',
     actual_column_missing: '未找到对应字段',
+    repair_mappings: '恢复字段配置',
+    remove_mapping: '清理映射',
+    mapping_only_effect: '仅移除任务中的失效映射，不修改目标表',
+    confirm_mapping_repair: '我已核对恢复内容及目标字段实际容量',
+    confirm_remove_mapping: '我确认移除所列失效映射，不删除目标列',
     align_precision: '按实际精度校准配置',
     precision_alignment_help:
       '本次仅将任务中未指定的数值精度校准为数据库实际值，不修改目标表、不扩大字段容量，也不执行数据同步。请先确认实际容量满足业务需要',
@@ -6994,7 +6994,7 @@ export default {
   },
   setting_mfa: {
     identity_verified_notice: '身份已验证。请设置新密码，然后重新登录。',
-    new_password_rule: '8–20 位，须包含大小写字母、数字和特殊字符，并与当前密码不同。',
+    new_password_rule: '8–35 位，须包含大小写字母、数字和特殊字符，并与当前密码不同。',
     confirm_new_password: '确认新密码',
     save_new_password: '保存新密码',
     mfa_timeout_title: '身份验证已超时',

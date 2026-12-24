@@ -1,4 +1,5 @@
 <script lang="tsx" setup>
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { ElMessage } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
@@ -474,7 +475,8 @@ const reupload = () => {
 
 const open = async (node: any, fileData: any) => {
   datasourceId.value = node?.id || ''
-  fileName.value = fileData?.fileName || fileData?.excelLabel || ''
+  fileName.value =
+    fileData?.sheets?.[0]?.fileName || fileData?.fileName || fileData?.excelLabel || ''
   fileSize.value = fileData?.sheets?.[0]?.size || ''
   fileKey.value = fileData?.path || ''
   uploadedFileData.value = fileData
@@ -702,6 +704,9 @@ const toggleSheet = (name: string, checked: boolean) => {
 const sheetStatusText = (sheet: any) => {
   if (sheet.status === 'FAILED') {
     return sheet.errors?.[0]?.message || t('data_source.append_validation_failed')
+  }
+  if (sheet.status === 'DUPLICATE') {
+    return t('data_source.append_status_duplicate')
   }
   return t('data_source.append_check_pass')
 }
@@ -975,7 +980,11 @@ defineExpose({ open })
           />
         </div>
       </template>
-      <el-empty v-else-if="!loading" :description="t('data_source.append_nothing')" />
+      <el-empty
+        v-else-if="!loading"
+        :image="emptyStateIcons['no-data']"
+        :description="t('data_source.append_nothing')"
+      />
     </div>
 
     <template #footer>
@@ -1465,10 +1474,16 @@ defineExpose({ open })
 
 .editor-preview {
   display: flex;
-  height: 360px;
+  height: auto;
+  max-height: 200px;
   border: 1px solid #dee0e3;
   border-radius: 4px;
   overflow: hidden;
+}
+
+.editor-preview.is-empty {
+  height: 360px;
+  max-height: none;
 }
 
 .preview-scroll {

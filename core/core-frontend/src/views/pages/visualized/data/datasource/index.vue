@@ -2148,7 +2148,10 @@ const getMenuList = (val: boolean, data?: any) => {
         </template>
       </template>
       <template v-else-if="mounted">
-        <empty-background :description="t('data_source.on_the_left')" img-type="select" />
+        <empty-background
+          :description="t('data_source.on_the_left')"
+          img-type="select-left-resource"
+        />
       </template>
     </div>
     <EditorDatasource @refresh="refresh" ref="datasourceEditor"></EditorDatasource>

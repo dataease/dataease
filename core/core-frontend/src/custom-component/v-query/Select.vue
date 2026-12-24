@@ -915,12 +915,29 @@ const tagColor = computed(() => {
   return mixColor('ffffff', hexColor.substr(1), 20)
 })
 
+const singleRadioTextColor = computed(() => {
+  if (customStyle?.text) return customStyle.text
+  const background = customStyle?.background
+  if (!background) return ''
+  const hexColor = background.startsWith('#') ? background : colorStringToHex(background)
+  if (!hexColor) return ''
+  const raw = hexColor.slice(1)
+  const hex = raw.length === 3 ? [...raw].map(char => char + char).join('') : raw.slice(0, 6)
+  const r = parseInt(hex.slice(0, 2), 16)
+  const g = parseInt(hex.slice(2, 4), 16)
+  const b = parseInt(hex.slice(4, 6), 16)
+  if ([r, g, b].some(Number.isNaN)) return ''
+  return (r * 299 + g * 587 + b * 114) / 1000 < 140 ? '#ffffff' : ''
+})
+
+const getTagContainerWidth = () => (props.isConfig ? 415 : getCustomWidth())
+
 const tagWidth = computed(() => {
-  return (getCustomWidth() - 65) / 2 + 'px'
+  return (getTagContainerWidth() - 65) / 2 + 'px'
 })
 
 const tagTextWidth = computed(() => {
-  return (getCustomWidth() - 65) / 2 - 20 + 'px'
+  return (getTagContainerWidth() - 65) / 2 - 20 + 'px'
 })
 
 const activeItems = computed(() => {
@@ -1029,7 +1046,12 @@ defineExpose({
   >
     <template #default="{ item }">
       <el-radio-group v-model="selectValue">
-        <el-radio :title="item.label" :label="item.value">{{ item.label }}</el-radio>
+        <el-radio
+          :title="item.label"
+          :label="item.value"
+          :style="singleRadioTextColor ? { color: singleRadioTextColor } : undefined"
+          >{{ item.label }}</el-radio
+        >
       </el-radio-group>
     </template>
   </el-select-v2>

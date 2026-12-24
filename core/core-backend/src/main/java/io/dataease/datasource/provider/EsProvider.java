@@ -18,6 +18,7 @@ import io.dataease.utils.JsonUtil;
 import org.apache.commons.codec.binary.Base64;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.http.HttpHeaders;
+import org.apache.http.client.HttpResponseException;
 import org.apache.http.client.config.RequestConfig;
 import org.apache.http.client.methods.CloseableHttpResponse;
 import org.apache.http.util.EntityUtils;
@@ -115,35 +116,42 @@ public class EsProvider extends Provider {
             result.put("data", fetchResultData(response));
             result.put("fields", fetchResultField4Sql(response));
         } catch (Exception e) {
-            if (datasourceRequest.isRetainSqlFailureCause() && e instanceof DEException failure && failure.getCause() == null)
-                retainQueryError(failure);
+            if (datasourceRequest.isRetainSqlFailureCause() && e.getCause() instanceof HttpResponseException response)
+                retainQueryError(response);
             LogUtil.error(e);
             DEException.throwException(e);
         }
         return result;
     }
 
-    // HttpClientUtil embeds the response body in the existing manual preview error.
-    private static void retainQueryError(DEException failure) {
-        String message = failure.getMessage();
-        int json = StringUtils.indexOf(message, '{');
-        if (json < 0) return;
+    private static SQLException statusError(int status) {
+        return switch (status) {
+            case 401 -> new SQLInvalidAuthorizationSpecException(null, "28000");
+            case 403 -> new SQLException(null, "42501");
+            case 408, 504 -> new SQLTimeoutException();
+            default -> null;
+        };
+    }
+
+    private static void retainQueryError(HttpResponseException failure) {
         try {
-            var response = JsonParser.parseString(message.substring(json)).getAsJsonObject();
-            if (response.get("status").getAsInt() != 400) return;
-            var cause = queryError(response.getAsJsonObject("error"));
-            if (cause != null) failure.causedBy(cause);
+            int status = failure.getStatusCode();
+            var cause = status == 400
+                    ? queryError(JsonParser.parseString(failure.getReasonPhrase()).getAsJsonObject().getAsJsonObject("error"))
+                    : statusError(status);
+            if (cause != null) failure.initCause(cause);
         } catch (RuntimeException ignored) {
             // Leave non-query responses unchanged.
         }
     }
 
-    private static SQLSyntaxErrorException queryError(JsonObject error) {
+    private static SQLException queryError(JsonObject error) {
         String reason = error.has("reason") && error.get("reason").isJsonPrimitive() ? error.get("reason").getAsString() : null;
         return switch (error.get("type").getAsString()) {
             case "parsing_exception" -> new SQLSyntaxErrorException(reason, "42601");
             case "verification_exception" -> new SQLSyntaxErrorException(reason, "42000");
-            default -> null;
+            case "timeout_exception" -> new SQLTimeoutException();
+            default -> new SQLException(reason);
         };
     }
 
@@ -181,9 +189,8 @@ public class EsProvider extends Provider {
             String body = queryBody(es, request.getQuery(), 1, config);
             try (var response = (CloseableHttpResponse) HttpClientUtil.postWithHeaders(endpoint, body, config)) {
                 int status = response.getStatusLine().getStatusCode();
-                if (status == 401) throw new SQLInvalidAuthorizationSpecException(null, "28000");
-                if (status == 403) throw new SQLException(null, "42501");
-                if (status == 408 || status == 504) throw new SQLTimeoutException();
+                var statusFailure = statusError(status);
+                if (statusFailure != null) throw statusFailure;
                 String json = response.getEntity() == null ? "" : EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8);
                 var result = JsonParser.parseString(json).getAsJsonObject();
                 if (result.has("error")) {

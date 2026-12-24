@@ -272,7 +272,9 @@ public class ExcelExportContentService {
                 Row row = detailsSheet.createRow(rowIndex);
                 Object[] rowData = details.get(i);
                 if (rowData != null) {
-                    for (int j = 0; j < rowData.length; j++) {
+                    // 分页方言/插件可能附加 ROWNUM 等内部列，只导出表头声明的列。
+                    int exportColumnCount = header == null ? rowData.length : Math.min(rowData.length, header.length);
+                    for (int j = 0; j < exportColumnCount; j++) {
                         Object cellValObj = rowData[j];
                         if (mergeHead && j == rowData.length - 1 && (cellValObj.getClass().isArray() || cellValObj instanceof ArrayList)) {
                             Object[] detailRowArray = ((List<Object>) cellValObj).toArray(new Object[((List<?>) cellValObj).size()]);

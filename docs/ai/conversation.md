@@ -57,7 +57,9 @@ SQL 和计算字段编辑器按事件序号展示模型正文与实际工具步�
 
 模型用 `propose_sql` 或 `propose_calc_field` 交付正式建议。需求明确时直接提交，正文解释卡片实际采用的写法和工具返回的校验状态。若另一种处理方式会改变业务结果，先说明差异，作者选定后再提交相应版本。
 
-默认在生成可应用卡片后结束，包括需手动验证的 SQL 和公式。需要在卡片生成后解释或追问时，提交工具可传 JSON 布尔值 `followUp=true`。带卡片的已完成回答也可在末段用选择问句或「请选择：」引出连续编号的选项。点击选项会发起一轮追问，应用卡片仍由作者单独操作。工具参数纠错遵循该工具声明的类型，字符串参数必须含有非空白字符。运行中的 `suggestions` 可直接取得已生成的卡片，`result.text` 保留末段正文。
+生成可应用的建议卡后默认结束回答。提交工具传入 JSON 布尔值 `followUp=true` 可继续解释或追问。已完成的回答可在末段用选择问句或「请选择：」引出连续编号的选项。点击选项发起追问，应用卡片由作者单独操作。
+
+工具参数纠错遵循声明的类型，字符串必须含非空白字符。运行中的 `suggestions` 可直接取得已生成的卡片，`result.text` 保留末段正文。
 
 STOMP 订阅 `/app/ai/conversation` 时，服务端向该连接的订阅返回一次性凭据。
 浏览器调用
@@ -163,13 +165,13 @@ SQL 和计算字段助手默认自动判断生成依据，作者可以直接提�
 
 点击快捷选项时，编辑器随追问发送 `choice`，记录原回答号、选项号和选项文字。服务端核对上一轮回答和文字来源。选项号由编辑器报告，只用于理解答复。手输相同文字时省略 `choice`。旧客户端仍可按原文参与对话。
 
-选回建议时，模型可取得本轮依据全文。后续有引用的追问也可带上此前选用的建议，超过 2048 字符时该补充信息只留编号和省略标记。取消指定仍可沿用早先澄清的业务口径。历史正文、示例及普通回复均不能赋予应用、运行或保存权限。
+选回建议时，模型可取得本轮依据全文。`generationBasis` 标明来源和版本。追问同一份建议时，优先使用本轮 SQL 或公式全文。另附的 `selectedSuggestion` 描述此前选用的建议，超过 2048 字符时只留编号和 `textOmitted` 标记。只有所问版本的全文确实缺失且影响判断时，才请作者选回该建议。取消指定仍可沿用早先澄清的业务口径。历史正文、示例及普通回复均不能赋予应用、运行或保存权限。
 
 ## 编辑器提示词与回答语言
 
 服务端在受理每轮时从请求的 `Accept-Language` 读取界面语言，拼装编辑器共享提示词、当前场景指令、回答语言规则和已授权的业务输入。提示词要求依次采用作者本轮、当前话题、整段对话的语言要求，同一范围取最近一次。没有适用要求时使用本轮界面语言。一次性要求只对原回答有效，换题当轮起舍弃旧话题要求。模型根据作者原话判断范围和话题是否延续。业务工具的校验续调沿用本轮上下文。
 
-给模型的固定指令用中文编写，集中维护在 [ai/prompts](../../core/core-backend/src/main/resources/ai/prompts) 的 UTF-8 Markdown 文件中。编辑器共用的澄清和步骤引用规则在 `editor-shared.md`，回答语言规则和界面语言一起放在 [conversation.md](../../core/core-backend/src/main/resources/ai/prompts/conversation.md)，SQL 和计算字段的场景指令分别在 `editor-dataset-sql.md` 和 `editor-calc-field.md`。数据源语义、表关联、模型连接测试及演示场景各自使用对应的资源。
+两个编辑器的固定指令集中在 [ai/prompts](../../core/core-backend/src/main/resources/ai/prompts) 的 UTF-8 Markdown 文件中。`editor-shared.md` 负责历史引用、业务澄清、正式建议和纠错原则。[conversation.md](../../core/core-backend/src/main/resources/ai/prompts/conversation.md) 提供语言规则。`editor-dataset-sql.md` 和 `editor-calc-field.md` 分别说明如何使用当前编辑器的依据和判断校验结果。模型结合问题、上下文和工具反馈决定是否补查、修正或解释，只追问影响结果且无法确定的信息。
 
 旧版数据源插件只提供标识符和日期的正文。两篇专题的标题和读取条件由数据源 SDK 随包提供，维护在 [legacy-dialect](../../sdk/extensions/extensions-datasource/src/main/resources/ai/prompts/legacy-dialect) 的 UTF-8 Markdown 文件中。
 
@@ -200,11 +202,9 @@ SQL 和计算字段助手默认自动判断生成依据，作者可以直接提�
 AI 生成和人工保存的表说明、字段说明都可以参与检索。助手在本轮范围内读取表的实时字段，核对访问权限、登记状态和可用性。整表读取和按名读取都只附加名称、物理类型仍匹配的字段说明。业务名称、说明和明确的取值含义可用于判断口径。
 每条 SQL 建议的「用表与字段依据」只展示本条建议实际用到的依据。字段说明可能来自 AI 或人工，界面统一标为「字段说明」。
 
-同源 JOIN 可以使用有效的登记关联，包括 AI 生成的关联。工具核对两端表和每一对物理键。只有一条可用路径时返回 `REGISTERED`，存在多种角色时返回 `CLARIFY_ROLE` 并请作者选择。没有可用路径时返回 `NO_REGISTERED_PATH`，需要推断连接键时先请作者确认。追问历史步骤时，服务端将旧结果 `CONFIRMED`、`NO_CONFIRMED_PATH` 分别映射到对应的新名称，保留原始记录。状态只描述当时的读取结果。
-单源模式使用实际执行引擎的方言，跨源模式使用 Calcite；一个 SQL 节点始终绑定一个选中数据源。
-跨库关联由作者在数据集画布上配置。
+同源 JOIN 核对两端表结构和结果粒度，作者已明确给出的连接条件可以沿用。需要查登记关联时，`read_relations` 核对两端表和每一对物理键。AI 生成和人工维护的有效关联都可使用。只有一条可用路径时返回 `REGISTERED`。多种角色对应 `CLARIFY_ROLE`，已有口径不足以区分时请作者选择。`NO_REGISTERED_PATH` 表示没有可用登记路径，需要推断连接键时先请作者确认。追问历史步骤时，服务端将旧结果 `CONFIRMED`、`NO_CONFIRMED_PATH` 分别映射到对应的新名称，保留原始记录。状态只描述当时的读取结果。
 
-编辑器向模型提供可用系统变量的显示名。匹配本轮数据源、模式和草稿的 SQL 参数配置随会话固定，仅供服务端绑定预览参数。正式编辑器手动运行时，服务端签发一份 10 分钟内有效的预览凭据，绑定运行标识、数据源版本、执行模式、展开前的 SQL、草稿版本、参数摘要和作者身份。追问时复查运行依据和数据源读取权限。若当前草稿版本、数据源和执行模式与该次预览一致，服务端可在 `manualPreview` 的结果分类旁附上签名内的 `databaseError`。旧凭据没有具体报错时仍可核验分类。手动跨源查询在读取结果行时失败，服务端会保留驱动异常链，并在能确认具体执行引擎时使用其错误码。手动运行沿用原来的报错文案。原始驱动异常、预览明细和参数实值不进入模型。作者粘贴的报错只作为线索。凭据缺失、过期或不匹配时，预览标为 `UNVERIFIED`，不能据此判断执行结果。历史回答保留提问时核实的结果分类、预览版本、来源和 SQL 摘录。中断后仍可追问当时的失败。历史结论不证明新草稿运行结果，也不能代替新预览凭据。助手仍可在这次预览的原目标内，依据所选 SQL 和本轮获准读取的资料独立查证。解释时区分已确认的事实、可能原因和待核对条件。
+每个 SQL 节点绑定一个数据源，跨库关联由作者在数据集画布上配置。
 
 正式抽屉的浏览器回归入口为 `npm --prefix tests/browser test -- --config=playwright.dataset-sql-assistant.config.cjs`。用例从数据集编辑界面打开真实抽屉，使用合成 API 响应。后端会话与工具行为通过 `tests/ai-service/run.py --recovery-tools` 的受控模型 HTTP 链路验证，依赖准备见下方 AI 服务验证说明。
 
@@ -216,7 +216,9 @@ flowchart TD
     Ask --> Bound{"本轮是否绑定数据源？"}
     Bound -->|否| General["回答通用问题，或请作者选择数据源"]
     General --> Ask
-    Bound -->|是| Check["核对数据源权限并确定执行方言<br/>按需读取表与字段说明、登记关联和方言资料"]
+    Bound -->|是| Mode{"已授权的数据源支持当前模式？"}
+    Mode -->|否| Refused["说明跨源限制，保留输入和历史"]
+    Mode -->|是| Check["确定执行方言<br/>按需读取表与字段说明、登记关联和方言资料"]
     Check --> Intent{"本轮需要什么？"}
     Intent -->|解释已有 SQL| Explain["展示解释"]
     Intent -->|表或业务口径不明确| Clarify["请作者选择候选表或确认口径"]
@@ -229,9 +231,9 @@ flowchart TD
     Invalid -->|补查| Check
     Invalid -->|解释或追问| Explain
     Invalid -->|重新提交| Propose
-    ReadOnly -->|是| CheckPreview{"按自定义 SQL 运行逻辑只读预览一行"}
-    CheckPreview -->|确认查询错误| Invalid
-    CheckPreview -->|通过、无数据或需手动验证| Suggest["展示 SQL 建议、预览状态和表列依据"]
+    ReadOnly -->|是| CheckPreview{"核对参数并按当前模式预览一行"}
+    CheckPreview -->|参数写法错误、查询报错或预览失败| Invalid
+    CheckPreview -->|预览成功或无数据| Suggest["展示 SQL 建议、预览状态和表列依据"]
     CheckPreview -->|权限失效| Denied["停止交付建议"]
     Suggest -->|基于此建议追问| Ask
     Suggest -->|作者点击应用| Apply["如需覆盖草稿或跨数据源复制，先请作者确认"]
@@ -242,7 +244,18 @@ flowchart TD
     Preview -->|运行失败后追问| Ask
 ```
 
-作者点击「运行」得到的手动预览与助手核验建议时的单行预览分开处理。符合[自动判断条件](#自动判断顺序)的失败预览可作为追问依据。助手收到运行当时的 SQL、数据源、模式和结果状态，预览结果行留在编辑器内。手动预览返回前更改草稿或参数，编辑器会舍弃该次结果并提示重新运行。已发出的提问仍使用发问时固定的内容。
+### 手动运行后的追问
+
+作者点击「运行」的结果与助手的单行预览分开记录。符合[自动判断条件](#自动判断顺序)的失败预览可作为追问依据。若结果返回前草稿或参数已变，编辑器舍弃该次结果并提示重新运行。已发出的提问仍使用发问时的内容。
+
+手动运行时，服务端签发有效期 10 分钟的预览凭据，绑定运行标识、数据源版本、执行模式、展开前的 SQL、草稿版本、参数摘要和作者身份。追问时复查读取权限和凭据。
+
+- 凭据核验通过后，`manualPreview` 提供结果分类。仅当当前草稿版本、数据源和执行模式与该次运行一致时，才附上凭据中已有的[预览诊断](#预览诊断)（`databaseError`）。
+- 凭据缺失、过期或与该次运行不匹配时，结果标为 `UNVERIFIED`。
+
+历史回答保留当时核实的分类、预览版本、来源和 SQL 摘录。中断后仍可追问原目标的失败，历史记录不能证明新草稿的执行结果。
+
+作者粘贴的报错是排查线索。模型结合本轮 `sqlBasis` 的 SQL 全文和已授权资料分析，区分已核实的结果和可能原因。分页包装和方言转换可能使报错中的符号、位置与草稿不同。
 
 ### 一条 SQL 建议在代码中如何生成
 
@@ -254,7 +267,11 @@ sequenceDiagram
     participant S as AiDatasetSqlScene 及其工具
 
     E->>C: 以 dataset-sql 场景提交问题和编辑上下文
-    C->>S: 解析本轮数据源、执行方言和可用工具
+    C->>S: 核对数据源权限和执行模式
+    break 数据源不支持跨源
+        S-->>C: cross_unsupported
+        C-->>E: 说明限制，保留历史和输入
+    end
     C->>M: 发送场景指令、会话历史、问题和工具定义
     loop 按需读取本轮所需的依据
         M->>C: 请求查表、查字段、查关系或读取方言指南
@@ -271,7 +288,7 @@ sequenceDiagram
         alt 方言未适配
             S-->>C: UNSUPPORTED_DIALECT
             C->>M: 返回方言限制
-        else 只读或物理表范围检查失败，或预览确认查询错误
+        else 候选未通过检查或预览失败
             S-->>C: INVALID
             C->>M: 在纠正预算内反馈原因，模型可解释、追问、补查或重提
         else 通过本轮核对
@@ -286,9 +303,11 @@ sequenceDiagram
     end
 ```
 
-服务端按节点的实际执行引擎选择方言。跨源节点使用 Apache Calcite。单源直连 MySQL 和 PostgreSQL 分别使用各自的方言，Excel 和 API 等导入源取当前配置的数据引擎。单源插件可声明兼容的基础方言。独立方言插件和旧插件可依据注册的标识符定界符与授权物理表生成建议，并通过插件自己的查询入口预览。无法确定大小写折叠规则时，使用定界符按元数据原名逐段引用。无法核对标识符、内置方言尚未适配或插件方言声明无效时返回 `UNSUPPORTED_DIALECT`。[场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-dataset-sql.md) · [执行方言选择](../../core/core-backend/src/main/java/io/dataease/ai/dialect/AiQueryDialect.java)
+服务端按[实际执行引擎](../../core/core-backend/src/main/java/io/dataease/ai/dialect/AiQueryDialect.java)选择方言。跨源使用 Apache Calcite，单源直连使用原生方言，Excel 和 API 等导入源使用配置的数据引擎。[单源插件](plugin-dialect.md)可声明基础方言，也可按注册的定界符和授权物理表生成建议。大小写折叠规则不明时，按元数据原名逐段加定界符。无法核对标识符、内置方言未适配或插件声明无效时，工具返回 `UNSUPPORTED_DIALECT`。详见[场景指令](../../core/core-backend/src/main/resources/ai/prompts/editor-dataset-sql.md)。
 
-两个编辑器可以直接起草常规投影、筛选或算术。遇到专有函数、版本差异、容易产生歧义的运算，或已有校验反馈指向方言问题时，通过 `list_dialect_topics` 查询本次执行方言的目录。目录分页，仅返回 ID、标题和读取条件。模型用 `read_dialect_guide` 按 ID 取单篇正文。DataEase 的粒度、关联及参数等通用示例由 `read_sql_guide` 提供。
+两个编辑器可以直接起草常规投影、筛选或算术。涉及专有语法、版本差异、易算错的口径或方言报错时，先复用本轮已取得的资料。已知当前方言的专题 ID 可直接用 `read_dialect_guide` 读取。需要定位专题时，用 `list_dialect_topics` 分页检索 ID、标题和读取条件。遇到 `UNKNOWN_TOPIC` 时先核对已有目录，需要更多线索再换词或翻页。
+
+`read_sql_guide` 提供 DataEase 的粒度、关联及参数等示例。`monthly` 会按方言能力附带 `date` 专题或月份表达式示例。已有资料足够区分跨年同月时，无需再次请求日期专题。
 
 在 [内置方言目录](../../core/core-backend/src/main/resources/ai/prompts/dialects) 的 `<执行引擎类型小写>/topics/<id>.md` 新增 UTF-8 文件即可发布一个专题。ID 以小写字母开头，可含小写字母、数字和短横线，最长 96 字符。首个非空行写 `# 标题`（最多 128 字符），下一非空行写 `> 何时读`（单行，最多 384 字符），随后写正文。每篇最多 8 KiB，函数的别名也可通过正文检索。已有按月 SQL 模板使用同方言目录的 `month-bucket.sql` 表达式，日期正文以 `{{month_bucket}}` 引用。
 
@@ -314,27 +333,69 @@ sequenceDiagram
 
 已读字段为作者提供建议依据。服务端按需从查询中提取有把握的字段与关联，缺少字段说明时仍可预览。日期单位、函数、字段和别名解析、通配符展开、类型及分组是否合法由实际查询引擎判断。
 
-自动预览复用自定义 SQL「运行」的参数处理、方言转换和数据源选择。所有可查询的内置数据源和已注册插件都从当前节点的 [Provider](../../sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/provider/Provider.java) 进入预览。导入源使用配置的数据引擎，跨源节点按 Calcite 模式处理。跨源常量查询没有 `FROM` 时跳过表名限定。直连查询先清理分页模板，再插入原始 SQL。助手和手动查询重排 `WITH` 时保留引号内的连续空格。转换标识符的反引号时，保留字符串常量里的反引号。需要排序才能分页的方言会先读取输出字段。助手检查危险调用，在参数展开后及每次向 Provider 提交查询前检查单条只读语句，并传递执行期限。
+#### 跨源检查
 
-参数以提问时的编辑器草稿为准。作者应用建议后，编辑器按名称和大小写保留参数。参数缺少默认值、大小写不一致或存在同名歧义时，服务端不执行预览。只有在无需执行候选 SQL 就能核实表引用时，助手才提供可应用的建议并提示手动验证。若省略限定名后无法核实目标表，助手须先补全表引用。没有参数时沿用只包含 SQL 的草稿版本，有参数的草稿不能关联缺少参数快照的后台任务。
+开启跨源开关后，即使画布只有一个数据源，也按 [ProviderFactory.isCalciteDatasource](../../sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/factory/ProviderFactory.java) 检查。Elasticsearch（ES）和插件数据源仅支持单源。SQL 编辑器检查当前节点，计算字段和数据集预览检查整棵关联树。
 
-助手在查询外层限制一行，不改写作者的 SQL 草稿，不保存结果，也不写手动运行记录。手动「运行」仍按原入口预览最多 100 行。支持显式只读事务的内置连接还会开启只读事务并在结束时回滚。如果只读事务启动失败，助手不会改用普通连接重试。ES 使用标准 SQL 端点，当前仅能自动预览无需绑定参数的直连查询。其他直连 JDBC 查询在驱动支持时设置只读提示并在结束后恢复。提示可能被驱动忽略。其他跨源连接和插件默认复用各自的查询实现。单行限制约束返回行数，聚合、排序等仍可能扫描大量数据。
+- 运行 SQL、校验公式或预览数据集时，提示指出不支持跨源的数据源，本次查询和并行总行数查询均不执行。提示本身不清空已有预览结果。选择数据源、切换模式、拖拽和保存不受影响。
+- 两个助手在创建会话时检查已授权的数据源。不支持跨源时，对话区说明原因和处理方式，保留历史问答、上下文、建议、引用和输入。调用记录显示「请求未受理」和 `cross_unsupported`，不调用模型或生成建议卡。
 
-`PREVIEW_PASS` 表示本次预览取到一行，`NO_PREVIEW_ROWS` 表示执行成功但没有数据行。两者都只反映本次预览。[预览异常分类](../../core/core-backend/src/main/java/io/dataease/ai/support/AiPreviewFailure.java) 检查业务错误码、驱动异常类型、SQLState 和实际执行引擎的错误码，同时读取 JDBC 次级异常。认证或权限拒绝时停止交付。直连分页模板转换或只读事务初始化失败时，助手优先识别拒绝、超时和连接异常，不要求模型修改尚未执行的候选语句。确定的语法、函数、类型或引用错误按类别反馈给模型纠正。若能保留查询引擎的具体描述，工具在本轮反馈中附上 `databaseError`，例如 `error building [CONCAT]: expects exactly two arguments`。JDBC、插件和跨源查询共用这一处理，ES 从 SQL 响应中保留错误原因。无法确认可披露的描述时沿用原分类。原始异常、参数值和查询结果行不传给模型。建议卡及历史工具摘要不增加报错详情。
+#### 单行预览
 
-表引用已核实后，若参数缺失、连接异常、超时或无法保证受控预览，草稿标为 `MANUAL_VALIDATION_REQUIRED`。已知的参数缺失、超时、连接失败等原因由 `sqlValidationReason` 传递，界面据此提示下一步，旧记录保留 `NOT_RUN`。
+助手复用 SQL 编辑器的参数处理、方言转换和 [Provider](../../sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/provider/Provider.java) 选择逻辑，在查询外层限制一行，不改写草稿、不保存结果、不写手动运行记录。手动「运行」最多预览 100 行。聚合、排序仍可能扫描大量数据。
+
+- 直连查询先转换分页模板，再插入候选 SQL。需排序才能分页的方言先读取输出字段。跨源常量查询没有 `FROM` 时跳过表名限定。重排 `WITH` 和转换反引号时保留字符串内的空格和反引号。
+- 助手检查危险调用，在参数展开后及每次提交查询前核对单条只读语句，并传递执行期限。
+- 支持显式只读事务的内置连接在结束时回滚。跨源查询在对应物理连接上设置事务。Impala 跳过 JDBC 只读切换，其他直连 JDBC 查询在驱动支持时设置只读提示，结束后恢复。
+- 驱动无法设置只读时，助手记录警告，在同一连接上继续单行预览。只读事务指令失败时先回滚。认证或权限拒绝、连接故障、超时及回滚失败仍会中止预览。校验结果以实际查询为准。
+- ES 通过标准 SQL 端点预览无需绑定参数的直连查询。其他跨源连接和插件复用各自的查询实现。
+
+#### 参数缺值
+
+模型可见系统变量的显示名。参数配置按提问时的数据源、模式和草稿固定，仅供服务端绑定。应用建议时按名称和大小写保留参数。无参数时草稿版本只包含 SQL，有参数时不能关联缺少参数快照的后台任务。
+
+助手沿用编辑器的参数解析和预览逻辑。打开会话时，编辑器通过可选的 `systemVariableIds` 传入显示名到标识的映射，服务端在预览副本中转换名称，按当前身份解析系统变量。模型只从变量列表获得显示名。
+
+- 普通参数有默认值时按设置绑定，缺值时按编辑器规则跳过对应条件。缺值的可选 `$DE_PARAM{...}` 块按真处理，与其他条件用 `OR` 连接时可能使整组为真。
+- 预览成功且实际跳过了条件时，工具返回 `reason=parameters_skipped`，建议卡和过程提示该条件未验证。保留建议原文中的参数和系统变量显示名，应用时不写入预览值。
+- 混用两种参数写法、参数名为空、系统变量无法识别或可选条件没有参数时，返回 `INVALID / parameters_invalid`，由模型修正重验。
+
+#### 预览诊断
+
+SQL 建议、手动运行追问和计算字段共用[预览异常分类](../../core/core-backend/src/main/java/io/dataease/ai/support/AiPreviewFailure.java)。先核对执行阶段，再检查业务错误码、异常类型、SQLState 和实际引擎的错误码。
+
+- 认证或权限拒绝时停止交付。JDBC 取连接、Calcite 向物理池借连接、计算字段读取数据库版本或 ES 连接失败时，不把连接信息当作查询报错。
+- 连接失败、预览超时、事务恢复失败、分页模板转换或参数绑定异常时，SQL 工具返回 `INVALID / preview_failed`。模型根据原因判断能否修正重验，无法修正时说明限制，不要求作者手动执行确认。
+- 引擎拒绝查询时，即使错误码未知（`VALIDATION`），也反馈可披露的原文。手动跨源查询读取结果行失败时保留驱动异常链，能确定引擎时使用其错误码。ES 仅从查询接口的 HTTP 400 响应提取诊断。
+
+`databaseError` 按顺序保留多行报错和 JDBC 后续异常（`getNextException()`），合计最多 512 个字符。排除连接凭据、内部配置、系统附加的执行 SQL 和堆栈，跨源内部别名替换为 `<schema>`。没有可用详情时只反馈失败事实和已知类别。
+
+引擎回显的业务值（含 `DATA` 类转换错误）可能进入模型请求、手动预览凭据和审计记录。程序不猜测或遮蔽这些值，也不另外发送异常对象、查询结果行、绑定参数或系统变量的值。建议卡和历史工具摘要不保留具体报错。
+
+两个助手在预算内补查、修正并重验，或解释已知原因、已尝试的修正和剩余限制。跨源错误要区分候选内容与执行器附加的定界符、表前缀、分页和排序。不能用单源结果代替跨源预览，也不要求作者重复运行或回传错误。
+
+#### SQL 建议的交付条件
+
+| 工具结果 | 交付行为 |
+| --- | --- |
+| `PREVIEW_PASS`、`NO_PREVIEW_ROWS` | 本次查询成功，分别表示取得一行或没有样本。建议可应用。 |
+| `INVALID` | 检查未通过或引擎拒绝查询。直连或跨源预览不可用时返回 `INVALID / preview_failed`。纠错次数耗尽也不交付失败候选。 |
+
+旧记录保留 `NOT_RUN`。无法识别的校验结果在界面中不可应用。
 
 若单源 SQL 省略了已配置的限定名，且在确认目标表之前发生数据源连接失败或超时，工具返回 `INVALID / namespace` 和 `expectedTableReference`，并在 `reason` 中保留 `CONNECTION` 或 `TIMEOUT`。这表示核对未完成，不能据此判定表名错误或越权。该建议不可应用。[预览与错误分类](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlValidation.java)
 
 通用 `sql` 场景注册了另一个同名工具，使用静态校验器的 `PASS` 作为可应用条件。[建议核对](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlProposal.java) · [依据提取](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlEvidence.java) · [通用 SQL 工具定义](../../core/core-backend/src/main/java/io/dataease/ai/tool/sql/AiSqlTools.java)
 
-只读工具返回 `INVALID` 且结果无需留作失败候选时，模型可用新调用编号重新提交相同参数。例如，读表因超出本轮范围被拒后，检索命中该表即可重新申请读取。SQL 因目标表不在本轮范围被拒时，可以检索目标表并重新提交。服务端按本轮证据重新校验。预览成功、无数据和明确标注需手动验证的建议可以回填。`INVALID` 候选不可应用。若已核对的表使用了错误限定名，或省略已配置的限定名后无法确认目标表，工具向模型返回按当前执行模式和方言逐段引用的 `expectedTableReference`，供修正后重新校验。模型纠正受已有次数、请求预算和期限约束，与连接等技术故障的重试分别计数。已保留的公式失败结果和可能有副作用的调用沿用原有重复调用限制。
+只读工具返回 `INVALID` 且无需保留失败候选时，模型可补充依据，用新调用编号重提。例如先检索超出本轮范围的表，再按相同参数申请读取。限定名有误或省略后无法确认目标表时，工具提供按当前方言逐段引用的 `expectedTableReference`。服务端按新证据重新校验。
+
+模型纠错受次数、请求预算和期限约束，与技术故障重试分别计数。需保留的失败候选和可能有副作用的调用仍受重复调用限制。
 
 ## 数据集计算字段助手
 
 作者只问含义时，助手可以直接解释本轮引用的公式。正文中的完整示例可复制，可能未经校验。生成或修改公式时，模型通过 `propose_calc_field` 提交候选。建议卡按工具结果提供操作，正文中的说法不改变校验状态。作者可以只收到卡片，也可以同时看到说明。
 
-作者新建或编辑数据集计算字段时，计算字段抽屉与 SQL 编辑器均按 `/ai/availability` 的结果显示助手入口。提问时服务端检查数据源读取权限、已有数据集的管理权限或新建数据集的目标目录权限。画布须由物理表或自定义 SQL 节点组成一棵关联树。助手按当前执行方言读取专题，服务端核对公式结构并绑定已授权字段和参数，符合自动预览条件的公式由实际执行引擎校验。已绑定但超出自动预览范围的公式标为「需手动校验」，作者可以回填草稿后使用编辑器的「校验」按钮。语法无法绑定、字段未授权或画布未就绪时，助手提示当前限制。
+两个编辑器按 `/ai/availability` 显示助手入口。提问时，服务端检查数据源读取权限、已有数据集的管理权限或新建数据集的目标目录权限。画布须由物理表或自定义 SQL 节点组成一棵关联树，并通过[跨源检查](#跨源检查)。
 
 助手只使用当前可见且允许引用的字段。表说明和字段说明分别优先采用数据集草稿中的内容，AI 生成和人工保存的说明都可以使用。只有对应说明整体为空且能核实物理表来源时，才回退到该数据源的登记说明。例如，草稿里已有字段取值含义但缺少表说明时，沿用草稿中的字段定义，只从数据源补充表说明。自定义 SQL 输出和计算字段使用数据集自身定义。读取过程不会写回说明。
 
@@ -346,17 +407,47 @@ sequenceDiagram
 - 计算字段是查询中的一个表达式。助手按当前可见的 `fields[].reference` 绑定字段与本字段参数，手写公式按编辑器传入的 ID 核对引用。每条公式只能直接使用自己声明的参数。引用其他计算字段时，按被引用字段的声明核对其参数。图表可以覆盖已声明参数的值。两者以及图表校验和查询构造共用[计算字段校验器](../../core/core-backend/src/main/java/io/dataease/engine/calc/CalcFieldValidator.java)。服务端对解析副本检查单个表达式的边界，拒绝未绑定的列、未知引用、子查询、注释、语句拼接和危险调用。除绑定引用外，保留原表达式的大小写、空白和字面量。文本常量还需遵守[编辑器占位符约束](../../core/core-backend/src/main/resources/ai/prompts/editor-calc-field.md)。
 - 例如 `CASE WHEN [状态] LIKE '%取消%' THEN 0 ELSE CAST([单价] AS DECIMAL(18,4)) END` 中的条件、类型和精度随表达式提交。普通零参数函数也可进入预览。结构解析无法确认边界时，即使某个数据库可能接受该写法，也不直接拼入查询。
 
+手写公式和助手建议都可以使用数据源的原生函数。例如在支持该语法的引擎上，`TIMESTAMPDIFF(HOUR, [开始时间], [结束时间])` 中的 `HOUR` 保持原样，两个时间字段仍要按引用规则绑定。关闭助手不影响手动预览和保存。
+
+像 `HOUR` 这样单独作为函数参数的单词可能被解析成列名。对于同时带有其他值表达式的普通函数，服务端按内层查询实际输出的列名核对这些参数。编译时逐项记录输出名，有别名时记录别名，直接输出物理列时记录物理列名。内置数据源和插件共用这一规则。例如，物理列名为 `hour`，内层将它输出为 `f_123` 时，参数 `HOUR` 与它没有冲突。直接输出 `hour` 时，两者重名。
+
+核对时忽略大小写。参数与输出列重名、使用内部别名（如 `s_a_11`）或无法确认完整输出范围时，仍拒绝这种写法。
+
+手动预览、保存校验和助手都在编译前恢复已有字段的输出别名。即使草稿省略了别名，仍以已保存的名称为准。新字段沿用原有的别名生成规则。
+
+列权限会改变助手可读的字段。服务端在裁剪画布前按编译器的命名规则记录原画布已勾选的输出名，仅用于检查重名。例如，原画布输出了受限列 `hour`，助手复核含 `HOUR` 的公式时，和手动校验、保存一样拒绝重名参数。原画布未勾选该列时，它不参与重名判断。若已勾选的存量计算字段也被禁用或脱敏，服务端仍检查其中的独立参数。受限字段和公式不会进入模型的字段列表或助手预览查询。
+
+独立保存图表计算字段时，服务端沿实际引用链逐层校验数据集和图表公式，每层只能使用自身声明的计算参数。只有当前公式或其依赖包含独立参数时，才在写事务开始前编译一次查询，核对全部相关参数。图表取数时，仍根据当次实际查询的输出列重新校验。这些检查在关闭助手后同样生效。
+
+服务端不按函数、单位或参数位置改写公式。直连与跨源的执行引擎可能支持不同的写法，整数相除的结果也可能不同。需要换算为天并保留小数时，可用 `/ 24.0` 并核对实际预览值。执行引擎拒绝语法时，手动预览返回错误，助手按[预览异常分类](../../core/core-backend/src/main/java/io/dataease/ai/support/AiPreviewFailure.java)处理可修正的错误。
+
 计算字段用作行权限条件、图表自定义筛选或外部筛选时，查询构造会将整条公式用括号括起，再和筛选值比较。公式中的 `AND`、`OR` 只影响字段本身的值。直连和跨源查询都遵循这条规则。
 
-计算字段助手在草稿副本中检查同一画布的其他字段、已保存的 SQL 节点和引用链，复用编辑器的查询构造。助手最多预览一行，手动校验和数据集保存沿用原来的预览行数和权限流程。候选与常量复检共用单行查询保护。跨源画布按数据源分别使用可用的只读事务，查询结束后归还连接。初始化失败时按当前连接所属引擎分类。
+### 计算字段预览与应用
 
-查询成功时，明细值为 `NULL`、空文本或零行均可应用，零行时提示没有样本。助手和手写编辑器只对本次校验目标展开后的公式按完整函数名识别聚合，同一画布的其他字段沿用普通查询的判断方式。`BIT_COUNT` 和 `bitCount` 会实际执行。`COUNT` 等聚合公式在明细预览中整式替换为占位值。此时引擎未验证公式内部的函数签名、类型和方言语法，需在图表的实际分组粒度下核对。模型仅收到校验状态和原因。依赖需手动校验的 SQL 节点，或无法建立受控预览时，已安全绑定的公式可按原有条件返回 `MANUAL_VALIDATION_REQUIRED`。
+助手在草稿副本中核对其他字段、SQL 节点和引用链，复用编辑器的查询构造。未保存的 SQL 节点通过输出字段核验和执行前检查后，也可以用原 SQL 和参数校验公式。候选与常量对照共用[单行预览](#单行预览)保护。手动校验和保存的预览行数、权限流程不变。
 
-点击“应用”会回填抽屉中的公式草稿。新字段还可采用建议的名称、维度或度量分组及数据类型，作者手动设置过的属性优先。编辑已有字段时保留其属性。点击“确认”将字段更新到数据集草稿，保存数据集后生效。预览错误疑似由公式导致时，助手会在同一画布上用常量 `1` 复检。只有常量复检实际执行成功后，助手才会把失败归因于候选公式。认证失败、读取被拒、连接失败或预览超时时，抽屉会提示对应原因，失败候选不可应用。例如，ES 返回 401 时提示检查账号凭据，返回 403 时提示检查读取权限。仅要求复核时，助手校验发问时编辑器里的公式并报告结果。追问历史校验时，助手读取当时的记录。[计算字段编辑器](../../core/core-frontend/src/views/visualized/data/dataset/form/CalcFieldEdit.vue) · [场景与预览校验](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/AiCalcFieldScene.java)
+- 明细预览成功时，`NULL`、空文本和零行均可应用。零行提示没有样本。
+- 助手和手写编辑器只对校验目标展开后的公式按完整函数名识别聚合。其他字段沿用普通查询规则。`BIT_COUNT` 和 `bitCount` 会实际执行。`COUNT` 等聚合公式在明细预览中整式替换为占位值，函数签名、类型和语法仍需在图表实际分组粒度下核对。
+- SQL 节点的输出凭据只能确认可绑定的字段。依赖的 SQL 节点无法自动预览、事务恢复失败或执行器无法提供单行预览时，助手返回 `PREVIEW_FAILED`，不生成可应用建议。模型根据原因尝试修正或说明限制。
+
+生成、修改或复核当前公式时，如果目标公式自身的独立参数与输出列冲突，助手在执行查询前返回 `INVALID / invalid_formula`。同批还有备选公式时继续校验下一条。需要模型纠错时，工具反馈会提示换用当前方言支持的等价表达式，并保留单位、精度和取整方向。该提示只发给模型，不含列名、字段 ID 或权限信息。普通字段引用错误不附加这条提示。
+
+草稿无法确认完整输出列时，独立参数被拒绝后收到相同的反馈，避免通过提示差异推断受限列名。若冲突来自其他字段或引用的存量公式，返回 `PREVIEW_FAILED / dataset_preview_failed`，暂停同批备选，不向模型披露冲突列的名称。
+
+若查询已经执行且引擎报错可能与公式有关，助手在同一画布上只把目标公式换成常量 `1` 复检。按[预览诊断](#预览诊断)反馈实际报错，失败候选不可应用。
+
+- 常量预览成功（`DETAIL_PASS` 或 `NO_PREVIEW_ROWS`）时，返回 `INVALID / formula_execution_failed`，附上可披露的候选报错。
+- 常量预览也失败时，返回 `PREVIEW_FAILED`，反馈对照查询的原因和可披露的报错，不能据此判定公式有误。
+- 认证、读取权限、连接或超时问题直接提示对应原因。例如 ES 返回 401 时检查账号凭据，403 时检查读取权限。
+
+点击「应用」回填公式草稿。新字段可采用建议的名称、维度或度量分组及数据类型，作者手动设置的属性优先。已有字段保留原属性。点击「确认」更新数据集草稿，保存数据集后生效。[计算字段编辑器](../../core/core-frontend/src/views/visualized/data/dataset/form/CalcFieldEdit.vue) · [场景与预览校验](../../core/core-backend/src/main/java/io/dataease/ai/scene/calc/AiCalcFieldScene.java)
+
+### 公式工具调用
 
 同一次模型回复可以检索或读取多个方言专题。助手按顺序执行读取，将每份结果按调用 ID 返回给模型。如果回复中同时提交了候选公式，助手先返回资料，等模型参考资料后重新提交公式。重验编辑器当前公式的 `revalidate_current_formula` 需要单独调用。
 
-遇到同名字段时，工具拒绝含糊引用并返回可用名称。模型可结合已有口径改用准确引用，仍无法判断时再问作者。预览失败时，工具只反馈可披露的原因，模型可在预算内解释、追问或修正后重验。生成、修改和复核当前公式时，只有常量复检成功后才会在本轮 `formula_execution_failed` 反馈中附上可披露的 `databaseError`。若常量复检也失败，不能据此认定候选有误。无法确定原因时保留未知状态。失败候选不可应用。
+复核针对发问时的编辑器草稿，即使 `currentExpression` 引用了另一份建议。只要求复核时说明结果和原因即可。作者要求修改时，模型用 `propose_calc_field` 提交完整公式并按实际结果纠错。追问历史校验时读取当时的记录。遇到同名字段，工具拒绝含糊引用并返回可用名称。模型按已有口径选择准确引用，仍无法判断时再问作者。
 
 同一次回复中的调用全是 `propose_calc_field` 时，助手按顺序校验候选，仅在公式无效时尝试下一条。遇到可应用公式、字段歧义或画布预览失败时，跳过本批余项。若需继续回答，模型会收到各项实际结果和跳过标记。整批公式无效后再请求模型会占用一次纠错机会。[对话执行](../../core/core-backend/src/main/java/io/dataease/ai/engine/conversation/AiConversationManage.java)
 
@@ -365,7 +456,9 @@ sequenceDiagram
 ```mermaid
 flowchart TD
     Ask["作者要求生成或改写计算字段"] --> Scope["核对数据集和数据源权限<br/>准备当前画布、授权字段和计算参数"]
-    Scope --> Propose["模型按需读取方言资料<br/>通过 propose_calc_field 提交候选"]
+    Scope --> Mode{"数据源支持当前模式？"}
+    Mode -->|否| Refused["说明跨源限制，保留输入和历史"]
+    Mode -->|是| Propose["模型按需读取方言资料<br/>通过 propose_calc_field 提交候选"]
     Propose --> Bind{"公式结构和字段绑定有效？"}
     Bind -->|字段有歧义| Clarify["返回可用引用，仍有歧义时询问作者"]
     Clarify -->|能确定引用| Propose
@@ -374,15 +467,14 @@ flowchart TD
     Bind -->|通过| DraftCheck{"其他预览字段及权限检查通过？"}
     DraftCheck -->|否| Failed["报告预览失败或访问错误"]
     DraftCheck -->|是| Automatic{"整份投影能自动预览？"}
-    Automatic -->|否| Manual["保留候选，返回 MANUAL_VALIDATION_REQUIRED"]
+    Automatic -->|否| Failed
     Automatic -->|是| Preview["在草稿副本上执行共用预览，最多返回一行"]
     Preview -->|成功| Success["建议可应用<br/>区分明细成功、零行和聚合占位"]
     Preview -->|疑似公式错误| Probe{"同一画布换用常量 1 能否预览？"}
     Probe -->|能| Repair
     Probe -->|不能| Failed
-    Preview -->|连接、权限等错误| Failed
-    Manual -->|点击应用| Apply["复核权限和草稿版本<br/>回填公式草稿"]
-    Success -->|点击应用| Apply
+    Preview -->|预览不可用、连接或权限等错误| Failed
+    Success -->|点击应用| Apply["复核权限和草稿版本<br/>回填公式草稿"]
     Apply -->|点击校验| Verify["手动执行共用预览，最多返回 100 行"]
     Apply -->|点击确认| Canvas["更新数据集草稿"]
     Canvas -->|保存数据集| Saved["持久化计算字段"]
@@ -547,11 +639,13 @@ Static parsing is bounded to 8192 UTF-16 units, 4096 lexical units, 24 parenthes
 
 ## 预算与资源边界
 
+数据集 SQL 和计算字段助手按单条工具结果检查 32 KiB 上限。每次发送时，完整请求连同此前的工具结果一起检查输入长度和 4 MiB 报文上限。辅助读取超限时，该步骤保留失败记录，模型收到 `TOOL_RESULT_LIMIT`，可缩小范围补查或使用已有依据继续。超限内容不作为建议依据。正式建议、公式复核和完整请求超限仍按原规则处理。
+
 Exact repeated registered-name/normalized-arguments requests and reused call IDs terminate the loop. New installations default to following the model: `maxInputChars=0` disables the optional character quota and `maxOutputTokens=0` omits both output token parameters. This delegates capacity/defaults to the provider; it does not discover a model's context or output capacity. Existing saved positive settings remain explicit limits. A custom positive output limit B applies to each model send, including retries. Reported completion usage must be nonnegative and, when B is positive, must not exceed B. The provider remains responsible for enforcing its own context/token limits, including private generation. `finish_reason=length` is reported as `response_truncated` in synchronous, plain streaming and tool streaming paths; the UI retains partial output as incomplete, with no hidden retry or budget increase.
 
 The configuration page accepts positive integers and K/M suffixes (case-insensitive; K=1024, M=1048576), as well as the explicit follow-model option. Input is counted in characters, not model context tokens. Setting an output limit of 64K sends 65536 for each model call. Following the model does not remove the transport/memory, timeout, concurrency or step bounds below.
 
-Every typed model request conservatively counts the entire serialized JSON in Unicode code points against a positive maxInputChars (including JSON structure/escaping, definitions, complete history, IDs, arguments and results), plus the existing 4 MiB request bound. This is deliberately stricter than text-only counting. Across all model steps, raw response bytes are capped at 4 MiB, SSE data frames at 20,000 and generated text/private/arguments at 256 Ki UTF-16 units; when B is positive, per-step generation is additionally capped by B ×16. Arguments are at most 8192 characters and shallow, exact JSON objects (parser nesting bound 12); all program result JSON together is at most 32 KiB UTF-8, each result also at most 32 Ki UTF-16 units. The same run deadline and consumer lease cover every step, queue wait and metadata read. Its transport completion schedules the next step directly and never blocks a parent waiting on a child in the fixed HTTP pool. Cancel propagates to the current request/task; existing DE driver metadata I/O retains its own finite resource timeouts, and results arriving after cancel/deadline/permission loss cannot reach events, another model step or history. At most 50 execution terminal records are retained per session; starting another execution discards prior terminal text/event payloads, while the UI retains its displayed bubbles. Only the latest execution retains at most 20,000 text/tool events and 256 Ki UTF-16 text units; the raw upstream response is capped at 4 MiB and a frame/line at 64 Ki characters. A positive configured token parameter is sent to the provider, and reported completion usage exceeding it fails. The local character envelope bounds a noncompliant provider but is not an authoritative tokenizer for arbitrary compatible models. No persistence or cross-refresh recovery is provided. Idle sessions whose close notification was lost expire at the fixed session TTL. Multiple instances need routing to the owning process.
+Every typed model request conservatively counts the entire serialized JSON in Unicode code points against a positive maxInputChars (including JSON structure/escaping, definitions, complete history, IDs, arguments and results), plus the existing 4 MiB request bound. This is deliberately stricter than text-only counting. Across all model steps, raw response bytes are capped at 4 MiB, SSE data frames at 20,000 and generated text/private/arguments at 256 Ki UTF-16 units; when B is positive, per-step generation is additionally capped by B ×16. Arguments are at most 8192 characters and shallow, exact JSON objects (parser nesting bound 12); each serialized tool result is at most 32 KiB UTF-8 and 32 Ki UTF-16 units. The generic SQL conversation and background tasks also cap cumulative results at 32 KiB UTF-8. The same run deadline and consumer lease cover every step, queue wait and metadata read. Its transport completion schedules the next step directly and never blocks a parent waiting on a child in the fixed HTTP pool. Cancel propagates to the current request/task; existing DE driver metadata I/O retains its own finite resource timeouts, and results arriving after cancel/deadline/permission loss cannot reach events, another model step or history. At most 50 execution terminal records are retained per session; starting another execution discards prior terminal text/event payloads, while the UI retains its displayed bubbles. Only the latest execution retains at most 20,000 text/tool events and 256 Ki UTF-16 text units; the raw upstream response is capped at 4 MiB and a frame/line at 64 Ki characters. A positive configured token parameter is sent to the provider, and reported completion usage exceeding it fails. The local character envelope bounds a noncompliant provider but is not an authoritative tokenizer for arbitrary compatible models. No persistence or cross-refresh recovery is provided. Idle sessions whose close notification was lost expire at the fixed session TTL. Multiple instances need routing to the owning process.
 
 ## 独立持久后台任务
 

@@ -361,6 +361,8 @@ public class AiConversationManage implements AiToolConversationFeature {
         if (Boolean.TRUE.equals(request.isCross())) opening = fingerprint("cross", opening);
         if (request.systemVariableNames() != null)
             opening = fingerprint("variables", opening, io.dataease.utils.JsonUtil.toJSONString(request.systemVariableNames()));
+        if (request.systemVariableIds() != null)
+            opening = fingerprint("variableIds", opening, io.dataease.utils.JsonUtil.toJSONString(request.systemVariableIds()));
         boolean oversizedDraft = false;
         String draftVersion = AiPromptFingerprint.of(new Prompt(Objects.toString(request.sql(), "")));
         if (request.sqlVariableDetails() != null) {
@@ -1138,6 +1140,9 @@ public class AiConversationManage implements AiToolConversationFeature {
     private enum AnswerSource { MODEL_TEXT, TOOL_RESULT, REQUEST_LIMIT }
     private void complete(Run run) { complete(run, AnswerSource.MODEL_TEXT, null); }
     private void complete(Run run, AnswerSource source, String finalText) {
+        complete(run, source, finalText, null);
+    }
+    private void complete(Run run, AnswerSource source, String finalText, Result priorSuggestion) {
         synchronized (run.state) {
             if (!"RUNNING".equals(run.status)) return;
             try {
@@ -1151,7 +1156,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                 var target = run.state.view;
                 var scene = scene(target.scene());
                 String answer = finalText != null && scene.editorConversation() ? finalText : run.text.toString();
-                var result = scene.result(run.state.context, answer, run.resultTools, target.editorId(), target.draftVersion());
+                var result = priorSuggestion != null ? priorSuggestion
+                        : scene.result(run.state.context, answer, run.resultTools, target.editorId(), target.draftVersion());
                 var confirmed = run.suggestions.get(result.asCandidate(null, ""));
                 if (source == AnswerSource.REQUEST_LIMIT && !scene.applicable(result)) {
                     terminate(run, "FAILED", "step_limit");
@@ -1361,6 +1367,11 @@ public class AiConversationManage implements AiToolConversationFeature {
                 formulaBatch = count > 1 && scene.usesProposalAlternatives(step.calls());
                 requests = prepareCalls(run, stream, scene, step.calls(), formulaBatch);
             }
+            var priorSuggestion = requests.getFirst().priorSuggestion();
+            if (priorSuggestion != null) {
+                complete(run, AnswerSource.TOOL_RESULT, step.text(), priorSuggestion);
+                return;
+            }
             var results = new HashMap<String, String>();
             boolean deferAlternatives = false;
             for (var request : requests) {
@@ -1376,7 +1387,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     // A continuation needs a paired result even for calls that did not run.
                     deferAlternatives = formulaBatch && !AiToolProtocol.invalidResult(result);
                 } else {
-                    stream.result(result);
+                    checkToolResult(run, stream, result);
                 }
                 results.put(request.call().id(), result);
             }
@@ -1397,7 +1408,8 @@ public class AiConversationManage implements AiToolConversationFeature {
         } catch (RuntimeException failure) { fail(run, failure); }
     }
     private record PreparedCall(AiToolProtocol.Call call, AiToolProtocol.Definition definition,
-                                Map<String, String> arguments, String canonical, String feedback, boolean followUp) {}
+                                Map<String, String> arguments, String canonical, String feedback,
+                                boolean followUp, Result priorSuggestion) {}
 
     /** Check the whole response before any of its tools touch business metadata. Called under the state lock. */
     private List<PreparedCall> prepareCalls(Run run, AiRuntimeManage.ToolStreaming stream, AiConversationScene scene,
@@ -1416,7 +1428,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             catch (AiErrors.Failure malformed) {
                 if (formulaBatch || !"tool_arguments_invalid".equals(malformed.safeCode())) throw malformed;
                 String feedback = AiToolProtocol.correction(call, stream.recovery(), run.invalidRequests, malformed);
-                prepared.add(new PreparedCall(call, definition, Map.of(), null, feedback, false));
+                prepared.add(new PreparedCall(call, definition, Map.of(), null, feedback, false, null));
                 continue;
             }
             var arguments = parsed.values();
@@ -1437,6 +1449,15 @@ public class AiConversationManage implements AiToolConversationFeature {
                         throw AiToolProtocol.repeatedRequest();
                 } else {
                     boolean newRequest = run.toolRequests.add(canonical);
+                    // Reuse the exact proposal named in the final reply, which may precede a later revision.
+                    if (!newRequest && calls.size() == 1 && !parsed.followUp()
+                            && "dataset-sql".equals(scene.code()) && "propose_sql".equals(call.name())) {
+                        var prior = run.suggestions.keySet().stream()
+                                .filter(candidate -> "PREVIEW_PASS".equals(candidate.sqlValidation())
+                                        && arguments.get("sql").equals(candidate.sql()))
+                                .findFirst().orElseThrow(AiToolProtocol::repeatedRequest);
+                        return List.of(new PreparedCall(call, definition, arguments, canonical, null, false, prior));
+                    }
                     // Repeating these searches reports the current match count without paging.
                     if (!newRequest && !("dataset-sql".equals(scene.code())
                             && Set.of("search_registered_tables", "search_physical_tables").contains(call.name())))
@@ -1444,10 +1465,16 @@ public class AiConversationManage implements AiToolConversationFeature {
                     run.toolIds.add(call.id());
                 }
             }
-            prepared.add(new PreparedCall(call, definition, arguments, canonical, feedback, parsed.followUp()));
+            prepared.add(new PreparedCall(call, definition, arguments, canonical, feedback, parsed.followUp(), null));
         }
         if (!formulaBatch && calls.size() > 1) prepared.sort(Comparator.comparingInt(request -> scene.toolBatchOrder(request.call().name())));
         return prepared;
+    }
+
+    private static void checkToolResult(Run run, AiRuntimeManage.ToolStreaming stream, String result) {
+        // Editors bound each result here and the entire request (including prior results) at send time.
+        if (run.state.editor != null) AiToolProtocol.checkResultSize(result);
+        else stream.result(result);
     }
 
     /** Return feedback for the next model request, or null when the tool outcome completes the answer. */
@@ -1465,7 +1492,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 run.resultTools.add(previous);
                 if (formulaBatch) {
                     String feedback = scene.modelToolResult(previous.name(), previous.result());
-                    stream.result(feedback);
+                    checkToolResult(run, stream, feedback);
                     return feedback;
                 }
                 return null;
@@ -1503,7 +1530,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (result == null) throw AiErrors.error("tool_result_invalid");
             modelResult = scene.modelToolResult(call.name(), result);
             // A proposal must fit the result budget before it becomes an applicable suggestion.
-            stream.result(modelResult);
+            checkToolResult(run, stream, modelResult);
             if (scene.editorConversation() && scene.proposedContent(call.name(), arguments) != null) {
                 synchronized (run.state) {
                     progress(run);
@@ -1515,6 +1542,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     if (scene.applicable(candidate)) {
                         run.suggestions.computeIfAbsent(candidate, ignored -> UUID.randomUUID().toString());
                         recorded = true;
+                        finish = !request.followUp();
                         toolEvent(run, call, "SUCCEEDED", arguments, result, null);
                     }
                 }
@@ -1542,6 +1570,13 @@ public class AiConversationManage implements AiToolConversationFeature {
                 result = null;
             if (!recorded && (!(failure instanceof AiErrors.Failure known) || !Set.of("forbidden", "scope_changed", "conflict").contains(known.safeCode())))
                 toolEvent(run, call, "FAILED", arguments, result, failure instanceof AiErrors.Failure reason ? reason.safeCode() : "upstream_failed");
+            if (run.state.editor != null && failure instanceof AiErrors.Failure known && "tool_result_limit".equals(known.safeCode())
+                    && definition.retrySafety() == AiToolProtocol.RetrySafety.READ_ONLY && !definition.editorProposal()
+                    && !"revalidate_current_formula".equals(call.name())) {
+                authorized(run.state, () -> { check(run.state); stream.verifyStep(); return null; });
+                return AiToolProtocol.result(Map.of("status", "TOOL_RESULT_LIMIT", "message",
+                        AiPromptResources.section("conversation.md", "oversizedRead")));
+            }
             throw failure;
         }
         synchronized (run.state) {
@@ -1553,7 +1588,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 run.toolRequests.remove(canonical);
             }
         }
-        return finish || recorded && !request.followUp() ? null : modelResult;
+        return finish ? null : modelResult;
     }
     private void fail(Run run, Throwable failure) {
         synchronized (run.state) {
@@ -1589,8 +1624,12 @@ public class AiConversationManage implements AiToolConversationFeature {
         var suggestions = new ArrayList<Map<String, Object>>();
         for (var card : cards) {
             String id = card.equals(primary) ? "#" + number : "#" + number + "." + (suggestions.size() + 1);
-            suggestions.add(Map.of("number", id, "validation", card.sql() != null ? Objects.toString(card.sqlValidation(), "NOT_RUN") : card.calcField().validation(),
-                    "text", EditorDialogue.excerpt(card.sql() != null ? card.sql() : card.calcField().expression())));
+            var summary = new LinkedHashMap<String, Object>();
+            summary.put("number", id);
+            summary.put("validation", card.sql() != null ? Objects.toString(card.sqlValidation(), "NOT_RUN") : card.calcField().validation());
+            if ("parameters_skipped".equals(card.sqlValidationReason())) summary.put("reason", card.sqlValidationReason());
+            summary.put("text", EditorDialogue.excerpt(card.sql() != null ? card.sql() : card.calcField().expression()));
+            suggestions.add(summary);
         }
         if (!suggestions.isEmpty()) facts.put("suggestions", suggestions);
         return facts;

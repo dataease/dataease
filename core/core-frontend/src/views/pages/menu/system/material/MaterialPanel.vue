@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import folder from '@/assets/svg/dv-folder.svg'
 import newFolder from '@/assets/svg/dv-new-folder.svg'
@@ -420,6 +421,9 @@ onBeforeUnmount(() => gridObserver?.disconnect())
                 </el-dropdown>
               </div>
             </div>
+            <p v-if="!filteredCategories.length" class="category-empty">
+              {{ t('data_set.no_data') }}
+            </p>
           </el-scrollbar>
         </aside>
       </template>
@@ -523,6 +527,7 @@ onBeforeUnmount(() => gridObserver?.disconnect())
           <el-empty
             v-if="!loading && !items.length"
             class="material-empty"
+            :image="emptyStateIcons['no-data']"
             :description="t('material.empty')"
           />
         </div>
@@ -678,6 +683,12 @@ onBeforeUnmount(() => gridObserver?.disconnect())
   padding: 0 8px;
   border-radius: 4px;
   cursor: pointer;
+}
+.category-empty {
+  margin: 24px 0;
+  text-align: center;
+  font-size: 14px;
+  color: var(--N600, #646a73);
 }
 .category-node.active {
   color: var(--ed-color-primary);

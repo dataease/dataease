@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus-secondary'
 import { Icon } from '@/components/icon-custom'
@@ -396,6 +397,7 @@ onMounted(async () => {
     </div>
     <el-empty
       v-if="!visibleProviders.length"
+      :image="emptyStateIcons['no-data']"
       :description="t('userCenter.binding_none')"
       :image-size="64"
     />

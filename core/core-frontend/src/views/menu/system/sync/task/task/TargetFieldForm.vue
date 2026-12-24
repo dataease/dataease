@@ -302,11 +302,17 @@ const validateFieldName = (_rule, value: string, callback: (error?: Error) => vo
   if (nameRulesError.value) message = nameRulesError.value
   else if (!value?.trim()) message = t('common.required')
   else if (policy) {
+    // 仅在校验存量 Doris 列的字符集时兼容 Unicode 字母，保留原名检查前缀和长度
+    const existing =
+      props.adjustmentMode &&
+      form.value.target.type === 'doris' &&
+      baseline.value?.fieldName === value
+    const checkedName = existing ? value.replace(/\p{L}/gu, 'a') : value
     if (Array.from(value).length > policy.maxLength)
       message = t('sync_task.input_limit', [policy.maxLength])
     else if (new RegExp(policy.unsupportedPattern, 'u').test(value))
       message = t('sync_task.field_name_control')
-    else if (!new RegExp(policy.pattern, 'u').test(value))
+    else if (!new RegExp(policy.pattern, 'u').test(checkedName))
       message = t('sync_task.field_name_characters', [policy.version])
     else if (
       policy.reservedPrefixes.some(prefix =>

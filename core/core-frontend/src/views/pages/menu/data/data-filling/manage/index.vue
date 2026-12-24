@@ -1355,7 +1355,8 @@ function getMultipleValueList(data) {
                   @click="drawerMainOpen"
                   :disabled="dsLoading || !state.paginationConfig.key"
                   :plain="!!searchConditions.length"
-                  :class="searchConditions.length ? 'filter-condition-button' : 'filter-button'"
+                  :secondary="!searchConditions.length"
+                  :class="{ 'filter-condition-button': searchConditions.length }"
                 >
                   <template #icon>
                     <Icon name="icon-filter">
@@ -1516,7 +1517,10 @@ function getMultipleValueList(data) {
         </div>
       </template>
       <template v-else-if="mounted">
-        <empty-background :description="t('data_fill.on_the_left')" img-type="select" />
+        <empty-background
+          :description="t('data_fill.on_the_left')"
+          img-type="select-left-resource"
+        />
       </template>
     </div>
   </div>

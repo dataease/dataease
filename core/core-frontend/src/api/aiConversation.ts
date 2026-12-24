@@ -36,7 +36,6 @@ export interface AiCalcFieldSuggestion {
     | 'DETAIL_PASS'
     | 'NO_PREVIEW_ROWS'
     | 'AGGREGATE_PLACEHOLDER'
-    | 'MANUAL_VALIDATION_REQUIRED'
     | 'INVALID'
     | 'PREVIEW_FAILED'
   function?: string | null
@@ -97,6 +96,7 @@ export const openConversation = (
     isCross?: boolean
     sqlVariableDetails?: string
     systemVariableNames?: string[]
+    systemVariableIds?: Record<string, string>
     preview?: AiSqlPreview & {
       currentRevision: number
       currentResourceId?: string
@@ -215,8 +215,8 @@ export interface AiSqlTableEvidence {
 export interface AiAssistanceResult {
   candidateId?: string
   evidence?: AiSqlTableEvidence[] | null
-  sqlValidation?: 'PREVIEW_PASS' | 'NO_PREVIEW_ROWS' | 'MANUAL_VALIDATION_REQUIRED' | null
-  sqlValidationReason?: 'parameters_required' | 'TIMEOUT' | 'CONNECTION' | 'FAILED' | null
+  sqlValidation?: 'PREVIEW_PASS' | 'NO_PREVIEW_ROWS' | null
+  sqlValidationReason?: 'parameters_skipped' | null
   calcField?: AiCalcFieldSuggestion
   type: 'EXPLANATION' | 'SQL_SUGGESTION' | 'CALC_FIELD_SUGGESTION'
   text: string

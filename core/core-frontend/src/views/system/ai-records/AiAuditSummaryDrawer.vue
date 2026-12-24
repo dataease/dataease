@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId } from 'vue'
 import {
   getAiAuditSummary,
@@ -462,7 +463,11 @@ onBeforeUnmount(() => {
           <p v-if="summary.tokenUsage?.modelRequests != null" class="ai-audit-step-count">
             {{ t('ai_records.model_request_count', { value: summary.tokenUsage.modelRequests }) }}
           </p>
-          <el-empty :image-size="64" :description="tr('steps_empty')" />
+          <el-empty
+            :image="emptyStateIcons['no-data']"
+            :image-size="64"
+            :description="tr('steps_empty')"
+          />
         </template>
       </section>
     </template>

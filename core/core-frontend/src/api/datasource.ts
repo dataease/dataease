@@ -225,6 +225,8 @@ export const listSyncRecord = (page: number, limit: number, dsId: number | strin
 
 export const getDeEngine = () => request.get({ url: '/engine/getEngine' })
 
+export const getEngineSchema = (data = {}) => request.post({ url: '/engine/getSchema', data })
+
 export const supportSetKey = () => request.get({ url: '/engine/supportSetKey' })
 
 export interface PhysicalTable {

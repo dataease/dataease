@@ -243,13 +243,19 @@ public class DatasetDataManage {
     }
 
     public Map<String, Object> previewDataWithLimit(DatasetGroupInfoDTO datasetGroupInfoDTO, Integer start, Integer count, boolean checkPermission, boolean encode) throws Exception {
-        return previewDataWithLimit(datasetGroupInfoDTO, start, count, checkPermission, encode, null, 0);
+        return previewDataWithLimit(datasetGroupInfoDTO, start, count, checkPermission, encode, null, 0, false);
+    }
+
+    void validateForSave(DatasetGroupInfoDTO dataset) throws Exception {
+        previewDataWithLimit(dataset, 0, 1, false, false, null, 0, true);
     }
 
     /** Runs the editor's actual query on an isolated draft. Only a finite verdict leaves this boundary. */
     public String previewCalcField(DatasetGroupInfoDTO draft, long fieldId, long deadline) throws Exception {
         try {
-            return (String) previewDataWithLimit(draft, 0, 1, draft.getId() != null, false, fieldId, deadline).get("validation");
+            return (String) previewDataWithLimit(draft, 0, 1, draft.getId() != null, false, fieldId, deadline, false).get("validation");
+        } catch (Table2SQLObj.ArgumentConflict conflict) {
+            return conflict.belongsTo(fieldId) ? "INVALID" : "DATASET_PREVIEW_FAILED";
         } catch (DEException error) {
             if (error.getCategory() != null) throw error;
             // Legacy Providers may include the JDBC message when obtaining the database version.
@@ -258,7 +264,7 @@ public class DatasetDataManage {
     }
 
     private Map<String, Object> previewDataWithLimit(DatasetGroupInfoDTO datasetGroupInfoDTO, Integer start, Integer count,
-                                                       boolean checkPermission, boolean encode, Long fieldId, long deadline) throws Exception {
+                                                       boolean checkPermission, boolean encode, Long fieldId, long deadline, boolean saving) throws Exception {
         if (encode) {
             DatasetUtils.dsDecode(datasetGroupInfoDTO);
         }
@@ -269,7 +275,23 @@ public class DatasetDataManage {
             DEException.throwException(Translator.get("i18n_no_fields"));
         }
 
-        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, null);
+        // The assistant already restored aliases from its grant. Manual drafts may omit them.
+        // Compile the inner projection with the same names that the outer formulas will use.
+        Map<Long, DatasetTableFieldDTO> savedFields = new HashMap<>();
+        if (fieldId == null && !checkPermission && fields.stream().anyMatch(f -> Objects.equals(f.getExtField(), ExtFieldConstant.EXT_CALC))) {
+            for (var field : fields) {
+                if (!Objects.equals(field.getExtField(), ExtFieldConstant.EXT_NORMAL)) continue;
+                var saved = datasetTableFieldManage.selectById(field.getId());
+                savedFields.put(field.getId(), saved);
+                if (saved != null && StringUtils.isNotBlank(saved.getDataeaseName())
+                        && Objects.equals(saved.getDatasetTableId(), field.getDatasetTableId())
+                        && Objects.equals(saved.getOriginName(), field.getOriginName())) {
+                    field.setDataeaseName(saved.getDataeaseName());
+                }
+            }
+        }
+        Map<String, Object> sqlMap = saving ? datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, null)
+                : datasetSQLManage.getUnionSQLForPreview(datasetGroupInfoDTO);
         String sql = (String) sqlMap.get("sql");
 
         Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
@@ -283,7 +305,7 @@ public class DatasetDataManage {
                 || fields.stream().noneMatch(f -> fieldId.equals(f.getId()) && Objects.equals(f.getExtField(), 2)))) {
             throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
         }
-        buildFieldName(sqlMap, fields);
+        buildFieldName(sqlMap, fields, savedFields);
         Map<Long, DatasourceSchemaDTO> dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
         DatasourceUtils.checkDsStatus(dsMap);
         List<String> dsList = new ArrayList<>();
@@ -312,7 +334,7 @@ public class DatasetDataManage {
 
         // build query sql
         SQLMeta sqlMeta = new SQLMeta();
-        Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
+        Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
         Long target = fieldId == null ? datasetGroupInfoDTO.getPreviewFieldId() : fieldId;
         boolean aggregatePlaceholder = Field2SQLObj.field2sqlObj(sqlMeta, fields, fields, crossDs, dsMap,
                 Utils.getParams(fields), null, pluginManage, false, target);
@@ -342,7 +364,7 @@ public class DatasetDataManage {
         if (fieldId != null) {
             var row = previewQuery(datasourceRequest, provider::previewSingleRow);
             String validation = row.map(present -> aggregatePlaceholder ? "AGGREGATE_PLACEHOLDER"
-                    : present ? "DETAIL_PASS" : "NO_PREVIEW_ROWS").orElse("MANUAL_VALIDATION_REQUIRED");
+                    : present ? "DETAIL_PASS" : "NO_PREVIEW_ROWS").orElse("PREVIEW_UNAVAILABLE");
             return Map.of("validation", validation);
         }
 
@@ -384,7 +406,7 @@ public class DatasetDataManage {
     public Long getDatasetCountWithWhere(Long datasetGroupId) {
         try {
             DatasetGroupInfoDTO datasetGroupInfoDTO = datasetQueryManage.getForCount(datasetGroupId);
-            Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, null);
+            Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForPreview(datasetGroupInfoDTO);
             String sql = (String) sqlMap.get("sql");
 
             // 获取allFields
@@ -424,7 +446,7 @@ public class DatasetDataManage {
 
             // build query sql
             SQLMeta sqlMeta = new SQLMeta();
-            Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
+            Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
             Field2SQLObj.field2sqlObj(sqlMeta, fields, fields, crossDs, dsMap, Utils.getParams(fields), null, pluginManage);
             WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, fields, crossDs, dsMap, Utils.getParams(fields), null, pluginManage);
             Order2SQLObj.getOrders(sqlMeta, datasetGroupInfoDTO.getSortFields(), fields, crossDs, dsMap, Utils.getParams(fields), null, pluginManage);
@@ -492,6 +514,9 @@ public class DatasetDataManage {
             sqlLogDTO.setSpend(sqlLogDTO.getEndTime() - sqlLogDTO.getStartTime());
             sqlLogDTO.setStatus("Completed");
         } catch (Exception e) {
+            if (e instanceof DEException failure && "i18n_ds_cross_error".equals(failure.getMessageKey())) {
+                throw failure;
+            }
             LogUtil.error(e);
             sqlLogDTO.setStatus("Error");
             var previewError = new DEException(ResultCode.SYSTEM_INNER_ERROR.code(), e.getMessage());
@@ -532,23 +557,26 @@ public class DatasetDataManage {
         return map;
     }
 
+    public record AssistantSqlPreview(String status, boolean parametersSkipped) {}
+
     /** Invoked only after the assistant has authorized the source and verified the proposed SQL. */
-    public String previewAssistantSql(PreviewSqlDTO dto, long deadline) throws Exception {
+    public AssistantSqlPreview previewAssistantSql(PreviewSqlDTO dto, long deadline) throws Exception {
         return previewAssistantSql(dto, deadline, null);
     }
 
-    public String previewAssistantSql(PreviewSqlDTO dto, long deadline, SqlPreviewRequest scoped) throws Exception {
+    public AssistantSqlPreview previewAssistantSql(PreviewSqlDTO dto, long deadline, SqlPreviewRequest scoped) throws Exception {
         var preview = prepareSqlPreview(dto, deadline, scoped);
-        if (preview == null) return "MANUAL_VALIDATION_REQUIRED";
-        return previewQuery(preview.request(), preview.provider()::previewSingleRow)
+        if (preview == null) return new AssistantSqlPreview("PREVIEW_UNAVAILABLE", false);
+        var status = previewQuery(preview.request(), preview.provider()::previewSingleRow)
                 .map(present -> present ? "PREVIEW_PASS" : "NO_PREVIEW_ROWS")
-                .orElse("MANUAL_VALIDATION_REQUIRED");
+                .orElse("PREVIEW_UNAVAILABLE");
+        return new AssistantSqlPreview(status, preview.parametersSkipped());
     }
 
     public static final class UnsafePreviewQuery extends IllegalArgumentException {}
 
     // Preserve the editor SQL before DatasourceRequest.getQuery() moves WITH clauses for execution.
-    private record SqlPreview(Provider provider, DatasourceRequest request, String sql) {}
+    private record SqlPreview(Provider provider, DatasourceRequest request, String sql, boolean parametersSkipped) {}
 
     private SqlPreview prepareSqlPreview(PreviewSqlDTO dto, Long deadline, SqlPreviewRequest scoped) {
         if (dto == null || dto.getDatasourceId() == null || dto.getDatasourceId() <= 0) {
@@ -562,6 +590,7 @@ public class DatasetDataManage {
             BeanUtils.copyBean(datasourceSchemaDTO, coreDatasource);
         }
 
+        if (Boolean.TRUE.equals(dto.getIsCross())) DatasetSqlCompiler.checkCrossSource(datasourceSchemaDTO, false);
         if (StringUtils.isNotEmpty(datasourceSchemaDTO.getStatus()) && "Error".equalsIgnoreCase(datasourceSchemaDTO.getStatus())) {
             DEException.throwException(Translator.get("i18n_invalid_ds"));
         }
@@ -578,19 +607,14 @@ public class DatasetDataManage {
         else datasourceRequest.setRetainSqlFailureCause(dto.getDraftRevision() != null);
         Provider provider = ProviderFactory.getProvider(datasourceSchemaDTO.getType());
 
-        if (scoped != null) {
-            if (!(provider instanceof CalciteProvider jdbc)) return null;
-            if (scoped.metadataOnly()) {
-                jdbc.verifyPreviewNamespace(scoped, datasourceSchemaDTO);
-                return null;
-            }
-        }
+        if (scoped != null && !(provider instanceof CalciteProvider)) return null;
 
         // parser sql params and replace default value
 
         String s = new String(Base64.getDecoder().decode(dto.getSql()));
         s = provider.replaceComment(s);
-        SqlVariableHandleResult sqlResult = new SqlparserUtils().handleVariableDefaultValueWithPreparedParams(datasetSQLManage.subPrefixSuffixChar(s), dto.getSqlVariableDetails(), true, true, null, dto.getIsCross(), dsMap, pluginManage, getUserEntity());
+        var parser = new SqlparserUtils(deadline != null);
+        SqlVariableHandleResult sqlResult = parser.handleVariableDefaultValueWithPreparedParams(datasetSQLManage.subPrefixSuffixChar(s), dto.getSqlVariableDetails(), true, true, null, dto.getIsCross(), dsMap, pluginManage, getUserEntity());
         String originSql = sqlResult.getSql();
         if (deadline != null && !SqlUtil.isSingleReadQuery(originSql)) throw new UnsafePreviewQuery();
         try {
@@ -628,7 +652,7 @@ public class DatasetDataManage {
         }
         sql = renderPreviewSql(provider, datasourceRequest, sql, originSql);
         datasourceRequest.setQuery(sql);
-        return new SqlPreview(provider, datasourceRequest, sql);
+        return new SqlPreview(provider, datasourceRequest, sql, sqlResult.isParametersSkipped());
     }
 
     private String renderPreviewSql(Provider provider, DatasourceRequest request, String sql, String originSql) {
@@ -734,10 +758,15 @@ public class DatasetDataManage {
     }
 
     public void buildFieldName(Map<String, Object> sqlMap, List<DatasetTableFieldDTO> fields) {
+        buildFieldName(sqlMap, fields, Collections.emptyMap());
+    }
+
+    private void buildFieldName(Map<String, Object> sqlMap, List<DatasetTableFieldDTO> fields, Map<Long, DatasetTableFieldDTO> savedFields) {
         // 获取内层union sql和字段
         List<DatasetTableFieldDTO> unionFields = (List<DatasetTableFieldDTO>) sqlMap.get("field");
         for (DatasetTableFieldDTO datasetTableFieldDTO : fields) {
-            DatasetTableFieldDTO dto = datasetTableFieldManage.selectById(datasetTableFieldDTO.getId());
+            Long id = datasetTableFieldDTO.getId();
+            DatasetTableFieldDTO dto = savedFields.containsKey(id) ? savedFields.get(id) : datasetTableFieldManage.selectById(id);
             if (ObjectUtils.isEmpty(dto)) {
                 if (Objects.equals(datasetTableFieldDTO.getExtField(), ExtFieldConstant.EXT_NORMAL)) {
                     for (DatasetTableFieldDTO fieldDTO : unionFields) {
@@ -789,7 +818,7 @@ public class DatasetDataManage {
 
         // build query sql
         SQLMeta sqlMeta = new SQLMeta();
-        Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
+        Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
 
         // 获取allFields
         List<DatasetTableFieldDTO> fields = Collections.singletonList(field);
@@ -896,7 +925,7 @@ public class DatasetDataManage {
 
             // build query sql
             SQLMeta sqlMeta = new SQLMeta();
-            Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
+            Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
 
             // 获取allFields
             List<DatasetTableFieldDTO> fields = Collections.singletonList(field);
@@ -1063,7 +1092,7 @@ public class DatasetDataManage {
             }
 
             // build query sql
-            Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
+            Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
             fields.add(field);
         }
 
@@ -1296,7 +1325,7 @@ public class DatasetDataManage {
 
         // build query sql
         SQLMeta sqlMeta = new SQLMeta();
-        Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
+        Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
 
         for (Long id : ids) {
             DatasetTableFieldDTO f = datasetTableFieldManage.selectById(id);

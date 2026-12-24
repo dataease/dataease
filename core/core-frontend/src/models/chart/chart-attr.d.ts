@@ -1143,6 +1143,13 @@ declare interface ChartLabelAttr {
    * 显隐
    */
   show: boolean
+  /** 箱线图中位数标签的显示开关 */
+  boxPlotShowMedian?: boolean
+  /** 箱线图平均值标签独立于中位数的样式 */
+  boxPlotMean?: Pick<
+    ChartLabelAttr,
+    'position' | 'fontSize' | 'color' | 'isBolder' | 'isItalic' | 'fullDisplay' | 'labelFormatter'
+  >
   /**
    * 收缩下的显示标签
    */
@@ -1159,6 +1166,8 @@ declare interface ChartLabelAttr {
    * 字体大小
    */
   fontSize: number
+  isBolder?: boolean
+  isItalic?: boolean
   /**
    * 格式类型
    */

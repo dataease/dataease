@@ -75,8 +75,8 @@ final class DatasetSqlProposal {
 
     Map<String, Object> evidence() { return Map.of("references", references, "joins", joins); }
 
-    SqlPreviewRequest scopedPreview(boolean metadataOnly) {
-        return unqualified.isEmpty() ? null : new SqlPreviewRequest(scope.executionNamespace().getFirst(), unqualified, metadataOnly);
+    SqlPreviewRequest scopedPreview() {
+        return unqualified.isEmpty() ? null : new SqlPreviewRequest(scope.executionNamespace().getFirst(), unqualified);
     }
 
     Map<String, Object> wrongNamespace(String table) {

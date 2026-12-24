@@ -440,6 +440,7 @@ public class DatasourceUpdateRegression {
             CanvasFilingRegression.field(manager, "scheduler", scheduler);
             var sync = new DatasourceSyncManage();
             CanvasFilingRegression.field(sync, "scheduleManager", manager);
+            CanvasFilingRegression.field(sync, "datasourceTaskServer", mock(DatasourceTaskServer.class));
             var task = new CoreDatasourceTask();
             task.setId(876L);
             task.setDsId(3L);
@@ -527,8 +528,10 @@ public class DatasourceUpdateRegression {
             task.setUpdateType("all_scope");
             String previousCron = "0/1 * * * * ?";
             task.setCron(previousCron);
-            new TransactionTemplate(tm).executeWithoutResult(status -> tasks.update(task));
-            sync.addSchedule(task);
+            new TransactionTemplate(tm).executeWithoutResult(status -> {
+                tasks.update(task);
+                sync.addSchedule(task);
+            });
             var key = new TriggerKey("877", "3");
             var previous = (org.quartz.CronTrigger) scheduler.getTrigger(key);
             check(previousCron.equals(previous.getCronExpression()));

@@ -27,6 +27,10 @@ final class DatasetSqlBatchRegression {
     private static final Call GUIDE = new Call("guide", "read_sql_guide", "topic", "projection");
     private static final Call OFFER = new Call("early", "propose_sql", "sql", "SELECT id FROM per_user");
     private static final Call CONSTANT = new Call("constant", "propose_sql", "sql", "SELECT 1 AS id");
+    private static final String DAILY = "SELECT DATE_FORMAT(d, '%Y-%m') AS m, COUNT(*) AS n "
+            + "FROM (SELECT '2025-01-01' AS d) t GROUP BY d";
+    private static final String MONTHLY = DAILY.replace("GROUP BY d", "GROUP BY DATE_FORMAT(d, '%Y-%m')");
+    private static final String EXPLANATION = "已按月汇总并通过预览。";
 
     private static String fragments(List<Call> calls) throws Exception {
         var starts = new ArrayList<Map<String, Object>>();
@@ -59,6 +63,21 @@ final class DatasetSqlBatchRegression {
     static String respond(String mode, JsonNode body) throws Exception {
         var messages = body.path("messages");
         var last = messages.get(messages.size() - 1);
+        if (mode.startsWith("batch-proposal-")) {
+            String scenario = mode.substring("batch-proposal-".length());
+            String prior = last.path("tool_call_id").asText();
+            if (prior.isEmpty())
+                return call("first", "propose_sql", JSON.writeValueAsString(Map.of("sql",
+                        scenario.equals("revise") ? DAILY : MONTHLY, "followUp", true)));
+            if (scenario.equals("return") && prior.equals("first"))
+                return call("other", "propose_sql", JSON.writeValueAsString(Map.of("sql", DAILY, "followUp", true)));
+            var args = new LinkedHashMap<String, Object>();
+            args.put("sql", MONTHLY);
+            if (!scenario.equals("omitted")) args.put("followUp", scenario.equals("continue"));
+            String text = Set.of("repeat", "omitted").contains(scenario)
+                    ? frame(Map.of("content", EXPLANATION), "").replace("\"finish_reason\":\"\"", "\"finish_reason\":null") : "";
+            return text + call(scenario.equals("same-id") ? "first" : "last", "propose_sql", JSON.writeValueAsString(args));
+        }
         if ("batch-table-scope".equals(mode)) {
             return switch (last.path("tool_call_id").asText()) {
                 case "" -> call("search", REGISTERED.name(), "{\"terms\":\"per user\"}");
@@ -209,8 +228,40 @@ final class DatasetSqlBatchRegression {
         return results;
     }
 
+    private static void verifyFinalProposals(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> sent) throws Exception {
+        for (String scenario : List.of("repeat", "omitted", "revise", "return", "continue", "same-id")) {
+            mode.set("batch-proposal-" + scenario);
+            sent.clear();
+            var session = openEditor(mvc, mode.get());
+            var page = terminal(mvc, start(mvc, session, "按月汇总并说明结果"));
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            boolean revise = scenario.equals("revise");
+            boolean earlier = scenario.equals("return");
+            int cards = revise || earlier ? 2 : 1;
+            var candidates = page.path("suggestions");
+            var outcomes = page.path("events").findParents("callId").stream()
+                    .filter(tool -> "SUCCEEDED".equals(tool.path("status").asText())).map(tool -> tool.path("outcome").asText()).toList();
+            var expected = Collections.nCopies(cards, "PREVIEW_PASS");
+            if (sent.size() != (earlier ? 3 : 2) || candidates.size() != cards || !outcomes.equals(expected))
+                throw new AssertionError("Unexpected proposal executions for " + scenario + ": " + page);
+            if (scenario.equals("continue") || scenario.equals("same-id")) {
+                if (!"FAILED".equals(page.path("status").asText()) || !page.toString().contains("duplicate_tool_call"))
+                    throw new AssertionError("Duplicate guard lost for " + scenario + ": " + page);
+                continue;
+            }
+            var candidate = candidates.get(revise ? 1 : 0);
+            if (!"COMPLETED".equals(page.path("status").asText()) || !MONTHLY.equals(page.at("/result/sql").asText())
+                    || !(earlier || revise ? "" : EXPLANATION).equals(page.at("/result/text").asText())
+                    || !candidate.hasNonNull("candidateId") || !candidate.path("candidateId").equals(page.at("/result/candidateId"))
+                    || revise && !DAILY.equals(candidates.get(0).path("sql").asText()))
+                throw new AssertionError("Wrong final proposal for " + scenario + ": " + page);
+        }
+        System.out.println("PASS final SQL reuse with false or omitted followUp, daily to monthly revision, earlier candidate and duplicate guards");
+    }
+
     static void verify(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> sent, List<String> reads,
                        AtomicReference<CountDownLatch> entered, AtomicReference<CountDownLatch> release) throws Exception {
+        verifyFinalProposals(mvc, mode, sent);
         mode.set("batch-twelve-reads");
         sent.clear();
         var manyReads = openEditor(mvc, mode.get());

@@ -191,6 +191,7 @@ const advancedVisible = ref(false)
 const remoteMappingTab = ref<'preview' | 'mapping'>('preview')
 const appendValidateSuccess = ref(false)
 const appendValidateResult = ref<any>(null)
+const sourceValidateResult = ref<any>(null)
 let validationRequestId = 0
 
 const appendSheetErrors = computed<Record<string, string[]>>(() => {
@@ -205,10 +206,30 @@ const appendSheetErrors = computed<Record<string, string[]>>(() => {
   return errors
 })
 
+const sourceSheetErrors = computed<Record<string, string[]>>(() => {
+  const errors: Record<string, string[]> = {}
+  for (const sheet of sourceValidateResult.value?.sheets || []) {
+    if (sheet.status !== 'FAILED' && !(sheet.errorRows > 0)) continue
+    const source = (state.excelData[0]?.sheets || []).find(
+      item => item.excelLabel === sheet.sheetName || item.excelLabel === sheet.targetSheetName
+    )
+    const key = source?.sheetId || sheet.sheetName || sheet.targetSheetName
+    if (!key) continue
+    const messages = (sheet.errors || []).map((error: any) => error.message).filter(Boolean)
+    errors[key] = messages.length ? messages : [t('data_source.append_validation_failed')]
+  }
+  return errors
+})
+
+const sheetErrorMap = computed(() =>
+  isEdit.value && !isReplaceMode.value ? appendSheetErrors.value : sourceSheetErrors.value
+)
+
 const invalidateValidationState = () => {
   validationRequestId++
   appendValidateSuccess.value = false
   appendValidateResult.value = null
+  sourceValidateResult.value = null
 }
 const currentAppendRuleVersion = computed(() => {
   try {
@@ -569,28 +590,25 @@ const buildSourceValidatePayload = () => {
         .map(field => ({
           name: field.name || field.originName,
           fieldType: field.fieldType,
-          length: field.length
+          length: field.length,
+          primaryKey: field.primaryKey
         }))
     }))
-  return { fileKey: fileData?.path, sheets }
-}
-
-const showSourceValidateErrors = data => {
-  const messages = (data?.sheets || []).flatMap(sheet =>
-    (sheet.errors || []).map(error => error.message).filter(Boolean)
-  )
-  ElMessage({
-    message: messages[0] || t('data_source.append_validation_failed'),
-    type: 'error'
-  })
+  return {
+    fileKey: fileData?.path,
+    fileName: fileData?.sheets?.[0]?.fileName || fileData?.excelLabel || '',
+    sheets
+  }
 }
 
 const runSourceValidate = () => {
   const ok = validateExcel()
   if (!ok) {
     appendValidateSuccess.value = false
+    sourceValidateResult.value = null
     return Promise.resolve(false)
   }
+  sourceValidateResult.value = null
   return validateSourceFile(buildSourceValidatePayload())
     .then(res => {
       if (res?.code !== 0) {
@@ -598,12 +616,13 @@ const runSourceValidate = () => {
         return false
       }
       const data = res.data
+      sourceValidateResult.value = data
       const failed = (data?.sheets || []).some(
         sheet => sheet.status === 'FAILED' || (sheet.errorRows || 0) > 0
       )
       if (failed) {
         appendValidateSuccess.value = false
-        showSourceValidateErrors(data)
+        ElMessage.error(t('data_source.append_validation_failed'))
         return false
       }
       appendValidateSuccess.value = true
@@ -1576,7 +1595,7 @@ defineExpose({
         <SheetTabs
           v-show="activeStep !== 2"
           :activeTab="activeTab"
-          :error-map="appendSheetErrors"
+          :error-map="sheetErrorMap"
           @tab-click="handleTabClick"
           :tab-list="tabList"
         ></SheetTabs>

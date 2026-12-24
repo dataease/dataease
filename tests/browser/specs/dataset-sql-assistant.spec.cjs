@@ -616,7 +616,7 @@ for (const [code, stage, reason] of [
       await expect(alert.locator("strong")).toHaveText(stage);
       await expect(alert).toContainText(reason);
       if (code === "table_outside_task" || code.startsWith("sql_")) {
-        await expect(alert).not.toContainText("请核对建议及校验结果后重试。");
+        await expect(alert).not.toContainText("这条建议无法应用到草稿。");
         await alert.getByText("诊断详情", { exact: true }).click();
         await expect(alert.getByText("执行编号（用于查询 AI 执行审计）：run-session-1", { exact: true })).toBeVisible();
       }
@@ -1400,7 +1400,7 @@ test("the layout switch never dirties the SQL draft and falls back to editable s
   await assertUnrun(page, state);
 });
 
-test("system variable suggestions send only editor names and run with mapped identifiers", async ({
+test("system variable suggestions use editor identifiers without sending variable values", async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -1438,9 +1438,13 @@ test("system variable suggestions send only editor names and run with mapped ide
   expect(opening.systemVariableNames).toEqual(
     expect.arrayContaining(["账号", "订单月份"])
   );
-  expect(JSON.stringify(opening)).not.toMatch(
-    /private-fixture-value|449000000000000003/
-  );
+  const { systemVariableIds, ...otherFields } = opening;
+  expect(systemVariableIds).toMatchObject({
+    账号: "sysParams.userId",
+    订单月份: "449000000000000003",
+  });
+  expect(JSON.stringify(otherFields)).not.toContain("449000000000000003");
+  expect(JSON.stringify(opening)).not.toContain("private-fixture-value");
   await assertUnrun(page, state);
   await editor(page).getByRole("button", { name: "运行", exact: true }).click();
   await expect(editor(page).locator(".table-scroll")).toContainText("100");

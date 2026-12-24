@@ -11,7 +11,7 @@ import { ElMessage } from 'element-plus-secondary'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import QueryConditionConfiguration from './QueryConditionConfiguration.vue'
 import type { ComponentInfo } from '@/api/chart'
-import { mixColor } from '@/utils/color'
+import { colorStringToHex, mixColor } from '@/utils/color'
 import { DynamicTimeError, evaluateRuntimeDynamicDefault } from './dynamic-default-time'
 import { normalizeFixedTimeConfig } from './fixed-time-value'
 import { resolveConditionDisplayName } from './condition-display-name'
@@ -196,6 +196,21 @@ const tagColor = computed(() => {
     return mixColor('ffffff', customStyle.background.substr(1), 15)
   }
   return '#f0f2f5'
+})
+
+const tagTextColor = computed(() => {
+  if (customStyle.text) return customStyle.text
+  const background = customStyle.background
+  if (!background) return ''
+  const hexColor = background.startsWith('#') ? background : colorStringToHex(background)
+  if (!hexColor) return ''
+  const raw = hexColor.slice(1)
+  const hex = raw.length === 3 ? [...raw].map(char => char + char).join('') : raw.slice(0, 6)
+  const r = parseInt(hex.slice(0, 2), 16)
+  const g = parseInt(hex.slice(2, 4), 16)
+  const b = parseInt(hex.slice(4, 6), 16)
+  if ([r, g, b].some(Number.isNaN)) return ''
+  return (r * 299 + g * 587 + b * 114) / 1000 < 140 ? '#ffffff' : ''
 })
 
 const btnPlainStyle = computed(() => {
@@ -1020,6 +1035,7 @@ const autoStyle = computed(() => {
   <div
     v-else
     class="v-query-container"
+    :class="{ 'custom-tag-text': !!tagTextColor }"
     ref="vQueryRef"
     :style="autoStyle"
     @keydown.stop
@@ -1197,6 +1213,18 @@ const autoStyle = computed(() => {
 
   :deep(.ed-tag) {
     --ed-tag-font-size: v-bind(boxWidth);
+  }
+
+  &.custom-tag-text {
+    :deep(.ed-select__selection .ed-tag) {
+      --ed-tag-text-color: v-bind(tagTextColor) !important;
+    }
+
+    :deep(.ed-select__selection .ed-tag .ed-tag__content),
+    :deep(.ed-select__selection .ed-tag .ed-tag__close),
+    :deep(.ed-select__selection .ed-tag .ed-select__tags-text) {
+      color: v-bind(tagTextColor) !important;
+    }
   }
 
   :deep(.ed-select-v2),

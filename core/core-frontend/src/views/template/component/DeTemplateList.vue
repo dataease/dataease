@@ -2,12 +2,12 @@
   <div class="de-template-list">
     <el-empty
       v-if="!templateListComputed.length && state.templateFilterText === ''"
-      :image="NoneImage"
+      :image="emptyStateIcons['no-data']"
       :description="t('template_manage.no_catalog')"
     />
     <el-empty
       v-if="!templateListComputed.length && state.templateFilterText !== ''"
-      :image="NothingImage"
+      :image="emptyStateIcons['no-results']"
       :description="t('template_manage.relevant_content_found')"
     />
     <ul>
@@ -44,8 +44,7 @@
 import { Delete, EditPen, MoreFilled } from '@element-plus/icons-vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { computed, reactive } from 'vue'
-import NoneImage from '@/assets/none.png'
-import NothingImage from '@/assets/nothing.png'
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { ElMessageBox } from 'element-plus-secondary'
 const { t } = useI18n()
 
@@ -72,9 +71,7 @@ const props = defineProps({
 
 const state = reactive({
   templateFilterText: '',
-  activeTemplate: '',
-  noneImg: '@/assets/none.png',
-  nothingImg: '@/assets/nothing.png'
+  activeTemplate: ''
 })
 
 const templateListComputed = computed(() => {
@@ -173,7 +170,7 @@ defineExpose({
       top: 50%;
       right: 10px;
       transform: translateY(-50%);
-      display: none;
+      visibility: hidden;
 
       .el-icon-more {
         width: 24px;
@@ -200,7 +197,7 @@ defineExpose({
       background: rgba(31, 35, 41, 0.1);
 
       .more {
-        display: block;
+        visibility: visible;
       }
     }
   }

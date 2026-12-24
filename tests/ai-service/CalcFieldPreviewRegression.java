@@ -1,9 +1,17 @@
 package io.dataease.ai;
 
+import io.dataease.ai.support.AiPreviewFailure;
 import io.dataease.api.chart.dto.DeSortField;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
+import io.dataease.api.dataset.union.UnionDTO;
 import io.dataease.api.permissions.dataset.dto.DataSetRowPermissionsTreeDTO;
+import io.dataease.dao.auto.entity.CoreDatasource;
+import io.dataease.dataset.manage.DatasetCacheManage;
 import io.dataease.dataset.manage.DatasetDataManage;
+import io.dataease.dataset.manage.DatasetSqlCompiler;
+import io.dataease.datasource.manage.DataSourceManage;
+import io.dataease.system.manage.CorePermissionManage;
+import io.dataease.system.manage.SysParameterManage;
 import io.dataease.dataset.manage.DatasetSQLManage;
 import io.dataease.dataset.manage.DatasetTableFieldManage;
 import io.dataease.datasource.provider.CalciteProvider;
@@ -22,6 +30,7 @@ import io.dataease.extensions.datasource.model.SQLMeta;
 import io.dataease.exception.DEException;
 import io.dataease.i18n.Translator;
 import io.dataease.extensions.datasource.dto.ConnectionObj;
+import io.dataease.extensions.datasource.dto.DatasetTableDTO;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.datasource.dto.DatasourceDTO;
 import io.dataease.extensions.datasource.dto.DatasourceRequest;
@@ -47,6 +56,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import static io.dataease.ai.AssistantSqlQueryRegression.expectUnsupportedCross;
 import static io.dataease.engine.calc.CalcFieldValidator.bind;
 
 /** Exercise the built-in provider and Calcite against the same synthetic dates.
@@ -110,19 +120,55 @@ public final class CalcFieldPreviewRegression {
             @Override public DatasetTableFieldDTO selectById(Long id) { return null; }
         });
         var empty = new java.util.concurrent.atomic.AtomicBoolean();
-        ReflectionTestUtils.setField(data, "datasetSQLManage", new DatasetSQLManage() {
+        var compiler = new DatasetSqlCompiler();
+        ReflectionTestUtils.setField(compiler, "corePermissionManage", new CorePermissionManage());
+        ReflectionTestUtils.setField(compiler, "dataSourceManage", new DataSourceManage(null) {
+            @Override public CoreDatasource getCoreDatasource(Long id) {
+                var ds = new CoreDatasource();
+                ds.setId(id);
+                ds.setConfiguration("{}");
+                ds.setType(id == 11L ? "mysql" : "es");
+                ds.setName(id == 11L ? "Orders" : "Logs");
+                return ds;
+            }
+        });
+        var sqlManage = new DatasetSQLManage() {
             @Override public Map<String, Object> getUnionSQLForEdit(DatasetGroupInfoDTO dto, ChartExtRequest request) {
+                if (dto.getUnion() != null) throw new AssertionError("Unsupported preview reached compilation");
                 return Map.of("sql", "SELECT 7 AS price, '-' AS label WHERE 'SYMMETRIC' <> ''" + (empty.get() ? " AND 1 = 0" : ""), "field", List.of(raw, text),
                         "dsMap", Map.of(11L, schema), "isFullJoin", false);
             }
-        });
+        };
+        ReflectionTestUtils.setField(sqlManage, "datasetSqlCompiler", compiler);
+        ReflectionTestUtils.setField(data, "datasetSQLManage", sqlManage);
+
+        // The ES child must be rejected before the compiler loads the index list.
+        draft.setIsCross(true);
+        var rootNode = new UnionDTO();
+        rootNode.setCurrentDs(new DatasetTableDTO());
+        rootNode.getCurrentDs().setDatasourceId(11L);
+        rootNode.getCurrentDs().setType("db");
+        var index = new UnionDTO();
+        index.setCurrentDs(new DatasetTableDTO());
+        index.getCurrentDs().setType("es");
+        index.getCurrentDs().setDatasourceId(12L);
+        rootNode.setChildrenDs(List.of(index));
+        draft.setUnion(List.of(rootNode));
+        String key = "i18n_ds_cross_error_multiple";
+        expectUnsupportedCross(() -> data.previewDataWithLimit(draft, 0, 100, false, false), key, "Logs");
+        draft.setPreviewFieldId(201L);
+        expectUnsupportedCross(() -> data.previewDataWithLimit(draft, 0, 100, false, false), key, "Logs");
+        expectUnsupportedCross(() -> data.previewCalcField(draft, 201, Long.MAX_VALUE), key, "Logs");
+        draft.setUnion(null);
+        draft.setIsCross(false);
+        verifyCompiledNames(compiler, rootNode, index);
 
         var failOnBorrow = new java.util.concurrent.atomic.AtomicInteger();
         try (var context = new GenericApplicationContext();
              var protectedQueries = new AssistantSqlQueryRegression.Pool();
              var pool = new BasicDataSource() {
                  @Override public Connection getConnection() throws SQLException {
-                     if (failOnBorrow.get() > 0 && failOnBorrow.decrementAndGet() == 0) throw new SQLException("private-pool-error", "08001");
+                     if (failOnBorrow.get() > 0 && failOnBorrow.decrementAndGet() == 0) throw new SQLException("Cannot connect to db-internal:5432");
                      return super.getConnection();
                  }
              };
@@ -157,6 +203,7 @@ public final class CalcFieldPreviewRegression {
             });
             context.refresh();
             new SpringContextUtil().setApplicationContext(context);
+            verifySavedAlias(compiler, rootNode);
             var expired = new DatasourceRequest();
             expired.setIsCross(true);
             expired.setQuery("VALUES (1)");
@@ -167,7 +214,6 @@ public final class CalcFieldPreviewRegression {
             } catch (DEException expected) {
                 if (!(expected.getCause() instanceof java.sql.SQLTimeoutException)) throw expected;
             }
-            draft.setPreviewFieldId(201L);
             if (!"AGGREGATE_PLACEHOLDER".equals(data.previewDataWithLimit(draft, 0, 100, false, false).get("validation")))
                 throw new AssertionError("The manual preview must identify the selected aggregate");
             draft.setPreviewFieldId(null);
@@ -242,9 +288,10 @@ public final class CalcFieldPreviewRegression {
                     data.previewCalcField(draft, 201, System.currentTimeMillis() + 10000);
                     throw new AssertionError("Preview accepted an unavailable connection");
                 } catch (DatasetDataManage.PreviewQueryFailure expected) {
-                    if (!"08001".equals(driverCause(expected).getSQLState())
-                            || expected.getMessage().contains("private-pool-error"))
-                        throw new AssertionError("Borrow " + borrow + " must retain its SQLSTATE inside a safe preview error", expected);
+                    var diagnosis = AiPreviewFailure.diagnose(expected, schema.getType());
+                    if (diagnosis.reason() != AiPreviewFailure.CONNECTION || diagnosis.databaseError() != null
+                            || expected.getMessage().contains(driverCause(expected).getMessage()))
+                        throw new AssertionError("Borrow " + borrow + " must not implicate the formula or expose connection details", expected);
                 }
             }
             if (!mysql && (protectedQueries.guard == null || protectedQueries.rollbacks != protectedQueries.borrows))
@@ -256,6 +303,7 @@ public final class CalcFieldPreviewRegression {
             verifyPhoneMask(data, schema);
             verifyTextPreviews(data, schema);
             verifyTemporalFormatting(data, schema, mysql);
+            verifyNativeArguments(data, schema);
             System.out.println("PASS " + (mysql ? "MySQL" : "H2 MySQL mode") + " and Calcite return months 2 and 11");
             System.out.println("PASS manual and assistant previews convert Unix seconds and milliseconds on the single-source MySQL path");
             System.out.println("PASS " + (mysql ? "MySQL" : "H2 MySQL mode") + " and Calcite preview the expected masked phone");
@@ -297,6 +345,111 @@ public final class CalcFieldPreviewRegression {
             if (!values.equals(List.of("0", "0", "5", "111.07"))) throw new AssertionError("Preview amounts: " + values);
         }
         System.out.println("PASS JDBC and Calcite amount previews apply discounts, rounding, NULL handling and a zero floor");
+    }
+
+    private static void verifyCompiledNames(DatasetSqlCompiler compiler, UnionDTO table, UnionDTO index) throws Exception {
+        ReflectionTestUtils.setField(compiler, "sysParameterManage", new SysParameterManage() {
+            @Override public String singleVal(String key) { return "false"; }
+        });
+        ReflectionTestUtils.setField(compiler, "datasetCacheManage", new DatasetCacheManage() {
+            @Override public List<String> getCachedTablesByDatasource(Long id) { return List.of("events"); }
+        });
+        var draft = new DatasetGroupInfoDTO();
+        draft.setIsCross(false);
+        var value = field(101, 0, "amount");
+        value.setDataeaseName("f_amount");
+        var other = field(102, 0, "mode");
+        other.setDataeaseName("f_mode");
+        var skipped = field(103, 0, "ignored");
+        skipped.setChecked(false);
+        draft.setAllFields(List.of(value, other, skipped));
+        for (var node : List.of(table, index)) {
+            node.setChildrenDs(List.of());
+            node.getCurrentDs().setId(1L);
+            node.getCurrentDs().setInfo("{\"table\":\"events\"}");
+            node.setCurrentDsFields(draft.getAllFields());
+            draft.setUnion(List.of(node));
+            var compiled = compiler.getUnionSQLForEdit(draft, null);
+            var expected = node == index ? List.of("amount", "mode") : List.of("f_amount", "f_mode");
+            if (!expected.equals(compiled.get("projectedColumns"))) throw new AssertionError("Wrong output names: " + compiled.get("sql"));
+            Table2SQLObj.validateArguments(compiled, Set.of("INTEGER", "IGNORED"));
+            try {
+                Table2SQLObj.validateArguments(compiled, Set.of("MODE"));
+                if (node == index) throw new AssertionError("Physical column accepted as a bare argument");
+            } catch (DEException conflict) {
+                if (node != index) throw conflict;
+            }
+        }
+    }
+
+    private static void verifySavedAlias(DatasetSqlCompiler compiler, UnionDTO table) throws Exception {
+        var data = new DatasetDataManage();
+        var sql = new DatasetSQLManage();
+        ReflectionTestUtils.setField(sql, "datasetSqlCompiler", compiler);
+        ReflectionTestUtils.setField(data, "datasetSQLManage", sql);
+        var saved = field(102, 0, "private_code");
+        saved.setDataeaseName("hour");
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        ReflectionTestUtils.setField(data, "datasetTableFieldManage", new DatasetTableFieldManage(null) {
+            @Override public DatasetTableFieldDTO selectById(Long id) {
+                if (id != 102L) return null;
+                reads.incrementAndGet();
+                return saved;
+            }
+        });
+        for (boolean save : List.of(false, true)) {
+            reads.set(0);
+            var draft = new DatasetGroupInfoDTO();
+            draft.setIsCross(false);
+            table.setCurrentDsFields(List.of(field(102, 0, "private_code")));
+            draft.setUnion(List.of(table));
+            draft.setAllFields(List.of(field(102, 0, "private_code"), field(202, 2, CalcFieldCorrectionBatchRegression.HOURS)));
+            draft.setPreviewFieldId(202L);
+            try {
+                if (save) ReflectionTestUtils.invokeMethod(data, "validateForSave", draft);
+                else data.previewDataWithLimit(draft, 0, 1, false, false);
+                throw new AssertionError("Missing alias bypassed the saved output name");
+            } catch (Table2SQLObj.ArgumentConflict conflict) {
+                if (!conflict.belongsTo(202L) || reads.get() != 1) throw new AssertionError("Wrong owner or redundant read", conflict);
+            }
+        }
+        System.out.println("PASS manual preview and save compile with the saved alias even when the draft omits it");
+    }
+
+    private static void verifyNativeArguments(DatasetDataManage data, DatasourceSchemaDTO schema) throws Exception {
+        var start = field(101, 0, "started_at");
+        var end = field(102, 0, "ended_at");
+        for (var date : List.of(start, end)) {
+            date.setDataeaseName(date.getOriginName());
+            date.setDeType(1);
+            date.setDeExtractType(1);
+        }
+        ReflectionTestUtils.setField(data, "datasetSQLManage", new DatasetSQLManage() {
+            @Override public Map<String, Object> getUnionSQLForEdit(DatasetGroupInfoDTO dto, ChartExtRequest request) {
+                return Map.of("sql", "SELECT TIMESTAMP '2026-02-21 23:00:00' AS started_at, "
+                                + "TIMESTAMP '2026-02-22 01:00:00' AS ended_at",
+                        "field", List.of(start, end), "projectedColumns", List.of("started_at", "ended_at"),
+                        "dsMap", Map.of(11L, schema), "isFullJoin", false);
+            }
+        });
+        var hours = field(201, 2, "TIMESTAMPDIFF(HOUR, [101], [102])");
+        var days = field(202, 2, "CASE WHEN [102] > [101] THEN [201] / 24.0 END");
+        days.setDeType(3);
+        var draft = new DatasetGroupInfoDTO();
+        draft.setAllFields(List.of(start, end, hours, days));
+        draft.setPreviewFieldId(days.getId());
+        for (boolean cross : List.of(false, true)) {
+            draft.setIsCross(cross);
+            // Exercise the hand-written formula and save check before any assistant call.
+            var page = (Map<?, ?>) data.previewDataWithLimit(draft, 0, 1, false, false).get("data");
+            var row = (Map<?, ?>) ((List<?>) page.get("data")).getFirst();
+            double duration = Double.parseDouble(row.get(days.getDataeaseName()).toString());
+            if (new java.math.BigDecimal(row.get(hours.getDataeaseName()).toString()).intValueExact() != 2
+                    || Math.abs(duration - 2.0 / 24) > 0.00001) throw new AssertionError("Incorrect overnight duration: " + duration);
+            ReflectionTestUtils.invokeMethod(data, "validateForSave", draft);
+            assertVerdict(data, draft, days.getId(), "DETAIL_PASS");
+        }
+        System.out.println("PASS JDBC and Calcite preserve native arguments in manual preview, save validation and assistant preview");
     }
 
     private static void verifyTemporalFormatting(DatasetDataManage data, DatasourceSchemaDTO schema, boolean mysql) throws Exception {

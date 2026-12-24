@@ -2,12 +2,11 @@
 
 ## read_sql_guide
 
-读取 SQL 编辑器的通用规则和指定场景的示例。查询当前执行方言的函数与语法时，用 list_dialect_topics 定位专题。
+读取 DataEase 的 SQL 规则和场景示例。
 
 ## read_sql_guide.topic
 
-按自然年月汇总用 monthly。
-明细取列用 projection，其他聚合用 aggregate，同源关联用 join，筛选参数或系统变量用 parameters。
+按自然年月汇总用 monthly，有 date 时可直接参考其中的方言写法。明细取列用 projection，其他聚合用 aggregate，同源关联用 join，筛选参数或系统变量用 parameters。
 
 ## unsupported
 
@@ -23,7 +22,7 @@
 
 ## search_physical_tables
 
-用业务对象的名称、译名或同义词检索物理表名和备注。返回本轮新增的候选。CLARIFY_SEARCH_TERM 表示检索词只有通用词，尚未查目录。从提问中提取具体的业务线索；若线索已用尽，请作者补充。
+按名称、译名或同义词检索物理表名和备注。CLARIFY_SEARCH_TERM 表示只有通用词，尚未查目录，请提取更具体的业务线索。
 
 ## search_physical_tables.terms
 
@@ -31,7 +30,7 @@
 
 ## get_table_fields
 
-读取指定表的实时字段。业务口径依据已登记的业务名称、说明或明确的取值与含义。物理备注和别名可用来挑选候选字段。
+读取或刷新整表结构。按业务名称或不确定的拼写找字段时，用实际列名、注释和登记说明辨认。
 
 ## get_table_fields.table
 
@@ -39,7 +38,7 @@
 
 ## get_named_table_fields
 
-刷新已知物理列的元数据。需要根据拼写或业务含义辨认字段时，使用 get_table_fields 查看整表结构。
+核对或刷新已知的物理列。absentFields 只表示该拼写不存在。
 
 ## get_named_table_fields.table
 
@@ -63,7 +62,7 @@
 
 ## propose_sql
 
-作者要求查询业务记录、生成或改写 SQL 时，用此工具提交完整的只读查询。使用当前任务允许的物理表，按需读取字段说明，已知列名无需预读。无表查询可直接提交。服务端尽可能按编辑器运行逻辑只读预览一行，反馈校验状态和必要的纠正提示，不返回数据行。作者可在编辑器里应用、运行或保存建议。
+提交单条只读 SELECT 或 WITH。已知物理列名无需逐列预读，无表查询可直接提交。服务端按编辑器运行逻辑尽可能预览一行，返回校验反馈，不返回数据行。
 
 ## propose_sql.sql
 
@@ -79,19 +78,36 @@
 
 ## propose_sql.native_syntax
 
-预览失败。按 reason 核对语法（SYNTAX）、函数和参数（FUNCTION）、类型（TYPE）、分组聚合（GROUPING）或数据转换及取值范围（DATA）。VALIDATION 表示执行引擎拒绝了查询。有 databaseError 时结合具体报错、当前方言与已核对的字段纠正。
+本次查询执行失败。结合 databaseError、当前方言和已核对的字段诊断。VALIDATION 本身不说明具体原因。
+
+## propose_sql.preview_failed
+
+本次预览失败。reason 为 CONNECTION 表示连接失败，TIMEOUT 表示预览超时，READ_ONLY_SETUP 表示连接未能恢复到可查询状态，FAILED 表示原因未明。仅凭这些信息无法判断 SQL 正误，有查询相关的证据时再改写。
+
+## preview.unavailable
+
+当前执行路径未能提供有效的单行预览，未生成建议卡。
+
+## cross.execution
+
+跨源预览按 Calcite 语法重建 SQL，可能添加反引号、表前缀、分页和首列排序，实际下推语句取决于执行器。
+
+区分候选本身与执行时的改写。候选有误时按诊断修正重验。如果引擎拒绝系统添加的部分，改写候选中的引号未必能改变下推语句。没有可行修正时说明报错、已尝试的修正和当前跨源限制。
+
+## propose_sql.parameters_invalid
+
+核对参数写法后重新提交。每个 $DE_PARAM{...} 条件至少包含一个 $[参数名] 或 $f2cde[系统变量]。使用非空参数名和 systemVariableNames 中的系统变量显示名。采用可选条件时，把所有系统变量都写在对应的条件块内。旧式 ${参数名} 与 $DE_PARAM{...} 分开使用。
 
 ## sqlserver.ordering
 
-作者要求排序、取前 N 行或分页时，同时交付 SQL 建议和排序范围说明。DataEase 将查询作为派生表执行，SQL Server 会拒绝其中单独的 ORDER BY。
+作者要求排序、取前 N 行或分页时，注意 SQL Server 会拒绝 DataEase 派生表中单独的 ORDER BY。
 
-1. 首次提交前调用 read_dialect_guide。保留全部匹配行并排序时读 query，取前 N 行或分页时读 pagination。
-2. 收到专题正文后，按当前版本核对写法。调用 propose_sql 时设置 followUp=true，以便在建议卡后说明排序范围。
-3. 建议可应用后，先用两句话向作者说明排序范围。第一句说明“建议 SQL 是内层查询，编辑器预览顺序由最外层查询决定，图表展示顺序由图表排序决定”。第二句说明本次查询保留全部匹配行，或按内层排序选取了哪些行。
+- 提交前按当前版本核对方言专题，缺少时用 read_dialect_guide 读取。保留全部匹配行并排序看 query，取前 N 行或分页看 pagination。
+- 调用 propose_sql 时设 followUp=true。卡片生成后说明内层排序保留全部匹配行还是选取其中哪些行，以及编辑器预览顺序由最外层查询决定，图表展示顺序由图表排序决定。
 
 ## propose_sql.sqlserver_order_by
 
-SQL Server 拒绝了派生表中的 ORDER BY。用 read_dialect_guide 读取 query 专题，按当前版本修正排序，保留作者要求的结果范围，再用 propose_sql 提交。
+SQL Server 拒绝了派生表中的 ORDER BY。复用本轮 query 专题，尚未取得时用 read_dialect_guide 读取。按当前版本修正排序，保留作者要求的结果范围，用 propose_sql 重新提交。
 
 ## propose_sql.unsupported_shape
 
@@ -116,7 +132,6 @@ SQL Server 拒绝了派生表中的 ORDER BY。用 read_dialect_guide 读取 que
 ## propose_sql.ambiguous
 
 当前元数据或查询作用域无法唯一识别引用。请确认对象或明确引用限定。
-
 
 ## propose_sql.table_outside_task
 

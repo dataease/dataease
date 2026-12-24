@@ -280,11 +280,16 @@ watch(
   },
   { flush: 'sync' }
 )
-const systemVariableNames = computed<string[]>(() =>
-  !desktop && showSystemParams.value
-    ? [...builtInList.value, ...fieldFormList.value].map(variable => variable.name)
-    : []
-)
+const systemVariables = computed(() => {
+  const variables =
+    !desktop && showSystemParams.value ? [...builtInList.value, ...fieldFormList.value] : []
+  return {
+    names: variables.map(variable => variable.name),
+    ids: Object.fromEntries(
+      variables.filter(({ id }) => id != null).map(({ name, id }) => [name, String(id)])
+    )
+  }
+})
 onMounted(async () => {
   window.addEventListener('beforeunload', handleBeforeUnload)
   dsChange(sqlNode.value.datasourceId)
@@ -874,7 +879,8 @@ const mousedownDrag = () => {
         @resize="assistantWidth = $event"
         :is-cross="isCross"
         :sql-variable-details="JSON.stringify(state.variables)"
-        :system-variable-names="systemVariableNames"
+        :system-variable-names="systemVariables.names"
+        :system-variable-ids="systemVariables.ids"
         :resource-id="String(sqlNode.datasourceId ?? '')"
         :read-draft="readDraft"
         :preview="latestPreview"

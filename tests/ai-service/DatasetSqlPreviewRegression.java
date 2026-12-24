@@ -19,7 +19,6 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
-import java.sql.SQLSyntaxErrorException;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -41,7 +40,7 @@ final class DatasetSqlPreviewRegression {
     private static final String POSTGRES_DRAFT = "SELECT Typo AS \"ID\" FROM \"AI_PROBE\"";
     private static final String FIXED = "SELECT \"ID\" FROM \"AI_PROBE\"";
     private static final String INVALID_FUNCTION = "SELECT UNKNOWN_FUNCTION(\"ID\") FROM \"AI_PROBE\"";
-    private static final String FUNCTION_ERROR = "Unknown function [UNKNOWN_FUNCTION]";
+    private static final String FUNCTION_ERROR = "函数 UNKNOWN_FUNCTION 不支持当前参数类型。";
     private static final String COLUMN_ERROR = "column \"typo\" does not exist";
     private static final String REPAIR = "为什么报错，帮我改一下";
     private static final String CHECK = "I will check the SQL from the selected preview.";
@@ -51,11 +50,14 @@ final class DatasetSqlPreviewRegression {
 
     static DatasetDataManage assistantPreview() {
         return new DatasetDataManage() {
-            @Override public String previewAssistantSql(PreviewSqlDTO request, long deadline) {
+            @Override public AssistantSqlPreview previewAssistantSql(PreviewSqlDTO request, long deadline) {
                 String sql = new String(Base64.getDecoder().decode(request.getSql()), StandardCharsets.UTF_8);
                 if (sql.contains("MISSING_COLUMN")) throw queryFailure("42S22", 1054);
-                if (INVALID_FUNCTION.equals(sql)) throw queryFailure(new SQLSyntaxErrorException(FUNCTION_ERROR, "42883"));
-                return "PREVIEW_PASS";
+                if (sql.endsWith(" AS PREVIEW_ERROR")) throw new IllegalStateException(SECRET);
+                if (INVALID_FUNCTION.equals(sql)) throw queryFailure(new SQLException(FUNCTION_ERROR, "XX000"));
+                boolean missing = sql.contains("$[minimum]");
+                if (missing && !sql.contains("$f2cde[123456789012345678]")) throw new AssertionError("Missing system ID for preview");
+                return new AssistantSqlPreview("PREVIEW_PASS", missing);
             }
         };
     }
@@ -101,7 +103,7 @@ final class DatasetSqlPreviewRegression {
         try (var rows = new SimpleResultSet() {
             @Override public boolean next() throws SQLException {
                 var failure = new SQLException(SECRET);
-                failure.setNextException(new SQLException("private-column", "42000", 904));
+                failure.setNextException(new SQLException("invalid identifier \"OLD_ID\"", "42000", 904));
                 throw failure;
             }
         }) {
@@ -128,7 +130,7 @@ final class DatasetSqlPreviewRegression {
         if ("read".equals(turn) && feedback.path("fields").findValuesAsText("name").contains("ID"))
             return call("trial", "propose_sql", JSON.writeValueAsString(Map.of("sql", INVALID_FUNCTION)));
         if ("trial".equals(turn) && "INVALID".equals(feedback.path("status").asText())
-                && "FUNCTION".equals(feedback.path("reason").asText())
+                && "VALIDATION".equals(feedback.path("reason").asText())
                 && FUNCTION_ERROR.equals(feedback.path("databaseError").asText()))
             return call("checked", "propose_sql", JSON.writeValueAsString(Map.of("sql", FIXED)));
         return frame(Map.of("content", "The available preview information does not confirm a repair."), "stop");
@@ -181,8 +183,8 @@ final class DatasetSqlPreviewRegression {
             run(previews, FIXED, 5, true);
             var cross = run(previews, CROSS_DRAFT, 6, false);
             var diagnostic = keys.verify(cross.get("evidence").toString(), "dataset-sql-preview");
-            if (!"UNKNOWN_COLUMN".equals(diagnostic.get("outcome")) || diagnostic.toString().contains("private-column"))
-                throw new AssertionError("The cross-source read must retain the physical driver's error category only");
+            if (!"UNKNOWN_COLUMN".equals(diagnostic.get("outcome")) || !"invalid identifier \"OLD_ID\"".equals(diagnostic.get("databaseError")))
+                throw new AssertionError("The cross-source read must retain the physical driver's diagnostic");
 
             calculated.connector = "pg";
             var postgres = run(previews, POSTGRES_DRAFT, 8, false);
@@ -301,6 +303,8 @@ final class DatasetSqlPreviewRegression {
                     throw new AssertionError("Private preview contents reached assistant inputs or outputs");
             }
             var input = sent.getFirst().path("messages");
+            if (databaseError != null && !input.get(0).path("content").asText().contains("\"sqlBasis\":" + JSON.writeValueAsString(sql)))
+                throw new AssertionError("The model must receive the SQL that produced the verified error");
             var user = input.get(input.size() - 1);
             if (!"user".equals(user.path("role").asText()) || !user.path("content").asText().contains(question))
                 throw new AssertionError("Keep the author's own report in the question");

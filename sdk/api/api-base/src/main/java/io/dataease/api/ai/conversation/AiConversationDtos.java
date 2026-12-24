@@ -47,7 +47,15 @@ public final class AiConversationDtos {
                        @JsonInclude(JsonInclude.Include.NON_NULL) Boolean lookupOnly,
                        @JsonInclude(JsonInclude.Include.NON_NULL) String sqlVariableDetails,
                        @JsonInclude(JsonInclude.Include.NON_NULL) Long datasetId,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) java.util.UUID datasetDraftId) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) java.util.UUID datasetDraftId,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 64)
+                       java.util.Map<@NotBlank @Size(max = 256) String, @NotBlank @Size(max = 64) String> systemVariableIds) {
+        public Open(String scene, String resourceId, String editorId, String sql, String openKey, String previousSessionId, Boolean isCross,
+                    java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField, String previousExecutionId,
+                    SuggestionReference suggestionReference, Boolean lookupOnly, String sqlVariableDetails, Long datasetId, java.util.UUID datasetDraftId) {
+            this(scene, resourceId, editorId, sql, openKey, previousSessionId, isCross, systemVariableNames, preview, calcField,
+                    previousExecutionId, suggestionReference, lookupOnly, sqlVariableDetails, datasetId, datasetDraftId, null);
+        }
         public Open(String scene, String resourceId, String editorId, String sql, String openKey, String previousSessionId, Boolean isCross,
                     java.util.List<String> systemVariableNames, SqlPreview preview, CalcFieldDraft calcField, String previousExecutionId,
                     SuggestionReference suggestionReference, Boolean lookupOnly, String sqlVariableDetails) {
