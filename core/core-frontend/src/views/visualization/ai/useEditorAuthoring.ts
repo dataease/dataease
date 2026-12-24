@@ -6,6 +6,7 @@ import { useUserStoreWithOut } from '@/store/modules/user'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import { chartQueryRetryKey } from '@/hooks/web/useChartDataLoader'
 import router from '@/router'
+import { dashboardAssistantKey } from './dashboardAssistant'
 
 export function useEditorAuthoring() {
   const store = dvMainStoreWithOut()
@@ -14,8 +15,15 @@ export function useEditorAuthoring() {
   const ready = ref(false)
   const open = ref(false)
   const mounted = ref(false)
+  function show() {
+    if (ready.value) mounted.value = open.value = true
+  }
+  provide(dashboardAssistantKey, { ready, show })
+  let launchOnReady = false
   const unsaved = shallowRef<{ resourceId: string; isCurrent: () => boolean }>()
   function bindUnsavedCanvas(pid: unknown, isCurrent: () => boolean) {
+    const { path, query } = router.currentRoute.value
+    launchOnReady = path === '/dashboard' && query.opt === 'create' && query.createType === 'ai'
     const folder = String(pid ?? '0')
     unsaved.value = /^(0|[1-9][0-9]{0,18})$/.test(folder)
       ? { resourceId: `new:${folder}:${uuid.v4()}`, isCurrent }
@@ -64,7 +72,16 @@ export function useEditorAuthoring() {
       if (!eligible.value) return
       try {
         const res = await getAiAvailability(abort.signal)
-        if (!abort.signal.aborted) ready.value = res.available
+        if (abort.signal.aborted) return
+        ready.value = res.available
+        if (
+          launchOnReady &&
+          unsaved.value?.resourceId === resourceId.value &&
+          !store.componentData.length
+        ) {
+          launchOnReady = false
+          show()
+        }
       } catch {
         if (!abort.signal.aborted) ready.value = false
       }
@@ -92,9 +109,8 @@ export function useEditorAuthoring() {
     { immediate: true, flush: 'post' }
   )
   function toggle() {
-    if (!ready.value) return
-    mounted.value = true
-    open.value = !open.value
+    if (open.value) open.value = false
+    else show()
   }
   return { ready, open, mounted, key, resourceId, bindUnsavedCanvas, toggle }
 }

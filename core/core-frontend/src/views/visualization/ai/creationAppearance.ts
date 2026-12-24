@@ -32,7 +32,8 @@ export function creationAppearance(target: AuthoringCanvasType, theme: string) {
       })
     },
     chart(view: ChartObj, spec: AuthoringChart) {
-      apply(view, sheet.chart, sheet[spec.type] ?? {})
+      const style = spec.type === 'detail' ? 'table' : spec.type
+      apply(view, sheet.chart, sheet[style] ?? {})
       if (spec.slot?.overlay) apply(view, sheet.insetChart)
       for (const axis of [
         view.customStyle.xAxis,

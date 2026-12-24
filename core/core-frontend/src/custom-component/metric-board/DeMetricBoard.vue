@@ -3,7 +3,7 @@ import { computed, ref, shallowRef, triggerRef, nextTick, watch, type CSSPropert
 import { useElementSize } from '@vueuse/core'
 import { cloneDeep } from 'lodash-es'
 import { ElMessage } from 'element-plus-secondary'
-import { getData } from '@/api/chart'
+import { useChartDataLoader } from '@/hooks/web/useChartDataLoader'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { provideChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
 import { useEmitt } from '@/hooks/web/useEmitt'
@@ -69,6 +69,7 @@ const runtime = provideChartRuntimeCache(
   () => props.view as unknown as Chart,
   () => props.showPosition
 )
+const loadChartData = useChartDataLoader()
 const query = useLatestQuery('chart-data')
 const error = ref('')
 const showEmpty = ref(false)
@@ -243,7 +244,7 @@ async function calcData(view: ChartObj & { metricTrendOnly?: boolean }, done?: (
     if (metricTrendOnly && state) partial = trendRequest(payload, state)
     if (partial) Object.assign(config, { trendQuery: partial })
     else displayed = undefined
-    const res = (await getData(payload, request)) as IResponse & {
+    const res = (await loadChartData(payload, request)) as IResponse & {
       drillFilters?: Chart['drillFilters']
     }
     if (!request.isCurrent()) return

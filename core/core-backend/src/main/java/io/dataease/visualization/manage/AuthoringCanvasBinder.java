@@ -72,7 +72,7 @@ public class AuthoringCanvasBinder {
 
     private static void applyAppearance(ObjectNode visual, ObjectNode sheet, Chart chart) {
         merge(visual, sheet.path("chart"));
-        merge(visual, sheet.path(chart.type()));
+        merge(visual, sheet.path("detail".equals(chart.type()) ? "table" : chart.type()));
         for (String axis : List.of("xAxis", "yAxis", "yAxisExt")) {
             merge(visual.withObject("/customStyle/" + axis), sheet.path("axis"));
         }
@@ -181,7 +181,10 @@ public class AuthoringCanvasBinder {
                 view = NativeAuthoringChart.bind(chart, input, newId, dataset.apply(chart.datasetId()));
                 var visual = defaults.withObject("/base").deepCopy();
                 if (dark) merge(visual, defaults.path("screenBase"));
-                merge(visual, defaults.path(dark ? "screenTypes" : "types").path(nativeType));
+                // Both native tables share visual defaults. The raw table keeps its
+                // own type and column-only bindings above, including repeated rows.
+                var visualType = "table-info".equals(nativeType) ? "table-normal" : nativeType;
+                merge(visual, defaults.path(dark ? "screenTypes" : "types").path(visualType));
                 applyAppearance(visual, sheet, chart);
                 if (overlay != null) merge(visual, sheet.path("insetChart"));
                 NativeAuthoringChart.style(mapper, view, visual, plan.fontSize());

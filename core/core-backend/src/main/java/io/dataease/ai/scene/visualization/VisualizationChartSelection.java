@@ -13,7 +13,7 @@ import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.item
 final class VisualizationChartSelection {
     private static final ObjectMapper JSON = new ObjectMapper().setSerializationInclusion(JsonInclude.Include.NON_NULL);
     private static final Map<String, String> STANDARD = Map.of("bar","bar", "bar-group","bar", "line","line", "pie","pie",
-            "table-normal","table", "indicator","indicator", "chart-mix-group","dual", "chart-mix-dual-line","dual");
+            "table-normal","table", "table-info","detail", "indicator","indicator", "chart-mix-group","dual", "chart-mix-dual-line","dual");
 
     private VisualizationChartSelection() { }
 
@@ -31,8 +31,10 @@ final class VisualizationChartSelection {
             var chart = legacy.getFirst();
             check("add".equals(open.action()) && items(chart.questions(), 12).isEmpty() && standard != null);
             boolean same = choice.datasetId().equals(chart.datasetId());
+            Integer limit = same && !"indicator".equals(standard) ? chart.limit() : null;
             var next = new Chart(chart.key(), chart.title(), standard, choice.datasetId(), choice.dimensions(),
-                    metricFormats(choice.metrics(), same ? chart.metrics() : List.of()), same ? chart.filters() : List.of(), null, List.of());
+                    metricFormats(choice.metrics(), same ? chart.metrics() : List.of()),
+                    same ? chart.filters() : List.of(), null, List.of(), null, limit);
             Plan checked = validator.validate(new Plan(original.name(), original.layout(), original.theme(), List.of(next),
                     List.of(), List.of(), List.of(), null), true);
             check(original.fontSize() == null || original.fontSize() >= 10 && original.fontSize() <= 72);
@@ -97,7 +99,7 @@ final class VisualizationChartSelection {
         if (!dims.isEmpty()) axes.put("/xAxis", grouped ? dims.subList(0,1) : dims);
         if (grouped) axes.put("/xAxisExt", dims.subList(1,2));
         if (mixed && grouped) axes.put("/extBubble", dims.subList(1,2));
-        axes.put("/yAxis", mixed ? metrics.subList(0,1) : metrics);
+        if (!metrics.isEmpty()) axes.put("/yAxis", mixed ? metrics.subList(0,1) : metrics);
         if (mixed) axes.put("/yAxisExt", metrics.subList(1,2));
         var binding = new LinkedHashMap<String, Object>();
         binding.put("datasetId", choice.datasetId());
@@ -138,7 +140,7 @@ final class VisualizationChartSelection {
             var prior = previous.stream().filter(m -> m.fieldId().equals(metric.fieldId())
                     && m.aggregation().equals(metric.aggregation())).findFirst().orElse(null);
             result.add(new Metric(metric.fieldId(), metric.aggregation(), prior == null ? null : prior.unit(),
-                    prior == null ? null : prior.percentPoints()));
+                    prior == null ? null : prior.percentPoints(), prior == null ? null : prior.sort()));
         }
         return result;
     }

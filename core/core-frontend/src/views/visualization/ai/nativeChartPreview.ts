@@ -7,11 +7,12 @@ export const chartPreviewGrid = { columns: 1, items: [] }
 export function frameNativeChart(
   canvas: NativeCanvasSnapshot,
   item: NativeCanvasSnapshot['componentData'][number],
-  view: ChartObj
+  view: ChartObj,
+  cell = chartPreviewCell
 ): NativeCanvasSnapshot {
   return {
     resource: canvas.resource,
-    canvasStyleData: { ...canvas.canvasStyleData, ...chartPreviewCell },
+    canvasStyleData: { ...canvas.canvasStyleData, ...cell },
     componentData: [
       {
         ...item,
@@ -20,7 +21,7 @@ export function frameNativeChart(
         y: 1,
         sizeX: 1,
         sizeY: 1,
-        style: { ...item.style, left: 0, top: 0, ...chartPreviewCell }
+        style: { ...item.style, left: 0, top: 0, ...cell }
       }
     ],
     canvasViewInfo: { [view.id]: view }

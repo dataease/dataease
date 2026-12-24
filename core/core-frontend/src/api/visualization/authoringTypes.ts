@@ -4,6 +4,7 @@ export interface AuthoringRoute {
   action: AuthoringAction | 'arrange'
   layer: string
   layerName?: string
+  chartId?: string
   delivery: 'preview' | 'apply' | 'chooseFields'
   placementIntent?: 'specified'
   rearrange?: boolean
@@ -21,7 +22,7 @@ export interface AuthoringRouteContext {
     components: { id: string; selected?: boolean }[]
   }[]
 }
-export type AuthoringChartType = 'indicator' | 'bar' | 'line' | 'pie' | 'table' | 'dual'
+export type AuthoringChartType = 'indicator' | 'bar' | 'line' | 'pie' | 'table' | 'detail' | 'dual'
 export type AuthoringControl = 'date-range' | 'single' | 'multiple' | 'text'
 
 export interface AuthoringField {
@@ -63,19 +64,24 @@ export const authoringAxisNames = [
   'drillFields'
 ] as const
 
+type AuthoringSort = 'asc' | 'desc' | 'none'
+
 export interface AuthoringDimension {
   fieldId: string
+  sort?: AuthoringSort
   dateStyle?: string
 }
 
 export interface AuthoringMetric {
   fieldId: string
+  sort?: AuthoringSort
   aggregation: string
   percentPoints?: boolean | null
   unit?: string
 }
 
 export interface AuthoringChart {
+  limit?: number
   slot?: {
     row: number
     weight: number
@@ -90,7 +96,7 @@ export interface AuthoringChart {
   metrics: AuthoringMetric[]
   filters?: {
     fieldId: string
-    operator?: 'eq' | 'not_eq' | 'in' | 'not_in' | 'between'
+    operator?: 'eq' | 'not_eq' | 'in' | 'not_in' | 'between' | 'period'
     values: string[]
   }[]
   questions?: string[]

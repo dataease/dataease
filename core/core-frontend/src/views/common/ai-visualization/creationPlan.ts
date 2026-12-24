@@ -10,7 +10,15 @@ import type {
 } from '@/api/visualization/authoringTypes'
 
 export type CreationItem = AuthoringChart | AuthoringQuery
-export const chartTypes: AuthoringChartType[] = ['indicator', 'bar', 'line', 'pie', 'table', 'dual']
+export const chartTypes: AuthoringChartType[] = [
+  'indicator',
+  'bar',
+  'line',
+  'pie',
+  'table',
+  'detail',
+  'dual'
+]
 export const isChart = (item: CreationItem): item is AuthoringChart => 'metrics' in item
 export function itemsOf(plan: AuthoringPlan): CreationItem[] {
   const queryRow = plan.queries[0]?.row
