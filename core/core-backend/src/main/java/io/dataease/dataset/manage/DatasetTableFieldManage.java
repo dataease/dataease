@@ -141,7 +141,6 @@ public class DatasetTableFieldManage {
     }
 
     public DatasetTableFieldDTO saveField(DatasetTableFieldDTO datasetTableFieldDTO) {
-        io.dataease.engine.utils.FieldIdentifier.validate(datasetTableFieldDTO);
         CoreDatasetTableField record = new CoreDatasetTableField();
         if (ObjectUtils.isEmpty(datasetTableFieldDTO.getId())) {
             datasetTableFieldDTO.setId(IDUtils.snowID());
@@ -332,7 +331,6 @@ public class DatasetTableFieldManage {
     }
 
     private CoreDatasetTableField transDTO2Record(DatasetTableFieldDTO dto) {
-        io.dataease.engine.utils.FieldIdentifier.validate(dto);
         CoreDatasetTableField record = new CoreDatasetTableField();
         DatasetSemanticValidation.text(dto.getSemanticBusinessName(), 255);
         DatasetSemanticValidation.text(dto.getSemanticDescription(), 4000);
