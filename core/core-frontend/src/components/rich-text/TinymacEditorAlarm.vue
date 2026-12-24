@@ -7,6 +7,8 @@
 import { ref, toRefs, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import { formatDataEaseBi, getResourceBaseUrl } from '@/utils/url'
+import { getEditorLanguage } from './editorLanguage'
+import { useI18n } from '@/hooks/web/useI18n'
 import tinymce from 'tinymce/tinymce' // tinymce默认hidden，不引入不显示
 import 'tinymce/models/dom'
 import Editor from '@tinymce/tinymce-vue' // 编辑器引入
@@ -26,6 +28,7 @@ import 'tinymce/plugins/directionality'
 import 'tinymce/plugins/nonbreaking'
 import 'tinymce/plugins/pagebreak'
 import { propTypes } from '@/utils/propTypes'
+const { t } = useI18n()
 const props = defineProps({
   modelValue: String,
   fieldList: propTypes.arrayOf(
@@ -60,8 +63,7 @@ const tinymceId = 'tinymce-view-alarm'
 const init = ref({
   selector: '#' + tinymceId,
   toolbar_items_size: 'small',
-  language_url: formatDataEaseBi(`${getResourceBaseUrl()}tinymce-dataease-private/langs/zh_CN.js`), // 汉化路径是自定义的，一般放在public或static里面
-  language: 'zh_CN',
+  ...getEditorLanguage(),
   skin_url: formatDataEaseBi(`${getResourceBaseUrl()}tinymce-dataease-private/skins/ui/oxide`), // 皮肤
   content_css: formatDataEaseBi(
     `${getResourceBaseUrl()}tinymce-dataease-private/skins/content/default/content.css`
@@ -79,7 +81,7 @@ const init = ref({
   fontsize_formats: '12px 14px 16px 18px 20px 22px 24px 28px 32px 36px 48px 56px 72px', // 字体大小
   menubar: false,
   placeholder: '',
-  outer_placeholder: '双击输入文字',
+  outer_placeholder: t('visualization.rich_text_tips'),
   inline: false,
   branding: true,
   relative_urls: false,
@@ -120,7 +122,7 @@ const init = ref({
 
     editor.ui.registry.addSplitButton('splitDateButton', {
       icon: 'emoticons',
-      tooltip: '图表选中字段',
+      tooltip: t('visualization.select_field'),
       onAction: _ => () => {
         editor.insertContent('')
       },

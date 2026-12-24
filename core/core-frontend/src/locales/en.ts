@@ -1942,7 +1942,7 @@ export default {
     such_as_ldap: 'LDAP address (such as ldap://127.0.0.1:389)',
     bind_dn: 'Bind DN',
     user_ou: 'User OU',
-    separate_each_ou: 'OU (use | to separate each OU)',
+    separate_each_ou: "OU (use {'|'} to separate each OU)",
     user_filter: 'User filter',
     such_as_uid:
       "Filter [Possible options are cn or uid or sAMAccountName={'{'}0{'}'}, such as: (uid={'{'}0{'}'})]",
@@ -2190,7 +2190,7 @@ export default {
     cancel: 'Cancel',
     repeatDown: 'Do not download repeatedly',
     limitMsg: 'File maximum 10M',
-    suffixMsg: 'Only files ending with .xlsx|.xls are supported',
+    suffixMsg: 'Only .xlsx and .xls files are supported',
     exceedMsg: 'Only one file can be uploaded',
     templateError: 'User template error',
     first_please: 'Please first',

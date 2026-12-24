@@ -30,6 +30,7 @@
 
 <script setup lang="ts">
 import { formatDataEaseBi, getResourceBaseUrl } from '@/utils/url'
+import { getEditorLanguage } from '@/components/rich-text/editorLanguage'
 import tinymce from 'tinymce/tinymce' // tinymce默认hidden，不引入不显示
 import 'tinymce/tinymce'
 import Editor from '@tinymce/tinymce-vue'
@@ -37,8 +38,6 @@ import 'tinymce/models/dom'
 import 'tinymce/themes/silver'
 // Icon
 import 'tinymce/icons/default'
-// 語言包
-import 'tinymce-i18n/langs6/zh-Hans.js'
 // 引入插件
 // 源代码
 import 'tinymce/plugins/code'
@@ -81,8 +80,6 @@ const dvMainStore = dvMainStoreWithOut()
 const { mobileInPc } = storeToRefs(dvMainStore)
 const isError = ref(false)
 const appearanceStore = useAppearanceStoreWithOut()
-import { useUserStoreWithOut } from '@/store/modules/user'
-const userStore = useUserStoreWithOut()
 import { useI18n } from '@/hooks/web/useI18n'
 const { t } = useI18n()
 const props = defineProps({
@@ -136,13 +133,6 @@ const state = reactive({
   firstRender: true,
   previewFirstRender: true
 })
-const language_map = {
-  en: 'en_US',
-  tw: 'zh_TW',
-  'zh-CN': 'zh_CN'
-}
-
-const language = language_map[userStore.getLanguage]
 const dataRowSelect = ref({})
 const dataRowNameSelect = ref({})
 const dataRowNameSelectSource = ref({})
@@ -183,10 +173,7 @@ const outerPlaceholder = t('visualization.component_input_tips')
 const init = ref({
   selector: '#' + tinymceId,
   toolbar_items_size: 'small',
-  language_url: formatDataEaseBi(
-    `${getResourceBaseUrl()}tinymce-dataease-private/langs/${language}.js`
-  ), // 汉化路径是自定义的，一般放在public或static里面
-  language: language,
+  ...getEditorLanguage(),
   skin_url: formatDataEaseBi(`${getResourceBaseUrl()}tinymce-dataease-private/skins/ui/oxide`), // 皮肤
   content_css: formatDataEaseBi(
     `${getResourceBaseUrl()}tinymce-dataease-private/skins/content/default/content.css`
@@ -429,7 +416,7 @@ const assignment = (templateHtml: string) => {
       const thresholdStyle = thresholdStyleInfo?.[fieldName]
       const replacement = String((value || state.emptyValue) ?? '')
       if (!initReady.value && !value) {
-        fragment.append('[获取中...]')
+        fragment.append(`[${t('visualization.data_loading')}]`)
       } else if (thresholdStyle) {
         const span = document.createElement('span')
         span.style.color = thresholdStyle.color
