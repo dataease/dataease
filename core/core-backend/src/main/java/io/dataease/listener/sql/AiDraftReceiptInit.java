@@ -14,7 +14,7 @@ public class AiDraftReceiptInit implements CoreSqlBlock {
 
     @Override
     public Version getVersion() {
-        return new Version("2.67");
+        return new Version("2.72");
     }
 
     @Override
