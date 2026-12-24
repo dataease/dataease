@@ -1,12 +1,16 @@
 package io.dataease.utils;
 
+import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.http.client.config.RequestConfig;
 import org.apache.http.client.config.RequestConfig.Builder;
+import org.springframework.core.env.Environment;
 
 import java.util.HashMap;
 import java.util.Map;
 
 public class HttpClientConfig {
+    private static final int DEFAULT_RESPONSE_SIZE_MB = 64;
+    private static final int MIB = 1024 * 1024;
 
     // 字符集
     private String charset = "UTF-8";
@@ -23,14 +27,27 @@ public class HttpClientConfig {
 
     private long responseTimeout = RemoteTransfer.TIMEOUT_MS;
 
-    private long maxResponseBytes = RemoteTransfer.RESPONSE_BYTES;
+    private Long maxResponseBytes;
     private long maxFileBytes = RemoteTransfer.FILE_BYTES;
 
-    public long getMaxResponseBytes() { return maxResponseBytes; }
+    public long getMaxResponseBytes() {
+        if (maxResponseBytes != null) {
+            return maxResponseBytes;
+        }
+        Environment environment = CommonBeanFactory.getBean(Environment.class);
+        String configured = environment == null ? null : environment.getProperty("dataease.http-client.max-response-size-mb");
+        int mb = NumberUtils.toInt(configured, DEFAULT_RESPONSE_SIZE_MB);
+        // 普通响应需要完整读入内存，不能超过 Java 数组的长度上限。
+        if (mb < 1 || mb > Integer.MAX_VALUE / MIB) {
+            mb = DEFAULT_RESPONSE_SIZE_MB;
+        }
+        return (long) mb * MIB;
+    }
+
     public long getMaxFileBytes() { return maxFileBytes; }
 
     public void setMaxResponseSizeMb(Integer value) {
-        maxResponseBytes = RemoteTransfer.sizeBytes(value, 16, 64);
+        maxResponseBytes = value == null ? null : RemoteTransfer.sizeBytes(value, DEFAULT_RESPONSE_SIZE_MB, 64);
     }
 
     public void setMaxFileSizeMb(Integer value) {
