@@ -18,6 +18,7 @@ import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.util.CollectionUtils;
 
+import java.math.BigDecimal;
 import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.function.BiConsumer;
@@ -28,7 +29,7 @@ import java.util.stream.Collectors;
 public class Utils {
     private static final int MAX_CALC_DEPTH = 100;
     private static final Pattern CALC_PARAM_VALUE = Pattern.compile(
-            "^-?\\d+(\\.\\d+)?$|^\\d{4}-\\d{2}-\\d{2}([ T]\\d{2}:\\d{2}(:\\d{2})?)?$");
+            "^-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?$|^\\d{4}-\\d{2}-\\d{2}([ T]\\d{2}:\\d{2}(:\\d{2})?)?$");
 
     public static final List<Pattern> SQL_INJECTION_PATTERNS = Arrays.asList(
         Pattern.compile("[\\'\";`]"),
@@ -162,8 +163,7 @@ public class Utils {
             // 替换参数：仅接受已声明的参数，按字面量替换并严格校验数值/日期格式。
             if (ObjectUtils.isNotEmpty(paramMap)) {
                 for (Map.Entry<String, String> ele : paramMap.entrySet()) {
-                    validateCalcParamValue(ele.getValue());
-                    String value = ele.getValue();
+                    String value = validateCalcParamValue(ele.getValue());
                     // A negative value adjacent to subtraction must not form a SQL comment.
                     originField = originField.replace("[" + ele.getKey() + "]", value.startsWith("-") ? "(" + value + ")" : value);
                 }
@@ -589,10 +589,19 @@ public class Utils {
         return map;
     }
 
-    private static void validateCalcParamValue(String value) {
+    private static String validateCalcParamValue(String value) {
         if (!CALC_PARAM_VALUE.matcher(StringUtils.defaultString(value)).matches()) {
             DEException.throwException("Illegal calc param value");
         }
+        // Dates keep their existing representation; numeric literals use a canonical form.
+        if (value.matches("-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?")) {
+            try {
+                return new BigDecimal(value).toString();
+            } catch (NumberFormatException e) {
+                DEException.throwException("Illegal calc param value");
+            }
+        }
+        return value;
     }
 
     /**
