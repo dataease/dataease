@@ -205,23 +205,23 @@ public class ChartDataServer implements ChartDataApi {
 
                     request.getViewInfo().getChartExtRequest().setPageSize(Long.valueOf(extractPageSize));
                     ChartViewDTO chartViewDTO = findExcelData(request);
-                    if (chartViewDTO != null && chartViewDTO.getTotalPage() == 0) {
-                        chartViewDTO.setTotalPage(1);
-                    }
-                    for (long i = 1; i < chartViewDTO.getTotalPage() + 1; i++) {
+                    // 循环内还会再次调用 findExcelData，它会重新计算并覆盖 view 的 totalPage。
+                    // 这里用局部变量保存归一后的页数，避免 0 行数据时循环体和表头写出被跳过。
+                    long totalPage = chartViewDTO != null ? Math.max(chartViewDTO.getTotalPage(), 1L) : 1L;
+                    for (long i = 1; i < totalPage + 1; i++) {
                         request.getViewInfo().getChartExtRequest().setGoPage(i);
                         ChartViewDTO pageDto = findExcelData(request);
                         details.addAll(request.getDetails());
 
                         if (summaryEnabled) {
                             excelExportContentService.accumulatePageStats(summaryAcc, request.getDetails(), allExportColumns, summaryConfig);
-                            if (i == chartViewDTO.getTotalPage() && pageDto.getData() != null && pageDto.getData().get("customSumResult") != null) {
+                            if (i == totalPage && pageDto.getData() != null && pageDto.getData().get("customSumResult") != null) {
                                 customSumResult = (Map<String, BigDecimal>) pageDto.getData().get("customSumResult");
                             }
                         }
 
-                        if ((details.size() + extractPageSize) > sheetLimit || i == chartViewDTO.getTotalPage()) {
-                            boolean hasSummaryRow = i == chartViewDTO.getTotalPage() && summaryEnabled && summaryAcc.totalCount > 0;
+                        if ((details.size() + extractPageSize) > sheetLimit || i == totalPage) {
+                            boolean hasSummaryRow = i == totalPage && summaryEnabled && summaryAcc.totalCount > 0;
                             if (hasSummaryRow) {
                                 Object[] totalRow = excelExportContentService.buildSummaryRow(allExportColumns, summaryConfig, summaryAcc, customSumResult);
                                 details.add(totalRow);
