@@ -240,6 +240,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         boolean active() { return "RUNNING".equals(status) || "QUEUED".equals(status); }
         List<AiToolProtocol.Message> transcript = new ArrayList<>();
         final Set<String> toolIds = new HashSet<>(), toolRequests = new HashSet<>();
+        final Set<String> replayedDialectReads = new HashSet<>();
         AiConversationScene.ToolExecution tools;
         // Only successful calls contribute to the formal recommendation; raw bindings stay server-side.
         final List<Tool> resultTools = new ArrayList<>();
@@ -1758,10 +1759,18 @@ public class AiConversationManage implements AiToolConversationFeature {
                                 .findFirst().orElseThrow(AiToolProtocol::repeatedRequest);
                         return List.of(new PreparedCall(call, definition, arguments, canonical, null, false, prior));
                     }
-                    // Repeating these searches reports the current match count without paging.
-                    if (!newRequest && !("dataset-sql".equals(scene.code())
-                            && Set.of("search_registered_tables", "search_physical_tables").contains(call.name())))
+                    if (!newRequest && definition.retrySafety() == AiToolProtocol.RetrySafety.READ_ONLY
+                            && Set.of("list_dialect_topics", "read_dialect_guide").contains(call.name())) {
+                        // One replay per successful read, even when the model alternates between several topics.
+                        var previous = run.resultTools.reversed().stream()
+                                .filter(tool -> call.name().equals(tool.name()) && arguments.equals(tool.parameters()))
+                                .findFirst().orElseThrow(AiToolProtocol::repeatedRequest);
+                        if (!run.replayedDialectReads.add(previous.callId())) throw AiToolProtocol.repeatedRequest();
+                        feedback = scene.modelToolResult(call.name(), previous.result());
+                    } else if (!newRequest && !("dataset-sql".equals(scene.code())
+                            && Set.of("search_registered_tables", "search_physical_tables").contains(call.name()))) {
                         throw AiToolProtocol.repeatedRequest();
+                    }
                     run.toolIds.add(call.id());
                 }
             }
@@ -1994,6 +2003,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             run.state.active = null; run.state.executing.set(false);
         }
         run.resultTools.clear(); run.tools = null; run.question = null; run.transcript = new ArrayList<>(); run.toolIds.clear(); run.toolRequests.clear(); run.retainedFailures.clear();
+        run.replayedDialectReads.clear();
         try {
             boolean diagnosed = "FAILED".equals(status) || "SESSION_INVALIDATED".equals(cancellationReason) && cause != null;
             var details = diagnosed ? AiErrors.diagnostics(error, cause, queued ? "QUEUE" : run.stream.recovery().progress().stepKind()) : null;

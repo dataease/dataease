@@ -465,16 +465,29 @@ public final class ToolConversationRegression {
                 .content(opening)).andReturn().getResponse().getContentAsByteArray());
         try {
             var run = terminal(mvc, start(mvc, session, "How does CHARACTER_LENGTH count characters?"));
-            if (!"COMPLETED".equals(run.path("status").asText()) || requests.size() != 3)
-                throw new AssertionError("Expected discovery and a single topic read: " + run);
+            if (!"COMPLETED".equals(run.path("status").asText()) || requests.size() != 5
+                    || run.path("events").findParents("callId").stream().filter(t -> "SUCCEEDED".equals(t.path("status").asText())).count() != 2)
+                throw new AssertionError("Repeated dialect reads should reuse the two successful steps: " + run.path("status"));
             String system = requests.getFirst().at("/messages/0/content").asText();
             var last = requests.getLast().path("messages");
-            var catalog = JSON.readTree(last.get(last.size() - 3).path("content").asText());
-            var article = JSON.readTree(last.get(last.size() - 1).path("content").asText());
+            var results = new HashMap<String, JsonNode>();
+            for (var message : last) if (message.has("tool_call_id"))
+                results.put(message.path("tool_call_id").asText(), JSON.readTree(message.path("content").asText()));
+            var catalog = results.get("index-1");
+            var article = results.get("article-2");
+            if (catalog == null || article == null || !catalog.equals(results.get("index-3")) || !article.equals(results.get("article-4")))
+                throw new AssertionError("Return the original dialect result under the new call ID");
             if (system.contains("CHAR_LENGTH(") || catalog.toString().contains("CHAR_LENGTH('")
                     || !"string-length".equals(catalog.at("/topics/0/id").asText()) || catalog.path("topics").size() != 1
                     || !article.path("body").asText().contains("CHAR_LENGTH(") || article.toString().contains("DATE_FORMAT("))
                 throw new AssertionError("The editor must see the index and selected body separately");
+            mode.set("dialect-loop");
+            requests.clear();
+            var loop = terminal(mvc, start(mvc, session, "Look up the same topic again"));
+            var events = loop.path("events");
+            if (!"FAILED".equals(loop.path("status").asText()) || requests.size() != 3
+                    || !"duplicate_tool_call".equals(events.path(events.size() - 1).path("error").asText()))
+                throw new AssertionError("Stop a third identical dialect request in the same turn");
             System.out.println("PASS " + JSON.readTree(opening).path("scene").asText()
                     + " list_dialect_topics(character_length,0) -> " + catalog
                     + " -> read_dialect_guide(" + article.path("topic").asText() + ")");
@@ -612,14 +625,16 @@ public final class ToolConversationRegression {
                         return;
                     }
                     content = EditorBudgetAuditRegression.reply(body);
+                } else if (mode.get().equals("dialect-loop")) {
+                    content = call("loop-" + sent.size(), "read_dialect_guide", "{\"topic\":\"string-length\"}");
                 } else if (mode.get().equals("dialect-discovery")) {
                     var messages = body.path("messages");
                     var last = messages.get(messages.size() - 1);
-                    if (!"tool".equals(last.path("role").asText())) {
-                        content = call("index", "list_dialect_topics", JSON.writeValueAsString(Map.of("query", "character_length", "offset", "0")));
+                    if (sent.size() == 1 || sent.size() == 3) {
+                        content = call("index-" + sent.size(), "list_dialect_topics", JSON.writeValueAsString(Map.of("query", "character_length", "offset", "0")));
                     } else {
                         var result = JSON.readTree(last.path("content").asText());
-                        content = result.has("topics") ? call("article", "read_dialect_guide",
+                        content = result.has("topics") ? call("article-" + sent.size(), "read_dialect_guide",
                                 JSON.writeValueAsString(Map.of("topic", result.at("/topics/0/id").asText())))
                                 : frame(Map.of("content", "字符长度按码点计算。"), "stop");
                     }
