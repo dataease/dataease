@@ -184,7 +184,7 @@ public class DatasetSQLManage {
                         if (StringUtils.isEmpty(f.getDataeaseName())) {
                             alias = TableUtils.fieldNameShort(f.getDatasetTableId() + "_" + f.getOriginName());
                         } else {
-                            alias = f.getDataeaseName();
+                            alias = io.dataease.engine.utils.FieldIdentifier.alias(f.getDataeaseName());
                         }
 
                         f.setFieldShortName(alias);
@@ -204,9 +204,11 @@ public class DatasetSQLManage {
                             }
                         }
                         if (StringUtils.equalsIgnoreCase(datasourceType.getType(), "es")) {
-                            return table.getTableAlias() + "." + prefix + f.getOriginName() + suffix;
+                            return table.getTableAlias() + "." + prefix + (Objects.equals(f.getExtField(), ExtFieldConstant.EXT_NORMAL)
+                                    ? io.dataease.engine.utils.FieldIdentifier.physical(f.getOriginName()) : f.getOriginName()) + suffix;
                         } else {
-                            return table.getTableAlias() + "." + prefix + f.getOriginName() + suffix + " AS " + prefix + alias + suffix;
+                            return table.getTableAlias() + "." + prefix + (Objects.equals(f.getExtField(), ExtFieldConstant.EXT_NORMAL)
+                                    ? io.dataease.engine.utils.FieldIdentifier.physical(f.getOriginName()) : f.getOriginName()) + suffix + " AS " + prefix + alias + suffix;
                         }
                     })
                     .toArray(String[]::new);
@@ -368,7 +370,7 @@ public class DatasetSQLManage {
                         if (StringUtils.isEmpty(f.getDataeaseName())) {
                             alias = TableUtils.fieldNameShort(f.getDatasetTableId() + "_" + f.getOriginName());
                         } else {
-                            alias = f.getDataeaseName();
+                            alias = io.dataease.engine.utils.FieldIdentifier.alias(f.getDataeaseName());
                         }
 
                         f.setFieldShortName(alias);
@@ -386,7 +388,8 @@ public class DatasetSQLManage {
                                 suffix = datasourceType.getSuffix();
                             }
                         }
-                        return table.getTableAlias() + "." + prefix + f.getOriginName() + suffix + " AS " + prefix + alias + suffix;
+                        return table.getTableAlias() + "." + prefix + (Objects.equals(f.getExtField(), ExtFieldConstant.EXT_NORMAL)
+                                    ? io.dataease.engine.utils.FieldIdentifier.physical(f.getOriginName()) : f.getOriginName()) + suffix + " AS " + prefix + alias + suffix;
                     })
                     .toArray(String[]::new);
             checkedInfo.put(table.getTableAlias(), array);
