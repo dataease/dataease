@@ -973,6 +973,7 @@ final class NativeVisualEdit {
         // Finish all indexed writes before comparing against the draft and binding the native receipt.
         for (var entry : writes.entrySet()) {
             var cells = catalog.get(entry.getKey());
+            normalizeUnitSuffixes(entry.getValue(), cells, modelOutput);
             var paths = entry.getValue().keySet();
             response(!(paths.contains(NativeRichText.SELECTION) && paths.contains(NativeRichText.CONTENT)),
                     "Apply a rich text selection or replace the entire document in this revision.");
@@ -988,6 +989,37 @@ final class NativeVisualEdit {
                     && Objects.equals(normalized(cells.get(field.getKey()).current()), field.getValue()));
         }
         return result.stream().filter(change -> change.values() == null || !change.values().isEmpty()).toList();
+    }
+
+    private static void normalizeUnitSuffixes(Map<String, Object> changes, Map<String, Cell> cells, boolean modelOutput) {
+        var groups = new HashSet<String>();
+        for (String path : changes.keySet()) {
+            if (path.endsWith("/unit") || path.endsWith("/unitLanguage") || path.endsWith("/suffix"))
+                groups.add(path.substring(0, path.lastIndexOf('/') + 1));
+        }
+        for (String root : groups) {
+            String unit = root + "unit", language = root + "unitLanguage", suffix = root + "suffix";
+            if (!cells.containsKey(unit) || !cells.containsKey(language) || !cells.containsKey(suffix)) continue;
+            var type = cells.get(root + "type");
+            if (type != null && "percent".equals(changes.getOrDefault(root + "type", type.current()))) continue;
+            Object scale = changes.getOrDefault(unit, cells.get(unit).current());
+            Object lang = changes.getOrDefault(language, cells.get(language).current());
+            Object raw = changes.getOrDefault(suffix, cells.get(suffix).current());
+            String value = raw instanceof String text ? text : "";
+            String base = NativeNumberFormat.baseSuffix(scale, lang, value);
+            boolean duplicate = !base.equals(value);
+            if (duplicate) {
+                // Normalize before issuing the preview, never when verifying a delivered proposal.
+                response(modelOutput && cells.get(suffix).field().accepts(base), "Use a suffix without a repeated unit magnitude.");
+                changes.put(suffix, base);
+            }
+            // Keep a chosen Chinese scale when the same chart is opened in an English UI.
+            String explicit = root + "explicitUnitLanguage";
+            if (modelOutput && (duplicate || changes.containsKey(unit) || changes.containsKey(language))
+                    && ("ch".equals(lang) || lang == null) && scale != null && NativeNumberFormat.divisor(scale) > 1
+                    && cells.containsKey(explicit) && cells.get(explicit).field().accepts(true))
+                changes.putIfAbsent(explicit, true);
+        }
     }
 
     private boolean writePaletteIndex(Target target, Map<String, Cell> allowed, String path, Object value,

@@ -3,6 +3,7 @@ package io.dataease.ai.scene.visualization;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 
+import java.util.Currency;
 import java.util.Map;
 
 /** Number-format enums used by the native editor. These validate structured model output. */
@@ -27,7 +28,7 @@ record NativeNumberFormat(int divisor, String language, String suffix) {
         String suffix = data.path("suffix").textValue();
         String magnitude = scales(lang).get(unit);
         if (magnitude == null || suffix.length() > 64 || suffix.chars().anyMatch(Character::isISOControl)
-                || unit != 1 && suffix.startsWith(magnitude)) throw invalid();
+                || unit != 1 && suffix.stripLeading().startsWith(magnitude)) throw invalid();
         return new NativeNumberFormat(unit, lang, suffix);
     }
 
@@ -43,6 +44,31 @@ record NativeNumberFormat(int divisor, String language, String suffix) {
         if (!(divisor instanceof Number n) || n.doubleValue() != n.intValue()) return "";
         var magnitude = scales(language).get(n.intValue());
         return magnitude == null ? "" : magnitude + suffix;
+    }
+
+    // The renderer supplies the magnitude. Native set operations can change the divisor
+    // and suffix separately, so compare the effective values, not the individual patches.
+    static String baseSuffix(Object unit, Object language, String suffix) {
+        if (unit == null || suffix.isEmpty()) return suffix;
+        String magnitude = scales(language == null ? "ch" : language).get(divisor(unit));
+        String trimmed = suffix.strip();
+        if (magnitude == null || magnitude.isEmpty() || !trimmed.startsWith(magnitude)) return suffix;
+        String base = trimmed.substring(magnitude.length()).stripLeading();
+        // KUSD contains a currency code, while the M in MB belongs to the unit itself.
+        if ("en".equals(language) && !base.isEmpty() && Character.isLetter(base.charAt(0)))
+            return currencyCode(base) ? base : suffix;
+        if (base.startsWith(magnitude)) throw invalid();
+        return base;
+    }
+
+    private static boolean currencyCode(String value) {
+        if (value.length() != 3) return false;
+        try {
+            Currency.getInstance(value);
+            return true;
+        } catch (IllegalArgumentException unknown) {
+            return false;
+        }
     }
 
     void verifyScale(String currentSuffix, Object currentDivisor) {
