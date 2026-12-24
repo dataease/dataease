@@ -686,6 +686,26 @@ public class Utils {
         }
     }
 
+    /**
+     * 分组字段数值边界必须是数值字面量，拒绝通过 CASE 表达式注入 SQL。
+     */
+    private static void validateNumericGroupBound(String value) {
+        String normalized = StringUtils.defaultString(value);
+        if (StringUtils.isBlank(normalized) || !NUMERIC_GROUP_BOUND.matcher(normalized).matches()) {
+            DEException.throwException("Illegal group bound value");
+        }
+    }
+
+    /**
+     * 分组字段时间边界必须是 yyyy-MM-dd HH:mm:ss，避免时间字符串中夹带 SQL 片段。
+     */
+    private static void validateDateGroupBound(String value) {
+        String normalized = StringUtils.defaultString(value);
+        if (StringUtils.isBlank(normalized) || !DATE_GROUP_BOUND.matcher(normalized).matches()) {
+            DEException.throwException("Illegal group date bound value");
+        }
+    }
+
     // 校验自定义日期格式，仅允许日期格式相关字符（任意语言字母、数字、空白及常见分隔符），拒绝可造成 SQL 注入的字符
     public static boolean isValidDateFormat(String value) {
         String normalized = StringUtils.defaultString(value);
