@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
-import { useCanvasEditSession } from '@/hooks/web/useCanvasEditSession'
+import { useCanvasEditSession, useCanvasEditorLocation } from '@/hooks/web/useCanvasEditSession'
 const canvasQuery = useLatestQuery('canvas-load')
 import dvRuler from '@/assets/svg/dv-ruler.svg'
 import CanvasAttr from '@/components/data-visualization/CanvasAttr.vue'
@@ -25,7 +25,6 @@ import DvToolbar from '../../components/data-visualization/DvToolbar.vue'
 import eventBus from '../../utils/eventBus'
 import { findComponentAttr } from '@/utils/componentsAttr'
 import DvSidebar from '../../components/visualization/DvSidebar.vue'
-import router from '@/router'
 import Editor from '@/views/chart/components/editor/index.vue'
 import ChartError from '@/views/chart/components/views/components/ChartError.vue'
 import { guid } from '@/views/visualized/data/dataset/form/util.js'
@@ -42,7 +41,6 @@ import {
 import CanvasCore from '@/components/data-visualization/canvas/CanvasCore.vue'
 import { listenGlobalKeyDown, releaseAttachKey } from '@/utils/DeShortcutKey'
 import { adaptCurThemeCommonStyle } from '@/utils/canvasStyle'
-import { useEmbedded } from '@/store/modules/embedded'
 import { changeComponentSizeWithScale } from '@/utils/changeComponentsSizeWithScale'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import { check, compareStorage } from '@/utils/CrossPermission'
@@ -73,7 +71,6 @@ const ThresholdDialog = defineAsyncComponent(
   () => import('@/views/component/threshold-warning/ThresholdDialog.vue')
 )
 const interactiveStore = interactiveStoreWithOut()
-const embeddedStore = useEmbedded()
 const { wsCache } = useCache()
 const dvPreviewRef = ref(null)
 const { t } = useI18n()
@@ -140,7 +137,6 @@ const dvLayout = ref(null)
 const canvasCenterRef = ref(null)
 const mainHeight = ref(300)
 const templateLoadError = ref(false)
-let createType = null
 let isDragging = false // 标记是否在拖动
 let startX, startY, scrollLeft, scrollTop
 const state = reactive({
@@ -157,15 +153,7 @@ const state = reactive({
   baseHeight: 10
 })
 
-const editorRoutePath = router.currentRoute.value.path
-const editorLocation = () => ({
-  id: embeddedStore.dvId || router.currentRoute.value.query.dvId,
-  type: router.currentRoute.value.path === editorRoutePath ? 'dataV' : '',
-  opt: embeddedStore.opt || router.currentRoute.value.query.opt,
-  template: embeddedStore.templateParams || router.currentRoute.value.query.templateParams,
-  parent: embeddedStore.pid || router.currentRoute.value.query.pid,
-  createType: embeddedStore.createType || router.currentRoute.value.query.createType
-})
+const editorLocation = useCanvasEditorLocation('dataV')
 const editorSession = useCanvasEditSession(dvMainStore, editorLocation, () => dvInfo.value)
 
 const tabSort = () => {
@@ -546,12 +534,15 @@ onMounted(async () => {
   window.addEventListener('blur', releaseAttachKey)
   window.addEventListener('message', winMsgHandle)
   window.addEventListener('storage', eventCheck)
-  const dvId = embeddedStore.dvId || router.currentRoute.value.query.dvId
-  const pid = embeddedStore.pid || router.currentRoute.value.query.pid
-  const templateParams =
-    embeddedStore.templateParams || router.currentRoute.value.query.templateParams
-  createType = embeddedStore.createType || router.currentRoute.value.query.createType
-  const opt = embeddedStore.opt || router.currentRoute.value.query.opt
+  const {
+    type,
+    id: dvId,
+    parent: pid,
+    opt,
+    createType,
+    template: templateParams
+  } = editorLocation()
+  if (!type) return
   state.resourceId = dvId
   state.sourcePid = pid
   state.opt = opt

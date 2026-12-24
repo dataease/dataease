@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
-import { useCanvasEditSession } from '@/hooks/web/useCanvasEditSession'
+import { useCanvasEditSession, useCanvasEditorLocation } from '@/hooks/web/useCanvasEditSession'
 const canvasQuery = useLatestQuery('canvas-load')
 import {
   computed,
@@ -16,7 +16,6 @@ import {
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { storeToRefs } from 'pinia'
 import DvSidebar from '../../components/visualization/DvSidebar.vue'
-import router from '@/router'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import DbToolbar from '@/components/dashboard/DbToolbar.vue'
@@ -35,7 +34,6 @@ import ChartError from '@/views/chart/components/views/components/ChartError.vue
 import { check, compareStorage } from '@/utils/CrossPermission'
 import { useCache } from '@/hooks/web/useCache'
 import { cloneDeep } from 'lodash-es'
-import { useEmbedded } from '@/store/modules/embedded'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { watermarkFind } from '@/api/watermark'
@@ -61,7 +59,6 @@ const ThresholdDialog = defineAsyncComponent(
   () => import('@/views/component/threshold-warning/ThresholdDialog.vue')
 )
 const contextmenuStore = contextmenuStoreWithOut()
-const embeddedStore = useEmbedded()
 const { wsCache } = useCache()
 const canvasCacheOutRef = ref(null)
 const canvasCacheOutRefShow = ref(false)
@@ -126,15 +123,7 @@ const state = reactive({
   resourceId: null
 })
 
-const editorRoutePath = router.currentRoute.value.path
-const editorLocation = () => ({
-  id: embeddedStore.resourceId || router.currentRoute.value.query.resourceId,
-  type: router.currentRoute.value.path === editorRoutePath ? 'dashboard' : '',
-  opt: embeddedStore.opt || router.currentRoute.value.query.opt,
-  template: embeddedStore.templateParams || router.currentRoute.value.query.templateParams,
-  parent: embeddedStore.pid || router.currentRoute.value.query.pid,
-  createType: embeddedStore.createType || router.currentRoute.value.query.createType
-})
+const editorLocation = useCanvasEditorLocation('dashboard')
 const editorSession = useCanvasEditSession(dvMainStore, editorLocation, () => dvInfo.value)
 
 const initDataset = () => {
@@ -362,12 +351,15 @@ onMounted(async () => {
   })
   window.addEventListener('storage', eventCheck)
   window.addEventListener('message', winMsgHandle)
-  const resourceId = embeddedStore.resourceId || router.currentRoute.value.query.resourceId
-  const pid = embeddedStore.pid || router.currentRoute.value.query.pid
-  const opt = embeddedStore.opt || router.currentRoute.value.query.opt
-  const createType = embeddedStore.createType || router.currentRoute.value.query.createType
-  const templateParams =
-    embeddedStore.templateParams || router.currentRoute.value.query.templateParams
+  const {
+    type,
+    id: resourceId,
+    parent: pid,
+    opt,
+    createType,
+    template: templateParams
+  } = editorLocation()
+  if (!type) return
   state.sourcePid = pid
   state.opt = opt
   state.resourceId = resourceId
