@@ -1084,6 +1084,11 @@ async function previewGeneratedPage(turn: Turn, current: () => boolean) {
     progress: turn.progress,
     grid,
     fixedFont: turn.plan?.fontSize != null,
+    fixedLayoutIds: new Set(
+      turn.plan?.charts
+        .filter(chart => chart.slot?.fixedRow || chart.slot?.anchor)
+        .map(chart => base.componentIds[chart.key])
+    ),
     render
   })
   if (!current()) return
@@ -1185,9 +1190,18 @@ async function generatePage(turn: Turn, isCurrent: () => boolean, revisePage: bo
       )
     : []
   const previous = history.filter(item => item.change).at(-1)
+  const cell = dashboard.value ? dashboardCell(turn.canvasId) : undefined
+  const design = turn.version.canvasStyleData
   const ctx: VisualizationContext = {
     action: 'create',
     canvasType: props.canvasType,
+    creationFrame: cell
+      ? {
+          widthPx: Math.round(cell.width * store.pcMatrixCount.x),
+          heightPx: Math.round(cell.height * store.pcMatrixCount.y),
+          gridColumns: store.pcMatrixCount.x
+        }
+      : { widthPx: Math.round(design.width), heightPx: Math.round(design.height) },
     resourceId: props.resourceId,
     draftRevision: turn.ctx.draftRevision,
     components: [],

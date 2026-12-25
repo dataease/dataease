@@ -28,6 +28,10 @@ final class CreationPlanRevision {
     }
 
     static Plan read(ObjectMapper mapper, ObjectNode answer, String target, Plan prior) throws JsonProcessingException {
+        return read(mapper, answer, CreationSurface.of(target, null), prior);
+    }
+
+    static Plan read(ObjectMapper mapper, ObjectNode answer, CreationSurface surface, Plan prior) throws JsonProcessingException {
         var requested = answer.remove("reflow");
         var rows = answer.remove("authorRows");
         if (requested != null && !requested.isBoolean()) throw new InvalidAnswer("reflow 必须是布尔值。");
@@ -53,7 +57,7 @@ final class CreationPlanRevision {
         for (var chart : answer.path("charts")) if (chart instanceof ObjectNode node) node.remove("slot");
         for (var query : answer.path("queries")) if (query instanceof ObjectNode node) node.remove("row");
         var content = mapper.treeToValue(answer, Plan.class);
-        return reflow || prior == null ? content : CreationLayoutAgent.reusePositions(target, content, prior);
+        return reflow || prior == null ? content : CreationLayoutAgent.reusePositions(surface, content, prior);
     }
 
     // Compare model references before decoding aliases, never field display names or database IDs.

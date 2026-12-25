@@ -24,6 +24,7 @@ interface PageReview<T extends NativeCanvasSnapshot> {
   grid?: ReviewGrid
   previous?: AuthoringRenderOption[]
   fixedFont: boolean
+  fixedLayoutIds?: ReadonlySet<string>
   render: (page: T, stage: 'recheck' | 'restore') => Promise<AuthoringRenderBox[] | undefined>
 }
 
@@ -84,7 +85,7 @@ async function selectRepairs<T extends NativeCanvasSnapshot>(
 
 export async function reviewGeneratedPage<T extends NativeCanvasSnapshot>(task: PageReview<T>) {
   const { base, boxes, current, progress } = task
-  const repairs = prepareRenderRepairs(base, boxes, task.grid, task.fixedFont)
+  const repairs = prepareRenderRepairs(base, boxes, task.grid, task.fixedFont, task.fixedLayoutIds)
   progress.measured = boxes.length
   progress.empty = boxes.filter(box => box.metrics.empty).length
   progress.choices = repairs?.options.length || 0

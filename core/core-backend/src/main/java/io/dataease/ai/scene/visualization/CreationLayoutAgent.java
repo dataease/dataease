@@ -20,26 +20,22 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 /** Geometry-only delegation for a reviewed editor or wizard creation plan. */
 final class CreationLayoutAgent {
-    private static final String INSTRUCTION = AiPromptResources.read("creation-layout-agent.md");
+    private static final String PROMPT = "creation-layout-agent.md";
+    private static final String INSTRUCTION = AiPromptResources.section(PROMPT, "布局协议");
     private static final String RECOVER_ROWS = AiPromptResources.read("creation-layout-agent-recover-rows.md");
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
-    // Native design viewport and row sizing rules in creationLayout.ts.
-    private static final int WIDTH = 1920;
-    private static final int HEIGHT = 1080;
-    private static final int COLUMNS = 72;
-    private static final int SCREEN_GAP = 16;
+    // Preferred sizes used by the existing non-creation editor presets.
     static final int INDICATOR_WIDTH = 240;
     static final int CHART_WIDTH = 400;
     static final int INDICATOR_HEIGHT = 145;
     static final int CHART_HEIGHT = 260;
-    private static final int QUERY_HEIGHT = 100;
-    private static final int QUERIES_PER_LINE = 4;
 
     private CreationLayoutAgent() { }
 
@@ -53,14 +49,16 @@ final class CreationLayoutAgent {
     static Map<String, Object> previousSlots(Plan prior) {
         var slots = new LinkedHashMap<String, Object>();
         for (var chart : prior.charts()) {
-            if (chart.slot() != null) slots.put(chart.key(), chart.slot());
+            var slot = chart.slot();
+            if (slot != null) slots.put(chart.key(), new CreationSlot(slot.row(), slot.weight(), slot.focus(),
+                    slot.overlay(), slot.anchor(), null));
         }
         if (prior.queries() != null && !prior.queries().isEmpty()) slots.put("$query", prior.queries().getFirst().row());
         return slots;
     }
 
     // A rename, filter value or palette change must not reshuffle the entire page.
-    static Plan reusePositions(String target, Plan plan, Plan prior) {
+    static Plan reusePositions(CreationSurface surface, Plan plan, Plan prior) {
         if (!eligible(plan) || !eligible(prior) || plan.charts().size() != prior.charts().size()) return plan;
         var current = new LinkedHashMap<String, Chart>();
         for (var chart : plan.charts()) if (current.put(chart.key(), chart) != null) return plan;
@@ -73,29 +71,15 @@ final class CreationLayoutAgent {
         var before = prior.queries() == null ? List.<Query>of() : prior.queries();
         var after = plan.queries() == null ? List.<Query>of() : plan.queries();
         if (before.isEmpty() != after.isEmpty()
-                || Math.ceilDiv(before.size(), QUERIES_PER_LINE) != Math.ceilDiv(after.size(), QUERIES_PER_LINE)) return plan;
-        var rows = new TreeMap<Integer, List<Chart>>();
-        for (var chart : ordered) rows.computeIfAbsent(chart.slot().row(), unused -> new ArrayList<>()).add(chart);
-        if (capacityProblem(dashboard(target), rows.values(), after.size()) != null) return plan;
-        return withPositions(plan, ordered, before.isEmpty() ? null : before.getFirst().row());
+                || surface.queryHeight(before.size()) != surface.queryHeight(after.size())) return plan;
+        Integer queryRow = before.isEmpty() ? null : before.getFirst().row();
+        if (placementProblem(surface, ordered, queryRow, after.size()) != null) return plan;
+        return withPositions(plan, ordered, queryRow);
     }
 
-    static Map<String, Object> context(String canvasType, Plan plan) {
-        boolean dashboard = dashboard(canvasType);
-        var canvas = new LinkedHashMap<String, Object>();
-        canvas.put("type", canvasType);
-        canvas.put("widthPx", WIDTH);
-        canvas.put("heightPx", HEIGHT);
-        canvas.put("verticalScroll", dashboard);
-        if (dashboard) canvas.put("gridColumns", COLUMNS);
-        canvas.put("gapPx", dashboard ? 0 : SCREEN_GAP);
-        canvas.put("minWidthPx", Map.of("indicator", INDICATOR_WIDTH, "chart", CHART_WIDTH));
-        canvas.put("minHeightPx", Map.of("indicatorRow", INDICATOR_HEIGHT, "chartRow", CHART_HEIGHT,
-                "queryLine", QUERY_HEIGHT));
-        canvas.put("queriesPerLine", QUERIES_PER_LINE);
-
+    static Map<String, Object> context(CreationSurface surface, Plan plan) {
         var directory = new LinkedHashMap<String, Object>();
-        directory.put("canvas", canvas);
+        directory.put("canvas", surface.describe(plan.queries() == null ? 0 : plan.queries().size()));
         directory.put("pageTitle", plan.name());
         directory.put("layoutPreference", plan.layout());
         directory.put("charts", plan.charts().stream().map(chart -> {
@@ -164,8 +148,9 @@ final class CreationLayoutAgent {
         return accepted;
     }
 
-    static String instruction() {
-        return INSTRUCTION + "\n\n" + RECOVER_ROWS;
+    static String instruction(CreationSurface surface) {
+        var strategy = AiPromptResources.section(PROMPT, surface.dashboard() ? "仪表板" : "大屏");
+        return String.join("\n\n", INSTRUCTION, strategy, RECOVER_ROWS);
     }
 
     // Bind the quoted instructions independently to the completed chart directory. A key guessed
@@ -227,7 +212,12 @@ final class CreationLayoutAgent {
     }
 
     static Plan merge(String canvasType, Plan original, String answer, JsonNode authorRows, String userText, Plan prior) {
-        boolean dashboard = dashboard(canvasType);
+        return merge(CreationSurface.of(canvasType, null), original, answer, authorRows, userText, prior);
+    }
+
+    static Plan merge(CreationSurface surface, Plan original, String answer, JsonNode authorRows, String userText, Plan prior) {
+        boolean dashboard = surface.dashboard();
+        String canvasType = dashboard ? "dashboard" : "dataV";
         require(eligible(original), "仅能编排已确认绑定的创建方案。");
         JsonNode layout;
         try {
@@ -254,11 +244,11 @@ final class CreationLayoutAgent {
             require(slot.isObject() && slot.path("key").isTextual()
                             && slot.size() == 2 + (slot.has("weight") ? 1 : 0) + (slot.has("focus") ? 1 : 0)
                                 + (slot.has("overlay") ? 1 : 0) + (slot.has("fullWidth") ? 1 : 0)
-                                + (slot.has("equalWidth") ? 1 : 0)
+                                + (slot.has("equalWidth") ? 1 : 0) + (slot.has("anchor") ? 1 : 0)
                             && (!slot.has("equalWidth") || slot.get("equalWidth").isBoolean())
                             && (!slot.has("fullWidth") || slot.get("fullWidth").isBoolean())
                             && (!slot.has("focus") || slot.get("focus").isBoolean()),
-                    "每项接受 key、row、weight，可选 focus 和大屏叠放 overlay。");
+                    "每项接受 key、row、weight，可选 focus，大屏还可指定 anchor 和 overlay。");
             var chart = remaining.remove(slot.get("key").textValue());
             require(chart != null, "只使用本页的图表 key，每个 key 恰好一次。");
             int row = integer(slot.path("row"), 1, 64);
@@ -281,7 +271,13 @@ final class CreationLayoutAgent {
                         && userText != null && userText.contains(quote);
                 require(!dashboard && (inherited || quoted), "新建或调整悬浮卡时须逐字引用本轮叠放要求。");
             }
-            var placement = new CreationSlot(row, weight, slot.path("focus").asBoolean() ? true : null, overlay);
+            String anchor = slot.path("anchor").textValue();
+            if (slot.has("anchor")) {
+                require(!dashboard && !indicator(chart) && anchor != null && Set.of("left", "center", "right").contains(anchor),
+                        "只有大屏分析主图可以设置 left、center 或 right 锚点。");
+            }
+            Boolean focus = anchor != null || slot.path("focus").asBoolean() ? true : null;
+            var placement = new CreationSlot(row, weight, focus, overlay, anchor, null);
             rows.computeIfAbsent(row, unused -> new ArrayList<>()).add(position(chart, placement));
         }
         // Some models repeat a row-level constraint on individual slots. Only accept the
@@ -298,13 +294,14 @@ final class CreationLayoutAgent {
                 "大屏悬浮指标应指定同一行的分析图为底图，每张底图最多关联一个悬浮指标。");
         authorRows = reviewedRows(authorRows, layout, userText, original, rows, queryRow);
         if (!authorRows.isEmpty() || queryRow != null && rows.containsKey(queryRow)) {
-            var anchored = applyAuthorRows(original, dashboard, rows, queryRow, authorRows);
+            var anchored = applyAuthorRows(original, surface, rows, queryRow, authorRows);
             require(VisualizationPlanValidator.validOverlays(canvasType, anchored.charts()), "叠放的组件必须位于同一指定行。");
             return anchored;
         }
-        String capacity = capacityProblem(dashboard, rows.values(), queries.size());
+        var ordered = rows.values().stream().flatMap(List::stream).toList();
+        String capacity = placementProblem(surface, ordered, queryRow, queries.size());
         require(capacity == null, capacity);
-        return withPositions(original, rows.values().stream().flatMap(List::stream).toList(), queryRow);
+        return withPositions(original, ordered, queryRow);
     }
 
     static boolean hasOverlay(Plan plan, String key, CreationOverlay overlay) {
@@ -312,7 +309,7 @@ final class CreationLayoutAgent {
                 c.key().equals(key) && c.slot() != null && overlay.equals(c.slot().overlay()));
     }
 
-    private static Plan applyAuthorRows(Plan plan, boolean dashboard, TreeMap<Integer, List<Chart>> rows, Integer queryRow,
+    private static Plan applyAuthorRows(Plan plan, CreationSurface surface, TreeMap<Integer, List<Chart>> rows, Integer queryRow,
                                         JsonNode anchors) {
         var byKey = new HashMap<String, Integer>();
         var equalWidths = new HashSet<Integer>();
@@ -398,7 +395,7 @@ final class CreationLayoutAgent {
         }
         // Physical row numbers include the query bar. A later requested row may need another
         // unpinned row even when the specialist had put those unpinned charts side by side.
-        int lastNumber = pinned.keySet().stream().mapToInt(Integer::intValue).max().orElse(1);
+        int lastNumber = pinned.keySet().stream().mapToInt(Integer::intValue).max().orElse(0);
         while (free.size() + pinned.size() < lastNumber) {
             int largest = -1;
             for (int i = 0; i < free.size(); i++)
@@ -423,8 +420,6 @@ final class CreationLayoutAgent {
             ordered.set(i, group);
         }
         int queryCount = plan.queries() == null ? 0 : plan.queries().size();
-        String capacity = capacityProblem(dashboard, ordered.stream().filter(row -> !row.isEmpty()).toList(), queryCount);
-        require(capacity == null, capacity);
         int firstLabel = total == 65 && ordered.getFirst().isEmpty() ? 0 : 1;
         var charts = new ArrayList<Chart>();
         Integer queryLabel = null;
@@ -432,21 +427,29 @@ final class CreationLayoutAgent {
             int label = firstLabel + i;
             if (ordered.get(i).isEmpty()) { queryLabel = label; continue; }
             require(label >= 1 && label <= 64, "指定行位超出原生图表行号范围。");
+            // Only corroborated author constraints can freeze a physical row. Keep the prefix of a
+            // numbered row stable, but allow free analysis bands above a last-row table to reflow.
+            boolean fixed = i < lastNumber || pinned.containsKey(i + 1)
+                    || ordered.get(i).stream().anyMatch(c -> fullWidth.contains(c.key()));
             for (var chart : ordered.get(i)) {
                 int weight = equalWidths.contains(i + 1) || chart.slot() == null ? 1 : chart.slot().weight();
-                charts.add(position(chart, label, weight));
+                var slot = chart.slot();
+                charts.add(position(chart, new CreationSlot(label, weight, slot == null ? null : slot.focus(),
+                        slot == null ? null : slot.overlay(), slot == null ? null : slot.anchor(), fixed ? true : null)));
             }
         }
+        String capacity = placementProblem(surface, charts, queryLabel, queryCount);
+        require(capacity == null, capacity);
         return withPositions(plan, List.copyOf(charts), queryLabel);
     }
 
     record Fallback(Plan plan, String mode) { }
 
-    static Fallback fallback(String canvasType, Plan original, JsonNode authorRows) {
-        var base = fallback(canvasType, original);
+    static Fallback fallback(CreationSurface surface, Plan original, JsonNode authorRows) {
+        var base = fallback(surface, original);
         if (authorRows == null || authorRows.isEmpty() || "capacity_limit".equals(base.mode())) return base;
         var plan = base.plan();
-        boolean dashboard = dashboard(canvasType);
+        boolean dashboard = surface.dashboard();
         var rows = new TreeMap<Integer, List<Chart>>();
         if ("compact".equals(base.mode())) {
             for (var chart : plan.charts()) rows.computeIfAbsent(chart.slot().row(), unused -> new ArrayList<>()).add(chart);
@@ -455,17 +458,17 @@ final class CreationLayoutAgent {
         }
         try {
             Integer query = plan.queries() == null || plan.queries().isEmpty() ? null : 0;
-            return new Fallback(applyAuthorRows(plan, dashboard, rows, query, authorRows), "author_rows");
+            return new Fallback(applyAuthorRows(plan, surface, rows, query, authorRows), "author_rows");
         } catch (InvalidAnswer cannotFit) {
             return base;
         }
     }
 
     /** Keep the native wizard layout when it fits. Repack only an overflowing fixed-size screen. */
-    static Fallback fallback(String canvasType, Plan original) {
-        if (dashboard(canvasType)) return new Fallback(original, "native");
+    private static Fallback fallback(CreationSurface surface, Plan original) {
+        if (surface.dashboard()) return new Fallback(original, "native");
         int queries = original.queries() == null ? 0 : original.queries().size();
-        if (capacityProblem(false, nativeRows(original, false), queries) == null) return new Fallback(original, "native");
+        if (capacityProblem(surface, nativeRows(original, false), queries) == null) return new Fallback(original, "native");
 
         var indicators = new ArrayList<Chart>();
         var analysis = new ArrayList<Chart>();
@@ -473,21 +476,25 @@ final class CreationLayoutAgent {
             if (indicator(chart)) indicators.add(chart);
             else analysis.add(chart);
         }
-        int maxIndicators = (WIDTH - SCREEN_GAP) / (INDICATOR_WIDTH + SCREEN_GAP);
-        int maxAnalysis = (WIDTH - SCREEN_GAP) / (CHART_WIDTH + SCREEN_GAP);
-        int maxAnalysisRows = Math.min(analysis.size(), (HEIGHT - SCREEN_GAP) / (CHART_HEIGHT + SCREEN_GAP));
-        for (int chartRows = Math.ceilDiv(analysis.size(), maxAnalysis); chartRows <= maxAnalysisRows; chartRows++) {
+        int gap = surface.gap();
+        int width = surface.width() - 2 * surface.margin() + gap;
+        int height = surface.height() - 2 * surface.margin() + gap;
+        int maxIndicators = width / (surface.indicatorWidth() + gap);
+        int maxAnalysis = width / (surface.chartWidth() + gap);
+        if (maxIndicators < 1 || !analysis.isEmpty() && maxAnalysis < 1) return new Fallback(original, "capacity_limit");
+        int maxAnalysisRows = Math.min(analysis.size(), height / (surface.chartHeight() + gap));
+        for (int chartRows = Math.ceilDiv(analysis.size(), Math.max(1, maxAnalysis)); chartRows <= maxAnalysisRows; chartRows++) {
             for (int kpiRows = Math.ceilDiv(indicators.size(), maxIndicators); kpiRows >= 0; kpiRows--) {
                 int used = Math.min(kpiRows * maxIndicators, indicators.size());
                 var rows = balancedRows(indicators.subList(0, used), kpiRows);
                 for (var row : balancedRows(analysis, chartRows)) {
-                    int free = WIDTH - SCREEN_GAP - row.size() * (CHART_WIDTH + SCREEN_GAP);
-                    int end = Math.min(indicators.size(), used + free / (INDICATOR_WIDTH + SCREEN_GAP));
+                    int free = width - row.size() * (surface.chartWidth() + gap);
+                    int end = Math.min(indicators.size(), used + free / (surface.indicatorWidth() + gap));
                     row.addAll(indicators.subList(used, end));
                     used = end;
                     rows.add(row);
                 }
-                if (used == indicators.size() && capacityProblem(false, rows, queries) == null) {
+                if (used == indicators.size() && capacityProblem(surface, rows, queries) == null) {
                     var positioned = new ArrayList<Chart>();
                     for (int i = 0; i < rows.size(); i++) {
                         for (var chart : rows.get(i)) positioned.add(position(chart, i + 1, 1));
@@ -532,7 +539,7 @@ final class CreationLayoutAgent {
     private static Chart position(Chart chart, int row, int weight) {
         var old = chart.slot();
         return position(chart, old == null ? new CreationSlot(row, weight)
-                : new CreationSlot(row, weight, old.focus(), old.overlay()));
+                : new CreationSlot(row, weight, old.focus(), old.overlay(), old.anchor(), old.fixedRow()));
     }
 
     private static Chart position(Chart chart, CreationSlot slot) {
@@ -551,12 +558,47 @@ final class CreationLayoutAgent {
                 original.verifiedGridCandidateIds(), original.verifiedLayoutComponentIds());
     }
 
-    private static String capacityProblem(boolean dashboard, Collection<List<Chart>> rows, int queryCount) {
-        int gap = dashboard ? 0 : SCREEN_GAP;
+    private static String placementProblem(CreationSurface surface, List<Chart> charts, Integer queryRow, int queries) {
+        var rows = new TreeMap<Integer, List<Chart>>();
+        for (var chart : charts) rows.computeIfAbsent(chart.slot().row(), unused -> new ArrayList<>()).add(chart);
+        var problem = capacityProblem(surface, rows.values(), queries);
+        if (problem == null) return null;
+
+        // The grid can wrap free rows. Screens can also pack consecutive analytical charts, but
+        // never move them through an authored row, table, filter or overlay to make them fit.
+        if (surface.dashboard()) {
+            return capacityProblem(surface, rows.values().stream().filter(CreationLayoutAgent::fixed).toList(), queries);
+        }
+        if (queryRow != null) rows.put(queryRow, List.of());
+        int width = surface.width() - 2 * surface.margin() + surface.gap();
+        int limit = width / (surface.chartWidth() + surface.gap());
+        if (limit < 1) return problem;
+        var packed = new ArrayList<List<Chart>>();
+        var pending = new ArrayList<Chart>();
+        for (var row : rows.values()) {
+            if (!row.isEmpty() && !fixed(row) && row.stream().allMatch(c ->
+                    Set.of("line", "bar", "dual", "pie").contains(c.type()))) {
+                pending.addAll(row);
+                continue;
+            }
+            packed.addAll(balancedRows(pending, Math.ceilDiv(pending.size(), limit)));
+            pending.clear();
+            if (!row.isEmpty()) packed.add(row);
+        }
+        packed.addAll(balancedRows(pending, Math.ceilDiv(pending.size(), limit)));
+        return capacityProblem(surface, packed, queries);
+    }
+
+    private static boolean fixed(List<Chart> row) {
+        return row.stream().anyMatch(c -> Boolean.TRUE.equals(c.slot().fixedRow()) || c.slot().overlay() != null);
+    }
+
+    private static String capacityProblem(CreationSurface surface, Collection<List<Chart>> rows, int queryCount) {
+        int gap = surface.gap();
         int rowCount = rows.size() + (queryCount > 0 ? 1 : 0);
-        int requiredHeight = (rowCount + 1) * gap + Math.ceilDiv(queryCount, QUERIES_PER_LINE) * QUERY_HEIGHT;
+        int requiredHeight = 2 * surface.margin() + (rowCount - 1) * gap + surface.queryHeight(queryCount);
         for (var row : rows) {
-            int requiredWidth = gap;
+            int requiredWidth = 2 * surface.margin() - gap;
             boolean hasOverlay = false;
             boolean onlyIndicators = true;
             for (var chart : row) {
@@ -564,27 +606,24 @@ final class CreationLayoutAgent {
                     hasOverlay = true;
                     continue;
                 }
-                requiredWidth += gap;
                 boolean indicator = indicator(chart);
                 onlyIndicators &= indicator;
-                int width = indicator ? INDICATOR_WIDTH : CHART_WIDTH;
-                requiredWidth += dashboard ? Math.ceilDiv(width * COLUMNS, WIDTH) : width;
+                int width = indicator ? surface.indicatorWidth() : surface.chartWidth();
+                requiredWidth += gap + (surface.dashboard()
+                        ? Math.min(surface.columns(), Math.ceilDiv(width * surface.columns(), surface.width())) : width);
             }
-            if (requiredWidth > (dashboard ? COLUMNS : WIDTH)) return "同行图表超过可读宽度，请调整分行。";
-            requiredHeight += onlyIndicators ? INDICATOR_HEIGHT : CHART_HEIGHT + (hasOverlay ? 100 : 0);
+            if (requiredWidth > (surface.dashboard() ? surface.columns() : surface.width()))
+                return "同行图表超过可读宽度，请调整分行。";
+            requiredHeight += onlyIndicators ? surface.indicatorHeight() : hasOverlay
+                    ? Math.max(360, surface.chartHeight() + 100) : surface.chartHeight();
         }
-        return dashboard || requiredHeight <= HEIGHT ? null : "各行的最小高度与间距已超过一屏，请调整分行。";
+        return surface.dashboard() || requiredHeight <= surface.height() ? null : "各行的最小高度与间距已超过一屏，请调整分行。";
     }
 
     private static int integer(JsonNode value, int min, int max) {
         require(value.isIntegralNumber() && value.canConvertToInt() && value.intValue() >= min && value.intValue() <= max,
                 "行号和宽度权重必须是协议范围内的整数。");
         return value.intValue();
-    }
-
-    private static boolean dashboard(String canvasType) {
-        require("dashboard".equals(canvasType) || "dataV".equals(canvasType), "无法识别新建画布类型。");
-        return "dashboard".equals(canvasType);
     }
 
     private static void require(boolean valid, String reason) {

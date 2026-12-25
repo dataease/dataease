@@ -37,6 +37,7 @@ export interface VisualizationDialogueTurn {
 }
 
 export interface VisualizationOpen {
+  creationFrame?: { widthPx: number; heightPx: number; gridColumns?: number }
   checkLayout?: AuthoringCheckLayout
   checkFindings?: AuthoringCheckFinding[]
   routeContext?: AuthoringRouteContext

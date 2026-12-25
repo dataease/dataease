@@ -23,7 +23,8 @@ record VisualizationSourceRequirements(List<Map<String, Set<String>>> requiremen
             var names = new ArrayList<String>();
             if (entry.has("fieldNames")) {
                 var fields = entry.get("fieldNames");
-                if (!fields.isArray() || fields.isEmpty() || fields.size() > 64) throw invalid();
+                // A named dataset alone is a complete requirement. Some models also emit [] for its optional fields.
+                if (!fields.isArray() || source == null && fields.isEmpty() || fields.size() > 64) throw invalid();
                 for (var field : fields) {
                     String name = label(field);
                     if (names.stream().anyMatch(name::equalsIgnoreCase)) throw invalid();

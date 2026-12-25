@@ -86,6 +86,8 @@ export interface AuthoringChart {
     row: number
     weight: number
     focus?: boolean
+    anchor?: 'left' | 'center' | 'right'
+    fixedRow?: boolean
     overlay?: { host: string; corner: 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight' }
   }
   key: string

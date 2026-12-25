@@ -59,9 +59,15 @@ public final class AiVisualizationDtos {
             };
         }
     }
+    public record CreationFrame(int widthPx, int heightPx, @JsonInclude(JsonInclude.Include.NON_NULL) Integer gridColumns) { }
     public record CreationOverlay(String host, String corner) { }
     public record CreationSlot(int row, int weight, @JsonInclude(JsonInclude.Include.NON_NULL) Boolean focus,
-                               @JsonInclude(JsonInclude.Include.NON_NULL) CreationOverlay overlay) {
+                               @JsonInclude(JsonInclude.Include.NON_NULL) CreationOverlay overlay,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) String anchor,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) Boolean fixedRow) {
+        public CreationSlot(int row, int weight, Boolean focus, CreationOverlay overlay) {
+            this(row, weight, focus, overlay, null, null);
+        }
         public CreationSlot(int row, int weight) {
             this(row, weight, null, null);
         }
@@ -392,7 +398,17 @@ public final class AiVisualizationDtos {
                        @JsonInclude(JsonInclude.Include.NON_NULL) @Valid ChartSelection chartChoice,
                        @JsonInclude(JsonInclude.Include.NON_NULL) Boolean presetOnly,
                        @JsonInclude(JsonInclude.Include.NON_NULL) List<CheckFinding> checkFindings,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) CheckLayout checkLayout) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) CheckLayout checkLayout,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) CreationFrame creationFrame) {
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
+                    String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid,
+                    NativeEdit nativeEdit, List<NativeRead> nativeReads, List<DialogueTurn> dialogue,
+                    List<AddableComponent> addableComponents, FilterSelection filterChoice, RouteContext routeContext, Route route,
+                    ChartSelection chartChoice, Boolean presetOnly, List<CheckFinding> checkFindings, CheckLayout checkLayout) {
+            this(action, canvasType, datasetIds, targetId, draftRevision, layout, theme, components, plan, purpose,
+                    dashboardGrid, nativeEdit, nativeReads, dialogue, addableComponents, filterChoice, routeContext, route,
+                    chartChoice, presetOnly, checkFindings, checkLayout, null);
+        }
         public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
                     String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid,
                     NativeEdit nativeEdit, List<NativeRead> nativeReads, List<DialogueTurn> dialogue,
