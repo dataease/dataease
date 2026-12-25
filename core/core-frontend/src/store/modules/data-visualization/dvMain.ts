@@ -35,6 +35,7 @@ import {
 import { normalizeCanvasStyle } from '@/utils/normalizeCanvasStyle'
 import { checkFilterRemove } from '@/custom-component/v-query/QueryUtils'
 import { forEachCanvasComponent } from '@/utils/canvasComponentTree'
+import type { CanvasLinkageBaseline } from '@/utils/canvasLinkageDraft'
 const { t } = useI18n()
 
 const normalizeOuterTreePath = (path: string) =>
@@ -198,6 +199,7 @@ export const dvMainStore = defineStore('dataVisualization', {
       targetLinkageInfo: [],
       // 当前仪表板联动 下钻 上卷等信息
       nowPanelTrackInfo: {} as LinkageTrackInfo,
+      canvasLinkageBaseline: {} as CanvasLinkageBaseline,
       // 数据集及组件的未保存变更优先于服务端的联动配置。
       invalidatedLinkageViewIds: {} as Record<string, number>,
       // 当前仪表板的跳转信息基础信息
@@ -679,6 +681,7 @@ export const dvMainStore = defineStore('dataVisualization', {
     updateCurDvInfo(dvInfo) {
       if (String(this.dvInfo.id) !== String(dvInfo.id)) {
         this.invalidatedLinkageViewIds = {}
+        this.canvasLinkageBaseline = {}
       }
       this.dvInfo = dvInfo
       this.curOriginThemes = dvInfo.type === 'dashboard' ? 'light' : 'dark'
@@ -1717,6 +1720,7 @@ export const dvMainStore = defineStore('dataVisualization', {
     },
     resetDvInfo() {
       this.invalidatedLinkageViewIds = {}
+      this.canvasLinkageBaseline = {}
       this.dvInfo = {
         dataState: null,
         optType: null,
@@ -1899,6 +1903,7 @@ export const dvMainStore = defineStore('dataVisualization', {
     },
     canvasDataInit() {
       this.invalidatedLinkageViewIds = {}
+      this.canvasLinkageBaseline = {}
       this.canvasViewInfo = {}
       this.componentData = []
       this.componentDataMultiply = []

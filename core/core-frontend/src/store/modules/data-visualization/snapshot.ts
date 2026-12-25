@@ -217,6 +217,12 @@ export const snapshotStore = defineStore('snapshot', {
         snapshotInfo.nowPanelTrackInfo,
         snapshotInfo.invalidatedLinkageViewIds
       )
+      if (snapshotInfo.canvasLinkageBaseline) {
+        dvMainStore.canvasLinkageBaseline = {
+          ...deepCopy(snapshotInfo.canvasLinkageBaseline),
+          ...dvMainStore.canvasLinkageBaseline
+        }
+      }
       const curCacheViewIdInfo = deepCopy(this.cacheViewIdInfo)
       this.cacheViewIdInfo = snapshotInfo.cacheViewIdInfo
 
@@ -308,6 +314,7 @@ export const snapshotStore = defineStore('snapshot', {
           canvasViewInfo: snapshotCanvasViewInfo,
           cacheViewIdInfo: deepCopy(this.cacheViewIdInfo),
           nowPanelTrackInfo: deepCopy(nowPanelTrackInfo.value),
+          canvasLinkageBaseline: deepCopy(dvMainStore.canvasLinkageBaseline),
           invalidatedLinkageViewIds: { ...invalidatedLinkageViewIds.value },
           nowPanelJumpInfo: deepCopy(nowPanelJumpInfo.value),
           dvInfo: deepCopy(

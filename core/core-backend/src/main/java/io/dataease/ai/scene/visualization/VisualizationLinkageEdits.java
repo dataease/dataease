@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
 import io.dataease.api.visualization.dto.LinkageInfoDTO;
+import io.dataease.api.visualization.request.DataVisualizationBaseRequest.CanvasLinkageEdit;
 import io.dataease.api.visualization.request.VisualizationDraftRevision;
 import io.dataease.utils.IDUtils;
 import io.dataease.visualization.dao.auto.entity.SnapshotCoreChartView;
@@ -17,6 +18,7 @@ import io.dataease.visualization.manage.VisualizationDraftManage;
 import io.dataease.visualization.manage.VisualizationLinkageManage;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
@@ -85,6 +87,51 @@ public class VisualizationLinkageEdits {
         if (ids.isEmpty()) throw AiErrors.error("invalid");
         String revision = UUID.randomUUID().toString();
         if (commit) drafts.lockForAssociation(canvas, new VisualizationDraftRevision(true, expectedContentId, revision));
+        var views = authorizedViews(canvas, ids, edges);
+        if (!commit) return null;
+        for (var edge : edges) saveEdge(canvas, views.get(edge.sourceId()), edge.target());
+        sourceSwitches.forEach((source, active) -> views.get(source).setLinkageActive(active));
+        var trackInfo = linkage.getPanelAllLinkageInfoSnapshot(canvas).stream().collect(
+                Collectors.toMap(LinkageInfoDTO::getSourceInfo, LinkageInfoDTO::getTargetInfoList));
+        return new AppliedLinkages(revision, trackInfo);
+    }
+
+    // Called only inside an authorized, revision-checked canvas save. Check existing ownership
+    // before persisting new chart IDs, then validate axes and field permissions on the saved views.
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void saveWithCharts(long canvas, Set<Long> activeViews, List<CanvasLinkageEdit> edits, Runnable saveCharts) {
+        if (edits == null || edits.isEmpty() || edits.size() > 128) throw AiErrors.error("invalid");
+        var ids = new HashSet<Long>();
+        var edges = new ArrayList<Edge>();
+        var touched = new HashSet<List<Long>>();
+        for (var edit : edits) {
+            if (edit == null || edit.sourceId() == null || edit.targetId() == null
+                    || edit.sourceId().equals(edit.targetId()) || edit.active() == null
+                    || !touched.add(List.of(edit.sourceId(), edit.targetId()))
+                    || edit.fields() == null || edit.fields().size() > 64)
+                throw AiErrors.error("invalid");
+            boolean hasMappings = !edit.fields().isEmpty();
+            if (edit.active() != hasMappings) throw AiErrors.error("invalid");
+            var pairs = new ArrayList<Pair>();
+            for (var field : edit.fields()) {
+                if (field == null || field.sourceField() == null || field.targetField() == null)
+                    throw AiErrors.error("invalid");
+                var pair = new Pair(field.sourceField(), field.targetField());
+                if (pairs.contains(pair)) throw AiErrors.error("invalid");
+                pairs.add(pair);
+            }
+            ids.add(edit.sourceId());
+            ids.add(edit.targetId());
+            edges.add(new Edge(edit.sourceId(), new Target(edit.targetId(), edit.active(), pairs)));
+        }
+        if (!activeViews.containsAll(ids) || charts.findAllById(ids).stream()
+                .anyMatch(view -> !Objects.equals(view.getSceneId(), canvas))) throw AiErrors.error("scope_changed");
+        saveCharts.run();
+        var views = authorizedViews(canvas, ids, edges);
+        for (var edge : edges) saveEdge(canvas, views.get(edge.sourceId()), edge.target());
+    }
+
+    private Map<Long, SnapshotCoreChartView> authorizedViews(long canvas, Set<Long> ids, List<Edge> edges) {
         var views = charts.findAllById(ids).stream().collect(Collectors.toMap(SnapshotCoreChartView::getId, Function.identity()));
         if (!views.keySet().equals(ids) || views.values().stream().anyMatch(v -> !Objects.equals(v.getSceneId(),canvas)
                 || "VQuery".equals(v.getType()) || v.getTableId() == null)) throw AiErrors.error("scope_changed");
@@ -103,12 +150,7 @@ public class VisualizationLinkageEdits {
                     throw AiErrors.error("scope_changed");
             }
         }
-        if (!commit) return null;
-        for (var edge : edges) saveEdge(canvas, views.get(edge.sourceId()), edge.target());
-        sourceSwitches.forEach((source, active) -> views.get(source).setLinkageActive(active));
-        var trackInfo = linkage.getPanelAllLinkageInfoSnapshot(canvas).stream().collect(
-                Collectors.toMap(LinkageInfoDTO::getSourceInfo, LinkageInfoDTO::getTargetInfoList));
-        return new AppliedLinkages(revision, trackInfo);
+        return views;
     }
 
     // The source selector in LinkageSet only offers fields dragged into one of these native axes.

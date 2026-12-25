@@ -29,9 +29,12 @@ public class AiVisualizationScene implements AiConversationScene {
     private static final String PAGE_REVIEW = AiPromptResources.read("visualization-page-review.md");
     private static final String ARRANGEMENT_PRESET = AiPromptResources.read("canvas-arrangement-preset.md");
     private static final String ARRANGEMENT = AiPromptResources.read("canvas-arrangement.md");
+    private static final String DASHBOARD_GEOMETRY = AiPromptResources.section("canvas-arrangement-rules.md", "仪表板");
+    private static final String SCREEN_GEOMETRY = AiPromptResources.section("canvas-arrangement-rules.md", "大屏");
     private static final String NATIVE_EDIT = AiPromptResources.read("native-visual-edit.md");
     private static final String CHART_REVISION = AiPromptResources.read("visualization-modify.md");
     private static final Map<String, String> EDIT_INSTRUCTIONS = Map.of(
+            "compose", AiPromptResources.read("visualization-compose.md"),
             "mobile", AiPromptResources.read("visualization-mobile.md"),
             "style", AiPromptResources.read("visualization-style.md"),
             "filters", AiPromptResources.read("visualization-filters.md"),
@@ -129,7 +132,12 @@ public class AiVisualizationScene implements AiConversationScene {
             var empty = new VisualizationCatalog.Snapshot(List.of(), List.of());
             var state = new Draft(initial, destination, empty, Map.of(), List.of());
             String revision = AiPromptFingerprint.of(new Prompt(json(List.of(destination, metadata))));
-            String instruction = Boolean.TRUE.equals(initial.presetOnly()) ? ARRANGEMENT_PRESET : ARRANGEMENT;
+            String instruction = Boolean.TRUE.equals(initial.presetOnly()) ? ARRANGEMENT_PRESET
+                    : ARRANGEMENT + "\n\n" + ("dashboard".equals(initial.canvasType()) ? DASHBOARD_GEOMETRY : SCREEN_GEOMETRY);
+            if (initial.route() != null && initial.route().taskPlan() != null) {
+                instruction += "\n当前为复合任务的排版步骤。内容、条件和交互由其他步骤负责，"
+                        + "只说明本步实际几何，不声称其他功能未实现，也不要索要其他步骤已经拿到的字段。";
+            }
             return new Context(request.resourceId(), destination.name(), revision, instruction,
                     null, false, null, new Input(state, metadata, null, null));
         }
@@ -248,6 +256,11 @@ public class AiVisualizationScene implements AiConversationScene {
             String revision = AiPromptFingerprint.of(new Prompt(json(List.of(destination, snapshot))));
             String instructions = VisualizationChartRevision.applies(initial) ? CHART_REVISION
                     : EDIT_INSTRUCTIONS.getOrDefault(edit.specialist(), NATIVE_EDIT);
+            if (initial.route() != null && initial.route().taskPlan() != null) {
+                instructions += "\n本轮按同一个计划分工。只处理 routeIntent.specialist 负责的部分，"
+                        + "其余操作由其他步骤完成。以当前已更新的目录为准，新图已获得本步真实别名。"
+                        + "仅在本步骤所需的关键信息缺失时提问，不因其他步骤的要求澄清或重复制作。";
+            }
             return new Context(request.resourceId(), destination.name(), revision, instructions, null, false, null,
                     new Input(state, input, edit, additions));
         }
@@ -729,6 +742,7 @@ public class AiVisualizationScene implements AiConversationScene {
                     proposal = VisualizationChartRevision.plan(proposal, nativeEdit.validateChanges(combined));
                 }
                 var plan = filtering.bind(proposal, blanks, ((Input)context.sceneState()).pending());
+                VisualizationTaskPlanner.checkResult(scope.opening(), plan);
                 if (plan!=proposal && plan.changes()!=null) nativeEdit.validateChanges(plan.changes());
                 verifyRemovalReferences(context,plan.changes());
                 if (plan.changes() != null && plan.changes().stream().anyMatch(c -> c.values() != null && c.values().containsKey(NativePivotFormulas.PATH)))
@@ -885,14 +899,21 @@ public class AiVisualizationScene implements AiConversationScene {
 
     private static void prepareChartBindings(Context context, ObjectNode response) {
         var input = (Input) context.sceneState();
-        if (!"add".equals(input.draft().opening().action()) && input.nativeEdit() == null) return;
+        var open = input.draft().opening();
+        if (!"add".equals(open.action()) && input.nativeEdit() == null) return;
+        var composition = open.route() != null && "compose".equals(open.route().specialist())
+                ? new VisualizationComposition(input.additions().directory().getOrDefault("UserView", Map.of())) : null;
         var operations = response.path("changes").isArray() ? response.path("changes") : List.of(response);
         for (var operation : operations) {
-            if (!NativeComponentAdditions.OP.equals(operation.path("op").asText())
-                    || !(operation.path("values") instanceof ObjectNode values) || !"UserView".equals(values.path("/component").asText()))
-                continue;
+            if (!(operation.path("values") instanceof ObjectNode values)) continue;
+            var op = operation.path("op").asText();
+            if (composition != null && "set".equals(op) && "canvasViewInfo".equals(operation.path("scope").asText()))
+                composition.resolve(values, "/type");
+            if (!NativeComponentAdditions.OP.equals(op) || !"UserView".equals(values.path("/component").asText())) continue;
+            if (composition != null) composition.resolve(values, "/innerType");
             var kind = values.path("/innerType").asText();
             if (Set.of("rich-text", "picture-group").contains(kind) || !input.additions().dataChart(kind)) continue;
+            if (composition != null) VisualizationComposition.normalizeNewChart(values);
             var binding = values.path(NativeComponentAdditions.BINDINGS);
             var empty = values.remove("/empty");
             if (empty != null && (!empty.isBoolean() || !empty.booleanValue())) {

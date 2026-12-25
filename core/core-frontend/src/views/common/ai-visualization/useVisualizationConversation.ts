@@ -39,7 +39,8 @@ export type VisualizationContext = NonNullable<
 }
 
 export function useVisualizationConversation(
-  onProgress?: (action: VisualizationContext['action'], page?: AiConversationEvents) => void
+  onProgress?: (action: VisualizationContext['action'], page?: AiConversationEvents) => void,
+  beforeExecution?: () => void
 ) {
   const { t } = useI18n('ai_authoring')
   const { t: editorText } = useI18n('ai_conversation')
@@ -235,6 +236,8 @@ export function useVisualizationConversation(
           checkCurrent()
           return terminal
         }
+        // A transport reconnect reuses the submission key. Count only a new model execution.
+        beforeExecution?.()
         const submissionKey = uuid.v4()
         let execution = await submit(subscription =>
           startConversationExecution(
@@ -262,6 +265,7 @@ export function useVisualizationConversation(
           failureCode(terminal) === 'response_invalid'
         ) {
           // Keep the same task and user turn when the provider answered with an invalid plan.
+          beforeExecution?.()
           const retryKey = uuid.v4()
           const attemptId = terminal.attemptId
           const failedExecution = execution

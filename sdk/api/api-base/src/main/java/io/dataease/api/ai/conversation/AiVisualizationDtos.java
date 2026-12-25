@@ -142,6 +142,10 @@ public final class AiVisualizationDtos {
         }
     }
 
+    /** Model intents are compiled into a bounded sequence. Steps never contain executable text or credentials. */
+    public record TaskStep(String kind, @Size(max = 8) List<String> dependsOn) { }
+    public record TaskPlan(@Size(max = 12) List<String> operations, @Size(max = 10) List<TaskStep> steps,
+                           int maxExecutions) { }
     /** A model-selected editor workflow. Layer aliases only identify entries in this request. */
     public record Route(String action, String layer, String delivery,
                         @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 256) String layerName,
@@ -150,7 +154,19 @@ public final class AiVisualizationDtos {
                         @JsonInclude(JsonInclude.Include.NON_NULL) Boolean review,
                         @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 128) List<String> moveOnly,
                         @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 20) String specialist,
-                        @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 100) String chartId) {
+                        @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 100) String chartId,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) @Valid TaskPlan taskPlan,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Boolean appendOnly) {
+        public Route(String action, String layer, String delivery, String layerName, String placementIntent,
+                     Boolean rearrange, Boolean review, List<String> moveOnly, String specialist, String chartId,
+                     TaskPlan taskPlan) {
+            this(action, layer, delivery, layerName, placementIntent, rearrange, review, moveOnly, specialist, chartId,
+                    taskPlan, null);
+        }
+        public Route(String action, String layer, String delivery, String layerName, String placementIntent,
+                     Boolean rearrange, Boolean review, List<String> moveOnly, String specialist, String chartId) {
+            this(action, layer, delivery, layerName, placementIntent, rearrange, review, moveOnly, specialist, chartId, null);
+        }
         public Route(String action, String layer, String delivery, String layerName, String placementIntent,
                      Boolean rearrange, Boolean review, List<String> moveOnly, String specialist) {
             this(action, layer, delivery, layerName, placementIntent, rearrange, review, moveOnly, specialist, null);

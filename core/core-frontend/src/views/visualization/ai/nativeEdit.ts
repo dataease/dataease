@@ -647,6 +647,12 @@ export function applyNativeFields(
       } else if (view && path === '/linkages') {
         if (!snapshot.linkage || !id) return invalid()
         applyNativeLinkagePreview(snapshot.linkage, id, value, invalid)
+        if (
+          !('/linkageActive' in change.values) &&
+          Array.isArray(value) &&
+          value.some(target => target.active)
+        )
+          view.linkageActive = true
       } else if (view && path === '/customFilter') {
         view.customFilter = applyNativeChartFilter(view.customFilter, value)
         calc.add(id!)

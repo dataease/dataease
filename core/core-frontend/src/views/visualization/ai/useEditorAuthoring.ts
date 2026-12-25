@@ -15,8 +15,17 @@ export function useEditorAuthoring() {
   const ready = ref(false)
   const open = ref(false)
   const mounted = ref(false)
-  function show() {
-    if (ready.value) mounted.value = open.value = true
+  let opening = 0
+  async function show() {
+    if (!ready.value) return
+    if (!mounted.value && store.componentData.length) {
+      // Keep the native sidebar in place while the lazy panel module loads. Collapsing it
+      // first resizes the dashboard twice and can interrupt the initial chart render.
+      const request = ++opening
+      await import('./AiEditorPanel.vue')
+      if (request !== opening || !ready.value) return
+    }
+    mounted.value = open.value = true
   }
   provide(dashboardAssistantKey, { ready, show })
   let launchOnReady = false
@@ -71,6 +80,7 @@ export function useEditorAuthoring() {
     async (_value, _old, onCleanup) => {
       const abort = new AbortController()
       onCleanup(() => abort.abort())
+      opening++
       open.value = mounted.value = ready.value = false
       if (!eligible.value) return
       try {

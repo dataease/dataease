@@ -54,6 +54,7 @@ import type { NativeJumpState } from './nativeJumps'
 import type { NativeTrackInfo } from './nativeLinkages'
 import { isScreenDecoration } from './screenLayers'
 import { applyNativeFields, nativeEditable, type NativeFieldSources } from './nativeEdit'
+import { inheritAddedChartStyles } from './inspectionPeerStyle'
 
 const fail = (key: string, title?: string): never => {
   const message = useI18n().t('ai_authoring.' + key)
@@ -969,6 +970,8 @@ function positionAddedComponent(
 }
 
 export interface EditorChangeTarget {
+  detachQueryTargets?: boolean
+  inheritChartStyles?: boolean
   deferScreenLayout?: () => void
   action: 'add' | 'modify' | 'layout'
   selectedId?: string
@@ -1121,7 +1124,13 @@ export function prepareEditorChange(
         })
       )
         return fail('invalid_layout')
-      const removal = removeNativeComponents(result, items, deleted, () => fail('invalid_layout'))
+      const removal = removeNativeComponents(
+        result,
+        items,
+        deleted,
+        () => fail('invalid_layout'),
+        options.detachQueryTargets
+      )
       result.removedIds = [...removal.removedIds]
       layer = target === 'dashboard' ? dashboardLayerItems(items, canvasId) : items
       const { affected, resized, calc } = applyNativeFields(
@@ -1141,7 +1150,8 @@ export function prepareEditorChange(
         if (result.canvasViewInfo[id]) {
           affected.add(id)
           calc.add(id)
-        }
+        } else if (items.some(item => String(item.id) === id && item.component === 'VQuery'))
+          affected.add(id)
       }
       result.calcIds = [...calc]
       if (calc.size) result.refresh = 'calcData'
@@ -1319,6 +1329,8 @@ export function prepareEditorChange(
           affected.add(component.id)
         }
         if (scope.tab && !scope.tab.componentData) scope.tab.componentData = items
+        if (options.inheritChartStyles)
+          inheritAddedChartStyles(result, target, new Set(newChartFields.map(chart => chart.id)))
         if (deferredQueries.length) {
           const ready = filterTargetIds(result, canvasId, target)
           const charts = newChartFields.filter(chart => ready.has(chart.id))

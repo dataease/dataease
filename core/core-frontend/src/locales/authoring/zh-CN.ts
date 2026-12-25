@@ -61,6 +61,10 @@ export default {
       unavailable: '本次视觉评审未完成，保留原方案。'
     },
     steps: {
+      compose: '制作与修改组件',
+      filters: '匹配筛选字段和目标图表',
+      interactions: '配置下钻与联动',
+      style: '统一页面样式',
       measure: '测量文字与图表边界',
       visualReview: '评审布局与可读性',
       recheck: '调整样式与布局并复测',
@@ -225,6 +229,22 @@ export default {
     impact_colors: '读者可能混淆系列。请核对图例及图表配色。'
   },
   editor: {
+    task_preview: '整页修改',
+    task_limit: '本轮已达到任务执行上限，画布未改动。',
+    task_incomplete: '部分操作无法完成，画布未改动。',
+    tasks: {
+      create: '创建页面',
+      remove: '删除组件',
+      add: '添加组件',
+      edit: '修改组件',
+      filters: '配置筛选',
+      appendFilters: '追加筛选',
+      drill: '设置下钻',
+      link: '设置联动',
+      style: '统一样式',
+      arrange: '调整布局',
+      check: '检查页面'
+    },
     data_calculate: '打开计算字段助手',
     data_cancel: '退出数据准备？未保存的改动将丢失。',
     data_missing: '未找到已保存且可用的新字段，请检查数据集和字段权限。',
@@ -241,6 +261,7 @@ export default {
     arrange_movable: '参与调整',
     arrange_kept: '保持原位',
     arrange_changed: '本次调整 {count} 个组件',
+    arrange_retained: '已核对布局，保留当前排布。',
     arrange_empty: '当前层还没有可调整的组件。',
     arrange_hint_overview: '指标卡优先展示，分析图排在指标之后。',
     arrange_hint_trend: '优先展示已有时间趋势图，并为主趋势图留出较宽的绘图区。',
