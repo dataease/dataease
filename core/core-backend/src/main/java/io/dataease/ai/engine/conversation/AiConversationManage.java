@@ -7,6 +7,7 @@ import io.dataease.ai.engine.runtime.AiAdmission;
 import io.dataease.ai.engine.runtime.AiRuntimeManage;
 import io.dataease.ai.engine.runtime.AiToolConversationFeature;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
+import io.dataease.ai.scene.sql.AiDatasetSqlScene;
 import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.security.identity.AiIdentityScope;
 import io.dataease.ai.support.AiErrors;
@@ -245,6 +246,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         // Only successful calls contribute to the formal recommendation; raw bindings stay server-side.
         final List<Tool> resultTools = new ArrayList<>();
         final Map<Result, String> suggestions = new LinkedHashMap<>();
+        Result reusedSuggestion;
         final Map<Long, Tool> deferredTools = new HashMap<>();
         final Map<String, AiConversationScene.HistoricalStep> steps = new LinkedHashMap<>();
         int toolSteps;
@@ -1436,7 +1438,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 // Visualization result decoding can resolve permission-scoped native resources (e.g. a named material).
                 // The worker has no Servlet identity. Resolve those inputs under the same owner as delivery and apply.
                 Supplier<Result> decode = () -> scene.result(run.state.context, modelAnswer, run.resultTools, target.editorId(), target.draftVersion());
-                Result result = prepared;
+                Result result = prepared != null ? prepared : run.reusedSuggestion;
                 if (result == null) {
                     result = scene instanceof AiVisualizationScene ? authorized(run.state, decode) : decode.get();
                     if (source == AnswerSource.MODEL_TEXT && scene instanceof AiVisualizationScene visual
@@ -1750,14 +1752,23 @@ public class AiConversationManage implements AiToolConversationFeature {
                         throw AiToolProtocol.repeatedRequest();
                 } else {
                     boolean newRequest = run.toolRequests.add(canonical);
-                    // Reuse the exact proposal named in the final reply, which may precede a later revision.
-                    if (!newRequest && calls.size() == 1 && !parsed.followUp()
-                            && "dataset-sql".equals(scene.code()) && "propose_sql".equals(call.name())) {
+                    // The model may reformat an earlier, already verified suggestion.
+                    if (calls.size() == 1 && scene instanceof AiDatasetSqlScene && "propose_sql".equals(call.name())) {
                         var prior = run.suggestions.keySet().stream()
-                                .filter(candidate -> "PREVIEW_PASS".equals(candidate.sqlValidation())
-                                        && arguments.get("sql").equals(candidate.sql()))
-                                .findFirst().orElseThrow(AiToolProtocol::repeatedRequest);
-                        return List.of(new PreparedCall(call, definition, arguments, canonical, null, false, prior));
+                                .filter(candidate -> AiDatasetSqlScene.matchesPreview(candidate, arguments.get("sql")))
+                                .findFirst().orElse(null);
+                        if (prior != null && !parsed.followUp())
+                            return List.of(new PreparedCall(call, definition, arguments, canonical, null, false, prior));
+                        // A text-only conclusion must keep the selected card and its evidence until another proposal.
+                        run.reusedSuggestion = prior;
+                        if (prior != null && newRequest) {
+                            // Continue the explanation with the original verdict. Exact loops still hit the guard below.
+                            var previous = run.resultTools.reversed().stream()
+                                    .filter(tool -> call.name().equals(tool.name()) && prior.sql().equals(tool.parameters().get("sql")))
+                                    .findFirst().orElseThrow(AiToolProtocol::repeatedRequest);
+                            run.proposedContent = prior.sql();
+                            feedback = scene.modelToolResult(call.name(), previous.result());
+                        }
                     }
                     if (!newRequest && definition.retrySafety() == AiToolProtocol.RetrySafety.READ_ONLY
                             && Set.of("list_dialect_topics", "read_dialect_guide").contains(call.name())) {
