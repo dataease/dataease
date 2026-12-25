@@ -277,7 +277,7 @@ test("clarification keeps answer numbers after rejected admission and marks only
 }) => {
   const state = await backend(page, {
     explain: true,
-    answer: "您想查询哪些数据？\n1. 订单数量\n2. 销售金额",
+    answer: "您想查询哪些数据？\n1、订单数量\n2、订单数量\n3、销售金额",
   });
   await page.route("**/session-1/executions?*", (route) =>
     route.fulfill({
@@ -300,22 +300,25 @@ test("clarification keeps answer numbers after rejected admission and marks only
   await expect(input).toHaveValue("查询\n");
   await input.press("Enter");
   const first = panel.getByRole("article").first();
-  const choice = first.getByRole("button", { name: /^2[、.)]\s*销售金额$/ });
+  await expect(first.locator(".clarification-choices button")).toHaveCount(2);
+  const choice = first.getByRole("button", { name: /^3[、.)]\s*销售金额$/ });
   await expect(choice).toBeEnabled();
   await expect(panel.getByRole("alert")).toHaveCount(0);
   expect(state.starts).toBe(1);
+  state.events = [
+    { sequence: 1, type: "TEXT", text: "已核对订单。\n\n" + state.answer },
+    { sequence: 2, type: "TOOL", tool: { callId: "1", name: "get_table_fields", status: "SUCCEEDED", parameters: {} } },
+    { sequence: 3, type: "TEXT", text: state.answer + "\n\n" + state.answer },
+  ];
   await choice.click();
   await expect(choice).toBeDisabled();
   await expect(choice).toHaveAttribute("aria-pressed", "true");
-  await expect.poll(() => state.lastQuestion).toMatch(/回答.*1.*选项.*2.*销售金额/);
-  expect(state.lastChoice).toEqual({ answerNumber: 1, optionNumber: 2, text: "销售金额" });
-  await expect(
-    panel
-      .getByRole("article")
-      .nth(1)
-      .getByRole("button", { name: /^1[、.)]\s*订单数量$/ })
-  ).toBeEnabled();
-  const typedChoice = "回答 2，选项 2 · 销售金额";
+  await expect.poll(() => state.lastQuestion).toMatch(/回答.*1.*选项.*3.*销售金额/);
+  expect(state.lastChoice).toEqual({ answerNumber: 1, optionNumber: 3, text: "销售金额" });
+  const second = panel.getByRole("article").nth(1);
+  await expect(second.getByRole("button", { name: /^1[、.)]\s*订单数量$/ })).toBeEnabled();
+  await expect(second.locator(".assistant-answer")).toHaveText(["已核对订单。", "您想查询哪些数据？"]);
+  const typedChoice = "回答 2，选项 3 · 销售金额";
   await input.fill(typedChoice);
   await input.press("Enter");
   await expect.poll(() => state.lastQuestion).toBe(typedChoice);
@@ -333,7 +336,9 @@ test("a choice preceding a terminal proposal tool keeps the SQL and sends its or
       {
         sequence: 1,
         type: "TEXT",
-        text: question + "\n\n1. 订单数\n2. " + option + "\n3. 其他口径？",
+        text:
+          "1. 订单数：按笔计数\n2. " + option + "：汇总实付\n3. " + option + "：扣除退款\n\n" +
+          question + "\n\n1. 订单数\n2. " + option + "\n3. " + option,
       },
       {
         sequence: 2,
@@ -355,7 +360,8 @@ test("a choice preceding a terminal proposal tool keeps the SQL and sends its or
   await expect(first.getByText(question, { exact: true })).toBeVisible();
   await expect(first.locator(".suggestion-code pre code")).toHaveText(proposal);
   await expect(first.locator(".assistant-answer")).not.toContainText("订单数");
-  const choice = first.getByRole("button", { name: /^2\.\s*销售 金额$/ });
+  const choice = first.getByRole("button", { name: /^2\.\s*销售 金额：汇总实付$/ });
+  await expect(first.getByRole("button", { name: /^3\.\s*销售 金额：扣除退款$/ })).toBeEnabled();
   // Later prose supersedes the earlier question, even when a code sample ends like a list.
   state.events.push({
     sequence: 3,

@@ -136,7 +136,7 @@ interface Turn {
   dialect?: string
   question: string
   answer: string
-  choices?: string[]
+  choices?: { number: number; text: string; label: string }[]
   selectedChoice?: number
   process: AnswerProcess
   metering?: AiAnswerMetering
@@ -882,9 +882,51 @@ const clarification = (text: string) => {
       end.ordered &&
       lines.slice(start).join('\n').endsWith(end.raw.trimEnd()))
   ) {
-    return { question, choices }
+    return { question, choices, prompt: question.slice(question.lastIndexOf('\n') + 1) }
   }
 }
+type Clarification = NonNullable<ReturnType<typeof clarification>>
+const repeatedQuestion = (text: string, options: Clarification) => {
+  const prior = clarification(text)
+  if (prior?.prompt === options.prompt && prior.choices.join('\n') === options.choices.join('\n'))
+    return prior
+}
+
+// Some replies explain each option in a list just before repeating the short labels.
+// Move those descriptions to the buttons only when every label matches in order.
+const listedChoices = (options: Clarification) => {
+  const intro = options.question.slice(0, -options.prompt.length).trimEnd()
+  if (!intro) return
+  const repeated = repeatedQuestion(intro, options)
+  if (repeated) {
+    options.question = repeated.question
+    return
+  }
+  const list = Lexer.lex(intro).at(-1)
+  if (
+    list?.type !== 'list' ||
+    (list.ordered && list.start !== 1) ||
+    list.items.length !== options.choices.length ||
+    !intro.endsWith(list.raw)
+  )
+    return
+  const labels = list.items.map(item => item.text.trim())
+  for (const [i, label] of labels.entries()) {
+    const text = options.choices[i]
+    if (
+      label.includes('\n') ||
+      (label !== text && !label.startsWith(text + '：') && !label.startsWith(text + ':'))
+    )
+      return
+  }
+  const before = intro.slice(0, -list.raw.length).trimEnd()
+  if (before && !before.endsWith(options.prompt) && !/[:：]$/.test(before)) return
+  options.question = before.endsWith(options.prompt)
+    ? before
+    : [before, options.prompt].filter(Boolean).join('\n\n')
+  return labels
+}
+
 const finishAnswer = (turn: Turn, finalText: string) => {
   if (turn.choices) return
   // Older results can supply the final paragraph without TEXT events.
@@ -896,9 +938,26 @@ const finishAnswer = (turn: Turn, finalText: string) => {
   const beforeTool = entry?.kind === 'text' ? entry : undefined
   const options = clarification(beforeTool?.text ?? turn.answer)
   if (!options) return
+  const labels = props.calcFieldDraft ? undefined : listedChoices(options)
+  if (!props.calcFieldDraft) {
+    // The model can repeat its question after a tool. Keep the preceding explanation.
+    for (const item of turn.process.entries) {
+      if (item.kind !== 'text' || item === beforeTool) continue
+      const prior = repeatedQuestion(item.text, options)
+      if (prior) item.text = prior.question.slice(0, -prior.prompt.length).trimEnd()
+    }
+  }
   if (beforeTool) beforeTool.text = options.question
   else turn.answer = options.question
-  turn.choices = options.choices
+  // Keep the original number and text for both button clicks and typed replies.
+  const seen = new Set<string>()
+  turn.choices = options.choices.flatMap((text, i) => {
+    const label = labels?.[i] ?? text
+    const key = text + '\n' + label
+    if (!props.calcFieldDraft && seen.has(key)) return []
+    seen.add(key)
+    return [{ number: i + 1, text, label }]
+  })
 }
 const checkPageScope = (turn: Turn, page: AiConversationEvents) => {
   if (
@@ -1323,8 +1382,8 @@ const send = async (choice?: number) => {
           choice !== undefined && previous?.choices
             ? {
                 answerNumber: previous.number,
-                optionNumber: choice + 1,
-                text: previous.choices[choice]
+                optionNumber: previous.choices[choice].number,
+                text: previous.choices[choice].text
               }
             : undefined
         ),
@@ -1501,8 +1560,8 @@ const answerChoice = (turn: Turn, index: number) => {
     return
   input.value = t('ai_conversation.answer_choice', {
     answer: turn.number,
-    option: index + 1,
-    text: turn.choices?.[index]
+    option: turn.choices?.[index].number,
+    text: turn.choices?.[index].text
   })
   void send(index)
 }
@@ -1831,14 +1890,14 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
         <div v-if="turn.choices" class="clarification-choices">
           <el-button
             v-for="(choice, i) in turn.choices"
-            :key="i"
+            :key="choice.number"
             :aria-pressed="turn.selectedChoice === i"
             :type="turn.selectedChoice === i ? 'primary' : undefined"
             :disabled="!available || turn !== turns.at(-1) || busy || applying || disconnected"
             @click="answerChoice(turn, i)"
           >
-            <span class="choice-number">{{ i + 1 }}.</span>
-            <span>{{ choice }}</span>
+            <span class="choice-number">{{ choice.number }}.</span>
+            <span>{{ choice.label }}</span>
           </el-button>
         </div>
         <div

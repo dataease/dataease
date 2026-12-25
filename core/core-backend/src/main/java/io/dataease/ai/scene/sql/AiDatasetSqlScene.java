@@ -16,6 +16,9 @@ import io.dataease.utils.JsonUtil;
 import io.dataease.dataset.manage.DatasetDataManage;
 import io.dataease.datasource.manage.DatasourceRelationManage;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
+import net.sf.jsqlparser.parser.CCJSqlParserConstants;
+import net.sf.jsqlparser.parser.CCJSqlParserUtil;
+import net.sf.jsqlparser.parser.TokenMgrException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -28,12 +31,15 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 /** A one-row preview checks a draft. Applying, running and saving in the editor remain explicit. */
 @Component
 public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     private static final String INSTRUCTION = AiPromptResources.read("editor-dataset-sql.md");
     private static final AiToolProtocol.Definition PROPOSE = AiTool.readOnly("tools/dataset-sql.md", "propose_sql", "sql").asEditorProposal();
+    // Parameters, nonstandard quoting, comments and adjacent literals can make whitespace significant.
+    private static final Pattern EXACT_LAYOUT = Pattern.compile("[$\\\\\\[]|--|/\\*|'\\s+'");
     private final AiQueryDialect dialects;
     private final DatasetDataManage datasets;
     @Autowired
@@ -308,6 +314,28 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
 
     @Override public String proposedContent(String tool, Map<String, String> arguments) {
         return "propose_sql".equals(tool) ? arguments.get("sql") : null;
+    }
+
+    /** Compare only layout. Never rewrite the SQL used for preview or application. */
+    public static boolean matchesPreview(AiConversationDtos.Result candidate, String sql) {
+        if (candidate.sqlValidation() == null || !DatasetSqlValidation.OUTCOMES.contains(candidate.sqlValidation())) return false;
+        String original = candidate.sql();
+        if (original.equals(sql)) return true;
+        if (sql.length() > 16000 || EXACT_LAYOUT.matcher(original).find() || EXACT_LAYOUT.matcher(sql).find()) return false;
+        try {
+            var left = CCJSqlParserUtil.newParser(original);
+            var right = CCJSqlParserUtil.newParser(sql);
+            while (true) {
+                var a = left.getNextToken();
+                var b = right.getNextToken();
+                if (a.specialToken != null || b.specialToken != null || a.kind != b.kind || !a.image.equals(b.image)) return false;
+                // A hash outside a string can start a line comment in MySQL.
+                if (a.kind != CCJSqlParserConstants.S_CHAR_LITERAL && a.image.contains("#")) return false;
+                if (a.kind == CCJSqlParserConstants.EOF) return true;
+            }
+        } catch (TokenMgrException unsupported) {
+            return false;
+        }
     }
 
 }
