@@ -294,6 +294,11 @@ function write_de_environment() {
    env | grep '^DE_'
 }
 
+# 仅标准在线升级包允许拉取镜像，不能把缺少 images 的离线包当作在线包。
+function is_online_upgrade() {
+   [[ "${CURRENT_DIR##*/}" == dataease-online-installer-* && ! -e "$CURRENT_DIR/images" && ! -d "$CURRENT_DIR/docker" ]]
+}
+
 function check_and_prepare_env_params() {
    log "当前时间 : $(date)"
    log_title "检查安装环境并初始化环境变量"
@@ -301,14 +306,19 @@ function check_and_prepare_env_params() {
 
    cd ${CURRENT_DIR}
    if [ -f /usr/bin/dectl ]; then
-      v3_version=$(dectl version | head -n 2 | grep "v3.")
-      if [[ -z $v3_version ]];then
+      # 旧版 dectl version 还会联网查询最新版本，离线升级只读取本机实际版本。
+      DE_BASE_OLD=$(grep "^DE_BASE=" /usr/bin/dectl | cut -d'=' -f2-)
+      local v3_version=""
+      if is_online_upgrade; then
+         v3_version=$(dectl version | head -n 2 | grep "v3.")
+      elif grep -Fxq 'DE_RUNNING_BASE=${DE_BASE}/dataease3.0' /usr/bin/dectl; then
+         v3_version=$(awk '$1 == "image:" && $2 ~ /(^|\/)dataease:v3\./ {print $2; exit}' \
+            "$DE_BASE_OLD/dataease3.0/docker-compose.yml")
+      fi
+      if [[ -z "$DE_BASE_OLD" || -z "$v3_version" ]]; then
          echo "系统当前版本不是 DataEase v3 版本系列，不支持升级到 v3，请检查离线包版本。"
          exit 1;
       fi
-      # 获取已安装的 DataEase 的运行目录
-      DE_BASE=$(grep "^DE_BASE=" /usr/bin/dectl | cut -d'=' -f2)
-      DE_BASE_OLD=$DE_BASE
 
       INSTALL_TYPE='upgrade'
    fi
@@ -618,7 +628,177 @@ function install_docker_compose() {
    export COMPOSE_HTTP_TIMEOUT=180
 }
 
+# docker load 会写入归档中的所有标签。仅接受 docker save 生成的单镜像清单。
+function check_image_archive() (
+   set -o pipefail
+   export LC_ALL=C
+   # 一次读取 manifest.json 和可选的 OCI index.json，不解包镜像层到磁盘。
+   tar -xOf "$1" --wildcards '*[im]*.json' | head -c 8388609 | awk -v image="$2" '
+      { json = json $0 "\n" }
+      END {
+         # 标准镜像名与清单字段无需 JSON 转义。遇到歧义或超限，拒绝导入。
+         if (length(json) > 8388608 || index(json, "\\") || index(json, "\0")) exit 1
+         count = split(json, token, /"/)
+         if (count % 2 == 0) exit 1
+         for (i = 1; i <= count; i += 2) gsub(/[[:space:]]/, "", token[i])
+
+         tag = image
+         sub(/^.*:/, "", tag)
+         for (i = 2; i < count; i += 2) {
+            key = tolower(token[i])
+            sep = token[i + 1]
+            if (substr(sep, 1, 1) != ":") continue
+            value = token[i + 2]
+            if (key == "repotags") {
+               if (sep != ":[" || value != image || token[i + 3] !~ /^\]/) exit 1
+               tags++
+            }
+            if (key == "io.containerd.image.name" && (sep != ":" || value != image)) exit 1
+            if (key == "org.opencontainers.image.ref.name" &&
+                (sep != ":" || (value != image && value != tag))) exit 1
+         }
+         if (tags != 1) exit 1
+      }'
+)
+
+# 同标签的更新在停服前就可能覆盖旧引用。预检失败时恢复，停服后失败则保留备份供恢复。
+function finish_upgrade_images() {
+   local result="$1" image backup
+   for image in "${!upgrade_backups[@]}"; do
+      backup=${upgrade_backups[$image]}
+      if [[ "$result" != 0 ]]; then
+         if [[ "$upgrade_stopped" == true ]] || ! docker image tag "$backup" "$image"; then
+            log_content "[警告] 已保留 $image 的原镜像备份 $backup"
+            continue
+         fi
+      fi
+      docker image rm "$backup" >/dev/null || log_content "[警告] 未能清理镜像备份 $backup"
+   done
+}
+
+function prepare_upgrade_images() {
+   log_title "升级前准备 DataEase 镜像"
+   local file refs image archive platform actual existing backup output
+   local -a compose_files=(docker-compose.yml) images=()
+   local -A archives=() verified=()
+   local offline=false package_files=""
+   if ! is_online_upgrade; then
+      if [[ ! -d "$CURRENT_DIR/images" ]]; then
+         log_content "[错误] 缺少镜像目录 images。请使用完整离线包，在线包请保留原解压目录名。"
+         return 1
+      fi
+      offline=true
+   elif [[ -f "$CURRENT_DIR.tar.gz" ]]; then
+      # dectl 重试会覆盖解压到同一目录，不能将上次残留的模板当成本次包的文件。
+      if ! package_files=$(tar -tzf "$CURRENT_DIR.tar.gz") || [[ -z "$package_files" ]]; then
+         log_content "[错误] 无法读取在线升级包清单"
+         return 1
+      fi
+   fi
+
+   # 与 dectl 的组件开关保持一致，但升级包缺少已启用的模板时必须在停服前报错。
+   if [[ "${DE_EXTERNAL_DB:-false}" == "false" ]]; then
+      compose_files+=(docker-compose-mysql.yml)
+   fi
+   if [[ "$DE_INSTALL_MODE" != "community" ]]; then
+      [[ "$DE_EXTERNAL_APISIX" == "true" ]] || compose_files+=(docker-compose-apisix.yml)
+      [[ "$DE_EXTERNAL_SYNC_TASK" == "true" ]] || compose_files+=(docker-compose-task.yml)
+      [[ "$DE_EXTERNAL_PLAYWRIGHT" == "true" ]] || compose_files+=(docker-compose-playwright.yml)
+   fi
+   for file in "${compose_files[@]}"; do
+      if [[ -n "$package_files" ]]; then
+         local entry="${CURRENT_DIR##*/}/dataease/$file"
+         if ! grep -Fxq -e "$entry" -e "./$entry" <<< "$package_files"; then
+            log_content "[错误] 在线升级包缺少 $file"
+            return 1
+         fi
+      fi
+      # APISIX 模板还包含 etcd，缺任一镜像都不能停服。
+      if ! refs=$(awk -v file="$file" '
+         $1 == "image:" { if (NF < 2) exit 1; print $2; count++ }
+         END { if (count != (file == "docker-compose-apisix.yml" ? 2 : 1)) exit 1 }
+      ' "$CURRENT_DIR/dataease/$file") || [[ "$refs" == *DE_TAG* ]]; then
+         log_content "[错误] 安装包中的 $file 镜像配置不完整"
+         return 1
+      fi
+      while read -r image; do
+         if [[ ! "$image" =~ ^[a-zA-Z0-9][a-zA-Z0-9./:_-]*:[a-zA-Z0-9_.-]+$ ]]; then
+            log_content "[错误] $file 中的镜像名或标签无效"
+            return 1
+         fi
+         [[ -z "${archives[$image]+x}" ]] || continue
+         archive=""
+         if [[ "$offline" == true ]]; then
+            archive="$CURRENT_DIR/images/${image##*/}.tar"
+            [[ ! -f "$archive.gz" ]] || archive="$archive.gz"
+            if [[ ! -s "$archive" || ! -f "$archive" ]]; then
+               log_content "[错误] 离线包缺少镜像或文件为空: $image"
+               return 1
+            fi
+         fi
+         images+=("$image")
+         archives[$image]="$archive"
+      done <<< "$refs"
+   done
+
+   # systemd 启动 dectl 时不继承终端的 Docker 连接设置。
+   if [[ -n "${DOCKER_HOST:-}${DOCKER_CONTEXT:-}${DOCKER_CONFIG:-}" ]]; then
+      local daemon service_daemon
+      daemon=$(docker info --format '{{.ID}}') || return 1
+      service_daemon=$(env -u DOCKER_HOST -u DOCKER_CONTEXT -u DOCKER_CONFIG docker info --format '{{.ID}}') || return 1
+      if [[ -z "$daemon" || "$daemon" != "$service_daemon" ]]; then
+         log_content "[错误] 当前 Docker 实例与默认服务实例不一致，请检查 Docker 连接设置"
+         return 1
+      fi
+   fi
+   platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}') || return 1
+   existing=$(docker image ls --format '{{.Repository}}:{{.Tag}}') || return 1
+   trap 'finish_upgrade_images "$?"' EXIT
+   for image in "${images[@]}"; do
+      if grep -Fxq -- "$image" <<< "$existing"; then
+         backup="dataease-upgrade-backup:$(date +%s)-$$-${#upgrade_backups[@]}"
+         docker image tag "$image" "$backup" || return 1
+         upgrade_backups[$image]="$backup"
+      fi
+   done
+   for image in "${images[@]}"; do
+      log_content "准备镜像 $image"
+      if [[ "$offline" == true ]]; then
+         if ! check_image_archive "${archives[$image]}" "$image"; then
+            log_content "[错误] 镜像归档损坏或标签与配置不符: $image"
+            return 1
+         fi
+         # 部分 Docker 版本在解包失败时仍返回 0，且旧标签也可能通过 inspect。
+         if ! output=$(docker load -i "${archives[$image]}" 2>&1) ||
+            ! grep -Fxq "Loaded image: $image" <<< "$output" ||
+            grep -Eiq '^(error|failed)([ :]|$)' <<< "$output"; then
+            log_content "[错误] 加载镜像 $image 失败或归档标签不符: $output"
+            return 1
+         fi
+      elif ! docker pull "$image"; then
+         log_content "[错误] 拉取镜像 $image 失败"
+         return 1
+      fi
+      actual=$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$image") || return 1
+      if [[ "${actual#* }" != "$platform" ]]; then
+         log_content "[错误] 镜像 $image 平台为 ${actual#* }，当前 Docker 需要 $platform"
+         return 1
+      fi
+      verified[$image]=$actual
+   done
+   for image in "${images[@]}"; do
+      actual=$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$image") || return 1
+      if [[ "$actual" != "${verified[$image]}" ]]; then
+         log_content "[错误] 镜像 $image 在升级准备期间发生变化，请检查后重试"
+         return 1
+      fi
+   done
+}
+
 function load_de_images() {
+   if [[ "$INSTALL_TYPE" == "upgrade" && -d "$CURRENT_DIR/images" ]]; then
+      return 0
+   fi
    log_title "加载 DataEase 镜像"
    cd "$CURRENT_DIR" || exit 1
 
@@ -727,14 +907,19 @@ function main() {
       fi
       copy_db_driver --check || exit 1
    fi
-   prepare_sync_auth || exit 1
    if [[ "$INSTALL_TYPE" == "upgrade" ]]; then
-      sync_auth_prepare_images "$CURRENT_DIR" || exit 1
+      declare -gA upgrade_backups=()
+      upgrade_stopped=false
+      prepare_upgrade_images || exit 1
    fi
+   prepare_sync_auth || exit 1
    stop_de_service || {
       log_content "[错误] 停止旧服务失败，安装或升级已中止"
       exit 1
    }
+   if [[ "$INSTALL_TYPE" == "upgrade" ]]; then
+      upgrade_stopped=true
+   fi
    prepare_de_run_base || exit 1
    update_dectl
    prepare_system_settings
