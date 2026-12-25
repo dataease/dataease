@@ -54,20 +54,51 @@ if [[ "$resolved_base" != "$DE_BASE" || -L "$runtime_path" || ! -d "$runtime_pat
 fi
 
 abort_uninstall() {
-   echo "$1，已中止卸载，未清理镜像和运行目录。" >&2
+   echo "$1，已中止卸载，未清理${2:-镜像和运行目录}。" >&2
    exit 1
 }
 
+check_containers_stopped() {
+   local running_containers
+   running_containers=$(docker ps -q --filter "label=com.docker.compose.project.working_dir=$runtime_path") ||
+      abort_uninstall "无法确认 DataEase 容器状态" "$1"
+   [[ -z "$running_containers" ]] || abort_uninstall "仍有 DataEase 容器运行，请先执行 dectl stop 再重试" "$1"
+}
+
+# 本机服务使用本地 Docker，不能用其他主机的空查询结果判定已停服。
+local_docker_host=unix:///var/run/docker.sock
+if [[ -n "${DOCKER_HOST:-}" || -n "${DOCKER_CONTEXT:-}" || -s "${DOCKER_CONFIG:-$HOME/.docker}/config.json" ]]; then
+   docker_host=$(docker context inspect --format '{{.Endpoints.docker.Host}}') ||
+      abort_uninstall "无法确认 Docker 连接目标"
+   [[ "$docker_host" == "$local_docker_host" || ( "$docker_host" == unix://* && "${docker_host#unix://}" -ef /var/run/docker.sock ) ]] ||
+      abort_uninstall "当前 Docker 连接目标与本机默认服务不一致，请核实后重试"
+fi
+unset DOCKER_CONTEXT
+export DOCKER_HOST="$local_docker_host"
+
 echo "停止 DataEase 服务"
+service_type=none
 if [[ -f /etc/systemd/system/dataease.service ]]; then
+   service_type=systemd
    command -v systemctl >/dev/null 2>&1 || abort_uninstall "未找到 systemctl，无法停止 DataEase 服务"
    systemctl stop dataease || abort_uninstall "停止 DataEase 服务失败"
+elif [[ -f /etc/init.d/dataease ]]; then
+   service_type=sysv
+   service dataease stop >/dev/null || abort_uninstall "停止 DataEase 服务失败"
+else
+   # 卸载中断后重试时，服务文件可能已移除。
+   echo "未找到 DataEase 服务文件，跳过服务移除，检查本实例的容器状态。" >&2
+fi
+
+# dectl 可独立启动容器。移除服务和数据前，必须确认本实例已停机。
+check_containers_stopped "镜像和运行目录"
+
+if [[ "$service_type" == systemd ]]; then
    echo "移除 DataEase 服务"
    systemctl disable dataease || abort_uninstall "取消 DataEase 开机自启失败"
    rm -f /etc/systemd/system/dataease.service || abort_uninstall "删除 DataEase 服务文件失败"
    systemctl daemon-reload || abort_uninstall "服务文件已删除，请在 systemctl daemon-reload 成功后重试"
-elif [[ -f /etc/init.d/dataease ]]; then
-   service dataease stop >/dev/null || abort_uninstall "停止 DataEase 服务失败"
+elif [[ "$service_type" == sysv ]]; then
    echo "移除 DataEase 服务"
    if command -v chkconfig >/dev/null 2>&1; then
       chkconfig --del dataease || abort_uninstall "移除 DataEase 自启动项失败"
@@ -77,12 +108,6 @@ elif [[ -f /etc/init.d/dataease ]]; then
       echo "未找到 chkconfig 或 update-rc.d，已跳过自启动项清理，请手动检查残留的启动链接。" >&2
    fi
    rm -f /etc/init.d/dataease || abort_uninstall "删除 DataEase 启动脚本失败"
-else
-   # 卸载中断后重试时，服务文件可能已移除。
-   echo "未找到 DataEase 服务文件，跳过服务移除，检查本实例的容器状态。" >&2
-   running_containers=$(docker ps -q --filter "label=com.docker.compose.project.working_dir=$runtime_path") ||
-      abort_uninstall "无法确认 DataEase 容器状态"
-   [[ -z "$running_containers" ]] || abort_uninstall "仍有 DataEase 容器运行，请先执行 dectl stop 再重试"
 fi
 
 cleanup_images() {
@@ -118,7 +143,8 @@ cleanup_images "虚悬镜像" "" --quiet --filter dangling=true || image_cleanup
 cleanup_images "DataEase 镜像" "registry.cn-qingdao.aliyuncs.com/dataease/" \
    --format '{{.Repository}}:{{.Tag}}' || image_cleanup_failed=1
 
-# 清理 DataEase 运行目录及命令行工具 dectl
+# 清理镜像可能耗时，删除数据前再次确认容器未被重新启动。
+check_containers_stopped "运行目录"
 rm -rf -- "$runtime_path" /usr/bin/dectl || exit 1
 
 if (( image_cleanup_failed )); then
