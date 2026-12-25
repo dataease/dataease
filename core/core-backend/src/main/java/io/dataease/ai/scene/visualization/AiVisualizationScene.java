@@ -105,6 +105,10 @@ public class AiVisualizationScene implements AiConversationScene {
                     && selection.proof()!=null && selection.proof().equals(initial.dialogue().getLast().proof())
                     && (applied ? "applied" : "previous").equals(initial.dialogue().getLast().state()));
         }
+        if (initial.creationFrame() != null) {
+            check(CreationPlanRevision.inEditor(initial));
+            CreationSurface.of(initial.canvasType(), initial.creationFrame());
+        }
         if (CreationPlanRevision.inEditor(initial)) CreationPlanRevision.requireBlankEditor(initial);
         var destination = catalog.destination(initial, request.resourceId());
         if ("check".equals(action)) {
@@ -578,16 +582,17 @@ public class AiVisualizationScene implements AiConversationScene {
         if (!"create".equals(open.action()) || !CreationLayoutAgent.eligible(plan)) return null;
         if (plan.charts().stream().allMatch(chart -> chart.slot() != null)) return null;
         var authorRows = CreationLayoutAgent.requirements(answerObject(contentAnswer).path("authorRows"), question, plan);
-        var directory = CreationLayoutAgent.context(open.canvasType(), plan);
+        var surface = CreationSurface.of(open.canvasType(), open.creationFrame());
+        var directory = CreationLayoutAgent.context(surface, plan);
         if (open.plan() != null) directory.put("previousSlots", CreationLayoutAgent.previousSlots(open.plan()));
         String input = json(Map.of("request", question, "context", directory,
                 "rowHints", CreationLayoutAgent.rowHints(authorRows).keySet()));
         java.util.function.Function<Plan, AiConversationDtos.Result> deliver = layout -> layout == plan ? original
                 : response(context, layout, original.editorId(), original.draftVersion());
-        return new CreationLayout(CreationLayoutAgent.instruction(), input,
-                answer -> deliver.apply(CreationLayoutAgent.merge(open.canvasType(), plan, answer, authorRows, question, open.plan())),
+        return new CreationLayout(CreationLayoutAgent.instruction(surface), input,
+                answer -> deliver.apply(CreationLayoutAgent.merge(surface, plan, answer, authorRows, question, open.plan())),
                 () -> {
-                    var fallback = CreationLayoutAgent.fallback(open.canvasType(), plan, authorRows);
+                    var fallback = CreationLayoutAgent.fallback(surface, plan, authorRows);
                     return new LayoutFallback(fallback.mode(), deliver.apply(fallback.plan()));
                 });
     }
@@ -784,7 +789,8 @@ public class AiVisualizationScene implements AiConversationScene {
             decode(object, scope.aliases());
             var validator = new VisualizationPlanValidator(scope.snapshot().datasets(), scope.opening());
             var proposed = "create".equals(scope.opening().action())
-                    ? CreationPlanRevision.read(JSON, object, scope.opening().canvasType(), scope.opening().plan())
+                    ? CreationPlanRevision.read(JSON, object,
+                            CreationSurface.of(scope.opening().canvasType(), scope.opening().creationFrame()), scope.opening().plan())
                     : JSON.treeToValue(object, Plan.class);
             if ("add".equals(scope.opening().action()) && items(proposed.charts(), 64).isEmpty()
                     && items(proposed.queries(), 32).isEmpty() && strings(proposed.questions(), 32, 1000).isEmpty())

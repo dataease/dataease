@@ -40,7 +40,7 @@ import {
   insertionDatasetFields,
   type NativeInsertionSources
 } from './nativeInsertions'
-import { creationAppearance } from './creationAppearance'
+import { creationAppearance, sizeDashboardChart } from './creationAppearance'
 import { creationLayout } from './creationLayout'
 import { removeNativeComponents } from './nativeRemoval'
 import { dashboardRemovalRows } from './dashboardRemovalLayout'
@@ -85,6 +85,7 @@ interface MaterializeOptions {
   componentIds?: Record<string, string>
   canvasStyleData?: NativeCanvasSnapshot['canvasStyleData']
   columns?: number
+  gridCell?: EditorChangeTarget['gridCell']
 }
 
 /** Only approved fields survive hydration. Calculated expressions stay inside the native view. */
@@ -531,7 +532,7 @@ export function materializePage(
     const dataset =
       catalog.find(ds => ds.id === spec.datasetId) ?? fail('invalid_chart', spec.title)
     const { component, view } = buildChart(spec, dataset, id(spec.key), canvasStyleData)
-    appearance.chart(view, spec)
+    appearance.chart(view, spec, component.commonBackground)
     if (plan.fontSize) styleChart(view, component, 'keep', plan.fontSize)
     componentData.push(component)
     canvasViewInfo[component.id] = view
@@ -551,7 +552,8 @@ export function materializePage(
     target,
     canvasStyleData.width,
     canvasStyleData.height,
-    options.columns ?? 18 * canvasStyleData.dashboard.matrixBase
+    options.columns ?? 18 * canvasStyleData.dashboard.matrixBase,
+    options.gridCell
   )
   if (!positions) fail('layout_limit')
   const byId = new Map(componentData.map(c => [c.id, c]))
@@ -568,6 +570,23 @@ export function materializePage(
     const c = byId.get(componentIds[key])!
     Object.assign(c.style, { left, top, width, height })
     Object.assign(c, grid)
+    if (!plan.fontSize && c.component === 'UserView') {
+      const view = canvasViewInfo[c.id]
+      if (target === 'dashboard' && options.gridCell && options.columns && grid.sizeY) {
+        sizeDashboardChart(view, height, canvasStyleData.scale, grid.sizeY, options.columns)
+        if (view.type === 'indicator') {
+          c.commonBackground.innerPadding = {
+            mode: 'per_edge',
+            top: 6,
+            bottom: 2,
+            left: 12,
+            right: 12
+          }
+        }
+      }
+      if (target === 'dataV' && view.type === 'indicator')
+        appearance.sizeScreenIndicator(view, c.commonBackground, height)
+    }
     return c
   })
   return { componentData: ordered, canvasStyleData, canvasViewInfo, componentIds }
@@ -587,6 +606,7 @@ export function prepareEditorPage(
   const page = materializePage(plan, catalog, target, {
     canvasStyleData: current.canvasStyleData,
     columns: options.dashboardGrid?.columns,
+    gridCell: options.gridCell,
     componentIds
   })
   if (target === 'dashboard') {

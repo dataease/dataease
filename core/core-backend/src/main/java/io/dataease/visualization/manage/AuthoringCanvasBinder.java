@@ -70,11 +70,20 @@ public class AuthoringCanvasBinder {
         });
     }
 
-    private static void applyAppearance(ObjectNode visual, ObjectNode sheet, Chart chart) {
+    private static void applyAppearance(ObjectNode visual, ObjectNode sheet, Chart chart, boolean screen) {
         merge(visual, sheet.path("chart"));
         merge(visual, sheet.path("detail".equals(chart.type()) ? "table" : chart.type()));
+        if (screen) {
+            merge(visual, sheet.path("screenChart"));
+            if ("indicator".equals(chart.type())) merge(visual, sheet.path("screenIndicator"));
+            else if (chart.slot() != null && Boolean.TRUE.equals(chart.slot().focus())) {
+                merge(visual, sheet.path("primaryChart"));
+                if ("line".equals(chart.type())) merge(visual, sheet.path("primaryLine"));
+            }
+        }
         for (String axis : List.of("xAxis", "yAxis", "yAxisExt")) {
             merge(visual.withObject("/customStyle/" + axis), sheet.path("axis"));
+            if (screen) merge(visual.withObject("/customStyle/" + axis), sheet.path("screenAxis"));
         }
         if (Set.of("line", "bar").contains(chart.type()) && chart.dimensions().size() == 1 && chart.metrics().size() == 1) {
             merge(visual, sheet.path("singleSeries"));
@@ -185,7 +194,10 @@ public class AuthoringCanvasBinder {
                 // own type and column-only bindings above, including repeated rows.
                 var visualType = "table-info".equals(nativeType) ? "table-normal" : nativeType;
                 merge(visual, defaults.path(dark ? "screenTypes" : "types").path(visualType));
-                applyAppearance(visual, sheet, chart);
+                boolean screen = "dataV".equals(canvas.busiFlag());
+                if (screen && !"indicator".equals(chart.type()) && chart.slot() != null && Boolean.TRUE.equals(chart.slot().focus()))
+                    merge(background, sheet.path("primaryCard"));
+                applyAppearance(visual, sheet, chart, screen);
                 if (overlay != null) merge(visual, sheet.path("insetChart"));
                 NativeAuthoringChart.style(mapper, view, visual, plan.fontSize());
                 applyVisual(view, visual);

@@ -133,6 +133,9 @@ final class VisualizationPlanValidator {
     static boolean validOverlays(String target, List<Chart> charts) {
         var hosts = new HashSet<String>();
         for (var chart : items(charts, 64)) {
+            if (chart.slot() != null && chart.slot().anchor() != null
+                    && (!"dataV".equals(target) || "indicator".equals(chart.type()) || !Boolean.TRUE.equals(chart.slot().focus())
+                    || !Set.of("left", "center", "right").contains(chart.slot().anchor()))) return false;
             var layer = chart.slot() == null ? null : chart.slot().overlay();
             if (layer == null) continue;
             if (!"dataV".equals(target) || !"indicator".equals(chart.type()) || layer.host() == null

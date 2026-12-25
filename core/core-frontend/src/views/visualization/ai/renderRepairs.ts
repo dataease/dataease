@@ -5,6 +5,7 @@ import type {
   RenderMetric
 } from '@/api/visualization/authoringTypes'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
+import { dashboardNumberLimit, dashboardReading, numberRatio } from './creationGeometry'
 import {
   aspectCost,
   compositionOptions,
@@ -18,14 +19,13 @@ interface ReadingSize {
   labelSize: number
 }
 function readingSize(page: NativeCanvasSnapshot, grid?: ReviewGrid): ReadingSize {
-  if (grid) return { titleSize: 14, labelSize: 11 }
+  if (grid) return dashboardReading
   const width = page.canvasStyleData.width
   return {
     titleSize: Math.min(24, Math.max(16, Math.round(width / 96))),
     labelSize: Math.min(18, Math.max(12, Math.round(width / 120)))
   }
 }
-const numberRatio = 0.3
 
 type Change = (view: ChartObj, item: NativeCanvasSnapshot['componentData'][number]) => void
 type Action = AuthoringRenderOption['action']
@@ -47,7 +47,8 @@ function textOptions(
   box: Box,
   view: ChartObj,
   { titleSize, labelSize }: ReadingSize,
-  add: (action: Action, change: Change) => void
+  add: (action: Action, change: Change) => void,
+  maxNumberSize = 64
 ) {
   const m = box.metrics
   const { titlePx, numberPx, labelPx, numberWidth } = m
@@ -74,7 +75,7 @@ function textOptions(
         (box.width * 0.8) / numberWidth,
         1.4
       )
-      const next = Math.min(64, Math.round(font * ratio))
+      const next = Math.min(maxNumberSize, Math.round(font * ratio))
       if (next > font + 1)
         add('emphasizeNumber', v => {
           v.customAttr.indicator.fontSize = next
@@ -107,12 +108,13 @@ export function prepareRenderRepairs<T extends NativeCanvasSnapshot>(
   page: T,
   boxes: Box[],
   grid?: ReviewGrid,
-  fixedFont = false
+  fixedFont = false,
+  fixedLayoutIds?: ReadonlySet<string>
 ) {
   const measured = collect(page, boxes)
   if (!measured) return
   const sizing = readingSize(page, grid)
-  const { options, pinned } = compositionOptions(page, measured, grid)
+  const { options, pinned } = compositionOptions(page, measured, grid, fixedLayoutIds)
   const grouped = new Map<Action, { id: string; change: Change }[]>()
   for (const c of page.componentData) {
     const id = String(c.id)
@@ -148,7 +150,10 @@ export function prepareRenderRepairs<T extends NativeCanvasSnapshot>(
       }
     }
     if (c.component !== 'UserView') continue
-    if (!fixedFont) textOptions(box, view, sizing, add)
+    if (!fixedFont) {
+      const limit = grid && c.sizeY ? dashboardNumberLimit(c.sizeY, grid.columns) : undefined
+      textOptions(box, view, sizing, add, limit)
+    }
     if (
       m.tickCollisions &&
       view.customStyle?.xAxis?.axisLabel?.show &&

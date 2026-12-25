@@ -2,6 +2,7 @@
   "palettes": {
     "business": {
       "page": "#EDF2F8",
+      "primarySurface": "#F6FAFF",
       "surface": "#FFFFFF",
       "ink": "#192D47",
       "secondary": "#516784",
@@ -15,6 +16,7 @@
     },
     "teal": {
       "page": "#E7F2F3",
+      "primarySurface": "#F5FFFC",
       "surface": "#FFFFFF",
       "ink": "#113B46",
       "secondary": "#426872",
@@ -28,6 +30,7 @@
     },
     "dark": {
       "page": "#081324",
+      "primarySurface": "#132F4B",
       "surface": "#12243C",
       "ink": "#F0F6FF",
       "secondary": "#B2C6E2",
@@ -56,11 +59,20 @@
       }
     },
     "insetCard": { "backgroundColor": "$page", "innerPadding": { "top": 4 } },
+    "screenChart": {
+      "customAttr": { "label": { "fontSize": 16 } },
+      "customStyle": { "text": { "fontSize": 20 }, "legend": { "fontSize": 16 } }
+    },
+    "screenAxis": { "axisLabel": { "fontSize": 16 } },
+    "screenIndicator": { "customAttr": { "indicator": { "fontSize": 42 } } },
+    "primaryCard": { "backgroundColor": "$primarySurface" },
+    "primaryChart": { "customStyle": { "text": { "color": "$metric", "fontSize": 24 } } },
+    "primaryLine": { "customAttr": { "basicStyle": { "lineWidth": 4, "lineSymbolSize": 7 } } },
     "insetChart": {
       "customAttr": { "indicator": { "fontSize": 26 } },
       "customStyle": { "text": { "fontSize": 15 } }
     },
-    "query": { "btnList": ["sure", "reset"], "btnColor": "$button" },
+    "query": { "btnList": ["sure", "reset"], "btnColor": "$button", "alignActions": true },
     "chart": {
       "customAttr": {
         "basicStyle": { "colors": "$colors" },

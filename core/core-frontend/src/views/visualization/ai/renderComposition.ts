@@ -71,7 +71,8 @@ export function aspectCost(kind: string, box: Pick<Box, 'width' | 'height'>) {
 export function compositionOptions(
   page: NativeCanvasSnapshot,
   boxes: Map<string, Box>,
-  grid?: ReviewGrid
+  grid?: ReviewGrid,
+  fixedLayoutIds?: ReadonlySet<string>
 ) {
   const rows = new Map<number, Tile[]>()
   const pinned = new Set<string>()
@@ -98,6 +99,8 @@ export function compositionOptions(
     rows.set(key, row)
   }
   for (const row of rows.values()) {
+    // A verified row or focal anchor still permits text repairs inside each chart.
+    if (row.some(item => fixedLayoutIds?.has(String(item.id)))) continue
     if (row.length !== 3 && row.length !== 2) continue
     row.sort((a, b) => bounds(a, grid).x - bounds(b, grid).x)
     const rects = row.map(c => bounds(c, grid))
