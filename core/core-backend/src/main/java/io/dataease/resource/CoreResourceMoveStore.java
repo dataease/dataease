@@ -125,12 +125,13 @@ public class CoreResourceMoveStore {
             if (source == null || source.get(pid) == null || source.get(pid) < 0) throw invalid();
             Long storedPid = source.get(pid);
             Long sourceParent = plan == null ? storedPid : plan.sourcePid();
-            if (!Objects.equals(storedPid, sourceParent)
-                    && !(type == BusiResourceEnum.PANEL && storedPid == 0 && sourceParent != null && sourceParent > 0
-                    && "folder".equals(source.get(nodeType)))) {
+            boolean legacyCandidate = type == BusiResourceEnum.PANEL && storedPid == 0
+                    && sourceParent != null && sourceParent > 0
+                    && ("folder".equals(source.get(nodeType)) || "leaf".equals(source.get(nodeType)));
+            if (!Objects.equals(storedPid, sourceParent) && !legacyCandidate) {
                 throw visualization ? visualizationMetadataMismatch() : conflict();
             }
-            // A legacy folder's registry parent is verified against the unique organization root below.
+            // Verify the registered parent of a legacy dashboard or folder against the unique organization root below.
             if (options.getExpectedSourcePid() != null && !options.getExpectedSourcePid().equals(sourceParent)) throw conflict();
             if (targetId != 0 && (plan == null || !plan.targetOrgRoot())) {
                 if (!"folder".equals(query.select(nodeType).from(table)
@@ -193,8 +194,8 @@ public class CoreResourceMoveStore {
             if (plan == null || type != BusiResourceEnum.PANEL || targetId != 0) {
                 return query.selectOne().from(table).where(sameName).fetchFirst() != null;
             }
-            // A physical pid of zero can also denote a folder directly under its own organization root.
-            return !allLegacyFolders(visualizationMetadata().where(sameName).fetch());
+            // A physical pid of zero can also denote a dashboard or folder under its own organization root.
+            return !allLegacyDashboardNodes(visualizationMetadata().where(sameName).fetch());
         }
 
         void verifyEnterpriseTree(Long sourceId, Map<Long, Long> parents, ResourceMovePlan plan) {
@@ -241,7 +242,7 @@ public class CoreResourceMoveStore {
                     throw visualizationMetadataMismatch();
                 }
                 if (!Objects.equals(row.get(pid), registeredPid)
-                        && !(endpoint && allLegacyFolders(List.of(row)))) {
+                        && !(endpoint && allLegacyDashboardNodes(List.of(row)))) {
                     throw visualizationMetadataMismatch();
                 }
             }
@@ -254,20 +255,33 @@ public class CoreResourceMoveStore {
                     || (Objects.equals(row.get(draft.pid), row.get(pid)) && Objects.equals(row.get(draft.orgId), orgId)));
         }
 
-        private boolean allLegacyFolders(List<Tuple> rows) {
+        private boolean allLegacyDashboardNodes(List<Tuple> rows) {
             var per = QPerBusiResource.perBusiResource;
             var org = table.getNumber("orgId", Long.class);
             var missing = new HashSet<Long>();
+            var leaves = new ArrayList<Long>();
             for (Tuple row : rows) {
                 Long orgId = row.get(org);
                 Long registeredPid = row.get(per.pid);
                 if (type != BusiResourceEnum.PANEL || !Long.valueOf(0).equals(row.get(pid))
-                        || !"folder".equals(row.get(nodeType)) || !Boolean.FALSE.equals(row.get(per.orgRoot))
-                        || !Boolean.FALSE.equals(row.get(per.leaf)) || orgId == null
+                        || !Boolean.FALSE.equals(row.get(per.orgRoot)) || orgId == null
                         || registeredPid == null || registeredPid <= 0 || !consistentOwnershipAndDraft(row, orgId)) {
                     return false;
                 }
+                if ("leaf".equals(row.get(nodeType)) && Boolean.TRUE.equals(row.get(per.leaf))) {
+                    leaves.add(row.get(id));
+                } else if (!"folder".equals(row.get(nodeType)) || !Boolean.FALSE.equals(row.get(per.leaf))) {
+                    return false;
+                }
                 if (!dashboardRoots.containsKey(orgId)) missing.add(orgId);
+            }
+            // Neither tree traverses children of leaves. Reject malformed leaves before accepting their parent.
+            for (int i = 0; i < leaves.size(); i += PAGE) {
+                var batch = chunk(leaves, i);
+                if (query.selectOne().from(table).where(pid.in(batch), active()).fetchFirst() != null
+                        || query.selectOne().from(per).where(per.pid.in(batch)).fetchFirst() != null) {
+                    return false;
+                }
             }
             var orgIds = List.copyOf(missing);
             for (int i = 0; i < orgIds.size(); i += PAGE) {
