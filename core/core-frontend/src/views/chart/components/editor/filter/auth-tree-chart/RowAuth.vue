@@ -79,7 +79,7 @@ const errorDetected = ({
       errorMessage.value = t('chart.filter_value_can_null')
       return
     }
-    if ([2, 3].includes(deType)) {
+    if ([2, 3].includes(deType) && !['null', 'not_null'].includes(term)) {
       if (parseFloat(value).toString() === 'NaN') {
         errorMessage.value = t('chart.filter_value_can_not_str')
         return
