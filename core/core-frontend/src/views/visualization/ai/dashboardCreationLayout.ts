@@ -88,13 +88,8 @@ export function dashboardCreationLayout(
     const cards = metrics(row)
     const detail = row.some(table)
     const focus = row.some(tile => tile.focus || trend(tile)) && row.length === 1
-    const minHeight = controls
-      ? queryHeight(width, bands.queries, true)
-      : cards
-      ? 96
-      : detail
-      ? 248
-      : 224
+    const contentHeight = cards ? 96 : detail ? 248 : 224
+    const minHeight = controls ? queryHeight(width, bands.queries, true) : contentHeight
     const weight = controls || cards ? 0 : focus ? 1.14 : 1
     const peers = cards || row.every(item => item.type === row[0].type && !item.focus)
     const minWidths = row.map(tile =>
