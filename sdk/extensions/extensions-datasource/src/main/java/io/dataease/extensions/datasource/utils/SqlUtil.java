@@ -56,19 +56,27 @@ public class SqlUtil {
      * 移除SQL注释
      * 单行的 -- 注释 或者 # 注释
      * 多行的 /* 注释
-     * 忽略单引号或双引号中的内容
+     * 保留单引号或双引号中的内容
      * @param sql
      * @return
      */
     public static String removeSqlComments(String sql) {
+        return removeSqlComments(sql, false);
+    }
+
+    /**
+     * MySQL 允许反引号引用标识符，引用外的 # 即使紧接文字也表示行注释
+     *
+     * @param mysql 是否使用 MySQL 的标识符和注释规则
+     */
+    public static String removeSqlComments(String sql, boolean mysql) {
         if (sql == null || sql.isEmpty()) {
             return sql;
         }
 
         // 识别和处理SQL注释
         StringBuilder result = new StringBuilder();
-        boolean inSingleQuote = false;
-        boolean inDoubleQuote = false;
+        char quote = '\0';
         boolean inSingleLineComment = false;
         boolean inMultiLineComment = false;
 
@@ -76,21 +84,17 @@ public class SqlUtil {
             char c = sql.charAt(i);
             char next = (i < sql.length() - 1) ? sql.charAt(i + 1) : '\0';
 
-            // 处理引号
+            // 只有匹配的引号才能结束引用，连续两个相同引号之间不会识别注释
             if (!inSingleLineComment && !inMultiLineComment) {
-                if (c == '\'' && !inDoubleQuote) {
-                    inSingleQuote = !inSingleQuote;
-                    result.append(c);
-                    continue;
-                } else if (c == '"' && !inSingleQuote) {
-                    inDoubleQuote = !inDoubleQuote;
-                    result.append(c);
-                    continue;
+                if (quote == '\0' && (c == '\'' || c == '"' || (mysql && c == '`'))) {
+                    quote = c;
+                } else if (quote != '\0' && c == quote) {
+                    quote = '\0';
                 }
             }
 
             // 处理注释
-            if (!inSingleQuote && !inDoubleQuote) {
+            if (quote == '\0') {
                 // 处理单行注释 --
                 if (!inMultiLineComment && c == '-' && next == '-') {
                     inSingleLineComment = true;
@@ -100,10 +104,10 @@ public class SqlUtil {
 
                 // 处理单行注释 #
                 if (!inMultiLineComment && !inSingleLineComment && c == '#') {
-                    // 检查#前后为字符，若是则认为是标识符一部分
+                    // 其他方言保留 C## 等标识符
                     boolean isIdentifier = (i > 0 && Character.isJavaIdentifierPart(sql.charAt(i - 1)))
                             || (i < sql.length() - 1 && Character.isJavaIdentifierPart(sql.charAt(i + 1)));
-                    if (!isIdentifier) {
+                    if (mysql || !isIdentifier) {
                         inSingleLineComment = true;
                         continue;
                     }
