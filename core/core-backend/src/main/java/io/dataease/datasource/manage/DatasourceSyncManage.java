@@ -224,7 +224,7 @@ public class DatasourceSyncManage {
                             String message = sourceSheet == null
                                 ? Translator.get("i18n_excel_sheet_match_failed", confirm.getSheetName())
                                 : Translator.get("i18n_excel_target_match_failed",
-                                    StringUtils.defaultIfBlank(confirm.getTargetSheetName(), confirm.getSheetName()));
+                                StringUtils.defaultIfBlank(confirm.getTargetSheetName(), confirm.getSheetName()));
                             CoreDatasourceTaskLog log = datasourceTaskServer.initTaskLog(coreDatasource.getId(), null,
                                 confirm.getSheetName(), triggerType);
                             log.setTaskStatus(TaskStatus.Error.toString());
@@ -246,8 +246,8 @@ public class DatasourceSyncManage {
                     }
                     targetRequest.setTable(target.getTableName());
                     List<TableField> targetFields = ExcelUtils.getTableFields(targetRequest).stream()
-                            .filter(TableField::isChecked)
-                            .toList();
+                        .filter(TableField::isChecked)
+                        .toList();
                     Map<String, Integer> sourceIndex = new HashMap<>();
                     for (int i = 0; i < sourceSheet.getFields().size(); i++) {
                         String sourceColumn = sourceSheet.getFields().get(i).getName();
@@ -406,13 +406,13 @@ public class DatasourceSyncManage {
                                 target.getTableName(), triggerType);
                             log.setTaskStatus(TaskStatus.Error.toString());
                             String errorDetail = errors.stream()
-                                    .map(ExcelAppendError::getMessage)
-                                    .filter(StringUtils::isNotBlank)
-                                    .distinct()
-                                    .limit(3)
-                                    .collect(Collectors.joining("; "));
+                                .map(ExcelAppendError::getMessage)
+                                .filter(StringUtils::isNotBlank)
+                                .distinct()
+                                .limit(3)
+                                .collect(Collectors.joining("; "));
                             log.setInfo("append uploaded excel failed: " + errors.size() + " rows invalid"
-                                    + (StringUtils.isNotBlank(errorDetail) ? ": " + errorDetail : ""));
+                                + (StringUtils.isNotBlank(errorDetail) ? ": " + errorDetail : ""));
                             log.setFileFingerprint(fileFingerprint);
                             log.setInsertedRows(0);
                             log.setUpdatedRows(0);
@@ -575,7 +575,7 @@ public class DatasourceSyncManage {
 
     private void validateAppendCell(TableField field, String value, String sheet, int rowNumber) {
         validateCell(StringUtils.defaultIfBlank(field.getFieldType(), field.getType()), field.getSize(),
-                field.getName(), value, sheet, rowNumber);
+            field.getName(), value, sheet, rowNumber);
     }
 
     private static void validateCell(String type, long size, String fieldName, String value, String sheet, int rowNumber) {
@@ -649,11 +649,11 @@ public class DatasourceSyncManage {
             int blankRows = 0;
             int errorRows = 0;
             List<String> primaryKeyFields = reqSheet.getFields() == null ? List.of()
-                    : reqSheet.getFields().stream()
-                        .filter(f -> f != null && Boolean.TRUE.equals(f.getPrimaryKey())
-                                && StringUtils.isNotBlank(f.getName()))
-                        .map(ExcelSourceFieldValidate::getName)
-                        .toList();
+                : reqSheet.getFields().stream()
+                .filter(f -> f != null && Boolean.TRUE.equals(f.getPrimaryKey())
+                    && StringUtils.isNotBlank(f.getName()))
+                .map(ExcelSourceFieldValidate::getName)
+                .toList();
             Set<String> seenPrimaryKeys = new HashSet<>();
             List<String[]> data = sheet.getData();
             if (reqSheet.getFields() != null && data != null) {
@@ -683,7 +683,7 @@ public class DatasourceSyncManage {
                         if (StringUtils.isBlank(value)) continue;
                         try {
                             validateCell(f.getFieldType(), f.getLength() == null ? 0 : f.getLength(), f.getName(),
-                                    value, sheet.getExcelLabel(), r + 2);
+                                value, sheet.getExcelLabel(), r + 2);
                         } catch (IllegalArgumentException e) {
                             errorRows++;
                             ExcelAppendError error = new ExcelAppendError();
@@ -739,7 +739,7 @@ public class DatasourceSyncManage {
                     continue;
                 }
                 boolean matched = results.stream()
-                        .anyMatch(result -> requested.getSheetName().equals(result.getSheetName()));
+                    .anyMatch(result -> requested.getSheetName().equals(result.getSheetName()));
                 if (!matched) {
                     ExcelSheetAppendResult result = new ExcelSheetAppendResult();
                     result.setSheetName(requested.getSheetName());
@@ -922,7 +922,13 @@ public class DatasourceSyncManage {
         remoteExcelRequest.setPasswd(config.getPasswd());
         remoteExcelRequest.setMaxFileSizeMb(config.getMaxFileSizeMb());
         remoteExcelRequest.setTransferTimeoutSeconds(config.getTransferTimeoutSeconds());
-        ExcelFileData fileData = new ExcelUtils().parseRemoteExcel(remoteExcelRequest, false);
+        ExcelFileData fileData;
+        try {
+            fileData = new ExcelUtils().parseRemoteExcel(remoteExcelRequest, false);
+        } catch (Exception e) {
+            saveRemoteExcelSyncErrorLog(coreDatasource, taskId, scheduleType, e);
+            throw e;
+        }
         ExcelAppendRuleSaveRequest rule = JsonUtil.parseObject(config.getExcelAppendRule(), ExcelAppendRuleSaveRequest.class);
         if (rule == null) {
             throw new IllegalStateException("append rule is empty");
@@ -933,6 +939,23 @@ public class DatasourceSyncManage {
         confirmRequest.setSheets(rule.getSheets());
         confirmRequest.setForce(force);
         appendUploadedExcel(coreDatasource, fileData, confirmRequest, scheduleType, false);
+    }
+
+    private void saveRemoteExcelSyncErrorLog(CoreDatasource coreDatasource, Long taskId,
+                                             String scheduleType, Exception failure) {
+        try {
+            CoreDatasourceTaskLog log = datasourceTaskServer.initTaskLog(coreDatasource.getId(), taskId,
+                coreDatasource.getName(), scheduleType);
+            log.setTaskStatus(TaskStatus.Error.toString());
+            log.setInfo(failure.getMessage());
+            log.setInsertedRows(0);
+            log.setUpdatedRows(0);
+            log.setSkippedRows(0);
+            log.setEndTime(System.currentTimeMillis());
+            datasourceTaskServer.saveLog(log);
+        } catch (Exception logFailure) {
+            LogUtil.warn("Failed to save remote excel sync error log", logFailure);
+        }
     }
 
     public void extractedData(Long taskId, CoreDatasource coreDatasource, DatasourceServer.UpdateType updateType, String scheduleType) {
@@ -1496,7 +1519,7 @@ public class DatasourceSyncManage {
             log.setInsertedRows(inserted[0]);
             log.setUpdatedRows(0);
             log.setSkippedRows(0);
-            log.setInfo(log.getInfo() + "Failed to sync datatable: " + request.getTable() + ","  + failure.getMessage());
+            log.setInfo(log.getInfo() + "Failed to sync datatable: " + request.getTable() + "," + failure.getMessage());
             throw failure;
         } finally {
             log.setEndTime(System.currentTimeMillis());
@@ -1612,7 +1635,7 @@ public class DatasourceSyncManage {
 
     private boolean scheduleMatches(CoreDatasourceTask task, Trigger trigger) {
         boolean immediate = StringUtils.equalsIgnoreCase(task.getSyncRate(),
-                DatasourceTaskServer.ScheduleType.RIGHTNOW.toString());
+            DatasourceTaskServer.ScheduleType.RIGHTNOW.toString());
         if (immediate) {
             return trigger instanceof SimpleTrigger;
         }

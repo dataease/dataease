@@ -447,7 +447,7 @@ const recordFailureText = computed(() => {
       return ''
     })
     .filter(Boolean)
-  return details.length ? details.join('\n') : t('data_source.append_failed')
+  return details.length ? details.join('\n') : info
 })
 
 const pluginDs = ref([])
