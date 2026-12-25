@@ -5,6 +5,7 @@ import com.querydsl.core.types.dsl.BooleanExpression;
 import com.querydsl.core.types.dsl.NumberPath;
 import com.querydsl.core.types.dsl.PathBuilder;
 import com.querydsl.core.types.dsl.StringPath;
+import com.querydsl.jpa.impl.JPAQuery;
 import com.querydsl.jpa.impl.JPAQueryFactory;
 import io.dataease.commons.constants.OptConstants;
 import io.dataease.constant.BusiResourceEnum;
@@ -29,6 +30,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.List;
 import java.util.Objects;
@@ -83,6 +85,7 @@ public class CoreResourceMoveStore {
     private final class BusinessTable {
         final BusiResourceEnum type;
         final boolean visualization;
+        final Map<Long, Long> dashboardRoots = new HashMap<>();
         final PathBuilder<?> table;
         final NumberPath<Long> id;
         final NumberPath<Long> pid;
@@ -120,10 +123,15 @@ public class CoreResourceMoveStore {
             Tuple source = query.select(pid, name, nodeType).from(table)
                     .where(id.eq(sourceId), visibleType()).fetchOne();
             if (source == null || source.get(pid) == null || source.get(pid) < 0) throw invalid();
-            if (plan != null && !Objects.equals(source.get(pid), plan.sourcePid())) {
+            Long storedPid = source.get(pid);
+            Long sourceParent = plan == null ? storedPid : plan.sourcePid();
+            if (!Objects.equals(storedPid, sourceParent)
+                    && !(type == BusiResourceEnum.PANEL && storedPid == 0 && sourceParent != null && sourceParent > 0
+                    && "folder".equals(source.get(nodeType)))) {
                 throw visualization ? visualizationMetadataMismatch() : conflict();
             }
-            if (options.getExpectedSourcePid() != null && !options.getExpectedSourcePid().equals(source.get(pid))) throw conflict();
+            // A legacy folder's registry parent is verified against the unique organization root below.
+            if (options.getExpectedSourcePid() != null && !options.getExpectedSourcePid().equals(sourceParent)) throw conflict();
             if (targetId != 0 && (plan == null || !plan.targetOrgRoot())) {
                 if (!"folder".equals(query.select(nodeType).from(table)
                         .where(id.eq(targetId), visibleType()).fetchOne())) throw invalid();
@@ -131,9 +139,9 @@ public class CoreResourceMoveStore {
             Map<Long, Long> parents = subtree(sourceId, source.get(pid), "folder".equals(source.get(nodeType)));
             if (parents.containsKey(targetId)) throw invalid();
             if (plan != null) {
-                verifyEnterpriseTree(parents, plan);
+                verifyEnterpriseTree(sourceId, parents, plan);
                 if (visualization && targetId != 0 && !plan.targetOrgRoot()) {
-                    verifyVisualizationMetadata(List.of(targetId), plan.targetOrgId());
+                    verifyVisualizationMetadata(List.of(targetId), plan.targetOrgId(), targetId, null);
                 }
             }
             if (plan == null) {
@@ -147,11 +155,10 @@ public class CoreResourceMoveStore {
                     }
                 }
             }
-            boolean sameParent = targetId.equals(source.get(pid));
+            boolean sameParent = targetId.equals(sourceParent);
             if (plan != null && sameParent != plan.noop()) throw conflict();
             if (sameParent) return;
-            if (query.selectOne().from(table).where(pid.eq(targetId), name.eq(source.get(name)),
-                    id.ne(sourceId), visibleType()).fetchFirst() != null) {
+            if (hasNameConflict(sourceId, targetId, source.get(name), plan)) {
                 throw DEException.of(ErrorCategory.CONFLICT, "i18n_resource_name_repeat");
             }
             long movedAt = System.currentTimeMillis();
@@ -160,7 +167,7 @@ public class CoreResourceMoveStore {
             if (type == BusiResourceEnum.DATASOURCE) {
                 update.set(table.getNumber("updateBy", Long.class), V3UserUtil.getUid());
             }
-            if (update.where(id.eq(sourceId), pid.eq(source.get(pid))).execute() != 1) throw conflict();
+            if (update.where(id.eq(sourceId), pid.eq(storedPid)).execute() != 1) throw conflict();
             if (visualization) {
                 var draft = QSnapshotDataVisualizationInfo.snapshotDataVisualizationInfo;
                 query.update(draft).set(draft.pid, targetId).set(draft.updateTime, movedAt)
@@ -181,13 +188,22 @@ public class CoreResourceMoveStore {
             }, OptConstants.OPT_TYPE.UPDATE);
         }
 
-        void verifyEnterpriseTree(Map<Long, Long> parents, ResourceMovePlan plan) {
+        private boolean hasNameConflict(Long sourceId, Long targetId, String sourceName, ResourceMovePlan plan) {
+            var sameName = pid.eq(targetId).and(name.eq(sourceName)).and(id.ne(sourceId)).and(visibleType());
+            if (plan == null || type != BusiResourceEnum.PANEL || targetId != 0) {
+                return query.selectOne().from(table).where(sameName).fetchFirst() != null;
+            }
+            // A physical pid of zero can also denote a folder directly under its own organization root.
+            return !allLegacyFolders(visualizationMetadata().where(sameName).fetch());
+        }
+
+        void verifyEnterpriseTree(Long sourceId, Map<Long, Long> parents, ResourceMovePlan plan) {
             if (parents.size() != plan.resourceIds().size() || !parents.keySet().containsAll(plan.resourceIds())) throw conflict();
             QPerBusiResource per = QPerBusiResource.perBusiResource;
             for (int i = 0; i < plan.resourceIds().size(); i += PAGE) {
                 List<Long> batch = chunk(plan.resourceIds(), i);
                 if (visualization) {
-                    verifyVisualizationMetadata(batch, plan.sourceOrgId());
+                    verifyVisualizationMetadata(batch, plan.sourceOrgId(), sourceId, plan.sourcePid());
                     continue;
                 }
                 var edges = query.select(per.id, per.pid).from(per)
@@ -199,27 +215,73 @@ public class CoreResourceMoveStore {
             }
         }
 
-        void verifyVisualizationMetadata(List<Long> resourceIds, Long expectedOrg) {
+        private JPAQuery<Tuple> visualizationMetadata() {
             var per = QPerBusiResource.perBusiResource;
             var draft = QSnapshotDataVisualizationInfo.snapshotDataVisualizationInfo;
             var org = table.getNumber("orgId", Long.class);
-            var rows = query.select(pid, org, per.pid, per.orgId, draft.id, draft.pid, draft.orgId)
+            return query.select(id, pid, org, nodeType, per.pid, per.orgId, per.orgRoot, per.leaf,
+                            draft.id, draft.pid, draft.orgId)
                     .from(table)
-                    .join(per).on(per.id.eq(id), per.rtId.eq(type.getFlag()))
-                    .leftJoin(draft).on(draft.id.eq(id))
-                    .where(id.in(resourceIds), visibleType()).fetch();
+                    .leftJoin(per).on(per.id.eq(id), per.rtId.eq(type.getFlag()))
+                    .leftJoin(draft).on(draft.id.eq(id));
+        }
+
+        void verifyVisualizationMetadata(List<Long> resourceIds, Long expectedOrg, Long endpointId, Long plannedSourcePid) {
+            var per = QPerBusiResource.perBusiResource;
+            var org = table.getNumber("orgId", Long.class);
+            var rows = visualizationMetadata().where(id.in(resourceIds), visibleType(), per.id.isNotNull()).fetch();
             if (rows.size() != resourceIds.size()) throw conflict();
             for (Tuple row : rows) {
-                if (!Objects.equals(row.get(pid), row.get(per.pid))
-                        || !Objects.equals(row.get(org), expectedOrg)
-                        || !Objects.equals(row.get(per.orgId), expectedOrg)) {
+                if (!Objects.equals(row.get(org), expectedOrg) || !consistentOwnershipAndDraft(row, expectedOrg)) {
                     throw visualizationMetadataMismatch();
                 }
-                if (row.get(draft.id) != null && (!Objects.equals(row.get(draft.pid), row.get(pid))
-                        || !Objects.equals(row.get(draft.orgId), expectedOrg))) {
+                boolean endpoint = endpointId.equals(row.get(id));
+                Long registeredPid = row.get(per.pid);
+                if (endpoint && plannedSourcePid != null && !plannedSourcePid.equals(registeredPid)) {
+                    throw visualizationMetadataMismatch();
+                }
+                if (!Objects.equals(row.get(pid), registeredPid)
+                        && !(endpoint && allLegacyFolders(List.of(row)))) {
                     throw visualizationMetadataMismatch();
                 }
             }
+        }
+
+        private boolean consistentOwnershipAndDraft(Tuple row, Long orgId) {
+            var per = QPerBusiResource.perBusiResource;
+            var draft = QSnapshotDataVisualizationInfo.snapshotDataVisualizationInfo;
+            return Objects.equals(row.get(per.orgId), orgId) && (row.get(draft.id) == null
+                    || (Objects.equals(row.get(draft.pid), row.get(pid)) && Objects.equals(row.get(draft.orgId), orgId)));
+        }
+
+        private boolean allLegacyFolders(List<Tuple> rows) {
+            var per = QPerBusiResource.perBusiResource;
+            var org = table.getNumber("orgId", Long.class);
+            var missing = new HashSet<Long>();
+            for (Tuple row : rows) {
+                Long orgId = row.get(org);
+                Long registeredPid = row.get(per.pid);
+                if (type != BusiResourceEnum.PANEL || !Long.valueOf(0).equals(row.get(pid))
+                        || !"folder".equals(row.get(nodeType)) || !Boolean.FALSE.equals(row.get(per.orgRoot))
+                        || !Boolean.FALSE.equals(row.get(per.leaf)) || orgId == null
+                        || registeredPid == null || registeredPid <= 0 || !consistentOwnershipAndDraft(row, orgId)) {
+                    return false;
+                }
+                if (!dashboardRoots.containsKey(orgId)) missing.add(orgId);
+            }
+            var orgIds = List.copyOf(missing);
+            for (int i = 0; i < orgIds.size(); i += PAGE) {
+                var roots = query.select(per.orgId, per.id, per.leaf).from(per)
+                        .where(per.orgId.in(chunk(orgIds, i)), per.rtId.eq(type.getFlag()), per.orgRoot.isTrue()).fetch();
+                for (Tuple root : roots) {
+                    Long orgId = root.get(per.orgId);
+                    // A duplicate or a malformed root makes this organization ineligible.
+                    Long rootId = !dashboardRoots.containsKey(orgId) && Boolean.FALSE.equals(root.get(per.leaf))
+                            ? root.get(per.id) : null;
+                    dashboardRoots.put(orgId, rootId);
+                }
+            }
+            return rows.stream().allMatch(row -> row.get(per.pid).equals(dashboardRoots.get(row.get(org))));
         }
 
         Map<Long, Long> subtree(Long sourceId, Long sourcePid, boolean folder) {
