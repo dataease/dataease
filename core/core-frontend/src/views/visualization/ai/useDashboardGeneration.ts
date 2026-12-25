@@ -18,12 +18,12 @@ export function useDashboardGeneration() {
   const initialQueries = inject(initialDashboardQueries, undefined)
   const pending = shallowRef<PendingPage>()
 
-  function finish(canvas: NativeCanvasSnapshot, ready: boolean, boxes?: AuthoringRenderBox[]) {
+  function finish(canvas: NativeCanvasSnapshot, ready: boolean, boxes: AuthoringRenderBox[] = []) {
     const work = pending.value
     if (!work || work.canvas !== canvas) return
     if (!ready) initialQueries?.clear()
     pending.value = undefined
-    work.resolve(ready ? boxes ?? [] : undefined)
+    work.resolve(ready ? boxes : undefined)
   }
   function cancel() {
     if (pending.value) finish(pending.value.canvas, false)

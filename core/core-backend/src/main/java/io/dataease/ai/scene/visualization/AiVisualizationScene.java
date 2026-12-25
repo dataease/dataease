@@ -25,7 +25,7 @@ public class AiVisualizationScene implements AiConversationScene {
     private static final String CREATE_CONTENT = pageInstructions("visualization-create-content.md");
     private static final String DASHBOARD_LAYOUT = AiPromptResources.read("dashboard-layout.md");
     private static final String PAGE_CHECK = AiPromptResources.read("visualization-page-check.md");
-    private static final String RENDER_REVIEW = AiPromptResources.read("visualization-render-review.md");
+    private static final String RENDER_REVIEW = AiPromptResources.section("visualization-render-review.md", "评审指令");
     private static final String PAGE_REVIEW = AiPromptResources.read("visualization-page-review.md");
     private static final String ARRANGEMENT_PRESET = AiPromptResources.read("canvas-arrangement-preset.md");
     private static final String ARRANGEMENT = AiPromptResources.read("canvas-arrangement.md");

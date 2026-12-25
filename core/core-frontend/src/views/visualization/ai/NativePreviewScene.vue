@@ -144,27 +144,27 @@ provide(chartDataLoaderKey, (view, request) => {
     })
   const filters = scene.value?.chartFilters?.[String(view.id)]
   const measure = scene.value?.reviewKey != null && awaitingData.has(String(view.id))
-  const input = filters
-    ? { ...view, chartExtRequest: { ...view.chartExtRequest, ...filters } }
-    : measure
-    ? { ...view }
-    : view
+  const input = filters || measure ? { ...view } : view
+  if (filters) input.chartExtRequest = { ...view.chartExtRequest, ...filters }
   if (measure) delete input.data
   const binding = measure ? bindingOf(input) : undefined
   const sample = binding && samples.get(String(view.id))
   const reuse = sample && isEqual(sample.binding, binding)
-  if (reuse) request?.finish()
-  // Native G2 renderers draw the response object. Reattach this snapshot's style,
-  // otherwise the cached response would quietly paint the original font sizes.
-  const load = reuse
-    ? Promise.resolve({
-        ...cloneDeep(sample.result),
-        customStyle: cloneDeep(input.customStyle),
-        customAttr: cloneDeep(input.customAttr)
-      })
-    : measure && request && input.tableId
-    ? loadPageChart(input, request)
-    : getData(input, request)
+  let load: Promise<ChartQueryResult>
+  if (reuse) {
+    request?.finish()
+    // Native G2 renderers draw the response object. Reattach this snapshot's style,
+    // otherwise the cached response would quietly paint the original font sizes.
+    load = Promise.resolve({
+      ...cloneDeep(sample.result),
+      customStyle: cloneDeep(input.customStyle),
+      customAttr: cloneDeep(input.customAttr)
+    })
+  } else if (measure && request && input.tableId) {
+    load = loadPageChart(input, request)
+  } else {
+    load = getData(input, request)
+  }
   const requested = requestId
   if (requested === undefined) return load
   return load.then(

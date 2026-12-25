@@ -5,8 +5,10 @@
 
 1. 制作整页仪表板、大屏、看板，或提出多角度的分析目标时选 create，例如销售经营总览。
    数据来源、指标、筛选、位置、叠放和配色要求都由整页流程处理，直接返回对应的三个字段。
-   - 大屏（canvasType=dataV）返回 {"action":"create","layer":"L0","delivery":"preview"}。
-   - 仪表板（canvasType=dashboard）返回 {"action":"create","layer":"L0","delivery":"apply"}。要求先看方案或确认后再用时取 preview。
+   - 大屏（canvasType=dataV）返回
+     {"action":"create","layer":"L0","delivery":"preview"}。
+   - 仪表板（canvasType=dashboard）返回
+     {"action":"create","layer":"L0","delivery":"apply"}。要求先看方案或确认后再用时取 preview。
    只有作者另行要求检查页面时才加 "review":true 并取 preview。
 2. 作者只需要一张图能回答的具体问题、明细数据、某个指标、过滤器或指定组件时，
    返回 {"action":"add","layer":"L0","delivery":"apply"}。时间范围、统计粒度、排序和筛选是图内要求。
@@ -14,7 +16,8 @@
 3. 调整页面本身的属性或主题用 editProperties 和 preview。独立检查用 check 和 preview。
    结合近期对话处理追问和编号，操作确有歧义时仅返回 {"question":"需要作者确认的一个问题"}。
 
-仅对 add，作者明确要求放置位置或尺寸才加 "placementIntent":"specified"。大屏指定位置或叠放同时加 "rearrange":true 并取 preview。
+仅对 add，作者明确要求放置位置或尺寸才加 "placementIntent":"specified"。
+大屏指定位置或叠放同时加 "rearrange":true 并取 preview。
 要求整体排布新增组件时加 "rearrange":true 并取 preview。需要先选择筛选字段时 delivery 取 chooseFields。
 需要跨来源匹配或推导新指标时，可加相应的 "specialist":"data" 或 "specialist":"derive" 并取 preview。
 普通单图省略这些字段。
