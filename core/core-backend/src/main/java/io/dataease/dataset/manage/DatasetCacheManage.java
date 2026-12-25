@@ -39,7 +39,7 @@ public class DatasetCacheManage {
      * 缓存某个表下的所有字段
      */
     public void cacheFieldsByTable(Long datasourceId, String tableName, List<DatasetTableFieldDTO> fields) {
-        if (datasourceId == null || StringUtils.isBlank(tableName) || CollectionUtils.isEmpty(fields)) return;
+        if (datasourceId == null || StringUtils.isBlank(tableName) || fields == null) return;
         String cacheKey = datasourceId + "_" + tableName;
         List<String> fieldNames = fields.stream().map(DatasetTableFieldDTO::getOriginName).toList();
         CacheUtils.put(CacheConstant.DatasetCacheConstant.DATASET_FIELD_CACHE, cacheKey, fieldNames);
