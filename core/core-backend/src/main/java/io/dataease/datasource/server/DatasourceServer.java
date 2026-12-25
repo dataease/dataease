@@ -1369,15 +1369,19 @@ public class DatasourceServer implements DatasourceApi {
             }
         }
         for (String target : targetFields) {
-            String source = sourceColumns.stream()
-                    .filter(s -> normalizeExcelField(s).equals(normalizeExcelField(target)))
-                    .findFirst().orElse(null);
+            String source = null;
+            // 用户已确认的映射优先于按名称自动匹配：源文件里仍存在同名列时，
+            // 自动匹配会覆盖用户上次保存的映射（例如目标字段「金额」已映射到来源列「实收」）。
+            String confirmed = confirmedByTarget.get(target);
+            if (StringUtils.isNotBlank(confirmed)) {
+                source = sourceColumns.stream()
+                        .filter(s -> normalizeExcelField(s).equals(normalizeExcelField(confirmed)))
+                        .findFirst().orElse(null);
+            }
             if (source == null) {
-                String confirmed = confirmedByTarget.get(target);
-                if (confirmed != null && sourceColumns.stream()
-                        .anyMatch(s -> normalizeExcelField(s).equals(normalizeExcelField(confirmed)))) {
-                    source = confirmed;
-                }
+                source = sourceColumns.stream()
+                        .filter(s -> normalizeExcelField(s).equals(normalizeExcelField(target)))
+                        .findFirst().orElse(null);
             }
             if (source == null) {
                 missingFields.add(target);
