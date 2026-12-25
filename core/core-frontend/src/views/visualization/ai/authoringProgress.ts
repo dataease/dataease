@@ -4,6 +4,7 @@ import type { AiAnswerMetering, AiConversationEvents } from '@/api/aiConversatio
 import type { VisualizationContext } from '@/views/common/ai-visualization/useVisualizationConversation'
 
 type ModelAction = VisualizationContext['action']
+type SpecialistAction = 'compose' | 'filters' | 'interactions' | 'style'
 const delegateStages = {
   VISUALIZATION_DATA_REVIEW: 'dataReview',
   VISUALIZATION_LAYOUT: 'design',
@@ -12,6 +13,7 @@ const delegateStages = {
 
 type Stage =
   | ModelAction
+  | SpecialistAction
   | (typeof delegateStages)[keyof typeof delegateStages]
   | 'catalog'
   | 'build'
@@ -68,7 +70,7 @@ export function resumeProgress(progress: AuthoringProgress) {
 // Count each execution once. The runtime already meters its delegates in that execution.
 export function recordProgress(
   progress: AuthoringProgress,
-  action: ModelAction | 'visualReview',
+  action: ModelAction | SpecialistAction | 'visualReview',
   page?: AiConversationEvents
 ) {
   if (progress.ended) return

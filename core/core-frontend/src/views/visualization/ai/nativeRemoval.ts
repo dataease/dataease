@@ -53,7 +53,22 @@ function removalTargetsOfQuery(row: QueryBinding): string[] {
   return [...targets]
 }
 
-export function nativeRemovalMetadata(snapshot: NativeCanvasSnapshot) {
+// Only a direct, local query target can be detached in a planned deletion. Never guess a
+// replacement field, edit a different layer, or orphan a condition or its value source.
+function localTarget(row: QueryBinding, id: string, removed = new Set([id])) {
+  return (
+    !row.treeCheckedList?.length &&
+    String(row.field?.chartId) !== id &&
+    Array.isArray(row.checkedFields) &&
+    row.checkedFields.some(key => String(key) === id) &&
+    row.checkedFields.some(key => !removed.has(String(key))) &&
+    !!row.checkedFieldsMap &&
+    typeof row.checkedFieldsMap === 'object' &&
+    Object.hasOwn(row.checkedFieldsMap, id)
+  )
+}
+
+export function nativeRemovalMetadata(snapshot: NativeCanvasSnapshot, detachOn?: Item[]) {
   const protectedIds = new Set(snapshot.removalTargets || [])
   for (const source of Object.keys(snapshot.jumps || {})) protectedIds.add(source.split('#')[0])
   for (const source of Object.keys(snapshot.linkage || {})) protectedIds.add(source.split('#')[0])
@@ -64,8 +79,14 @@ export function nativeRemovalMetadata(snapshot: NativeCanvasSnapshot) {
     for (const filter of component.linkageFilters || []) {
       if (filter.sourceViewId) protectedIds.add(String(filter.sourceViewId))
     }
+    const local =
+      detachOn?.includes(component) &&
+      nativeEditable(component) &&
+      !component.dashboardHidden &&
+      component.category !== 'hidden'
     for (const row of queryRows(component)) {
       for (const id of removalTargetsOfQuery(row)) {
+        if (local && localTarget(row, id)) continue
         const refs = queryRefs.get(id) || []
         refs.push(String(component.id))
         queryRefs.set(id, refs)
@@ -114,13 +135,14 @@ export function removeNativeComponents(
   snapshot: NativeCanvasSnapshot,
   items: Item[],
   ids: Set<string>,
-  invalid: () => never
+  invalid: () => never,
+  detach = false
 ) {
   const removed: Item[] = []
   const removedIds = new Set<string>()
   const refresh = new Set<string>()
   if (!ids.size) return { removed, removedIds, refresh }
-  const metadata = nativeRemovalMetadata(snapshot)
+  const metadata = nativeRemovalMetadata(snapshot, detach ? items : undefined)
   for (const id of ids) {
     const item = items.find(c => String(c.id) === id)
     if (!item || !metadata(item).deletable) return invalid()
@@ -132,6 +154,29 @@ export function removeNativeComponents(
         removalTargetsOfQuery(row).forEach(target => refresh.add(target))
       }
     })
+  }
+  if (detach) {
+    for (const item of items) {
+      if (removed.includes(item)) continue
+      for (const row of queryRows(item)) {
+        const targets = removalTargetsOfQuery(row).filter(id => removedIds.has(id))
+        if (!targets.length) continue
+        if (!targets.every(id => localTarget(row, id, removedIds))) return invalid()
+        row.checkedFields = row.checkedFields!.filter(id => !removedIds.has(String(id)))
+        for (const [key, map] of Object.entries(row)) {
+          if (
+            !key.startsWith('checkedFieldsMap') ||
+            !map ||
+            typeof map !== 'object' ||
+            Array.isArray(map)
+          )
+            continue
+          for (const id of targets) Reflect.deleteProperty(map, id)
+        }
+        if (removalTargetsOfQuery(row).some(id => removedIds.has(id))) return invalid()
+        refresh.add(String(item.id))
+      }
+    }
   }
   for (const item of removed) items.splice(items.indexOf(item), 1)
   for (const id of removedIds) {

@@ -1,3 +1,4 @@
+import { get, set } from 'lodash-es'
 import { useI18n } from '@/hooks/web/useI18n'
 import {
   inspectionColorKey as colorKey,
@@ -17,6 +18,7 @@ import type {
 import type { NativeCanvasSnapshot } from './nativeCanvas'
 import {
   inspectableComponents,
+  inspectionWrites,
   type InspectionLocation,
   type PeerDifference,
   type PeerFinding
@@ -406,7 +408,8 @@ export function inspectPeerStyle(
   canvas: NativeCanvasSnapshot,
   type: AuthoringCanvasType,
   locations = inspectableComponents(canvas, type),
-  styleGroups: AuthoringStylePeerGroup[] = []
+  styleGroups: AuthoringStylePeerGroup[] = [],
+  inserted?: ReadonlySet<string>
 ): PeerFinding[] {
   const { t } = useI18n()
   const properties = new Map<string, Map<string, Sample | null>>()
@@ -463,18 +466,24 @@ export function inspectPeerStyle(
 
   function compare(peers: Sample[], groupReason?: string) {
     if (peers.length < 3) return
-    const reference = majority(peers, sample => sample.key)
+    // New defaults must not outvote the author's existing style in a multi-chart insertion.
+    const voters = inserted
+      ? peers.filter(peer => !inserted.has(String(peer.location.item.id)))
+      : peers
+    if (voters.length < 2) return
+    const reference = majority(voters, sample => sample.key)
     if (!reference || reference.length === peers.length) return
     const expected = reference[0].key
     if (reference[0].kind === 'fontSize' && Number(expected) < 12) return
     const referenceIds = reference.map(sample => String(sample.location.item.id))
     for (const current of peers) {
+      if (inserted && !inserted.has(String(current.location.item.id))) continue
       if (current.key === expected) continue
       let source = reference.find(sample => sample.backdrop === current.backdrop) || reference[0]
       if (current.kind === 'color' && matchesBackdrop(current, expected)) {
         if (!current.tooltipPartner) continue
         // Copy a second tooltip control only when the full readable pair also has a majority.
-        const pair = majority(reference, sample => sample.backdrop || '', peers.length)
+        const pair = majority(reference, sample => sample.backdrop || '', voters.length)
         if (!pair?.[0].backdrop || pair[0].backdrop === expected || !pair[0].tooltipPartner)
           continue
         source = pair[0]
@@ -486,7 +495,7 @@ export function inspectPeerStyle(
         style: {
           role: current.compareIn,
           expected,
-          sampleCount: peers.length,
+          sampleCount: voters.length,
           ...(groupReason && { groupReason })
         },
         ...(current.kind === 'fontSize' && { fontSize: true }),
@@ -502,6 +511,36 @@ export function inspectPeerStyle(
       const differences = findings.get(current.location)
       if (differences) differences.push(difference)
       else findings.set(current.location, [difference])
+    }
+  }
+}
+
+// Only seed presentation defaults on newly bound charts in the isolated proposal. Never
+// copy fields, units, conditional colors or another chart's visibility and data settings.
+export function inheritAddedChartStyles(
+  canvas: NativeCanvasSnapshot,
+  type: AuthoringCanvasType,
+  inserted: ReadonlySet<string>
+) {
+  if (!inserted.size) return
+  const locations = inspectableComponents(canvas, type).filter(l => l.item.component === 'UserView')
+  for (const { target, differences } of inspectPeerStyle(canvas, type, locations, [], inserted)) {
+    if (target.locked) continue
+    const view = canvas.canvasViewInfo[target.item.id]
+    for (const peer of differences) {
+      const [scope, group, control] = peer.path
+      if (peer.scope !== 'view' || scope !== 'customStyle' || peer.manual || peer.comparisonOnly)
+        continue
+      const typography =
+        (group === 'text' || group === 'legend') &&
+        (peer.fontSize || control === 'color' || control === 'fontWeight')
+      const axis =
+        ['xAxis', 'yAxis', 'yAxisExt'].includes(group) &&
+        ['axisLine', 'axisLabel', 'splitLine'].includes(control)
+      if (!typography && !axis) continue
+      for (const { path, value } of inspectionWrites(peer)) {
+        if (typeof get(view, path) === typeof value) set(view, path, value)
+      }
     }
   }
 }

@@ -100,9 +100,11 @@ export function describeComponents(
   native = false,
   snapshot?: NativeCanvasSnapshot,
   type?: AuthoringCanvasType,
-  canvasId = 'canvas-main'
+  canvasId = 'canvas-main',
+  detachQueryTargets = false
 ) {
-  const removal = snapshot && nativeRemovalMetadata(snapshot)
+  const removal =
+    snapshot && nativeRemovalMetadata(snapshot, detachQueryTargets ? items : undefined)
   const filterTargets = snapshot && type && filterTargetIds(snapshot, canvasId, type)
   return items.map(item => {
     const view = views[item.id]

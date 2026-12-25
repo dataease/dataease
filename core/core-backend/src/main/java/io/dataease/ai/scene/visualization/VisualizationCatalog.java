@@ -251,6 +251,8 @@ public class VisualizationCatalog {
     Snapshot candidates(Open request) {
         var visible = sources();
         var explicit = VisualizationPlanValidator.items(request.datasetIds(), 128);
+        boolean addingToDraft = request.nativeEdit() != null && VisualizationTaskPlanner.requested(request, "add")
+                && "compose".equals(request.route().specialist());
         boolean inspecting = Set.of("check", "layout").contains(request.action());
         if (request.chartChoice() != null) {
             var selected = new TreeSet<>(selected(visible, explicit, inspecting));
@@ -259,7 +261,7 @@ public class VisualizationCatalog {
             if (selected.size() > 128) throw AiErrors.error("input_limit");
             return fields(visible, List.copyOf(selected));
         }
-        if (!explicit.isEmpty()) return fields(visible, selected(visible, explicit, inspecting));
+        if (!explicit.isEmpty() && !addingToDraft) return fields(visible, selected(visible, explicit, inspecting));
         var required = VisualizationCandidates.references(request);
         if (request.filterChoice()!=null) {
             // On an empty layer a pending chart has no persistent component ID. Candidate clicks are still receipt-checked.
@@ -277,7 +279,10 @@ public class VisualizationCatalog {
             }
             if (required.size() > 128) throw AiErrors.error("input_limit");
             var ids = new TreeSet<>(selected(visible, List.copyOf(required), true));
-            ids.addAll(VisualizationCandidates.named(visible, request.purpose()));
+            // A selected source constrains new charts. Keep the original bindings available
+            // for validating edits and deletions on the same turn.
+            if (addingToDraft && !explicit.isEmpty()) ids.addAll(selected(visible, explicit, false));
+            else ids.addAll(VisualizationCandidates.named(visible, request.purpose()));
             if (request.plan() != null && request.plan().changes() != null) {
                 for (var change : request.plan().changes()) {
                     if (change.values() == null) continue;
@@ -290,10 +295,13 @@ public class VisualizationCatalog {
                 }
             }
             if (ids.size() > 128) throw AiErrors.error("input_limit");
-            if (!VisualizationCandidates.readsCreationBindings(request)
-                    && (request.route() == null || !"rebind".equals(request.route().specialist())))
-                return fields(visible, List.copyOf(ids));
-            return discover(visible, request, List.copyOf(ids));
+            // Similar field names in an unrelated dataset are not evidence that it belongs
+            // on this page. Expand the directory only if the current scope cannot answer.
+            boolean expand = addingToDraft
+                    ? explicit.isEmpty() && (ids.isEmpty() || VisualizationCandidates.readsCreationBindings(request))
+                    : VisualizationCandidates.readsCreationBindings(request)
+                        || request.route() != null && "rebind".equals(request.route().specialist());
+            return expand ? discover(visible, request, List.copyOf(ids)) : fields(visible, List.copyOf(ids));
         }
         var current = selected(visible, List.copyOf(required), true);
         if (!Set.of("create", "add").contains(request.action())) return fields(visible, current);

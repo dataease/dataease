@@ -1,6 +1,9 @@
 import { useI18n } from '@/hooks/web/useI18n'
 import type { AuthoringCanvasType, AuthoringPlan } from '@/api/visualization/authoringTypes'
 import { describeArrangement } from './editorAuthoring'
+import { dashboardCreationLayout } from './dashboardCreationLayout'
+import { validDashboardGrid } from './dashboardGridValidation'
+import type { Tile } from './creationGeometry'
 import {
   canvasItems,
   dashboardLayerItems,
@@ -71,6 +74,77 @@ export function describeBatchArrangement(
       }))
     }
   }
+}
+
+const chartRoles = new Map<string, Tile['type']>([
+  ['indicator', 'indicator'],
+  ['bar', 'bar'],
+  ['bar-horizontal', 'bar'],
+  ['bar-group', 'bar'],
+  ['line', 'line'],
+  ['pie', 'pie'],
+  ['table-normal', 'table'],
+  ['table-info', 'detail'],
+  ['chart-mix-group', 'dual'],
+  ['chart-mix-dual-line', 'dual']
+])
+
+// The router can delegate a general balance check. Reuse the P1 grid solver only
+// as a proof of equality. It may never move a component or replace a layout proposal.
+export function matchesCreationGrid(
+  draft: EditorChange,
+  layout: NonNullable<ReturnType<typeof describeBatchArrangement>>,
+  cell?: { width: number; height: number }
+) {
+  const grid = layout.dashboardGrid
+  if (!grid || !cell || !grid.items.length || !validDashboardGrid(grid.items, grid.columns))
+    return false
+  const rows = new Map<number, Tile[]>()
+  const items = new Map(draft.componentData.map(item => [String(item.id), item]))
+  let queries = 0
+  const ordered = [...grid.items].sort((a, b) => a.y - b.y || a.x - b.x)
+  for (const { id, y, movable } of ordered) {
+    const item = items.get(id)
+    if (!item || !movable) return false
+    let type: Tile['type'] | undefined
+    if (item.component === 'VQuery') {
+      if (queries || !Array.isArray(item.propValue) || !item.propValue.length) return false
+      queries = item.propValue.length
+      type = 'query'
+    } else if (item.component === 'UserView') {
+      type = chartRoles.get(draft.canvasViewInfo[id]?.type)
+    }
+    if (!type) return false
+    const row = rows.get(y) || []
+    if (
+      row.length &&
+      (type === 'query' ||
+        row[0].type === 'query' ||
+        (type === 'indicator') !== (row[0].type === 'indicator'))
+    )
+      return false
+    row.push({ key: id, type, weight: 1 })
+    rows.set(y, row)
+  }
+  const expected = dashboardCreationLayout(
+    { rows: [...rows.values()], queries, floating: new Map() },
+    grid.columns,
+    cell
+  )
+  return (
+    !!expected &&
+    expected.length === ordered.length &&
+    expected.every((slot, index) => {
+      const item = ordered[index]
+      return (
+        slot.key === item.id &&
+        slot.x === item.x &&
+        slot.y === item.y &&
+        slot.sizeX === item.sizeX &&
+        slot.sizeY === item.sizeY
+      )
+    })
+  )
 }
 
 export function composeBatchArrangement(

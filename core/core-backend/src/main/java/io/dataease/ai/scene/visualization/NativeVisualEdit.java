@@ -399,8 +399,31 @@ final class NativeVisualEdit {
         return data;
     }
 
+    // Native chartClick starts at drillFields[0] and advances to the next field. Some
+    // providers return just the descendants. Only a single starting axis is unambiguous.
+    static NativeChange completeDrillPath(NativeChange change, Component component) {
+        if (!"set".equals(change.op()) || !VIEW.equals(change.scope()) || change.values() == null
+                || !(change.values().get("/drillFields") instanceof List<?> ids) || ids.isEmpty()) return change;
+        var origins = component == null || component.axes() == null ? List.<String>of()
+                : component.axes().getOrDefault("/xAxis", List.of()).stream().map(BoundField::fieldId).distinct().toList();
+        if (origins.contains(ids.getFirst())) {
+            response(ids.size() >= 2, "下钻路径需给出起始维度和至少一个下级维度。");
+            return change;
+        }
+        response(origins.size() == 1 && !ids.contains(origins.getFirst()),
+                "下钻首项须为该图 /xAxis 的实际起始维度，多维图请明确从哪个维度下钻。");
+        var path = new ArrayList<Object>();
+        path.add(origins.getFirst());
+        path.addAll(ids);
+        var values = new LinkedHashMap<>(change.values());
+        values.put("/drillFields", path);
+        return new NativeChange(change.op(), change.scope(), change.id(), values,
+                change.relativeTo(), change.place(), change.bindingMap());
+    }
+
     private void requireInteractionScope(List<NativeChange> proposed) {
         if (interactionSpecialist()) {
+            proposed.replaceAll(change -> completeDrillPath(change, components.get(change.id())));
             NativeJumpRules.requireInteractions(proposed);
             for (var change : proposed) {
                 if (change.values().get(NativeJumpRules.RULES) instanceof List<?> rules && !rules.isEmpty()) {
@@ -444,6 +467,59 @@ final class NativeVisualEdit {
 
     String specialist() {
         return open.route() == null ? "" : Objects.toString(open.route().specialist(), "");
+    }
+
+    // First pass of a compound edit: skip pixel geometry, styles and per-chart repetitions of
+    // the field dictionary. A follow-up read still uses the regular authorized projection.
+    private Map<String, Object> compositionContext(Map<String, Object> data) {
+        var summary = new ArrayList<Map<String, Object>>();
+        var groups = new TreeMap<String, Set<String>>();
+        for (var item : items.values()) {
+            String id = item.id();
+            if (denied.contains(id)) continue;
+            var component = components.get(id);
+            var info = new LinkedHashMap<String, Object>();
+            info.put("id", modelIds.get(id));
+            info.put("kind", item.kind());
+            if (component.title() != null) info.put("title", optional(component.title(), 100));
+            if (!writable(id)) info.put("locked", true);
+            else if (NativeStructureEdits.canDelete(component)) info.put("deletable", true);
+            if (item.chartType() != null) info.put("chartType", item.chartType());
+            if (component.datasetId() != null && bindings.datasetAlias(component.datasetId()) != null) {
+                info.put("datasetId", bindings.datasetAlias(component.datasetId()));
+                info.put("axes", bindings.sourceAxes(component));
+                if (Boolean.TRUE.equals(component.hasFixedFilters())) {
+                    info.put("hasFixedFilters", true);
+                    var cell = catalog.getOrDefault(new Target(VIEW, id), Map.of()).get("/customFilter");
+                    // The editor projection contains only field references, operators and paths.
+                    if (cell != null && cell.current() != null)
+                        info.put("fixedFilterFields", bindings.convert(VIEW, "/customFilter", cell.current(), true, this::dialogueId));
+                }
+                var title = catalog.get(new Target(VIEW, id)).get("/title");
+                if (title != null && !Objects.equals(title.current(), component.title())) info.put("viewTitle", title.current());
+                if (metricDisplays.containsKey(id)) info.put("metricDisplay", metricDisplays.get(id).description());
+            }
+            summary.add(info);
+        }
+        for (var entry : catalog.entrySet()) {
+            var target = entry.getKey();
+            if (target.id() != null && !writable(target.id())) continue;
+            var names = groups.computeIfAbsent(target.scope(), ignored -> new TreeSet<>());
+            for (var cell : entry.getValue().values()) names.add(cell.field().group());
+        }
+        data.put("items", summary);
+        data.put("availableGroups", groups);
+        data.put("bindingSources", bindings.directory());
+        if (additions != null && additions.canAddChart()) {
+            var charts = new VisualizationComposition(additions.directory().get("UserView"));
+            charts.describe(data, additions, VisualizationTaskPlanner.requested(open, "add"));
+        } else if (additions != null && VisualizationTaskPlanner.requested(open, "add")) {
+            data.put("addableComponents", additions.directory());
+        } else {
+            var path = FIELDS.get(VIEW).get("/type");
+            if (path != null) data.put("chartTypes", path.options());
+        }
+        return data;
     }
 
     private Map<String,Object> styleValues(String scope, String id) {
@@ -522,6 +598,16 @@ final class NativeVisualEdit {
         data.put("height", open.nativeEdit().height());
         if (open.dashboardGrid() != null) data.put("columns", open.dashboardGrid().columns());
         if (interactionSpecialist() || filterSpecialist()) return interactionContext(data);
+        if ("compose".equals(specialist())) {
+            if (open.datasetIds() != null && !open.datasetIds().isEmpty()) {
+                data.put("selectedDatasetIds", open.datasetIds().stream().map(bindings::datasetAlias)
+                        .filter(Objects::nonNull).distinct().toList());
+            }
+            if (open.plan() == null && (expanded.isEmpty() || expanded.equals(Set.of(CREATION_BINDINGS)))) {
+                if (!expanded.isEmpty()) data.put("loaded", List.of(CREATION_BINDINGS));
+                return compositionContext(data);
+            }
+        }
         if ("rebind".equals(specialist())) return rebinding().context(data, this::dialogueId);
         if (Set.of("mobile","style").contains(specialist())) return presentationContext(data);
         var definitions = new LinkedHashSet<FieldDef>();
@@ -670,8 +756,11 @@ final class NativeVisualEdit {
         }
         if (NativeComponentAdditions.OP.equals(change.op())) {
             response(additions != null, "This editor has no component creation catalog.");
-            return encode ? additions.forModel(change,bindings::datasetAlias,bindings::fieldAlias)
-                    : additions.fromModel(change,bindings::nativeDataset,bindings::nativeField);
+            if (encode) return additions.forModel(change, bindings::datasetAlias, bindings::fieldAlias);
+            var addition = additions.fromModel(change, bindings::nativeDataset, bindings::nativeField);
+            if ("compose".equals(specialist()) && addition.values().get(NativeComponentAdditions.BINDINGS) instanceof Map<?, ?> binding)
+                VisualizationComposition.validateBindings(open, bindings.sources(), binding);
+            return addition;
         }
         Function<String, String> translateId = encode ? modelIds::get : this::nativeId;
         Map<String, Object> values = null;
@@ -787,6 +876,11 @@ final class NativeVisualEdit {
                 response(set ? n.path("values").isObject() && n.size() == (n.has("id") ? 4 : 3)
                         : n.size() == 5 && n.path("relativeTo").isTextual() && n.path("place").isTextual(), "Invalid edit shape.");
                 proposed.add(translate(JSON.treeToValue(n, NativeChange.class), false));
+            }
+            if (filterSpecialist() && VisualizationTaskPlanner.requested(open, "appendFilters")) {
+                var queries = items.values().stream().filter(i -> "VQuery".equals(i.kind()) && writable(i.id())
+                        && !denied.contains(i.id()) && i.values() != null).toList();
+                proposed.replaceAll(change -> VisualizationTaskPlanner.appendFilters(change, queries));
             }
             requireInteractionScope(proposed);
             changes = validateChanges(DashboardAdditionGrid.resolveTop(open, proposed), true, layers);

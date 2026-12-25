@@ -61,6 +61,10 @@ export default {
       unavailable: '本次視覺評審未完成，保留原方案。'
     },
     steps: {
+      compose: '製作與修改元件',
+      filters: '比對篩選欄位和目標圖表',
+      interactions: '設定下鑽與聯動',
+      style: '統一頁面樣式',
       measure: '測量文字與圖表邊界',
       visualReview: '評審配置與可讀性',
       recheck: '調整樣式與配置並複測',
@@ -225,6 +229,22 @@ export default {
     impact_colors: '讀者可能混淆系列。請核對圖例及圖表配色。'
   },
   editor: {
+    task_preview: '整頁修改',
+    task_limit: '本輪已達任務執行上限，畫布未變更。',
+    task_incomplete: '部分操作無法完成，畫布未變更。',
+    tasks: {
+      create: '建立頁面',
+      remove: '刪除元件',
+      add: '新增元件',
+      edit: '修改元件',
+      filters: '設定篩選',
+      appendFilters: '新增篩選條件',
+      drill: '設定下鑽',
+      link: '設定聯動',
+      style: '統一樣式',
+      arrange: '調整佈局',
+      check: '檢查頁面'
+    },
     data_calculate: '開啟計算欄位助手',
     data_cancel: '退出資料準備？未儲存的變更將遺失。',
     data_missing: '未找到已儲存且可用的新欄位，請檢查資料集和欄位權限。',
@@ -241,6 +261,7 @@ export default {
     arrange_movable: '參與調整',
     arrange_kept: '保留原位',
     arrange_changed: '本次調整 {count} 個元件',
+    arrange_retained: '已檢查版面配置，保留目前排列。',
     arrange_empty: '目前層級沒有可調整的元件。',
     arrange_hint_overview: '優先顯示指標卡，分析圖排在指標之後。',
     arrange_hint_trend: '優先顯示現有時間趨勢圖，並為主要趨勢圖保留較寬的繪圖區。',

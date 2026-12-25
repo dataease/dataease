@@ -63,6 +63,10 @@ export default {
       unavailable: 'Visual review was unavailable. Kept the original.'
     },
     steps: {
+      compose: 'Create and edit components',
+      filters: 'Match filter fields to charts',
+      interactions: 'Configure drill-downs and links',
+      style: 'Unify page styles',
       measure: 'Measure text and chart bounds',
       visualReview: 'Review layout and readability',
       recheck: 'Try adjustments and recheck',
@@ -239,6 +243,22 @@ export default {
     impact_colors: 'Readers may confuse the series. Review the legend and chart colors.'
   },
   editor: {
+    task_preview: 'Page changes',
+    task_limit: 'The execution limit was reached. The canvas was left unchanged.',
+    task_incomplete: 'Some operations could not be completed. The canvas was left unchanged.',
+    tasks: {
+      create: 'Create page',
+      remove: 'Remove components',
+      add: 'Add components',
+      edit: 'Edit components',
+      filters: 'Set filters',
+      appendFilters: 'Append filters',
+      drill: 'Set drill-downs',
+      link: 'Link charts',
+      style: 'Unify styles',
+      arrange: 'Adjust layout',
+      check: 'Review page'
+    },
     data_calculate: 'Open calculated field assistant',
     data_cancel: 'Leave data preparation and discard unsaved changes?',
     data_missing: 'No new saved field is available. Check dataset and field permissions.',
@@ -256,6 +276,7 @@ export default {
     arrange_movable: 'To rearrange',
     arrange_kept: 'Kept in place',
     arrange_changed: '{count} components will move',
+    arrange_retained: 'Layout checked. The current positions and sizes are unchanged.',
     arrange_empty: 'This layer has no components to arrange.',
     arrange_hint_overview: 'Show KPI cards before analysis charts.',
     arrange_hint_trend:

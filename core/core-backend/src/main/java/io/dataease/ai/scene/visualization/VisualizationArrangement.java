@@ -138,8 +138,8 @@ final class VisualizationArrangement {
         data.put("physicalEdges", dashboard ? Map.of("top", 1, "left", 1, "right", open.dashboardGrid().columns())
                 : Map.of("top", 0, "left", 0, "right", open.nativeEdit().width(), "bottom", open.nativeEdit().height()));
         data.put("pendingLayout", previous != null);
-        if (autoRowWidthsAllowed()) {
-            data.put("autoRowWidthsAllowed", true);
+        if (batchLayoutAllowed()) {
+            if (!dashboard) data.put("autoRowWidthsAllowed", true);
             var candidate = batchCandidate(effective);
             if (candidate != null) data.put("batchCandidate", changedPositions(candidate));
         }
@@ -150,6 +150,7 @@ final class VisualizationArrangement {
             if (slot.kind() != null) row.put("kind", slot.kind());
             if (slot.type() != null) row.put("type", slot.type());
             row.put("movable", slot.movable());
+            if (queryWidths.containsKey(slot.alias())) row.put("queryRowWidth", queryWidths.get(slot.alias()));
             if (!dashboard && NativeScreenLayers.decoration(slot.kind())) row.put("decoration", true);
             if (slot.timeDimension()) row.put("timeDimension", true);
             if (slot.addedInBatch()) row.put("addedInBatch", true);
@@ -180,8 +181,13 @@ final class VisualizationArrangement {
     }
 
     private Map<String, Rect> batchCandidate(Map<String, Rect> original) {
-        if (!autoRowWidthsAllowed()) return null;
-        var candidate = new NativeLayoutPreset(slots.values(), false, open.nativeEdit().width(), open.nativeEdit().height())
+        if (!batchLayoutAllowed()) return null;
+        return checkedBatchGeometry(original);
+    }
+
+    private Map<String, Rect> checkedBatchGeometry(Map<String, Rect> original) {
+        var candidate = new NativeLayoutPreset(slots.values(), dashboard,
+                dashboard ? open.dashboardGrid().columns() : open.nativeEdit().width(), open.nativeEdit().height())
                 .batchCandidate(original, queryWidths);
         if (candidate == null) return null;
         try {
@@ -215,9 +221,11 @@ final class VisualizationArrangement {
         if ("batchCandidate".equals(node.path("status").asText())) {
             var summary = node.path("summary");
             var candidate = batchCandidate(baseline(previous));
-            // Some providers retain the empty arrays of the general placement schema. No
-            // model-supplied coordinates or constraints may override this validated candidate.
-            require(candidate != null && only(node, Set.of("status", "summary", "placements", "constraints"))
+            // A screen planner may echo the row-fit hint. It only applies to custom rows,
+            // never to an already verified candidate. Reject any actual override.
+            require(candidate != null && only(node, Set.of("status", "summary", "placements", "constraints", "autoRowWidths"))
+                    && (!node.has("autoRowWidths") || !dashboard && open.route().taskPlan() != null
+                        && node.path("autoRowWidths").isBoolean())
                     && absentOrEmptyArray(node, "placements") && absentOrEmptyArray(node, "constraints")
                     && summary.isTextual() && !summary.asText().isBlank() && summary.asText().length() <= 1000,
                     "只能选择本轮提供的整页候选并给出摘要。");
@@ -227,17 +235,17 @@ final class VisualizationArrangement {
                 "只能返回 status、placements、constraints、summary，以及可选的 autoRowWidths 或 overlayPairs。");
         var layers = NativeScreenLayers.read(node, !dashboard && "propose".equals(node.path("status").asText()),
                 id -> slots.containsKey(id) ? id : null);
-        boolean flow = node.has("autoRowWidths");
+        require(!node.has("autoRowWidths") || node.path("autoRowWidths").isBoolean(), "autoRowWidths 必须为布尔值。");
+        boolean flow = node.path("autoRowWidths").asBoolean(false);
         require(!layers.explicit() || !flow, "指定叠放时请给出实际矩形，不使用自动均分。");
-        require(!flow || autoRowWidthsAllowed() && node.path("autoRowWidths").isBoolean() && node.path("autoRowWidths").booleanValue(),
+        require(!flow || !dashboard && batchLayoutAllowed(),
                 "Only return autoRowWidths=true for an unrestricted automatic screen batch.");
         var placements = node.path("placements");
         String status = node.path("status").asText("");
         boolean unchanged = "unchanged".equals(status);
         require((unchanged || "propose".equals(status)) && placements.isArray() && placements.size() <= slots.size(), "Use propose for changes, or unchanged for a verified current layout.");
         var constraints = constraints(node.path("constraints"));
-        require(!unchanged || !constraints.isEmpty() || !placements.isEmpty() || slots.values().stream().noneMatch(Slot::movable),
-                "An unchanged layout needs checkable constraints. Encode requested physical edges or fullWidth/fullHeight; use preserve only for an explicit request to retain the current geometry.");
+        boolean automaticTask = batchLayoutAllowed() && open.route().taskPlan() != null;
         var summary = node.path("summary");
         require(summary.isTextual() && !summary.asText().isBlank() && summary.asText().length() <= 1000, "Give a short localized summary.");
         var originalProposal = baseline(previous);
@@ -274,7 +282,17 @@ final class VisualizationArrangement {
                     "A requested preserved component cannot also be moved: " + c.id());
         }
         boolean adjusted = !beforeConstraints.equals(effective);
-        require(unchanged || adjusted || !changedIds.isEmpty() || !constraints.isEmpty() || layers.explicit(),
+        // An insertion can already fill the intended space. Providers sometimes mark a
+        // confirmation as "propose" and echo all or none of the identical rectangles.
+        // Only verify equality here. A specified placement never authorizes a fallback move.
+        boolean confirmsCurrent = previous == null && open.route() != null && open.route().taskPlan() != null
+                && open.route().moveOnly() == null && !layers.explicit() && !flow && constraints.isEmpty()
+                && originalProposal.equals(effective) && originalProposal.equals(checkedBatchGeometry(originalProposal));
+        require(!unchanged || !constraints.isEmpty() || !placements.isEmpty() || automaticTask || confirmsCurrent
+                        || slots.values().stream().noneMatch(Slot::movable),
+                "An unchanged layout needs checkable constraints. Encode requested physical edges or fullWidth/fullHeight; use preserve only for an explicit request to retain the current geometry.");
+        require(unchanged || adjusted || !changedIds.isEmpty() || !constraints.isEmpty() || layers.explicit()
+                        || confirmsCurrent || !seen.isEmpty() && effective.equals(batchCandidate(originalProposal)),
                 "Propose must change geometry or express a checkable constraint.");
         try {
             validate(effective, previous == null ? null : originalProposal, layers);
@@ -286,7 +304,8 @@ final class VisualizationArrangement {
             return plan(name, fallback, List.of());
         }
         // The model may describe its approximate coordinates; the preview shows the verified final rectangles.
-        return plan(name, effective, adjusted ? List.of() : List.of(summary.asText().strip()), layers, previous);
+        return plan(name, effective, adjusted || confirmsCurrent || automaticTask && unchanged
+                ? List.of() : List.of(summary.asText().strip()), layers, previous);
     }
 
     private Plan plan(String name, Map<String, Rect> effective, List<String> advice) {
@@ -415,6 +434,12 @@ final class VisualizationArrangement {
         for (var slot : slots.values()) {
             var r = rects.get(slot.alias());
             if (slot.addedInBatch() || !r.equals(slot.original())) {
+                if (batchLayoutAllowed() && !layers.explicit() && queryWidths.containsKey(slot.alias())) {
+                    double needed = Math.min(open.nativeEdit().width(), queryWidths.get(slot.alias()));
+                    double lines = Math.ceil(needed / r.width());
+                    require(r.width() >= needed || r.height() >= lines * 72,
+                            "查询栏需容纳全部控件和按钮，请使用 queryRowWidth 或给换行留足高度。");
+                }
                 require(r.x() >= 0 && r.y() >= 0 && r.width() > 0 && r.height() > 0
                         && r.x() + r.width() <= open.nativeEdit().width() && r.y() + r.height() <= open.nativeEdit().height(),
                         "The rectangle for " + slot.alias() + " exceeds the screen bounds.");
@@ -431,10 +456,10 @@ final class VisualizationArrangement {
         }
     }
 
-    private boolean autoRowWidthsAllowed() {
+    private boolean batchLayoutAllowed() {
         var route = open.route();
-        return !dashboard && route != null && route.placementIntent() == null && route.moveOnly() == null
-                && slots.values().stream().anyMatch(Slot::addedInBatch);
+        return route != null && route.placementIntent() == null && route.moveOnly() == null
+                && (route.taskPlan() != null || slots.values().stream().anyMatch(Slot::addedInBatch));
     }
 
     private static boolean absentOrEmptyArray(JsonNode node, String key) {

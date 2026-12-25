@@ -10,10 +10,10 @@
 
 ## 原生配置
 
-只对本层未锁定图表写 items[].values 中已有的路径。每张来源图只写一个 set，可同时设置联动、下钻和跳转。没有对应路径时说明当前限制。保存草稿后才可配置联动和跳转。明确要求的组合不能完成时不要悄悄省略其中一项。
+只对本层未锁定图表写 items[].values 中已有的路径。每张来源图只写一个 set，可同时设置联动、下钻和跳转。没有对应路径时说明当前限制。复合任务的下钻与本页联动可以直接配置在新图上，随页面一起保存。跨页跳转仍需已保存页面。明确要求的组合不能完成时不要悄悄省略其中一项。
 
 - 本页联动写 /linkageActive 和 /linkages。sourceField 和 targetField 必须是 bindingSources[].fields[].id。按来源图的实际轴选择点击维度（通常为 /xAxis、/xAxisExt、/extStack 或下钻维度）。来源和目标分别使用自己 datasetId 在 bindingSources 中的字段别名。按业务含义核对，type 相同或均为数值 2、3、4 才能映射。目标不是来源本身。每个关联目标只写一次，fields 是这对图表的完整映射。其他目标沿用。关闭单条关系用 active=false、fields=[]，全局暂停只改 /linkageActive。保留作者明确排除的图表不受影响。
-- 下钻用 /drillFields。按从粗到细的顺序写本图数据集 role=d 且 agg=false 的后续维度别名，避免重复起始轴。空数组清除下钻。无需跨页跳转时直接交付，不需要补读。
+- 下钻用 /drillFields。按从粗到细的顺序写完整路径，首项必须是本图 /xAxis 中的起始维度，随后至少一个下级维度。例如 f1 下钻到 f2 写 ["f1","f2"]。每一项都是本图数据集 role=d 且 agg=false 的维度别名。空数组清除下钻。无需跨页跳转时直接交付，不需要补读。
 - 跨页跳转先补读 canvasTargets，id 必须按来源图标题和实际轴确定，禁止照抄示例的来源 id。仅缺跳转目录时集中返回 {"v":1,"revision":"当前 revision","status":"needContext","reads":[{"scope":"canvasViewInfo","id":"c1","section":"canvasTargets"}]}。已提供 chartJumpSources 的图表不要重复请求。
 - 每个 /jumps 数组元素修改一条规则，source 使用 chartJumpSources 对应的 clickFields 原始名称。type 为 inner 时 targetCanvas 使用 canvasTargets 的 r 别名，按名称及路径唯一定位。以 jumpDestinations 中目标页可接收的图表、查询条件和外部参数为准。有同义且类型兼容的维度时主动映射。mappings 是该规则完整参数列表，source 取 referenceFields 原名，target 为目标名称，图表另写 field 为对应字段原名，查询条件和外部参数省略 field。传递本页筛选到外参时改用 sourceFilter，取 sourceFilters 原名。未要求参数且无可映射字段时可只跳转。不得臆造目标或字段。
 - 只有作者明确提供完整网址才写 type=outer 和 url，可用 [字段原名] 传参，仅允许 HTTP(S)。作者指定电子表格时 type=spreadsheet，targetSpreadsheet 用给定准确名称或目录。open 可为 _self、_blank 或 newPop，弹窗可写 size=small、middle、large。新建生效规则写 enabled=true 及 /jumpActive=true。关闭单条规则只写 source、enabled=false。空数组会清除所有跳转。

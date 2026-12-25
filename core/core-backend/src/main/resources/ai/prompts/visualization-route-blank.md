@@ -9,7 +9,11 @@
      {"action":"create","layer":"L0","delivery":"preview"}。
    - 仪表板（canvasType=dashboard）返回
      {"action":"create","layer":"L0","delivery":"apply"}。要求先看方案或确认后再用时取 preview。
-   只有作者另行要求检查页面时才加 "review":true 并取 preview。
+   若另需图间点击联动、下钻或页面检查，仍用 create，另附 tasks 数组。创建已包含选数，不填写 specialist 和 target。
+   例如创建整页、配置下钻、同时先预览，返回
+   {"action":"create","layer":"L0","delivery":"preview","tasks":["drill"]}。
+   点击图表筛选其他图时再加 link。查询栏筛选和固定筛选不属于 link。
+   明确要求检查问题或给出改进建议时在 tasks 中加 check，交付取 preview。预览和确认本身只决定 delivery。
 2. 作者只需要一张图能回答的具体问题、明细数据、某个指标、过滤器或指定组件时，
    返回 {"action":"add","layer":"L0","delivery":"apply"}。时间范围、统计粒度、排序和筛选是图内要求。
    即使没有说“图”，一个指标按月份变化仍是一张趋势图。只要求加入若干组件时也用 add，保留未确认的新图预览。
@@ -21,3 +25,7 @@
 要求整体排布新增组件时加 "rearrange":true 并取 preview。需要先选择筛选字段时 delivery 取 chooseFields。
 需要跨来源匹配或推导新指标时，可加相应的 "specialist":"data" 或 "specialist":"derive" 并取 preview。
 普通单图省略这些字段。
+
+仅添加指定组件同时配置查询栏、下钻或点击联动时，一次预览全部结果，例如
+{"action":"batch","layer":"L0","delivery":"preview","tasks":["add","filters","drill"]}。
+按需选择 add、filters、drill、link、style（统一样式）、arrange（重排）和 check（检查）。

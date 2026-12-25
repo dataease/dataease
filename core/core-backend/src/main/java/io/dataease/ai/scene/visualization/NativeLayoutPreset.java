@@ -148,23 +148,71 @@ final class NativeLayoutPreset {
         return null;
     }
 
+    // Whole-page creation may place a tall main chart beside a stack of smaller charts.
+    // Rebalance just that stack, including any vacancy left by a removal. A row-based fit
+    // would mistake the main chart for an obstruction across every row of the stack.
+    private Map<String, Rect> shareSideColumn(Map<String, Rect> original) {
+        var added = layer.stream().filter(Slot::addedInBatch).toList();
+        if (added.isEmpty() || added.stream().anyMatch(s -> !analysis.contains(s) || s.type().startsWith("table")))
+            return null;
+        var existing = analysis.stream().filter(slot -> !slot.addedInBatch()).toList();
+        var main = existing.stream().map(s -> original.get(s.alias()))
+                .max(Comparator.comparingDouble(r -> r.width() * r.height())).orElse(null);
+        if (main == null) return null;
+        for (var side : existing) {
+            var first = original.get(side.alias());
+            if (first.width() >= main.width() || first.width() < CreationLayoutAgent.CHART_WIDTH
+                    || main.overlaps(first) || first.y() < main.y() || first.y() >= main.y() + main.height()) continue;
+            var column = new Rect(first.x(), main.y(), first.width(), main.height());
+            var stack = new ArrayList<Slot>();
+            boolean available = true;
+            for (var item : layer) {
+                var r = original.get(item.alias());
+                if (item.addedInBatch() || NativeScreenLayers.decoration(item.kind()) || !column.overlaps(r)) continue;
+                if (!existing.contains(item) || item.type().startsWith("table") || r.x() != column.x()
+                        || r.width() != column.width() || r.y() < column.y() || r.y() + r.height() > column.y() + column.height()) {
+                    available = false;
+                    break;
+                }
+                stack.add(item);
+            }
+            if (!available || stack.isEmpty()) continue;
+            stack.sort(Comparator.comparingDouble(s -> original.get(s.alias()).y()));
+            stack.addAll(added);
+            int n = stack.size();
+            double gap = Math.min(16, Math.floor((column.height() - n * CreationLayoutAgent.CHART_HEIGHT) / (n - 1)));
+            if (gap < 4) continue;
+            double content = column.height() - (n - 1) * gap;
+            var result = new LinkedHashMap<>(original);
+            for (int i = 0; i < n; i++) {
+                double start = Math.floor(content * i / n);
+                double end = Math.floor(content * (i + 1) / n);
+                result.put(stack.get(i).alias(), new Rect(column.x(), column.y() + start + i * gap, column.width(), end - start));
+            }
+            return result;
+        }
+        return null;
+    }
+
     Map<String, Rect> batchCandidate(Map<String, Rect> original) {
         return batchCandidate(original, Map.of());
     }
 
     /** Keep the existing rows, giving filters a compact band and delegating surplus height to charts. */
     Map<String, Rect> batchCandidate(Map<String, Rect> original, Map<String, Double> queryWidths) {
-        if (dashboard) return null;
-        var shared = shareQueryRow(original, queryWidths);
-        if (shared == null) shared = shareChartRow(original);
-        if (shared != null) return shared;
-        var content = layer.stream().filter(s -> !NativeScreenLayers.decoration(s.kind()))
+        if (!dashboard) {
+            var shared = shareQueryRow(original, queryWidths);
+            if (shared == null) shared = shareSideColumn(original);
+            if (shared == null) shared = shareChartRow(original);
+            if (shared != null) return shared;
+        }
+        var content = layer.stream().filter(s -> dashboard || !NativeScreenLayers.decoration(s.kind()))
                 .sorted(Comparator.comparingDouble((Slot s) -> original.get(s.alias()).y())
                         .thenComparingDouble(s -> original.get(s.alias()).x())).toList();
         if (content.stream().anyMatch(s -> !charts.contains(s) && !(query(s) && s.movable()))) return null;
         var existing = content.stream().filter(s -> !s.addedInBatch()).toList();
         var additions = content.stream().filter(Slot::addedInBatch).toList();
-        if (existing.isEmpty() || additions.isEmpty()) return null;
+        if (existing.isEmpty() || !dashboard && additions.isEmpty()) return null;
         var rows = new ArrayList<List<Slot>>();
         for (var slot : existing) {
             var r = original.get(slot.alias());
@@ -185,16 +233,33 @@ final class NativeLayoutPreset {
                 rows.add(at, new ArrayList<>(List.of(slot)));
                 continue;
             }
-            var peers = rows.stream().filter(row -> row.stream().allMatch(s -> Objects.equals(s.type(), slot.type())))
+            var peers = rows.stream().filter(row -> dashboard ? compatibleGridRow(row, slot)
+                            : row.stream().allMatch(s -> Objects.equals(s.type(), slot.type())))
                     .filter(row -> readable(row, row.size() + 1)).min(Comparator.comparingInt(List::size));
             if (peers.isPresent()) peers.get().add(slot);
             else rows.add(new ArrayList<>(List.of(slot)));
         }
         if (rows.stream().anyMatch(row -> !readable(row, row.size()))) return null;
-        return fit(rows, original, Math.max(0, original.get(existing.getFirst().alias()).y()), true);
+        return dashboard ? fit(rows, original, 1)
+                : fit(rows, original, Math.max(0, original.get(existing.getFirst().alias()).y()), true);
+    }
+
+    private boolean compatibleGridRow(List<Slot> row, Slot next) {
+        if (metrics.contains(next)) return row.stream().allMatch(metrics::contains);
+        if (next.type().startsWith("table") || row.stream().anyMatch(item -> !analysis.contains(item)
+                || item.type().startsWith("table"))) return false;
+        // Give a full-width trend room to stay the focus. A mixed comparison row can
+        // accommodate another comparison without pushing it below the fold.
+        if (row.stream().anyMatch(item -> Objects.equals(item.type(), next.type()))) return true;
+        return row.stream().noneMatch(item -> item.timeDimension() || TRENDS.contains(item.type()));
     }
 
     private boolean readable(List<Slot> row, int count) {
+        if (dashboard) {
+            if (row.stream().allMatch(NativeLayoutPreset::query)) return count == 1;
+            double maxColumns = row.stream().allMatch(metrics::contains) ? 6 : 3;
+            return count <= maxColumns && availableWidth >= count;
+        }
         double gap = Math.min(16, availableWidth / 40);
         int minimum = row.stream().allMatch(metrics::contains)
                 ? CreationLayoutAgent.INDICATOR_WIDTH : CreationLayoutAgent.CHART_WIDTH;

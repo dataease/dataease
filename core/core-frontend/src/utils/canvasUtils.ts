@@ -9,6 +9,7 @@ import {
   forEachCanvasComponent
 } from '@/utils/canvasComponentTree'
 import { normalizeCanvasWatermark } from '@/utils/canvasWatermark'
+import { confirmCanvasLinkages, pendingCanvasLinkages } from '@/utils/canvasLinkageDraft'
 import { registerMaterialPreviews, clearMaterialPreviews } from '@/utils/resourceImages'
 import { cloneDeep } from 'lodash-es'
 import componentList, {
@@ -1005,6 +1006,12 @@ export async function canvasSaveWithParams(params, callBack) {
   const componentDataToSave = cloneDeep(componentData.value)
   const canvasViewInfoToSave = cloneDeep(canvasViewInfo.value)
   const invalidatedLinkageViewIds = { ...dvMainStore.invalidatedLinkageViewIds }
+  const canvasLinkages = pendingCanvasLinkages(
+    dvMainStore.canvasLinkageBaseline,
+    dvMainStore.nowPanelTrackInfo,
+    canvasViewInfoToSave,
+    invalidatedLinkageViewIds
+  )
   clearCanvasLinkageFilters(componentDataToSave)
   clearCanvasViewLinkageFilters(canvasViewInfoToSave)
   const newContentId = guid()
@@ -1014,6 +1021,7 @@ export async function canvasSaveWithParams(params, callBack) {
     canvasViewInfo: canvasViewInfoToSave,
     appData: cloneDeep(appData.value),
     ...cloneDeep(savingDvInfo),
+    ...(canvasLinkages.length && { canvasLinkages }),
     checkVersion: wsCache.get('x-de-execute-version'),
     contentId: newContentId,
     ...checkCanvasRevision(savingDvInfo.contentId),
@@ -1083,6 +1091,7 @@ export async function canvasSaveWithParams(params, callBack) {
       dvMainStore.updateDvInfoCall(0, res.data, newContentId)
     }
     dvMainStore.confirmLinkageChanges(invalidatedLinkageViewIds)
+    confirmCanvasLinkages(dvMainStore.canvasLinkageBaseline, canvasLinkages)
     save.saved(curDvInfo.value.id)
     if (canvasInfo.materialBundle) {
       delete curDvInfo.value.materialBundle

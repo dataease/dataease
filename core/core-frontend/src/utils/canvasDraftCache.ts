@@ -1,4 +1,5 @@
 import { useCache } from '@/hooks/web/useCache'
+import type { CanvasLinkageBaseline } from './canvasLinkageDraft'
 import { clearCanvasLinkageFilters, clearCanvasViewLinkageFilters } from './canvasComponentTree'
 
 interface CanvasDraftSnapshot {
@@ -16,6 +17,7 @@ interface CanvasDraftSnapshot {
     snapshotCacheViewRender: any[]
   }
   invalidatedLinkageViewIds?: Record<string, number>
+  canvasLinkageBaseline?: CanvasLinkageBaseline
   [key: string]: any
 }
 

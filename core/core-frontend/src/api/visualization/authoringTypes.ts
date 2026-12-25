@@ -1,16 +1,52 @@
 export type AuthoringCanvasType = 'dashboard' | 'dataV'
 export type AuthoringAction = 'create' | 'add' | 'modify' | 'layout' | 'check'
+export type AuthoringTask =
+  | 'create'
+  | 'remove'
+  | 'add'
+  | 'edit'
+  | 'filters'
+  | 'appendFilters'
+  | 'drill'
+  | 'link'
+  | 'style'
+  | 'arrange'
+  | 'check'
+export type AuthoringTaskStep =
+  | 'sources'
+  | 'create'
+  | 'compose'
+  | 'filters'
+  | 'interactions'
+  | 'style'
+  | 'arrange'
+  | 'check'
+export interface AuthoringTaskPlan {
+  operations: AuthoringTask[]
+  steps: { kind: AuthoringTaskStep; dependsOn: AuthoringTaskStep[] }[]
+  maxExecutions: number
+}
 export interface AuthoringRoute {
   action: AuthoringAction | 'arrange'
   layer: string
   layerName?: string
   chartId?: string
   delivery: 'preview' | 'apply' | 'chooseFields'
-  placementIntent?: 'specified'
+  placementIntent?: 'specified' | 'balanced'
   rearrange?: boolean
   review?: boolean
   moveOnly?: string[]
-  specialist?: 'style' | 'data' | 'derive' | 'filters' | 'interactions' | 'mobile' | 'rebind'
+  specialist?:
+    | 'compose'
+    | 'style'
+    | 'data'
+    | 'derive'
+    | 'filters'
+    | 'interactions'
+    | 'mobile'
+    | 'rebind'
+  taskPlan?: AuthoringTaskPlan
+  appendOnly?: boolean
 }
 export interface AuthoringRouteContext {
   activeLayer: string

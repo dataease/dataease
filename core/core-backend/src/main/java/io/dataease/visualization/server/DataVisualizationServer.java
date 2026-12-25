@@ -1,4 +1,5 @@
 package io.dataease.visualization.server;
+import io.dataease.ai.scene.visualization.VisualizationLinkageEdits;
 import io.dataease.resource.CoreResourceMoveStore;
 import io.dataease.resource.move.LockedResourceManageCheck;
 import io.dataease.resource.move.ResourceMoveGuard;
@@ -133,6 +134,9 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
     @Resource
     private VisualizationDraftManage visualizationDraftManage;
+
+    @Resource
+    private VisualizationLinkageEdits visualizationLinkageEdits;
 
     @Resource
     private VisualizationPublishValidator publishValidator;
@@ -728,7 +732,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
             });
         }
         //保存图表信息
-        chartDataManage.saveChartViewFromVisualization(VisualizationUtils.canvasViewIds(request.getComponentData()), newDvId, canvasViews);
+        saveCanvasCharts(request, VisualizationUtils.canvasViewIds(request.getComponentData()), canvasViews);
         return newDvId.toString();
     }
 
@@ -835,8 +839,23 @@ public class DataVisualizationServer implements DataVisualizationApi {
             queryFactory.update(draft).setNull(draft.orgId).where(draft.id.eq(dvId)).execute();
         }
         //保存图表信息
-        chartDataManage.saveChartViewFromVisualization(viewIds, dvId, request.getCanvasViewInfo());
+        saveCanvasCharts(request, viewIds, request.getCanvasViewInfo());
         return new DataVisualizationVO(visualizationInfo.getStatus());
+    }
+
+    private void saveCanvasCharts(DataVisualizationBaseRequest request, Set<Long> viewIds, Map<Long, ChartViewDTO> views) {
+        Long canvas = request.getId();
+        if (request.getCanvasLinkages() == null || request.getCanvasLinkages().isEmpty()) {
+            chartDataManage.saveChartViewFromVisualization(viewIds, canvas, views);
+            return;
+        }
+        if (views == null || request.getAppData() != null || "copy".equals(request.getOptType())
+                || views.entrySet().stream().anyMatch(e -> e.getValue() == null || !Objects.equals(e.getKey(), e.getValue().getId())))
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        var active = new HashSet<>(viewIds);
+        active.retainAll(views.keySet());
+        visualizationLinkageEdits.saveWithCharts(canvas, active, request.getCanvasLinkages(),
+                () -> chartDataManage.saveChartViewFromVisualization(viewIds, canvas, views));
     }
 
     private void preserveBusinessMetadata(DataVisualizationInfo edit, DataVisualizationInfo stored) {
