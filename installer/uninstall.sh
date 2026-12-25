@@ -2,7 +2,7 @@
 
 DE_BASE=/opt
 
-echo "如需备份 DataEase 数据，请执行 dectl backup 进行备份。如您的 dectl 命令不支持 backup 命令，请升级版本。"
+echo "卸载前请确认已备份 DataEase 数据和配置文件。"
 read -r -p "即将卸载 DataEase 服务，包括删除运行目录、数据及相关镜像，是否继续? [Y/n] " input
 
 case $input in
@@ -53,23 +53,36 @@ if [[ "$resolved_base" != "$DE_BASE" || -L "$runtime_path" || ! -d "$runtime_pat
    exit 1
 fi
 
+abort_uninstall() {
+   echo "$1，已中止卸载，未清理镜像和运行目录。" >&2
+   exit 1
+}
+
 echo "停止 DataEase 服务"
-service dataease stop >/dev/null 2>&1
-
-echo "移除 DataEase 服务"
-if which chkconfig >/dev/null 2>&1;then
-   chkconfig dataease >/dev/null
-   if [ $? -eq 0 ]; then
-      chkconfig --del dataease >/dev/null 2>&1
+if [[ -f /etc/systemd/system/dataease.service ]]; then
+   command -v systemctl >/dev/null 2>&1 || abort_uninstall "未找到 systemctl，无法停止 DataEase 服务"
+   systemctl stop dataease || abort_uninstall "停止 DataEase 服务失败"
+   echo "移除 DataEase 服务"
+   systemctl disable dataease || abort_uninstall "取消 DataEase 开机自启失败"
+   rm -f /etc/systemd/system/dataease.service || abort_uninstall "删除 DataEase 服务文件失败"
+   systemctl daemon-reload || abort_uninstall "服务文件已删除，请在 systemctl daemon-reload 成功后重试"
+elif [[ -f /etc/init.d/dataease ]]; then
+   service dataease stop >/dev/null || abort_uninstall "停止 DataEase 服务失败"
+   echo "移除 DataEase 服务"
+   if command -v chkconfig >/dev/null 2>&1; then
+      chkconfig --del dataease || abort_uninstall "移除 DataEase 自启动项失败"
+   elif command -v update-rc.d >/dev/null 2>&1; then
+      update-rc.d -f dataease remove || abort_uninstall "移除 DataEase 自启动项失败"
+   else
+      echo "未找到 chkconfig 或 update-rc.d，已跳过自启动项清理，请手动检查残留的启动链接。" >&2
    fi
-fi
-
-if [ -f /etc/systemd/system/dataease.service ];then
-   systemctl disable dataease >/dev/null 2>&1
-   rm -f /etc/systemd/system/dataease.service
-   systemctl daemon-reload
-elif [[ -f /etc/init.d/dataease ]];then
-   rm -f /etc/init.d/dataease
+   rm -f /etc/init.d/dataease || abort_uninstall "删除 DataEase 启动脚本失败"
+else
+   # 卸载中断后重试时，服务文件可能已移除。
+   echo "未找到 DataEase 服务文件，跳过服务移除，检查本实例的容器状态。" >&2
+   running_containers=$(docker ps -q --filter "label=com.docker.compose.project.working_dir=$runtime_path") ||
+      abort_uninstall "无法确认 DataEase 容器状态"
+   [[ -z "$running_containers" ]] || abort_uninstall "仍有 DataEase 容器运行，请先执行 dectl stop 再重试"
 fi
 
 cleanup_images() {
