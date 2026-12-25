@@ -1,4 +1,5 @@
 import { reactive } from 'vue'
+import type { AuthoringRenderOption } from '@/api/visualization/authoringTypes'
 import type { AiAnswerMetering, AiConversationEvents } from '@/api/aiConversation'
 import type { VisualizationContext } from '@/views/common/ai-visualization/useVisualizationConversation'
 
@@ -15,6 +16,10 @@ type Stage =
   | 'catalog'
   | 'build'
   | 'query'
+  | 'measure'
+  | 'visualReview'
+  | 'recheck'
+  | 'restore'
   | 'verify'
   | 'rules'
   | 'queue'
@@ -24,6 +29,11 @@ export interface AuthoringProgress {
   started: number
   ended?: number
   steps: { stage: Stage; started: number }[]
+  empty?: number
+  measured?: number
+  choices?: number
+  adjustments?: AuthoringRenderOption['action'][]
+  outcome?: 'unmeasured' | 'unchanged' | 'improved' | 'discarded' | 'unavailable'
   queried: number
   total: number
   usage: Map<string, AiAnswerMetering | null>
@@ -58,7 +68,7 @@ export function resumeProgress(progress: AuthoringProgress) {
 // Count each execution once. The runtime already meters its delegates in that execution.
 export function recordProgress(
   progress: AuthoringProgress,
-  action: ModelAction,
+  action: ModelAction | 'visualReview',
   page?: AiConversationEvents
 ) {
   if (progress.ended) return

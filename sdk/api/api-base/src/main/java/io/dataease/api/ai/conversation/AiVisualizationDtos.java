@@ -203,8 +203,20 @@ public final class AiVisualizationDtos {
         public CheckLayer(double width, double height, List<CheckRect> items) { this(width, height, items, null); }
     }
     public record LayoutCandidate(String id, String kind, List<String> references, List<CheckRect> placements) { }
+    /** Measurements in preview pixels. Unknown metrics are absent. No text, chart data or images. */
+    public record RenderBox(String id, int x, int y, int width, int height, Map<String, Integer> metrics) { }
+    public record RenderSize(int width, int height) { }
+    public record RenderOption(String action, List<String> targets,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) List<RenderSize> after) {
+        public RenderOption(String action, List<String> targets) { this(action, targets, null); }
+    }
+    public record RenderReview(List<RenderBox> boxes, List<RenderOption> options) { }
     public record CheckLayout(List<CheckLayer> layers, List<LayoutCandidate> candidates,
-                              @JsonInclude(JsonInclude.Include.NON_NULL) Boolean modelFirst) {
+                              @JsonInclude(JsonInclude.Include.NON_NULL) Boolean modelFirst,
+                              @JsonInclude(JsonInclude.Include.NON_NULL) RenderReview render) {
+        public CheckLayout(List<CheckLayer> layers, List<LayoutCandidate> candidates, Boolean modelFirst) {
+            this(layers, candidates, modelFirst, null);
+        }
         public CheckLayout(List<CheckLayer> layers, List<LayoutCandidate> candidates) { this(layers, candidates, null); }
     }
     public record LayoutSuggestion(String candidateId, String reason, String impact,
@@ -233,7 +245,19 @@ public final class AiVisualizationDtos {
                        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> verifiedGridCandidateIds,
                        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> verifiedLayoutComponentIds,
                        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<StylePeerGroup> stylePeerGroups,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) DataPreparation dataPreparation) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) DataPreparation dataPreparation,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<String> visualRepairs) {
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
+                    List<String> deletionMovableIds, Route route, List<ReadingSuggestion> readingSuggestions, String checkFocus,
+                    List<LayoutSuggestion> layoutSuggestions, List<String> verifiedGridCandidateIds, List<String> verifiedLayoutComponentIds,
+                    List<StylePeerGroup> stylePeerGroups, DataPreparation dataPreparation) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads, filterChoices,
+                    deletionMovableIds, route, readingSuggestions, checkFocus, layoutSuggestions, verifiedGridCandidateIds,
+                    verifiedLayoutComponentIds, stylePeerGroups, dataPreparation, null);
+        }
+
         public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
                     List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
                     List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,

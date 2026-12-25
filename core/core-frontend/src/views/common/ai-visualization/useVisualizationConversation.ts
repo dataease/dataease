@@ -256,6 +256,7 @@ export function useVisualizationConversation(
             .find(event => !!event.error)?.error ?? page?.recovery?.reason
         if (
           terminal?.status === 'FAILED' &&
+          !visualization.checkLayout?.render &&
           terminal.retryEligible &&
           terminal.attemptId &&
           failureCode(terminal) === 'response_invalid'

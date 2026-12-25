@@ -17,7 +17,7 @@ import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.*;
 /** The model chooses the workflow. This read-only step never produces an applicable canvas edit. */
 final class VisualizationIntentRouter {
     static final String INSTRUCTION = AiPromptResources.read("visualization-route.md");
-    private static final String EMPTY_DASHBOARD = AiPromptResources.read("visualization-route-blank.md");
+    private static final String EMPTY_CANVAS = AiPromptResources.read("visualization-route-blank.md");
     private static final Set<String> ACTIONS = Set.of("create", "add", "modify", "layout", "check", "arrange");
     private static final Set<String> DELIVERIES = Set.of("preview", "apply", "chooseFields");
     private static final Map<String, String> SPECIALISTS = Map.of(
@@ -30,8 +30,8 @@ final class VisualizationIntentRouter {
     private VisualizationIntentRouter() { }
 
     static String instruction(Open open) {
-        return "dashboard".equals(open.canvasType()) && items(open.components(), 128).isEmpty()
-                && open.routeContext().layers().size() == 1 ? EMPTY_DASHBOARD : INSTRUCTION;
+        return items(open.components(), 128).isEmpty() && open.routeContext().layers().size() == 1
+                ? EMPTY_CANVAS : INSTRUCTION;
     }
 
     static Map<String, Object> context(Open open, List<Dataset> sources) {

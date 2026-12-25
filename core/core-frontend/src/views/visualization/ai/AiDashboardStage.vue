@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { AuthoringRenderBox } from '@/api/visualization/authoringTypes'
 import { computed } from 'vue'
 import { getShapeItemStyle } from '@/utils/style'
 import { useI18n } from '@/hooks/web/useI18n'
@@ -8,13 +9,14 @@ import AssistantMark from '@/assets/svg/icon_ai_filled.svg'
 import AiNativeInsertionPreview from './AiNativeInsertionPreview.vue'
 
 const props = defineProps<{
+  reviewKey?: number
   canvas?: NativeCanvasSnapshot
   grid?: DashboardGrid
   cell?: { width: number; height: number }
 }>()
 const emit = defineEmits<{
   progress: [canvas: NativeCanvasSnapshot, remaining: number]
-  rendered: [canvas: NativeCanvasSnapshot]
+  rendered: [canvas: NativeCanvasSnapshot, boxes?: AuthoringRenderBox[]]
   failed: [canvas: NativeCanvasSnapshot]
 }>()
 const { t } = useI18n('ai_authoring')
@@ -47,13 +49,14 @@ const tiles = computed(() => {
       require-rendered
       wait-for-chart-data
       first-render
+      :review-key="reviewKey"
       :canvas="canvas"
       canvas-type="dashboard"
       canvas-id="canvas-main"
       :grid="grid"
       :cell="cell"
       @progress="(page, count) => emit('progress', page, count)"
-      @rendered="page => emit('rendered', page)"
+      @rendered="(page, boxes) => emit('rendered', page, boxes)"
       @failed="page => emit('failed', page)"
     >
       <template #loading="{ scale }">

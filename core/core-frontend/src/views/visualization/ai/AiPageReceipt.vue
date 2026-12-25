@@ -2,12 +2,17 @@
 import { computed } from 'vue'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { valueFormatter } from '@/views/chart/components/js/formatter'
-import type { AuthoringChart, AuthoringPlan } from '@/api/visualization/authoringTypes'
+import type {
+  AuthoringCanvasType,
+  AuthoringChart,
+  AuthoringPlan
+} from '@/api/visualization/authoringTypes'
 import { useI18n } from '@/hooks/web/useI18n'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
 import { leadingPoint } from './dashboardHighlights'
 
 const props = defineProps<{
+  canvasType: AuthoringCanvasType
   plan: AuthoringPlan
   canvas: NativeCanvasSnapshot
   componentIds: Record<string, string>
@@ -60,9 +65,13 @@ const rows = computed(() => {
   const { plan, canvas, componentIds } = props
   const types = new Map(plan.charts.map(chart => [componentIds[chart.key], chart.type]))
   const layers = new Map<number, Entry[]>()
-  const sorted = [...canvas.componentData].sort((a, b) => a.y - b.y || a.x - b.x)
+  const screen = props.canvasType === 'dataV'
+  const sorted = [...canvas.componentData].sort((a, b) =>
+    screen ? a.style.top - b.style.top || a.style.left - b.style.left : a.y - b.y || a.x - b.x
+  )
   for (const item of sorted) {
-    const row = layers.get(item.y) ?? []
+    const top = screen ? item.style.top : item.y
+    const row = layers.get(top) ?? []
     if (item.component === 'VQuery') {
       row.push({ title: plan.queries.map(q => q.title).join(t('editor.list_separator')) })
     } else {
@@ -72,7 +81,7 @@ const rows = computed(() => {
         title: canvas.canvasViewInfo[item.id]?.title || item.name
       })
     }
-    layers.set(item.y, row)
+    layers.set(top, row)
   }
   return [...layers.values()].map(items => {
     const common = items[0].type

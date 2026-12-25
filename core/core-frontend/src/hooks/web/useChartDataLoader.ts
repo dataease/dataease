@@ -4,10 +4,13 @@ import { useI18n } from '@/hooks/web/useI18n'
 import type { QueryRequest } from '@/config/axios/queryScope'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { getData } from '@/api/chart'
+import type { Chart as G2Chart } from '@antv/g2'
 
 /** Scoped to a mounted renderer. Existing charts always use the native chart service. */
 export const chartDataLoaderKey: InjectionKey<typeof getData> = Symbol('chart-data-loader')
 export const useChartDataLoader = () => inject(chartDataLoaderKey, getData)
+export const chartRenderedKey: InjectionKey<(element: HTMLElement, chart: G2Chart) => void> =
+  Symbol('chart-rendered')
 export const chartQueryRetryKey: InjectionKey<Readonly<Ref<boolean>>> = Symbol('chart-query-retry')
 
 export function useChartQueryFailure(runtime: ChartRuntimeCache, getPosition: () => string) {

@@ -215,7 +215,12 @@ const createOptions = computed(() => {
   if (!aiAvailable.value) return [blank, template]
   const dashboard = curCanvasType.value === 'dashboard'
   const ai = { label: aiCreateLabel.value, svgName: dashboard ? aiCreate : dvAi, command: 'newAi' }
-  return dashboard ? [blank, ai, template] : [blank, template, ai]
+  const wizard = {
+    label: t('ai_authoring.chat.screenWizard'),
+    svgName: dvAi,
+    command: 'newAiWizard'
+  }
+  return dashboard ? [blank, ai, template] : [blank, ai, template, wizard]
 })
 const resourceTypeList = computed(() => [
   ...createOptions.value,
@@ -515,23 +520,22 @@ const addOperation = (
   parentSelect?: boolean
 ) => {
   // 新建子节点的操作流程为先进行创建 后面选择所在目录
-  if (cmd === 'newAi') {
+  if (cmd === 'newAi' || cmd === 'newAiWizard') {
     if (
       !aiAvailable.value ||
       isEmbedded.value ||
       !(data ? !data.leaf && data.weight >= 7 : rootManage.value)
     )
       return
-    if (curCanvasType.value === 'dataV') {
+    if (cmd === 'newAiWizard' && curCanvasType.value === 'dataV') {
       aiDestination.value = { pid: data ? String(data.id) : undefined }
       return
     }
   }
   if (cmd === 'newLeaf' || cmd === 'newAi') {
     const baseUrl =
-      curCanvasType.value === 'dataV'
-        ? '#/dvCanvas?opt=create'
-        : '#/dashboard?opt=create' + (cmd === 'newAi' ? '&createType=ai' : '')
+      (curCanvasType.value === 'dataV' ? '#/dvCanvas?opt=create' : '#/dashboard?opt=create') +
+      (cmd === 'newAi' ? '&createType=ai' : '')
     let newWindow = null
     if (isEmbedded.value) {
       embeddedStore.clearState()

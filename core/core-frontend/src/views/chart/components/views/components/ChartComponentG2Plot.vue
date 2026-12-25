@@ -7,6 +7,7 @@ import {
 } from '@/views/chart/components/js/panel/types/impl/g2-legend-tile'
 import {
   computed,
+  inject,
   nextTick,
   onBeforeUnmount,
   onMounted,
@@ -15,7 +16,11 @@ import {
   shallowRef,
   toRefs
 } from 'vue'
-import { useChartDataLoader, useChartQueryFailure } from '@/hooks/web/useChartDataLoader'
+import {
+  chartRenderedKey,
+  useChartDataLoader,
+  useChartQueryFailure
+} from '@/hooks/web/useChartDataLoader'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { provideChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
 import { ChartLibraryType } from '@/views/chart/components/js/panel/types'
@@ -536,6 +541,7 @@ const checkSelected = param => {
 const failure = useChartQueryFailure(chartRuntime, () => props.showPosition)
 const { isError, errMsg, retrying, retry } = failure
 const loadChartData = useChartDataLoader()
+const observeChart = inject(chartRenderedKey, undefined)
 const dataQuery = useLatestQuery('chart-data')
 const invalidateQuery = () => {
   failure.clear()
@@ -875,6 +881,7 @@ const renderG2 = async (chart, chartView: G2ChartView<any, any>, autoRefresh = f
               chartInstance &&
               chartInstance === myChart
             ) {
+              if (legendContainer) observeChart?.(legendContainer, chartInstance)
               g2SliderCleanup = installG2SliderAdapter(chartInstance)
               // 侧边图例翻页后重新计算整体占宽，并在 Plot 重排完成后恢复联动选中态
               g2LegendPaginationCleanup = installG2SideLegendPaginationAdapter(chartInstance, {

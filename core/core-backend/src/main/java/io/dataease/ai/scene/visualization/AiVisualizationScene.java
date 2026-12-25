@@ -25,6 +25,7 @@ public class AiVisualizationScene implements AiConversationScene {
     private static final String CREATE_CONTENT = pageInstructions("visualization-create-content.md");
     private static final String DASHBOARD_LAYOUT = AiPromptResources.read("dashboard-layout.md");
     private static final String PAGE_CHECK = AiPromptResources.read("visualization-page-check.md");
+    private static final String RENDER_REVIEW = AiPromptResources.section("visualization-render-review.md", "评审指令");
     private static final String PAGE_REVIEW = AiPromptResources.read("visualization-page-review.md");
     private static final String ARRANGEMENT_PRESET = AiPromptResources.read("canvas-arrangement-preset.md");
     private static final String ARRANGEMENT = AiPromptResources.read("canvas-arrangement.md");
@@ -112,7 +113,9 @@ public class AiVisualizationScene implements AiConversationScene {
             var state = new Draft(initial, destination, snapshot, Map.of(), check.denied());
             String metadata = json(check.context());
             String revision = AiPromptFingerprint.of(new Prompt(json(List.of(destination, snapshot, metadata))));
-            String prompt = initial.checkLayout() != null && Boolean.TRUE.equals(initial.checkLayout().modelFirst()) ? PAGE_REVIEW : PAGE_CHECK;
+            var layout = initial.checkLayout();
+            String prompt = layout != null && layout.render() != null ? RENDER_REVIEW
+                    : layout != null && Boolean.TRUE.equals(layout.modelFirst()) ? PAGE_REVIEW : PAGE_CHECK;
             return new Context(request.resourceId(), destination.name(), revision, prompt, null, false, null,
                     new Input(state, metadata, null, null));
         }
@@ -959,6 +962,8 @@ public class AiVisualizationScene implements AiConversationScene {
     public Plan validateApplication(Context context, String action, String canvasType, String resourceId, Plan plan, Plan delivered) {
         Draft scope = ((Input) context.sceneState()).draft();
         if ("route".equals(scope.opening().action()) || plan != null && (plan.route() != null || plan.dataPreparation() != null))
+            throw AiErrors.error("scope_changed");
+        if (plan != null && plan.visualRepairs() != null && !"check".equals(action))
             throw AiErrors.error("scope_changed");
         if (!Objects.equals(plan == null ? null : plan.deletionMovableIds(), delivered == null ? null : delivered.deletionMovableIds()))
             throw AiErrors.error("scope_changed");

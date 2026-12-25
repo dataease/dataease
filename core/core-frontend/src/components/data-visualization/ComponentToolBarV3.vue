@@ -4,7 +4,7 @@ import dvMax from '@/assets/svg/dv-max.svg'
 import dvMin from '@/assets/svg/dv-min.svg'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { storeToRefs } from 'pinia'
-import { ref, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import { useI18n } from '@/hooks/web/useI18n'
 import { debounce } from 'lodash-es'
@@ -13,6 +13,14 @@ const dvMainStore = dvMainStoreWithOut()
 const { canvasStyleData, editMode } = storeToRefs(dvMainStore)
 const scale = ref(60)
 const { t } = useI18n()
+
+// A generated page and its undo/redo snapshots can restore another editor zoom.
+// Only reflect replacements here. User changes still go through handleScaleChange.
+watch(canvasStyleData, (style, previous) => {
+  const zoom = Number(style?.tScale)
+  if (zoom !== Number(previous?.tScale) && zoom >= 0.1 && zoom <= 2)
+    scale.value = Math.round(zoom * 100)
+})
 
 // 防抖调用 renderChart-all 事件
 const emitRenderChartAll = debounce(() => {

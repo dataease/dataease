@@ -1,0 +1,185 @@
+import type { Chart as G2Chart } from '@antv/g2'
+import type { AuthoringRenderBox } from '@/api/visualization/authoringTypes'
+
+type Metrics = AuthoringRenderBox['metrics']
+type Bounds = { left: number; top: number; right: number; bottom: number }
+
+function collisions(boxes: Bounds[]) {
+  let count = 0
+  for (const [index, a] of boxes.entries()) {
+    for (let j = 0; j < index; j++) {
+      const b = boxes[j]
+      if (
+        Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+        Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1
+      )
+        count++
+    }
+  }
+  return count
+}
+
+// Canvas text has no DOM nodes. Read G2's final display list, without serializing any
+// label, category, query result or screenshot. Unsupported renderers leave metrics absent.
+function plotMeasurements(chart: G2Chart): Metrics {
+  const doc = chart.getContext().canvas?.document
+  if (!doc) return {}
+  const metrics: Metrics = {}
+  const plot = doc.getElementsByClassName('plot')[0]?.getBounds()
+  if (plot) {
+    metrics.plotWidth = Math.round(plot.max[0] - plot.min[0])
+    metrics.plotHeight = Math.round(plot.max[1] - plot.min[1])
+  }
+  const legend = doc.getElementsByClassName('legend-category')[0]?.getBounds()
+  if (legend) {
+    metrics.legendWidth = Math.round(legend.max[0] - legend.min[0])
+    metrics.legendHeight = Math.round(legend.max[1] - legend.min[1])
+  }
+  const sizes: number[] = []
+  function measure(group: string) {
+    const bounds: Bounds[] = []
+    const nodes = doc!.getElementsByClassName(group)
+    // Never treat a partial sample of a dense graph as evidence that the labels fit.
+    if (nodes.length > 256) return
+    for (const node of nodes) {
+      const text = node.nodeName === 'text' ? node : node.querySelector('text')
+      if (
+        !text ||
+        text.style.visibility === 'hidden' ||
+        node.style.visibility === 'hidden' ||
+        Number(node.style.opacity) === 0 ||
+        Number(text.style.opacity) === 0
+      )
+        continue
+      const { min, max } = text.getBounds()
+      if (!(max[0] > min[0] && max[1] > min[1])) continue
+      const size = Math.round(Number(text.style.fontSize))
+      if (size > 0) sizes.push(size)
+      bounds.push({ left: min[0], top: min[1], right: max[0], bottom: max[1] })
+    }
+    if (bounds.length) return collisions(bounds)
+  }
+  metrics.tickCollisions = measure('axis-label-item')
+  metrics.labelCollisions = measure('label')
+  measure('legend-category-item-label')
+  if (sizes.length) metrics.labelPx = Math.min(...sizes)
+  return metrics
+}
+
+function overflow(box: Bounds, frame: Bounds) {
+  return Math.max(
+    0,
+    Math.round(
+      Math.max(
+        frame.left - box.left,
+        box.right - frame.right,
+        frame.top - box.top,
+        box.bottom - frame.bottom
+      )
+    )
+  )
+}
+
+function measureContents(el: HTMLElement, chart?: G2Chart) {
+  const metrics: Metrics = {}
+  const frame = el.getBoundingClientRect()
+  const title = el.querySelector<HTMLElement>('.title-content p.ellipsis')
+  if (title?.clientWidth) {
+    metrics.titlePx = Math.round(parseFloat(getComputedStyle(title).fontSize))
+    metrics.titleOverflow = Math.max(
+      0,
+      title.scrollWidth - title.clientWidth,
+      overflow(title.getBoundingClientRect(), frame)
+    )
+  }
+  const value = el.querySelector<HTMLElement>('.indicator-value')
+  const line = value?.closest<HTMLElement>('.indicator-value-line')
+  if (value && line?.offsetWidth) {
+    const range = document.createRange()
+    range.selectNodeContents(line)
+    const rect = range.getBoundingClientRect()
+    const available =
+      line.closest('.canvas-content,.canvas-area,.chart-area')?.getBoundingClientRect() || frame
+    metrics.numberPx = Math.round(parseFloat(getComputedStyle(value).fontSize))
+    metrics.numberWidth = Math.round(rect.width)
+    metrics.numberHeight = Math.round(rect.height)
+    metrics.numberOverflow = Math.max(
+      overflow(rect, available),
+      overflow(rect, frame),
+      line.scrollWidth - line.clientWidth
+    )
+  }
+  const query = el.querySelector('.v-query-container')
+  if (query) {
+    const controls = Array.from(query.querySelectorAll('.query-field,.query-button button'), c =>
+      c.getBoundingClientRect()
+    ).filter(b => b.height)
+    // Align buttons only on a single native row. A wrapped group deliberately
+    // positions the submit action after the final field.
+    const fields = query.querySelectorAll('.horizontal .query-field')
+    const first = fields[0]?.getBoundingClientRect()
+    const button = query.querySelector('.query-button button')?.getBoundingClientRect()
+    if (
+      first?.height &&
+      button?.height &&
+      Array.from(fields).every(
+        field =>
+          Math.abs(field.getBoundingClientRect().top - first.top) < 2 &&
+          field.getBoundingClientRect().right < button.left
+      )
+    ) {
+      metrics.controlOffset = Math.round(Math.abs(button.top - first.top))
+    }
+    if (controls.length) {
+      metrics.controlHeight = Math.round(Math.min(...controls.map(b => b.height)))
+      metrics.controlOverflow = Math.max(
+        ...controls.map(b => overflow(b, query.getBoundingClientRect()))
+      )
+    }
+  }
+  const area = el.querySelector<HTMLElement>('.chart-area')
+  if (area)
+    metrics.clipped = Math.max(
+      0,
+      area.scrollWidth - area.clientWidth,
+      area.scrollHeight - area.clientHeight
+    )
+  if (chart) {
+    try {
+      Object.assign(metrics, plotMeasurements(chart))
+    } catch {
+      // Nonstandard plugins and unmounted plots may not expose a display list.
+    }
+  }
+  for (const [key, value] of Object.entries(metrics)) {
+    if (!Number.isSafeInteger(value) || value < 0 || value > 1_000_000)
+      delete metrics[key as keyof Metrics]
+  }
+  return metrics
+}
+
+export async function measurePreview(root: HTMLElement, charts: WeakMap<Element, G2Chart>) {
+  // Wait for the native layout and webfonts, but don't block creation in a background tab.
+  await Promise.race([
+    document.fonts.ready.then(
+      () =>
+        new Promise<void>(resolve =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        )
+    ),
+    new Promise<void>(resolve => window.setTimeout(resolve, 350))
+  ])
+  if (!root.isConnected) return []
+  const origin = root.getBoundingClientRect()
+  return Array.from(root.children, (item): AuthoringRenderBox => {
+    const rect = item.getBoundingClientRect()
+    return {
+      id: item.getAttribute('data-component-id') || '',
+      x: Math.round(rect.left - origin.left),
+      y: Math.round(rect.top - origin.top),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      metrics: measureContents(item as HTMLElement, charts.get(item))
+    }
+  })
+}

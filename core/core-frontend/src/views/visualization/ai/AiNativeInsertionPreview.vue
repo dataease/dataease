@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { AuthoringRenderBox } from '@/api/visualization/authoringTypes'
 import { initialDashboardQueries } from './initialDashboardQueries'
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useElementSize } from '@vueuse/core'
@@ -26,6 +27,7 @@ import {
 import router from '@/router'
 
 const props = defineProps<{
+  reviewKey?: number
   canvas: NativeCanvasSnapshot
   canvasId: string
   canvasType: AuthoringCanvasType
@@ -40,7 +42,7 @@ const props = defineProps<{
   firstRender?: boolean
 }>()
 const emit = defineEmits<{
-  rendered: [canvas: NativeCanvasSnapshot]
+  rendered: [canvas: NativeCanvasSnapshot, boxes?: AuthoringRenderBox[]]
   progress: [canvas: NativeCanvasSnapshot, remaining: number]
   failed: [canvas: NativeCanvasSnapshot]
   unavailable: [canvas: NativeCanvasSnapshot]
@@ -155,6 +157,7 @@ function sendScene(target: Window, requestId?: number) {
     }
   }
   const scene: NativePreviewScene = {
+    reviewKey: props.reviewKey,
     waitForChartData: props.waitForChartData,
     canvas: { componentData, canvasViewInfo, canvasStyleData },
     canvasId: props.canvasId,
@@ -189,7 +192,7 @@ function receive(event: MessageEvent) {
   if (event.data?.type === previewRendered && current && props.requireRendered) {
     clearTimeout(readyTimeout)
     hasRendered.value = true
-    emit('rendered', active.canvas)
+    emit('rendered', active.canvas, event.data.boxes)
   } else if (event.data?.type === previewProgress && current && props.waitForChartData) {
     const remaining = event.data.remaining
     if (Number.isInteger(remaining) && remaining >= 0) emit('progress', active.canvas, remaining)
