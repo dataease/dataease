@@ -132,7 +132,7 @@ public class CoreBusinessMoveRegression {
             em.clear();
             recentCount.set(0);
         }
-        // The same historic shape is outside this dashboard-only rule for screens and for source leaves.
+        // Screens are out of scope. A dashboard leaf cannot own child 11 in either tree.
         for (var type : List.of(BusiResourceEnum.SCREEN, BusiResourceEnum.PANEL)) {
             em.getTransaction().begin();
             aclNode(em, 1000, 0);
@@ -154,7 +154,45 @@ public class CoreBusinessMoveRegression {
             em.getTransaction().rollback();
             em.clear();
         }
-        System.out.println("PASS legacy dashboard endpoints, cross-org subtree, same-root no-op and invalid metadata");
+        // Historical dashboard and destination folder both use pid=0 in the business tables.
+        for (String mutation : List.of("",
+                "update per_busi_resource set leaf=false where id=11",
+                "update per_busi_resource set pid=10 where id=11",
+                "update snapshot_data_visualization_info set pid=10 where id=11",
+                "update per_busi_resource set pid=11 where id=10",
+                "update data_visualization_info set pid=11 where id=10")) {
+            em.getTransaction().begin();
+            aclNode(em, 1000, 0);
+            em.find(PerBusiResource.class, 1000L).setOrgRoot(true);
+            var leaf = em.find(PerBusiResource.class, 11L);
+            leaf.setPid(1000L);
+            leaf.setLeaf(true);
+            em.find(DataVisualizationInfo.class, 11L).setPid(0L);
+            em.find(PerBusiResource.class, 20L).setPid(1000L);
+            em.flush();
+            em.createNativeQuery("insert into snapshot_data_visualization_info (id,pid,org_id) values (11,0,1),(20,0,1)")
+                    .executeUpdate();
+            if (!mutation.isEmpty()) em.createNativeQuery(mutation).executeUpdate();
+            em.clear();
+            writes.set(0);
+            plan[0] = new ResourceMovePlan(1000L, 1L, 1L, List.of(11L), false, false);
+            options.setExpectedSourcePid(1000L);
+            if (mutation.isEmpty()) {
+                store.move(BusiResourceEnum.PANEL, 11L, 20L, options);
+                em.clear();
+                require(em.find(DataVisualizationInfo.class, 11L).getPid() == 20);
+                require(em.find(SnapshotDataVisualizationInfo.class, 11L).getPid() == 20);
+                require(em.find(DataVisualizationInfo.class, 20L).getPid() == 0);
+            } else {
+                expectConflict("i18n_move_visualization_metadata_mismatch",
+                        () -> store.move(BusiResourceEnum.PANEL, 11L, 20L, options));
+                require(writes.get() == 0 && recentCount.get() == 0);
+            }
+            em.getTransaction().rollback();
+            em.clear();
+            recentCount.set(0);
+        }
+        System.out.println("PASS legacy dashboard folders and leaves, cross-org subtree, same-root no-op and invalid metadata");
     }
 
     static void globalRootNameConflict(EntityManager em, CoreResourceMoveStore store, ResourceMovePlan[] plan,
@@ -162,17 +200,19 @@ public class CoreBusinessMoveRegression {
         var options = new DataVisualizationBaseRequest();
         options.setExpectedSourcePid(10L);
         plan[0] = new ResourceMovePlan(10L, 1L, null, List.of(11L), false, true);
-        for (String scenario : List.of("legacy only", "true global duplicate", "missing registry", "divergent draft")) {
+        for (String scenario : List.of("legacy folder", "legacy leaf", "true global duplicate", "missing registry", "divergent draft")) {
             em.getTransaction().begin();
             aclNode(em, 2000, 0);
             var root = em.find(PerBusiResource.class, 2000L);
             root.setOrgId(2L);
             root.setOrgRoot(true);
-            visualization(em, 30, 0, "child", true);
+            boolean leaf = scenario.equals("legacy leaf");
+            visualization(em, 30, 0, "child", !leaf);
             em.find(DataVisualizationInfo.class, 30L).setOrgId(2L);
             if (!scenario.equals("missing registry")) {
                 aclNode(em, 30, 2000);
                 em.find(PerBusiResource.class, 30L).setOrgId(2L);
+                em.find(PerBusiResource.class, 30L).setLeaf(leaf);
             }
             if (scenario.equals("true global duplicate")) {
                 visualization(em, 31, 0, "child", false);
@@ -187,7 +227,7 @@ public class CoreBusinessMoveRegression {
             }
             em.flush();
             writes.set(0);
-            if (scenario.equals("legacy only")) {
+            if (scenario.equals("legacy folder") || leaf) {
                 store.move(BusiResourceEnum.PANEL, 11L, 0L, options);
                 em.clear();
                 var moved = em.find(DataVisualizationInfo.class, 11L);
