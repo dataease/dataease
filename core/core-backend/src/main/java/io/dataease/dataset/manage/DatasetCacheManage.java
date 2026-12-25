@@ -4,6 +4,7 @@ import io.dataease.constant.CacheConstant;
 import io.dataease.datasource.manage.DatasetTableQueryManage;
 import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.dto.DatasetTableDTO;
+import io.dataease.extensions.datasource.dto.TableField;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.i18n.Translator;
 import io.dataease.utils.CacheUtils;
@@ -43,6 +44,14 @@ public class DatasetCacheManage {
         String cacheKey = datasourceId + "_" + tableName;
         List<String> fieldNames = fields.stream().map(DatasetTableFieldDTO::getOriginName).toList();
         CacheUtils.put(CacheConstant.DatasetCacheConstant.DATASET_FIELD_CACHE, cacheKey, fieldNames);
+    }
+
+    public List<TableField> getSqlResultFields(String key) {
+        return (List<TableField>) CacheUtils.get(CacheConstant.DatasetCacheConstant.DATASET_FIELD_CACHE, "sql-result:" + key);
+    }
+
+    public void cacheSqlResultFields(String key, List<TableField> fields) {
+        CacheUtils.put(CacheConstant.DatasetCacheConstant.DATASET_FIELD_CACHE, "sql-result:" + key, List.copyOf(fields));
     }
 
     /**

@@ -157,7 +157,9 @@ public class DatasetSqlCompiler {
                 datasourceRequest.setTable(tableInfoDTO.getTable());
             }
 
-            tableFields = provider.fetchTableField(datasourceRequest);
+            tableFields = StringUtils.equalsIgnoreCase(type, DatasetTableType.SQL)
+                    ? fetchSqlResultFields(datasourceRequest, provider::fetchTableField)
+                    : provider.fetchTableField(datasourceRequest);
         } else if (StringUtils.equalsIgnoreCase(type, DatasetTableType.Es)) {
             CoreDatasource coreDatasource = dataSourceManage.getCoreDatasource(datasetTableDTO.getDatasourceId());
             Provider provider = ProviderFactory.getProvider(type);
@@ -200,6 +202,21 @@ public class DatasetSqlCompiler {
                     version + ":" + tableInfoDTO.getTable(), result);
         }
         return result;
+    }
+
+    @FunctionalInterface
+    interface SqlMetadataLoader {
+        List<TableField> load(DatasourceRequest request) throws Exception;
+    }
+
+    List<TableField> fetchSqlResultFields(DatasourceRequest request, SqlMetadataLoader loader) throws Exception {
+        // Hash the resolved query, bound values and datasource configuration, never the client field list.
+        String key = org.apache.commons.codec.digest.DigestUtils.sha256Hex(JsonUtil.toJSONString(request).toString());
+        List<TableField> cached = datasetCacheManage.getSqlResultFields(key);
+        if (cached != null) return cached;
+        List<TableField> fields = loader.load(request);
+        datasetCacheManage.cacheSqlResultFields(key, fields);
+        return fields;
     }
 
     public List<DatasetTableFieldDTO> transFields(List<TableField> tableFields, boolean defaultStatus) {
