@@ -1,5 +1,7 @@
 export default {
   chat: {
+    emptyCharts: 'No rows returned for {count} charts. Check the filters.',
+    screenWizard: 'Step-by-step AI wizard',
     create: 'Create with AI',
     open: 'AI assistant',
     empty: 'Add components from the toolbar or open the',
@@ -39,7 +41,32 @@ export default {
     added: 'Added',
     modified: 'Updated',
     details: 'Chart type, data and settings',
+    measured: 'Measured {count} components with {choices} possible adjustments',
+    choices: 'Reviewing {count} adjustments',
+    chartCount: 'Charts in this draft · {count}',
+    repairs: {
+      readableText: 'Larger text',
+      fitTitle: 'Title size',
+      fitNumber: 'Fit metric values',
+      emphasizeNumber: 'Emphasize metrics',
+      rotateTicks: 'Space axis labels',
+      dockLegend: 'Move legend',
+      balanceRow: 'Balance chart widths',
+      splitSide: 'Rearrange main and supporting charts',
+      fitControls: 'Adjust filter spacing'
+    },
+    outcome: {
+      unmeasured: 'Incomplete measurements. Kept the original.',
+      unchanged: 'No adjustment selected. Kept the original.',
+      improved: 'Verified and applied {actions}.',
+      discarded: 'The recheck did not pass. Restored the original.',
+      unavailable: 'Visual review was unavailable. Kept the original.'
+    },
     steps: {
+      measure: 'Measure text and chart bounds',
+      visualReview: 'Review layout and readability',
+      recheck: 'Try adjustments and recheck',
+      restore: 'Restore original design',
       route: 'Understand the request and canvas',
       catalog: 'Read available datasets',
       create: 'Match data and plan charts',

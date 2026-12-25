@@ -9,6 +9,7 @@ export const previewFailed = 'de-authoring-native-preview-failed'
 export const previewData = 'de-authoring-native-preview-data'
 
 export interface NativePreviewScene {
+  reviewKey?: number
   waitForChartData?: boolean
   canvas: Pick<NativeCanvasSnapshot, 'componentData' | 'canvasViewInfo' | 'canvasStyleData'>
   canvasId: string

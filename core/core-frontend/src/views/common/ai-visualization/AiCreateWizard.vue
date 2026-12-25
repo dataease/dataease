@@ -18,6 +18,8 @@ import type { BusiTreeNode } from '@/models/tree/TreeNode'
 import { filterFreeFolder } from '@/utils/utils'
 import { getErrorMessage } from '@/config/axios/error'
 import { materializePage, hydrateAuthoringCatalog } from '@/views/visualization/ai/nativeCanvas'
+import AiGenerationTrace from '@/views/visualization/ai/AiGenerationTrace.vue'
+import { advance, recordProgress, startProgress } from '@/views/visualization/ai/authoringProgress'
 import AiThinkingIndicator from '@/views/common/ai-visualization/AiThinkingIndicator.vue'
 import { preparedDatasetAvailable } from './datasetHandoff'
 import DatasetPreparationDialog from './DatasetPreparationDialog.vue'
@@ -35,7 +37,10 @@ const props = defineProps<{ canvasType: AuthoringCanvasType; parentId?: string }
 const emit = defineEmits<{ close: []; created: [id: string] }>()
 const { t } = useI18n('ai_authoring')
 const { t: i18n } = useI18n()
-const conversation = useVisualizationConversation()
+const progress = shallowRef(startProgress())
+const conversation = useVisualizationConversation((action, page) =>
+  recordProgress(progress.value, action, page)
+)
 const preparing = ref(false)
 const busy = computed(() => conversation.busy.value || preparing.value)
 let generation = 0
@@ -219,12 +224,14 @@ async function generate(preparedId?: string) {
   const before = snapshot()
   const ticket = ++generation
   const current = () => active.value && ticket === generation
+  progress.value = startProgress()
   preparing.value = true
   try {
     const ctx = context()
     if (preparedId) ctx.datasetIds = [preparedId]
     const result = await conversation.generate(ctx, question)
     if (!current()) return
+    advance(progress.value, 'catalog')
     await refreshCatalog()
     if (!current()) return
     if (before && !initial) undo.value = before
@@ -480,9 +487,12 @@ onBeforeUnmount(() => {
         <el-button v-if="step === 1 && !pid" link @click="initialize">{{ t('retry') }}</el-button>
       </div>
       <div v-if="step === 1" class="step-body">
-        <div v-if="conversation.busy.value" class="generation-skeleton" aria-hidden="true">
-          <el-skeleton animated :rows="4" />
-        </div>
+        <AiGenerationTrace
+          v-if="busy"
+          class="generation-skeleton"
+          :progress="progress"
+          :sources="[]"
+        />
         <CreationPurpose
           v-else
           v-model:purpose="purpose"
@@ -575,6 +585,12 @@ onBeforeUnmount(() => {
             <div v-show="side === 'assistant'" class="chat">
               <div class="log" aria-live="polite">
                 <p v-for="(m, i) in messages" :key="i" :class="{ user: m.user }">{{ m.text }}</p>
+                <AiGenerationTrace
+                  v-if="busy"
+                  class="wizard-trace"
+                  :progress="progress"
+                  :sources="[]"
+                />
                 <details v-if="suggestion.advice.length">
                   <summary>{{ t('advice') }}</summary>
                   <ul>
@@ -738,6 +754,13 @@ footer {
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+
+.generation-skeleton,
+.wizard-trace {
+  --text: var(--ed-text-color-primary, #1f2329);
+  --muted: var(--ed-text-color-secondary, #646a73);
+  --accent: var(--ed-color-primary, #245bdb);
 }
 
 .generation-skeleton {

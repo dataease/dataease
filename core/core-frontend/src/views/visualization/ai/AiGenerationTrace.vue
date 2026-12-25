@@ -14,7 +14,19 @@ const props = defineProps<{
 const { t } = useI18n('ai_authoring')
 const now = ref(Date.now())
 const expanded = ref(true)
+const selected = ref(-1)
 const running = computed(() => !props.progress.ended)
+const current = computed(() => (running.value ? props.progress.steps.at(-1) : undefined))
+const showingRepairs = computed(
+  () =>
+    props.progress.outcome === 'improved' &&
+    props.progress.steps[selected.value]?.stage === 'recheck'
+)
+const actions = computed(() =>
+  Array.from(new Set(props.progress.adjustments))
+    .map(key => t('chat.repairs.' + key))
+    .join(t('editor.list_separator'))
+)
 function elapsed(start: number, end?: number) {
   const ms = (end ?? props.progress.ended ?? now.value) - start
   return ms < 1000 ? '<1s' : Math.round(ms / 1000) + 's'
@@ -49,28 +61,64 @@ const status = computed(() => {
     >
       <ProgressMark class="trace-icon" aria-hidden="true" />
       <span>{{ status }}</span>
-      <span class="trace-duration">{{ elapsed(progress.started) }}</span>
+      <span v-if="!running" class="trace-duration">{{ elapsed(progress.started) }}</span>
       <Chevron v-if="progress.steps.length" class="trace-chevron" aria-hidden="true" />
     </button>
-    <ol v-if="expanded" class="trace-steps">
+    <div class="trace-live" role="status" aria-atomic="true">
+      {{ current ? t('chat.steps.' + current.stage) : status }}
+    </div>
+    <ol v-if="expanded || current" class="trace-steps">
       <li
         v-for="(step, index) in progress.steps"
+        v-show="expanded || step === current"
         :key="index"
-        :class="{ current: running && index === progress.steps.length - 1 }"
+        :class="{ current: step === current }"
       >
-        <span>{{ t('chat.steps.' + step.stage) }}</span>
-        <span v-if="step.stage === 'query' && progress.total"
-          >{{ progress.queried }}/{{ progress.total }}</span
+        <button
+          type="button"
+          class="trace-step"
+          :aria-expanded="selected === index"
+          @click="selected = selected === index ? -1 : index"
         >
-        <span v-if="running && index === progress.steps.length - 1" class="dots" aria-hidden="true"
-          ><i></i><i></i><i></i
-        ></span>
-        <span v-else class="trace-duration">
-          {{ elapsed(step.started, progress.steps[index + 1]?.started) }}
-        </span>
+          <i v-if="step === current" class="trace-spinner" aria-hidden="true"></i>
+          <span>{{ t('chat.steps.' + step.stage) }}</span>
+          <span v-if="step.stage === 'query' && progress.total" class="trace-duration"
+            >{{ progress.queried }}/{{ progress.total }}</span
+          >
+          <Chevron class="trace-chevron" aria-hidden="true" />
+        </button>
+        <div v-if="selected === index" class="step-info">
+          <span class="trace-duration">{{
+            elapsed(step.started, progress.steps[index + 1]?.started)
+          }}</span>
+          <span v-if="step.stage === 'measure' && progress.measured != null">
+            {{ t('chat.measured', { count: progress.measured, choices: progress.choices }) }}
+          </span>
+          <span v-else-if="step.stage === 'recheck' && actions">{{ actions }}</span>
+          <span v-else-if="step.stage === 'visualReview' && progress.choices">
+            {{ t('chat.choices', { count: progress.choices }) }}
+          </span>
+          <span v-else-if="['query', 'build'].includes(step.stage) && progress.total">{{
+            t('chat.chartCount', { count: progress.total })
+          }}</span>
+          <span
+            v-else-if="['catalog', 'create', 'dataReview'].includes(step.stage) && sources.length"
+            >{{ sources.join(t('editor.list_separator')) }}</span
+          >
+          <span v-else-if="step === current">{{ status }}</span>
+        </div>
       </li>
     </ol>
-    <p v-if="sources.length" class="trace-sources">
+    <div
+      v-if="expanded && progress.outcome && !failed && !stopped && !showingRepairs"
+      class="trace-result"
+    >
+      {{ t('chat.outcome.' + progress.outcome, { actions }) }}
+    </div>
+    <div v-if="progress.empty && !failed && !stopped" class="trace-result">
+      {{ t('chat.emptyCharts', { count: progress.empty }) }}
+    </div>
+    <p v-if="sources.length && !running" class="trace-sources">
       <span>{{ t('chat.sources') }}</span
       >{{ sources.join(t('editor.list_separator')) }}
     </p>
@@ -79,28 +127,27 @@ const status = computed(() => {
 
 <style lang="less" scoped>
 .generation-trace {
+  position: relative;
   display: grid;
   gap: 10px;
   margin: 0 0 12px;
   font-size: 14px;
   line-height: 24px;
-  color: #646a73;
+  color: var(--muted);
 }
 
 .trace-toggle,
-.trace-steps li {
+.trace-step {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.trace-toggle {
   width: fit-content;
   padding: 0;
   border: 0;
   background: transparent;
   color: inherit;
   font: inherit;
+  text-align: start;
   cursor: pointer;
 
   &:hover {
@@ -118,6 +165,7 @@ const status = computed(() => {
 }
 
 .trace-chevron {
+  flex: 0 0 12px;
   width: 12px;
   height: 12px;
   fill: currentColor;
@@ -129,46 +177,51 @@ const status = computed(() => {
 }
 
 .trace-duration {
+  flex: none;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
+  font-size: 12px;
 }
 
 .trace-steps {
   display: grid;
-  gap: 8px;
+  gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
-  color: #767d87;
+}
 
-  .trace-duration {
-    font-size: 12px;
-  }
+.trace-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .current {
   color: var(--text);
 }
 
-.dots {
-  display: inline-flex;
-  align-self: center;
-  gap: 3px;
+.trace-spinner {
+  box-sizing: border-box;
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--muted);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: orbit 0.95s linear infinite;
+}
 
-  i {
-    width: 4px;
-    height: 4px;
-    border-radius: 50%;
-    background: var(--accent);
-    animation: pulse 1.2s ease-in-out infinite;
-
-    &:nth-child(2) {
-      animation-delay: 0.16s;
-    }
-
-    &:nth-child(3) {
-      animation-delay: 0.32s;
-    }
-  }
+.step-info,
+.trace-result {
+  display: flex;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
 }
 
 .trace-sources {
@@ -189,21 +242,9 @@ const status = computed(() => {
   }
 }
 
-@keyframes pulse {
-  0%,
-  60%,
-  100% {
-    opacity: 0.35;
-  }
-  30% {
-    opacity: 1;
-    transform: translateY(-2px);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .running .trace-icon,
-  .dots i {
+  .trace-spinner {
     animation: none;
   }
 }

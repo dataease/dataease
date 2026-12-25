@@ -23,7 +23,10 @@ export function useEditorAuthoring() {
   const unsaved = shallowRef<{ resourceId: string; isCurrent: () => boolean }>()
   function bindUnsavedCanvas(pid: unknown, isCurrent: () => boolean) {
     const { path, query } = router.currentRoute.value
-    launchOnReady = path === '/dashboard' && query.opt === 'create' && query.createType === 'ai'
+    launchOnReady =
+      (path === '/dashboard' || path === '/dvCanvas') &&
+      query.opt === 'create' &&
+      query.createType === 'ai'
     const folder = String(pid ?? '0')
     unsaved.value = /^(0|[1-9][0-9]{0,18})$/.test(folder)
       ? { resourceId: `new:${folder}:${uuid.v4()}`, isCurrent }

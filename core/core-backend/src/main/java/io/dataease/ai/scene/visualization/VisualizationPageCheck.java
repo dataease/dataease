@@ -28,6 +28,7 @@ final class VisualizationPageCheck {
     private final Map<String, Object> metadata = new LinkedHashMap<>();
     private final VisualizationCheckLayout layout;
     private final boolean modelFirst;
+    private final VisualizationRenderReview renderReview;
 
     VisualizationPageCheck(Open open, List<Dataset> datasets) {
         check(open.nativeEdit() == null && open.dashboardGrid() == null && open.addableComponents() == null
@@ -75,6 +76,8 @@ final class VisualizationPageCheck {
         var facts = new ArrayList<Map<String, Object>>();
         var byId = all.stream().collect(Collectors.toMap(Component::id, c -> c));
         var ids = byId.keySet();
+        renderReview = open.checkLayout() != null && open.checkLayout().render() != null
+                ? new VisualizationRenderReview(open, aliases, components) : null;
         layout = new VisualizationCheckLayout(open.checkLayout(), open.canvasType(), aliases, byId);
         if (open.checkLayout() != null) metadata.put("checkLayout", layout.context());
         for (var finding : items(open.checkFindings(), 512)) {
@@ -126,9 +129,10 @@ final class VisualizationPageCheck {
     }
 
     List<String> denied() { return List.copyOf(denied); }
-    Map<String, Object> context() { return metadata; }
+    Map<String, Object> context() { return renderReview == null ? metadata : renderReview.context(); }
 
     Plan answer(JsonNode model, String name) {
+        if (renderReview != null) return renderReview.answer(model, name);
         require(model.isObject() && only(model, modelFirst ? Set.of("checkFocus", "readingSuggestions", "layoutSuggestions", "summary", "stylePeerGroups")
                         : Set.of("checkFocus", "readingSuggestions", "layoutSuggestions", "summary")),
                 "请按本轮页面审阅协议返回分组、建议和摘要。");

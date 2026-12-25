@@ -259,7 +259,52 @@ export interface AuthoringLayoutCandidate {
   references: string[]
   placements: AuthoringLayoutRect[]
 }
+export type RenderMetric =
+  | 'empty'
+  | 'titlePx'
+  | 'titleOverflow'
+  | 'numberPx'
+  | 'numberWidth'
+  | 'numberHeight'
+  | 'numberOverflow'
+  | 'labelPx'
+  | 'plotWidth'
+  | 'plotHeight'
+  | 'tickCollisions'
+  | 'labelCollisions'
+  | 'legendWidth'
+  | 'legendHeight'
+  | 'clipped'
+  | 'controlHeight'
+  | 'controlOverflow'
+  | 'controlOffset'
+
+export interface AuthoringRenderBox {
+  id: string
+  x: number
+  y: number
+  width: number
+  height: number
+  metrics: Partial<Record<RenderMetric, number>>
+}
+
+export interface AuthoringRenderOption {
+  after?: { width: number; height: number }[]
+  action:
+    | 'readableText'
+    | 'fitTitle'
+    | 'fitNumber'
+    | 'emphasizeNumber'
+    | 'rotateTicks'
+    | 'dockLegend'
+    | 'balanceRow'
+    | 'splitSide'
+    | 'fitControls'
+  targets: string[]
+}
+
 export interface AuthoringCheckLayout {
+  render?: { boxes: AuthoringRenderBox[]; options: AuthoringRenderOption[] }
   modelFirst?: boolean
   layers: {
     unit: 'grid' | 'px'
@@ -329,6 +374,7 @@ export interface AuthoringDataPreparation {
 }
 
 export interface AuthoringPlan {
+  visualRepairs?: string[]
   dataPreparation?: AuthoringDataPreparation
   stylePeerGroups?: AuthoringStylePeerGroup[]
   verifiedLayoutComponentIds?: string[]

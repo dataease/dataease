@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onErrorCaptured, onMounted, provide, ref } from 'vue'
-import { getData } from '@/api/chart'
-import { chartDataLoaderKey } from '@/hooks/web/useChartDataLoader'
+import { CanceledError } from 'axios'
+import { getData, type ChartQueryResult } from '@/api/chart'
+import type { QueryRequest } from '@/config/axios/queryScope'
+import type { Chart as G2Chart } from '@antv/g2'
+import { measurePreview } from './measurePreview'
+import { chartDataLoaderKey, chartRenderedKey } from '@/hooks/web/useChartDataLoader'
+import { provideQueryScope } from '@/hooks/web/useQueryScope'
 import { registerMaterialPreviews } from '@/utils/resourceImages'
 import { cloneDeep, isEqual } from 'lodash-es'
 import { getCanvasStyle, getShapeItemStyle } from '@/utils/style'
@@ -17,6 +22,9 @@ import {
   type NativePreviewScene
 } from './nativePreviewScene'
 
+// This iframe mounts wrappers without CanvasCore. Share the native per-canvas
+// query queue so a new page does not open one independent lane per chart.
+provideQueryScope()
 const store = dvMainStoreWithOut()
 const scene = ref<NativePreviewScene>()
 const chartRevision = ref(0)
@@ -26,6 +34,59 @@ let firstRender: MessagePort | undefined
 let renderFailed = false
 let wrappersReady = false
 const awaitingData = new Set<string>()
+const plots = new WeakMap<Element, G2Chart>()
+provide(chartRenderedKey, (element, chart) => {
+  if (scene.value?.reviewKey == null) return
+  const wrapper = element.closest('[data-component-id]')
+  if (wrapper) plots.set(wrapper, chart)
+})
+
+// The recheck reads exactly the original rows. Only fields written by the visual
+// repair actions may differ. A new turn, different filters or changed binding requery.
+const samples = new Map<string, { binding: object; result: ChartQueryResult }>()
+// A cold dataset can require several connections to read field metadata. Let its
+// first chart finish before the others join the native queue. Share no result rows.
+const firstReads = new Map<string, Promise<boolean>>()
+async function loadPageChart(view: ChartObj, request: QueryRequest) {
+  const dataset = String(view.tableId)
+  const first = firstReads.get(dataset)
+  if (first) {
+    if (!(await first) || renderFailed || !request.isCurrent()) {
+      request.finish()
+      throw new CanceledError('Obsolete page preview')
+    }
+    return getData(view, request)
+  }
+  const read = getData(view, request)
+  firstReads.set(
+    dataset,
+    read.then(
+      result => !result?.code,
+      () => false
+    )
+  )
+  return read
+}
+
+function bindingOf(view: ChartObj) {
+  const binding = cloneDeep(view)
+  const { customStyle: style, customAttr: attr } = binding
+  if (style?.text) delete style.text.fontSize
+  for (const axis of [style?.xAxis, style?.yAxis, style?.yAxisExt]) {
+    if (!axis?.axisLabel) continue
+    delete axis.axisLabel.fontSize
+    delete axis.axisLabel.rotate
+  }
+  if (style?.legend) {
+    delete style.legend.fontSize
+    delete style.legend.vPosition
+    delete style.legend.hPosition
+    delete style.legend.orient
+  }
+  if (attr?.label) delete attr.label.fontSize
+  if (attr?.indicator) delete attr.indicator.fontSize
+  return binding
+}
 let rendering: MutationObserver | undefined
 
 function stopObserving() {
@@ -50,7 +111,19 @@ function notifyReady() {
   }
   stopObserving()
   wrappersReady = false
-  window.parent.postMessage({ type: previewRendered, requestId }, location.origin)
+  const requested = requestId
+  if (root && scene.value?.reviewKey != null) {
+    void measurePreview(root, plots)
+      .catch(() => [])
+      .then(boxes => {
+        if (requestId !== requested || renderFailed || !root.isConnected) return
+        for (const box of boxes) {
+          const rows = samples.get(box.id)?.result?.data?.data
+          if (Array.isArray(rows) && !rows.length) box.metrics.empty = 1
+        }
+        window.parent.postMessage({ type: previewRendered, requestId, boxes }, location.origin)
+      })
+  } else window.parent.postMessage({ type: previewRendered, requestId }, location.origin)
 }
 
 function notifyFailure() {
@@ -70,10 +143,28 @@ provide(chartDataLoaderKey, (view, request) => {
       drillFilters: view.drillFilters || []
     })
   const filters = scene.value?.chartFilters?.[String(view.id)]
+  const measure = scene.value?.reviewKey != null && awaitingData.has(String(view.id))
   const input = filters
     ? { ...view, chartExtRequest: { ...view.chartExtRequest, ...filters } }
+    : measure
+    ? { ...view }
     : view
-  const load = getData(input, request)
+  if (measure) delete input.data
+  const binding = measure ? bindingOf(input) : undefined
+  const sample = binding && samples.get(String(view.id))
+  const reuse = sample && isEqual(sample.binding, binding)
+  if (reuse) request?.finish()
+  // Native G2 renderers draw the response object. Reattach this snapshot's style,
+  // otherwise the cached response would quietly paint the original font sizes.
+  const load = reuse
+    ? Promise.resolve({
+        ...cloneDeep(sample.result),
+        customStyle: cloneDeep(input.customStyle),
+        customAttr: cloneDeep(input.customAttr)
+      })
+    : measure && request && input.tableId
+    ? loadPageChart(input, request)
+    : getData(input, request)
   const requested = requestId
   if (requested === undefined) return load
   return load.then(
@@ -82,6 +173,8 @@ provide(chartDataLoaderKey, (view, request) => {
       if (requested === requestId && (!request || request.isCurrent())) {
         if (result?.code && result.code !== 0) notifyFailure()
         else if (awaitingData.delete(String(view.id))) {
+          if (binding && !reuse)
+            samples.set(String(view.id), { binding, result: cloneDeep(result) })
           // Only the initiating editor receives data. Other previews report a count only.
           if (firstRender) {
             try {
@@ -153,6 +246,7 @@ async function receive(event: MessageEvent) {
   renderFailed = false
   wrappersReady = false
   awaitingData.clear()
+  firstReads.clear()
   firstRender?.close()
   firstRender = event.ports[0]
   const next: NativePreviewScene = event.data.scene
@@ -161,6 +255,7 @@ async function receive(event: MessageEvent) {
     return
   }
   try {
+    if (next.reviewKey == null || next.reviewKey !== scene.value?.reviewKey) samples.clear()
     // New whole pages need a successful native query for each bound chart. The
     // query bar itself is a control and has no chart query of its own.
     if (next.waitForChartData) {

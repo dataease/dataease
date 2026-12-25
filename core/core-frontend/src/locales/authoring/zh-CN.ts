@@ -1,5 +1,7 @@
 export default {
   chat: {
+    emptyCharts: '有 {count} 张图表未查到数据，请核对筛选条件。',
+    screenWizard: 'AI 分步向导',
     create: 'AI 创建',
     open: '「AI 助手」',
     empty: '从顶部工具栏中选择组件，添加到这里手动创建，或者使用右上角的',
@@ -16,7 +18,7 @@ export default {
     remove: '移除「{name}」',
     placeholder: 'Enter 发送，Shift+Enter 换行',
     generating: '正在生成仪表板…',
-    running: '正在思考',
+    running: '思考中',
     cancelled: '已停止',
     failed: '本轮未完成',
     finished: '已完成',
@@ -37,7 +39,32 @@ export default {
     added: '已添加',
     modified: '已修改',
     details: '调整图表类型、数据与配置',
+    measured: '测量了 {count} 个组件，可选调整 {choices} 项',
+    choices: '评估 {count} 项可选调整',
+    chartCount: '共 {count} 张图表',
+    repairs: {
+      readableText: '放大偏小文字',
+      fitTitle: '调整标题字号',
+      fitNumber: '完整显示指标值',
+      emphasizeNumber: '突出指标数字',
+      rotateTicks: '错开刻度文字',
+      dockLegend: '调整图例位置',
+      balanceRow: '平衡图表宽度',
+      splitSide: '调整主图与辅助图布局',
+      fitControls: '调整筛选控件间距'
+    },
+    outcome: {
+      unmeasured: '未取得完整测量结果，保留原方案。',
+      unchanged: '未选用调整，保留原方案。',
+      improved: '复测后已采用「{actions}」。',
+      discarded: '调整未通过复测，已恢复原方案。',
+      unavailable: '本次视觉评审未完成，保留原方案。'
+    },
     steps: {
+      measure: '测量文字与图表边界',
+      visualReview: '评审布局与可读性',
+      recheck: '调整样式与布局并复测',
+      restore: '恢复原方案',
       route: '分析需求和当前画布',
       catalog: '读取可用数据集',
       create: '匹配数据并规划图表',

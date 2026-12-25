@@ -14,7 +14,9 @@ import {
   resumeProgress,
   type AuthoringProgress
 } from './authoringProgress'
+import { reviewGeneratedPage } from './reviewGeneratedPage'
 import { useDashboardGeneration } from './useDashboardGeneration'
+import { DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK } from '@/views/chart/components/editor/util/dataVisualization'
 import AssistantMark from '@/assets/svg/icon_ai_filled.svg'
 import NewChatIcon from '@/assets/svg/icon_new-chat_outlined.svg'
 import MoreIcon from '@/assets/svg/icon_more_outlined.svg'
@@ -40,6 +42,8 @@ import type {
   AuthoringFilterField,
   AuthoringPlan,
   AuthoringProof,
+  AuthoringRenderBox,
+  AuthoringRenderOption,
   AuthoringRoute
 } from '@/api/visualization/authoringTypes'
 import AiThinkingIndicator from '@/views/common/ai-visualization/AiThinkingIndicator.vue'
@@ -171,7 +175,14 @@ const generation = useDashboardGeneration()
 const requesting = shallowRef<Turn>()
 const conversation = useVisualizationConversation((operation, page) => {
   const turn = requesting.value
-  if (turn && dashboard.value) recordProgress(turn.progress, operation, page)
+  if (turn)
+    recordProgress(
+      turn.progress,
+      operation === 'check' && turn.ctx.action === 'create' && !turn.route?.review
+        ? 'visualReview'
+        : operation,
+      page
+    )
 })
 const adjustingChart = shallowRef<Turn>()
 const busy = computed(() => !!requesting.value || conversation.busy.value || !!adjustingChart.value)
@@ -303,6 +314,7 @@ interface Turn {
   sourceName?: string
   selectedTitle?: string
   directPage?: boolean
+  visualRepairs?: AuthoringRenderOption[]
   queryFailed?: boolean
   stopped?: boolean
   automatic?: boolean
@@ -449,6 +461,22 @@ const canSend = computed(() => !!input.value.trim() && !busy.value && !applying.
 function update() {
   turns.value = [...turns.value]
 }
+// Follow the in-flight step inside the assistant only. Leave the canvas and
+// users reading an older turn alone.
+watch(
+  () => requesting.value?.progress.steps.length,
+  () => {
+    const body = panelBody.value
+    const step = body?.querySelector<HTMLElement>('.trace-steps .current')
+    if (!body || !step) return
+    const bounds = body.getBoundingClientRect(),
+      row = step.getBoundingClientRect()
+    const over = row.bottom - bounds.bottom + 12
+    if (over > 0 && over < row.height + 80) body.scrollTop += over
+  },
+  { flush: 'post' }
+)
+
 function scrollToActive(selector = '[data-active]') {
   void nextTick(() => {
     const body = panelBody.value
@@ -879,6 +907,21 @@ function dashboardCell(id: string, style = store.canvasStyleData) {
       : (viewport?.clientHeight || style.height) / store.pcMatrixCount.y
   return { width, height }
 }
+// The native screen toolbar scales only the editor viewport. Fit the first AI page
+// between the rulers and the assistant without changing any design coordinates.
+function fitNewScreen(style: NativeCanvasSnapshot['canvasStyleData']) {
+  if (style.tScale !== DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK.tScale) return
+  const center = document.getElementById('dv-main-center')
+  const viewport = center?.querySelector<HTMLElement>(':scope > .content')
+  const ruler = center?.querySelector<HTMLElement>('.de-ruler-icon-outer')
+  if (!viewport?.clientWidth || !viewport.clientHeight || !ruler) return
+  const margin = Math.max(ruler.offsetWidth, ruler.offsetHeight) + 10
+  const fit = Math.min(
+    (viewport.clientWidth - 2 * margin) / style.width,
+    (viewport.clientHeight - 2 * margin) / style.height
+  )
+  if (fit > 0 && fit < style.tScale) style.tScale = Math.max(10, Math.floor(fit * 100)) / 100
+}
 let catalogRequest = 0
 async function loadCatalog(ctx: VisualizationContext, valid: () => boolean = () => true) {
   const ticket = ++catalogRequest
@@ -967,7 +1010,7 @@ function stop() {
   conversation.stop()
   if (
     turn &&
-    (!turn.change || turn.directPage || turn.route?.rearrange || turn.route?.review) &&
+    (!turn.change || turn.ctx.action === 'create' || turn.route?.rearrange || turn.route?.review) &&
     !turn.error
   ) {
     turn.stopped = true
@@ -980,8 +1023,8 @@ function stop() {
 // Closing the assistant while a new page is pending must never cause a later background write.
 watch([() => props.visible, revision, canvasId], () => {
   const turn = requesting.value
-  if (!turn || applying.value || !dashboard.value || turn.version.componentData.length) return
-  if (turn.ctx.action !== 'route' && !turn.directPage) return
+  if (!turn || applying.value || turn.version.componentData.length) return
+  if (turn.ctx.action !== 'route' && turn.ctx.action !== 'create') return
   const changed = turn.epoch !== revision.value || turn.originCanvasId !== canvasId.value
   if (!props.visible || changed) {
     stop()
@@ -993,29 +1036,58 @@ watch([() => props.visible, revision, canvasId], () => {
   }
 })
 
-async function insertDashboard(turn: Turn, current: () => boolean) {
-  const page = turn.change
+async function previewGeneratedPage(turn: Turn, current: () => boolean) {
+  const base = turn.change
+  const grid =
+    turn.gridCell && turn.previewGrid
+      ? { columns: turn.previewGrid.columns, cell: turn.gridCell }
+      : undefined
+  const activePage = () =>
+    props.visible &&
+    fresh(turn) &&
+    emptyRoot.value &&
+    sameConfig(snapshot(), turn.version, turn.ctx)
   if (
-    !page ||
-    !turn.gridCell ||
-    !turn.previewGrid ||
-    !props.visible ||
-    !props.dashboardStage ||
-    !fresh(turn) ||
-    !emptyRoot.value ||
-    !sameConfig(snapshot(), turn.version, turn.ctx)
+    !base ||
+    (dashboard.value && !grid) ||
+    (turn.directPage && !props.dashboardStage) ||
+    !activePage()
   )
     throw Error(t('outdated'))
-  update()
-  const rendered = await generation.render(page, turn.progress)
-  if (!current()) return
-  if (!rendered) {
-    turn.queryFailed = true
-    throw Error(t('chat.queryFailed'))
+  async function render(page: Change, stage: 'query' | 'recheck' | 'restore') {
+    if (!current()) return
+    if (!activePage()) throw Error(t('outdated'))
+    turn.change = page
+    turn.batchRendered = undefined
+    update()
+    const boxes = await generation.render(page, turn.progress, stage)
+    if (!current()) return
+    if (!activePage() || turn.change !== page) throw Error(t('outdated'))
+    if (!boxes && stage !== 'recheck') {
+      turn.queryFailed = true
+      throw Error(t('chat.queryFailed'))
+    }
+    if (boxes) turn.batchRendered = page
+    return boxes
   }
-  if (!props.visible || !fresh(turn) || page !== turn.change || !emptyRoot.value)
-    throw Error(t('outdated'))
-  turn.batchRendered = page
+  const boxes = await render(base, 'query')
+  if (!boxes || !current()) return
+  advance(turn.progress, 'measure')
+  turn.visualRepairs = await reviewGeneratedPage({
+    base,
+    boxes,
+    previous: turn.visualRepairs,
+    context: turn.ctx,
+    input: turn.input,
+    conversation,
+    current,
+    progress: turn.progress,
+    grid,
+    fixedFont: turn.plan?.fontSize != null,
+    render
+  })
+  if (!current()) return
+  if (!turn.directPage) return
   advance(turn.progress, 'verify')
   await apply(turn)
   if (!turn.applied) {
@@ -1024,7 +1096,7 @@ async function insertDashboard(turn: Turn, current: () => boolean) {
   }
 }
 
-async function retryDashboard(turn: Turn) {
+async function retryPagePreview(turn: Turn) {
   if (busy.value || applying.value || !turn.queryFailed || !turn.proof || !fresh(turn)) return
   turn.error = undefined
   turn.queryFailed = false
@@ -1032,7 +1104,7 @@ async function retryDashboard(turn: Turn) {
   const seq = ++run
   requesting.value = turn
   try {
-    await insertDashboard(turn, () => seq === run && !turn.error)
+    await previewGeneratedPage(turn, () => seq === run && !turn.error)
   } catch (error) {
     if (seq === run) turn.error = error instanceof Error ? error.message : t('failed')
   } finally {
@@ -1162,6 +1234,21 @@ async function generatePage(turn: Turn, isCurrent: () => boolean, revisePage: bo
     { canvasId: turn.canvasId, dashboardGrid: turn.previewGrid, gridCell: turn.gridCell },
     previous?.change?.componentIds
   )
+  if (!dashboard.value && !turn.version.savedResource) fitNewScreen(turn.change.canvasStyleData)
+  // The content receipt predates the measured repairs. Re-test the last accepted
+  // adjustments when only the name or theme changed, without editing that receipt.
+  const last = previous?.plan
+  if (
+    last &&
+    previous.visualRepairs &&
+    (plan.name !== last.name || plan.theme !== last.theme) &&
+    plan.layout === last.layout &&
+    plan.fontSize === last.fontSize &&
+    isEqual(plan.charts, last.charts) &&
+    isEqual(plan.queries, last.queries) &&
+    !turn.progress.steps.some(step => step.stage === 'design' || step.stage === 'fallback')
+  )
+    turn.visualRepairs = previous.visualRepairs
   if (
     dashboard.value &&
     !turn.version.savedResource &&
@@ -1375,7 +1462,13 @@ async function generate(
       await generatePage(turn, isCurrent, revisePage)
       if (turn.route?.review && turn.change && isCurrent())
         await reviewPendingChange(turn, turn.change, isCurrent)
-      else if (turn.directPage && turn.change && isCurrent()) await insertDashboard(turn, isCurrent)
+      else if (turn.change && isCurrent()) {
+        if (routeSession) {
+          void conversation.release(routeSession)
+          routeSession = undefined
+        }
+        await previewGeneratedPage(turn, isCurrent)
+      }
       return
     }
     const task = turn.action
@@ -2455,7 +2548,7 @@ async function publishInspection() {
 }
 function retry(turn: Turn) {
   if (turn.queryFailed && turn.proof && fresh(turn)) {
-    void retryDashboard(turn)
+    void retryPagePreview(turn)
     return
   }
   if (turn.ctx.presetOnly && arranging.value) {
@@ -2562,6 +2655,11 @@ function requiresPagePreview(turn: Turn) {
   )
 }
 
+function pageRendered(turn: Turn, canvas: NativeCanvasSnapshot, boxes?: AuthoringRenderBox[]) {
+  if (turn === requesting.value && turn.ctx.action === 'create' && !turn.route?.review)
+    generation.finish(canvas, true, boxes)
+  else batchPreviewState(turn, canvas, true)
+}
 function batchPreviewState(turn: Turn, canvas: NativeCanvasSnapshot, rendered: boolean) {
   if (
     !requiresPagePreview(turn) ||
@@ -2662,7 +2760,7 @@ async function apply(turn: Turn, copy = false) {
     !turn.plan ||
     applying.value ||
     adjustingChart.value ||
-    (turn.route?.review && busy.value) ||
+    ((turn.route?.review || (turn.ctx.action === 'create' && !turn.directPage)) && busy.value) ||
     turn.applied ||
     filterFieldsPending(turn)
   )
@@ -2869,6 +2967,12 @@ async function apply(turn: Turn, copy = false) {
     }
     await nextTick()
     if (turn.previewGrid) eventBus.emit('restoreDashboardGrid-' + turn.canvasId)
+    if (
+      !dashboard.value &&
+      turn.ctx.action === 'create' &&
+      next.canvasStyleData.tScale !== turn.version.canvasStyleData.tScale
+    )
+      emitter.emit('initScroll')
     // The native chart's selection watcher resumes refreshes on its own next tick.
     await nextTick()
     for (const id of repairedLayers) eventBus.emit('restoreDashboardGrid-' + id)
@@ -2886,7 +2990,7 @@ async function apply(turn: Turn, copy = false) {
     await nextTick()
     history.recordSnapshot('ai-authoring')
     const committed = history.snapshotData[history.snapshotIndex]
-    if (dashboard.value && turn.ctx.action === 'create' && committed)
+    if (turn.ctx.action === 'create' && committed)
       appliedPages.set(committed, turn.proof.executionId)
     turn.applied = true
     if (turn.plan.filterChoices?.length) {
@@ -2992,10 +3096,11 @@ function chartDiff(turn: Turn, id: string) {
       <AiDashboardStage
         :key="activePage.progress.started"
         :canvas="activePage.change"
+        :review-key="activePage.progress.started"
         :cell="activePage.gridCell"
         :grid="activePage.previewGrid"
         @progress="generation.progress"
-        @rendered="page => generation.finish(page, true)"
+        @rendered="(page, boxes) => generation.finish(page, true, boxes)"
         @failed="page => generation.finish(page, false)"
       />
     </Teleport>
@@ -3101,37 +3206,14 @@ function chartDiff(turn: Turn, id: string) {
           </div>
           <div class="chat-message assistant">
             <AiGenerationTrace
-              v-if="dashboard"
               :progress="turn.progress"
               :failed="!!turn.error"
               :stopped="turn.stopped"
               :sources="sourcesFor(turn)"
             />
-            <span v-else
-              >{{ t('assistant') }} · {{ proposalLabel(turn)
-              }}<template v-if="turn.scope"> · {{ turn.scope }}</template></span
-            >
-            <p v-if="!dashboard && turn === requesting && (!generatingLayout || turn.checkPhase)">
-              <AiThinkingIndicator
-                :label="
-                  t(
-                    turn.checkPhase
-                      ? 'review.check_' + turn.checkPhase
-                      : turn.arrangingBatch
-                      ? 'editor.arranging_batch'
-                      : 'editor.loading'
-                  )
-                "
-              />
-            </p>
             <AiPageReceipt
-              v-if="
-                dashboard &&
-                turn.ctx.action === 'create' &&
-                turn.applied &&
-                turn.plan &&
-                turn.change
-              "
+              v-if="turn.ctx.action === 'create' && turn.applied && turn.plan && turn.change"
+              :canvas-type="canvasType"
               :canvas="turn.change"
               :component-ids="turn.change.componentIds"
               :plan="turn.plan"
@@ -3195,13 +3277,22 @@ function chartDiff(turn: Turn, id: string) {
             </p>
             <p
               v-else-if="
-                turn.change && !turn.directPage && !turn.error && turn.ctx.action !== 'arrange'
+                turn.change &&
+                !turn.directPage &&
+                !turn.error &&
+                turn.ctx.action !== 'arrange' &&
+                turn !== requesting
               "
             >
               {{ t('editor.proposal_ready') }}
             </p>
             <template
-              v-if="turn.plan && !turn.error && (!turn.directPage || !turn.change || turn.applied)"
+              v-if="
+                turn.plan &&
+                !turn.error &&
+                turn !== requesting &&
+                (!turn.directPage || !turn.change || turn.applied)
+              "
             >
               <p
                 v-for="question in [
@@ -3215,7 +3306,7 @@ function chartDiff(turn: Turn, id: string) {
               <template
                 v-if="
                   !(dashboard && turn === latest && previewChart) &&
-                  !(dashboard && turn.applied && turn.ctx.action === 'create' && turn.change) &&
+                  !(turn.applied && turn.ctx.action === 'create' && turn.change) &&
                   (!turn.applied || !turn.resultDetails) &&
                   (turn.ctx.action !== 'arrange' || !turn.change)
                 "
@@ -3433,7 +3524,13 @@ function chartDiff(turn: Turn, id: string) {
               <p v-if="turn.chartError" class="error" role="alert">{{ turn.chartError }}</p>
             </template>
             <div
-              v-else-if="turn.change && !turn.directPage && !turn.applied && !busy"
+              v-else-if="
+                turn.change &&
+                !turn.directPage &&
+                !turn.applied &&
+                (!busy ||
+                  (turn === requesting && turn.ctx.action === 'create' && !turn.route?.review))
+              "
               class="proposal-card"
             >
               <div class="proposal-heading">
@@ -3455,7 +3552,9 @@ function chartDiff(turn: Turn, id: string) {
                     }}
                   </h3>
                 </div>
-                <span v-if="fresh(turn) && !turn.error" class="tag">{{ t('editor.pending') }}</span>
+                <span v-if="fresh(turn) && !turn.error && turn !== requesting" class="tag">{{
+                  t('editor.pending')
+                }}</span>
               </div>
               <p class="proposal-scope">
                 {{ turn.scope
@@ -3508,7 +3607,14 @@ function chartDiff(turn: Turn, id: string) {
                 :full-page="requiresPagePreview(turn) || !!turn.route?.review"
                 :require-rendered="requiresPagePreview(turn)"
                 :wait-for-chart-data="turn.ctx.action === 'create'"
-                @rendered="canvas => batchPreviewState(turn, canvas, true)"
+                :review-key="
+                  turn.ctx.action === 'create' && !turn.route?.review
+                    ? turn.progress.started
+                    : undefined
+                "
+                @progress="generation.progress"
+                @failed="canvas => generation.finish(canvas, false)"
+                @rendered="(canvas, boxes) => pageRendered(turn, canvas, boxes)"
                 @unavailable="canvas => batchPreviewState(turn, canvas, false)"
                 :canvas="turn.change"
                 :canvas-id="turn.canvasId"
@@ -3693,6 +3799,7 @@ function chartDiff(turn: Turn, id: string) {
                     type="button"
                     class="btn primary"
                     :disabled="
+                      busy ||
                       applying ||
                       filterFieldsPending(turn) ||
                       (requiresPagePreview(turn) &&
@@ -3728,7 +3835,7 @@ function chartDiff(turn: Turn, id: string) {
               </div>
             </div>
           </template>
-          <p v-if="dashboard && tokens(turn)" class="usage">{{ tokens(turn) }}</p>
+          <p v-if="tokens(turn)" class="usage">{{ tokens(turn) }}</p>
         </article>
       </div>
       <div v-if="!dashboard && !turns.length && currentTask !== 'check'" class="task-starters">
@@ -3866,9 +3973,13 @@ function chartDiff(turn: Turn, id: string) {
             })
           }}
         </p>
-        <p v-if="checkTurn?.checkPhase && checkTurn === requesting" class="ai-check-progress">
-          <AiThinkingIndicator :label="t('review.check_' + checkTurn.checkPhase)" />
-        </p>
+        <AiGenerationTrace
+          v-if="checkTurn && !checkExampleOpen"
+          :progress="checkTurn.progress"
+          :failed="!!checkTurn.error"
+          :stopped="checkTurn.stopped"
+          :sources="[]"
+        />
         <AiPageCheckExample v-model:open="checkExampleOpen" :canvas-type="canvasType" />
         <template v-if="!checkExampleOpen">
           <div class="task-starters">
