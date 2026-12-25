@@ -1133,52 +1133,56 @@ const saveExcelDs = (params, successCb, finallyCb) => {
   let effectExtField = false
   let changeFiled = false
   let selectNode = state.excelData[0]?.sheets
-  for (let i = 0; i < selectNode.length; i++) {
-    if (selectNode[i].sheet) {
-      if (selectNode[i].effectExtField) {
-        effectExtField = true
-      }
-      if (selectNode[i].changeFiled) {
-        changeFiled = true
-      }
-      if (selectNode[i].fields.filter(field => field.checked).length == 0) {
-        ElMessage({
-          message: selectNode[i].excelLabel + t('datasource.api_field_not_empty'),
-          type: 'error'
-        })
-        finallyCb?.()
-        return
-      }
-      for (let j = 0; j < selectNode[i].fields.length; j++) {
-        if (
-          selectNode[i].fields[j].checked &&
-          selectNode[i].fields[j].primaryKey &&
-          !selectNode[i].fields[j].length &&
-          selectNode[i].fields[j].deExtractType === 0
-        ) {
+  // 编辑态追加模式使用追加规则（字段匹配）校验，字段选择表不展示，
+  // 不应再按来源 sheet 的 checked 状态拦截保存。
+  if (!(isEdit.value && !isReplaceMode.value)) {
+    for (let i = 0; i < selectNode.length; i++) {
+      if (selectNode[i].sheet) {
+        if (selectNode[i].effectExtField) {
+          effectExtField = true
+        }
+        if (selectNode[i].changeFiled) {
+          changeFiled = true
+        }
+        if (selectNode[i].fields.filter(field => field.checked).length == 0) {
           ElMessage({
-            message:
-              t('datasource.primary_key_length') +
-              selectNode[i].excelLabel +
-              ': ' +
-              selectNode[i].fields[j].name,
+            message: selectNode[i].excelLabel + t('datasource.api_field_not_empty'),
             type: 'error'
           })
           finallyCb?.()
           return
         }
+        for (let j = 0; j < selectNode[i].fields.length; j++) {
+          if (
+            selectNode[i].fields[j].checked &&
+            selectNode[i].fields[j].primaryKey &&
+            !selectNode[i].fields[j].length &&
+            selectNode[i].fields[j].deExtractType === 0
+          ) {
+            ElMessage({
+              message:
+                t('datasource.primary_key_length') +
+                selectNode[i].excelLabel +
+                ': ' +
+                selectNode[i].fields[j].name,
+              type: 'error'
+            })
+            finallyCb?.()
+            return
+          }
+        }
+        selectedSheet.push(selectNode[i])
+        sheetFileMd5.push(selectNode[i].fieldsMd5)
       }
-      selectedSheet.push(selectNode[i])
-      sheetFileMd5.push(selectNode[i].fieldsMd5)
     }
-  }
-  if (!selectedSheet.length) {
-    ElMessage({
-      message: t('dataset.ple_select_excel'),
-      type: 'error'
-    })
-    finallyCb?.()
-    return
+    if (!selectedSheet.length) {
+      ElMessage({
+        message: t('dataset.ple_select_excel'),
+        type: 'error'
+      })
+      finallyCb?.()
+      return
+    }
   }
   if (!validate) {
     finallyCb?.()
