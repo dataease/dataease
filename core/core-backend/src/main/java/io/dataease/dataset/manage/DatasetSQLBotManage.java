@@ -580,14 +580,14 @@ public class DatasetSQLBotManage {
         String config_json;
         Configuration config;
         if (dsType.contains(DatasourceConfiguration.DatasourceType.Excel.name()) || dsType.contains(DatasourceConfiguration.DatasourceType.API.name())) {
-            config_json = EncryptUtils.aesDecrypt(getDeEngine().getConfiguration()).toString();
+            config_json = getDeEngine().getConfiguration();
             config = JsonUtil.parseObject(config_json, Configuration.class);
             if (StringUtils.isNotBlank(dsHost) && ObjectUtils.isNotEmpty(config)) {
                 config.setHost(dsHost);
             }
             dsType = getDeEngine().getType();
         } else {
-            config_json = EncryptUtils.aesDecrypt(dsConfig.toString()).toString();
+            config_json = dsConfig.toString();
             config = JsonUtil.parseObject(config_json, Configuration.class);
             config.convertJdbcUrl();
         }

@@ -72,7 +72,10 @@ public class Regression {
                 throw new AssertionError("Only the builtin datasource should enter the Calcite pool");
             }
             verify(fixture.provider).take();
-            fixture.decrypt.verify(() -> EncryptUtils.aesDecrypt(MYSQL_CONFIG));
+            fixture.decrypt.verifyNoInteractions();
+            if (!MYSQL_CONFIG.equals(requests.getValue().get(3L).getConfiguration())) {
+                throw new AssertionError("Builtin datasource configuration must remain plaintext without manual decrypt");
+            }
             fixture.schemas.verifyNoInteractions();
             scenarios++;
         }
@@ -84,6 +87,7 @@ public class Regression {
             verify(fixture.provider, times(2)).take();
             fixture.schemas.verify(() -> JdbcSchema.create(eq(fixture.root), anyString(), any(), isNull(), eq("regression")));
             verify(fixture.root).add(anyString(), any(JdbcSchema.class));
+            fixture.decrypt.verifyNoInteractions();
             verifyNoInteractions(fixture.threadPool);
             scenarios++;
         }
@@ -105,6 +109,7 @@ public class Regression {
             }
             verify(fixture.provider, times(2)).take();
             verify(fixture.root).add(eq("s_a_2"), any(JdbcSchema.class));
+            fixture.decrypt.verifyNoInteractions();
             scenarios++;
         }
     }
@@ -114,6 +119,7 @@ public class Regression {
             fixture.provider.initConnectionPool();
             verify(fixture.provider).initConnection(anyMap());
             verify(fixture.provider).take();
+            fixture.decrypt.verifyNoInteractions();
             scenarios++;
         }
     }

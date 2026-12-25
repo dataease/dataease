@@ -855,7 +855,6 @@ public class DatasourceSyncManage {
             LogUtil.error("Can not find datasource: " + datasourceId);
             return;
         }
-        coreDatasource.setConfiguration((String) io.dataease.utils.EncryptUtils.aesDecrypt(coreDatasource.getConfiguration()));
         CoreDatasourceTask coreDatasourceTask = datasourceTaskServer.selectById(taskId);
         if (coreDatasourceTask == null) {
             return;

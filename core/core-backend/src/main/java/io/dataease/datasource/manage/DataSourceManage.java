@@ -74,7 +74,7 @@ public class DataSourceManage {
                 flag = datasourceType.getFlag();
             }
         }
-        if(type.equalsIgnoreCase("dm")){
+        if (type.equalsIgnoreCase("dm")) {
             return 23;
         }
         if (ObjectUtils.isEmpty(flag) && ObjectUtils.isNotEmpty(CommonBeanFactory.getBean(PluginManageApi.class))) {
@@ -101,16 +101,16 @@ public class DataSourceManage {
     public List<BusiNodeVO> tree(BusiNodeRequest request) {
         QCoreDatasource coreDatasource = QCoreDatasource.coreDatasource;
         JPAQuery<DataSourceNodePO> jpaQuery = queryFactory.select(
-                        Projections.fields(DataSourceNodePO.class,
-                                coreDatasource.id,
-                                coreDatasource.pid,
-                                coreDatasource.name,
-                                coreDatasource.type,
-                                coreDatasource.status,
-                                coreDatasource.createTime
-                        )
+                Projections.fields(DataSourceNodePO.class,
+                    coreDatasource.id,
+                    coreDatasource.pid,
+                    coreDatasource.name,
+                    coreDatasource.type,
+                    coreDatasource.status,
+                    coreDatasource.createTime
                 )
-                .from(coreDatasource);
+            )
+            .from(coreDatasource);
         if (ObjectUtils.isNotEmpty(request.getLeaf()) && !request.getLeaf()) {
             jpaQuery.where(coreDatasource.type.eq("folder"));
         }
@@ -201,12 +201,12 @@ public class DataSourceManage {
         var ds = QCoreDatasource.coreDatasource;
         // Scalar values stay current even if the preflight loaded a managed entity before the move.
         var stored = queryFactory.select(ds.id, ds.pid, ds.name, ds.type, ds.updateTime, ds.configuration, ds.status).from(ds)
-                .where(ds.id.eq(id))
-                .setLockMode(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE).fetchOne();
+            .where(ds.id.eq(id))
+            .setLockMode(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE).fetchOne();
         return stored == null ? null : new DatasourceSaveOrchestrator.EditSource(stored.get(ds.id), stored.get(ds.pid),
-                stored.get(ds.name), stored.get(ds.type), stored.get(ds.updateTime),
-                DatasourceSaveOrchestrator.EditSource.digest((String) EncryptUtils.aesDecrypt(stored.get(ds.configuration))),
-                stored.get(ds.status));
+            stored.get(ds.name), stored.get(ds.type), stored.get(ds.updateTime),
+            DatasourceSaveOrchestrator.EditSource.digest(stored.get(ds.configuration)),
+            stored.get(ds.status));
     }
 
     @XpackInteract(value = "datasourceResourceTree", before = false)
@@ -224,7 +224,7 @@ public class DataSourceManage {
     public void innerEditName(CoreDatasource coreDatasource) {
         resourceMoveGuard.lock();
         coreDatasourceRepository.rename(coreDatasource.getId(), System.currentTimeMillis(),
-                coreDatasource.getName(), V3UserUtil.getUid());
+            coreDatasource.getName(), V3UserUtil.getUid());
         coreOptRecentManage.saveOpt(coreDatasource.getId(), OptConstants.OPT_RESOURCE_TYPE.DATASOURCE, OptConstants.OPT_TYPE.UPDATE);
     }
 
@@ -245,7 +245,6 @@ public class DataSourceManage {
         if (coreDatasource == null) {
             return null;
         }
-        coreDatasource.setConfiguration((String) EncryptUtils.aesDecrypt(coreDatasource.getConfiguration()));
         return coreDatasource;
 
     }

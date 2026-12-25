@@ -789,8 +789,7 @@ public class DatasourceServer implements DatasourceApi {
     private void deleteDatasourceRows(Collection<CoreDatasource> rows) {
         if (rows.isEmpty()) return;
         for (var row : rows) {
-            // Keep the same compatibility decode as DataSourceManage.getDatasource without mutating the row.
-            deleteDatasourceData(row, (String) EncryptUtils.aesDecrypt(row.getConfiguration()));
+            deleteDatasourceData(row, row.getConfiguration());
         }
     }
 
