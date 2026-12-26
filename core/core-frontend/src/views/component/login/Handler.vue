@@ -1,5 +1,5 @@
 <template>
-  <BindingCallback v-if="bindingCallback" login-page @failed="bindingFailed" />
+  <BindingCallback v-if="bindingCallback" login-page @failed="showLoginForm" />
   <div v-if="loginCategory.qrcode" :class="{ 'de-qr-hidden': !qrStatus }">
     <QrTab
       v-if="qrStatus"
@@ -22,7 +22,12 @@
         @status-change="qrStatusChange"
       />
       <Oidc v-if="loginCategory.oidc" @switch-category="switcherCategory" />
-      <Oauth2 ref="oauth2Handler" v-if="loginCategory.oauth2" @switch-category="switcherCategory" />
+      <Oauth2
+        v-if="loginCategory.oauth2"
+        ref="oauth2Handler"
+        @switch-category="switcherCategory"
+        @failed="showLoginForm"
+      />
       <Cas v-if="loginCategory.cas" @switch-category="switcherCategory" />
       <Saml2 ref="saml2Handler" v-if="loginCategory.saml2" @switch-category="switcherCategory" />
     </div>
@@ -47,7 +52,12 @@ import request from '@/config/axios'
 import { useCache } from '@/hooks/web/useCache'
 import router from '@/router'
 import { loginReturnPath } from '@/utils/loginRedirect'
-import { platformLoginApi, platformTokenApi, loginCategoryApi } from '@/api/login'
+import {
+  type Oauth2Exchange,
+  platformLoginApi,
+  platformTokenApi,
+  loginCategoryApi
+} from '@/api/login'
 import type { MfaData } from '@/api/login'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import { getQueryString, isLarkPlatform, isPlatformClient, checkPlatform } from '@/utils/utils'
@@ -171,8 +181,8 @@ const switcherCategory = (param: Categoryparam) => {
   window.location.href = nextPage
 }
 
-const platformLogin = origin => {
-  platformLoginApi(origin, userStore.getToken)
+const platformLogin = (origin: number, exchange?: Oauth2Exchange) => {
+  platformLoginApi(origin, userStore.getToken, exchange)
     .then(res => {
       const mfa = res.data?.mfa
       if (mfa?.enabled) {
@@ -199,7 +209,7 @@ const platformLogin = origin => {
       }
     })
     .catch((e: any) => {
-      userStore.setToken('')
+      if (origin !== 9) userStore.setToken('')
       if (isLarkPlatform()) {
         setTimeout(() => {
           window.location.href =
@@ -207,7 +217,7 @@ const platformLogin = origin => {
         }, 2000)
       } else {
         setTimeout(() => {
-          logoutHandler(true, true)
+          if (origin !== 9) logoutHandler(true, true)
           platformLoginMsg.value = e?.message || e
         }, 1500)
       }
@@ -250,14 +260,11 @@ const saml2Token = cb => {
   cb && cb()
 }
 
-const oauth2Token = cb => {
+const oauth2Token = () => {
   const state = getQueryString('state') || ''
   const code = getQueryString(oauth2CodeKey(state))
   exchangeOauth2Token(code, state)
-    .then(res => {
-      userStore.setToken(res.data.token)
-      cb && cb()
-    })
+    .then(exchange => platformLogin(9, exchange))
     .catch(() => {
       setTimeout(() => {
         window.location.href =
@@ -329,13 +336,13 @@ const auto2Platform = async () => {
 }
 
 const bindingCallback = bindingCallbackState()
-const bindingFailed = () => emits('autoCallback', { preheat: false, activeName: 'simple' })
+const showLoginForm = () => emits('autoCallback', { preheat: false, activeName: 'simple' })
 onMounted(() => {
   if (bindingCallback) return
   const failedBinding = consumeBindingFailure()
   wsCache.delete('de-platform-client')
   init(async () => {
-    if (failedBinding) return bindingFailed()
+    if (failedBinding) return showLoginForm()
     const state = callBackType()
     if (window.location.pathname.includes('/casbi/')) {
       platformLogin(3)
@@ -354,9 +361,7 @@ onMounted(() => {
       await larkToken()
       platformLogin(4)
     } else if (state?.includes('oauth2')) {
-      oauth2Token(() => {
-        platformLogin(9)
-      })
+      oauth2Token()
     } else if (state?.includes('saml2')) {
       saml2Token(() => {
         platformLogin(10)

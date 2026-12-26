@@ -8,8 +8,6 @@ export const useI18n = () => ({
     return value.replace(/\{(\d+)\}/g, (_, index) => args[index]);
   },
 });
-export const ensureDekey = () => Promise.resolve();
-export const rsaEncryp = (value) => "encrypted:" + value;
 export const isLink = () => false;
 export const getQueryString = (key) =>
   new URLSearchParams(location.search).get(key);

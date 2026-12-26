@@ -16,6 +16,7 @@ import { useEmbedded } from '@/store/modules/embedded'
 import { useLinkStoreWithOut } from '@/store/modules/link'
 import { config } from './config'
 import { configHandler } from './refresh'
+import { isOauth2LoginRequest } from '@/utils/platformLogin'
 import { isMobile, getLocale, isLink } from '@/utils/utils'
 import { requestLanguageTag } from '@/utils/locale'
 import { useI18n } from '@/hooks/web/useI18n'
@@ -274,7 +275,10 @@ const rejectBusinessResponse = (
   const syncOperation = /^\/sync\/(?:task|datasource|summary)(?:\/|$)/.test(
     response.config?.url || ''
   )
-  const legacySessionFailure = response.data.code === 80001 && !response.data.category
+  const legacySessionFailure =
+    response.data.code === 80001 &&
+    !response.data.category &&
+    !isOauth2LoginRequest(response.config.url)
   if (legacySessionFailure && revalidateLink(response.config)) {
     return Promise.reject(failure)
   }
@@ -412,7 +416,9 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
   ) {
     return Promise.reject(normalized)
   }
-  const gatewayFailure = header.has('DE-GATEWAY-FLAG') || reason === 'UNAUTHENTICATED'
+  const gatewayFailure =
+    !isOauth2LoginRequest(error.config?.url) &&
+    (header.has('DE-GATEWAY-FLAG') || reason === 'UNAUTHENTICATED')
   const embeddedRequest = AxiosHeaders.from(error.config?.headers).has('X-EMBEDDED-TOKEN')
   if (embeddedRequest && (gatewayFailure || normalized.httpStatus === 401)) {
     ElMessage({

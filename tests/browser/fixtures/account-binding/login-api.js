@@ -1,3 +1,5 @@
+import * as login from "@/api/login.ts";
+export { queryDekey } from "@/api/login.ts";
 export const refreshApi = () => {
   if (!sessionStorage.getItem("allow-synthetic-refresh"))
     throw new Error("Binding must retain its initiating session");
@@ -13,14 +15,18 @@ export const refreshApi = () => {
 export const logoutHandler = () => {};
 export const loadClient = () => false;
 export const LoginCategory = {};
-export const platformLoginApi = (origin) => {
+export const platformLoginApi = (origin, ...args) => {
+  if (origin === 9) return login.platformLoginApi(origin, ...args);
   if (sessionStorage.getItem("mock-normal-login")) {
     sessionStorage.setItem("observed-login", String(origin));
     return new Promise(() => {});
   }
   throw new Error("Binding must not perform normal SSO login");
 };
-export const platformTokenApi = platformLoginApi;
+export const platformTokenApi = (origin, ...args) =>
+  origin === 9
+    ? login.platformTokenApi(origin, ...args)
+    : platformLoginApi(origin);
 export const loginCategoryApi = () => Promise.resolve({ data: 0 });
 
 export const loginApi = platformLoginApi;

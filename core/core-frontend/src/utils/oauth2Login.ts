@@ -1,13 +1,14 @@
 import request from '@/config/axios'
 import { platformTokenApi } from '@/api/login'
-import { beginPlatformLogin, clearPlatformLogin } from '@/utils/platformLogin'
+import { newPlatformNonce, prunePlatformLogins } from '@/utils/platformLogin'
+import { ensureDekey, rsaEncryp } from '@/utils/encryption'
 
 const PREFIX = 'de-oauth2-authorization:'
 const STATE = /^fit2clouddeoauth2[A-Za-z0-9_-]{43}$/
 const TTL = 5 * 60 * 1000
 
 interface PendingAuthorization {
-  headers: Record<string, string>
+  encryptedNonce: string
   codeKey: string
   expiresAt: number
 }
@@ -52,7 +53,9 @@ const pending = (state: string): PendingAuthorization | null => {
     if (
       value?.expiresAt > Date.now() &&
       typeof value.codeKey === 'string' &&
-      /^[A-Za-z0-9_-]{43}$/.test(value.headers?.['X-DE-Platform-Nonce'])
+      typeof value.encryptedNonce === 'string' &&
+      /^v2\.[A-Za-z0-9+/]+=*$/.test(value.encryptedNonce) &&
+      !value.headers
     )
       return value
   } catch {
@@ -68,33 +71,48 @@ export const prepareOauth2Login = async (): Promise<string> => {
     .forEach(key => {
       pending(key.slice(PREFIX.length))
     })
-  const headers = beginPlatformLogin(9)
-  try {
-    const res = await request.get({ url: '/oauth2/auth', headers })
-    const data = res.data as Authorization
-    if (!data || !STATE.test(data.state)) throw new Error('Invalid OAuth2 authorization')
-    const url = oauth2AuthorizationUrl(data)
-    localStorage.setItem(
-      PREFIX + data.state,
-      JSON.stringify({
-        headers,
-        codeKey: normalizeOauth2CodeKey(data.codeKey),
-        expiresAt: Date.now() + TTL
-      } satisfies PendingAuthorization)
-    )
-    return url
-  } catch (error) {
-    clearPlatformLogin(headers)
-    throw error
-  }
+  prunePlatformLogins()
+  // A cached public key can outlive a deployment key rotation.
+  await ensureDekey(true)
+  const nonce = newPlatformNonce()
+  const encryptedNonce = rsaEncryp(nonce)
+  const res = await request.get({
+    url: '/oauth2/auth',
+    headers: { 'X-DE-Platform-Nonce': nonce }
+  })
+  const data = res.data as Authorization
+  if (!data || !STATE.test(data.state)) throw new Error('Invalid OAuth2 authorization')
+  const url = oauth2AuthorizationUrl(data)
+  localStorage.setItem(
+    PREFIX + data.state,
+    JSON.stringify({
+      encryptedNonce,
+      codeKey: normalizeOauth2CodeKey(data.codeKey),
+      expiresAt: Date.now() + TTL
+    } satisfies PendingAuthorization)
+  )
+  return url
+}
+
+export const cancelOauth2Login = (state: string) => {
+  if (STATE.test(state)) localStorage.removeItem(PREFIX + state)
 }
 
 export const oauth2CodeKey = (state: string): string => pending(state)?.codeKey || 'code'
 
 export const exchangeOauth2Token = async (code: string, state: string) => {
+  prunePlatformLogins()
   const transaction = pending(state)
+  cancelOauth2Login(state)
   if (!code || !transaction) throw new Error('Invalid or expired OAuth2 authorization')
-  // The same nonce was sent before visiting the IdP. Never create one on callback.
-  localStorage.removeItem(PREFIX + state)
-  return platformTokenApi(9, { code, state }, transaction.headers)
+  // This second nonce and the platform token live only until the final login request.
+  const nonce = newPlatformNonce()
+  const res = await platformTokenApi(
+    9,
+    { code, state, encryptedNonce: transaction.encryptedNonce },
+    { 'X-DE-Platform-Nonce': nonce }
+  )
+  const token = res.data?.token
+  if (typeof token !== 'string' || !token) throw new Error('Invalid OAuth2 platform token')
+  return { token, nonce }
 }

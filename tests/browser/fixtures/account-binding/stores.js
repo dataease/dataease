@@ -32,6 +32,7 @@ export function useRequestStoreWithOut() {
 }
 
 export const useAppStoreWithOut = () => ({
+  getDekey: "binding-fixture-public-key",
   getXpackValid: true,
   setAppModel() {},
   setXpackValid() {},

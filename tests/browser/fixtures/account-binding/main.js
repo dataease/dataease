@@ -3,11 +3,12 @@ import ElementPlus from "element-plus-secondary";
 import "element-plus-secondary/dist/index.css";
 import AccountBinding from "@/views/menu/user-center/AccountBinding.vue";
 import Callback from "@/views/component/menu-handler/UcenterHandler.vue";
+import MobileHandler from "@/views/component/login/MobileHandler.vue";
 import Login from "@/views/login/index.vue";
 import "@/permission";
 import router from "@/router";
 import { logoutHandler } from "@/utils/logout.ts";
-import { prepareOauth2Login } from "@/utils/oauth2Login";
+import { prepareOauth2Login, exchangeOauth2Token } from "@/utils/oauth2Login";
 import request from "@/config/axios";
 import { useCache } from "@/hooks/web/useCache";
 import { bindingCallbackState } from "@/utils/platformBinding";
@@ -24,6 +25,11 @@ if (!loginEntry && !bindingCallbackState() && !cache.get("user.token")) {
 window.bindingFixture = {
   logoutHandler,
   prepareOauth2Login,
+  exchangeOauth2Token,
+  otherTabLogin() {
+    cache.set("user.token", "other-tab-session");
+    cache.set("user.exp", Date.now() - 1);
+  },
   ageSession() {
     cache.set("user.time", Date.now() - 100000);
     cache.set("user.exp", Date.now() + 3600000);
@@ -105,6 +111,10 @@ const app = createApp({
             ),
             h(BasicEdit, { ref: editor }),
           ])
+        : location.search.includes("mobile-login")
+        ? h(MobileHandler, {
+            onToMfa: (mfa) => (window.mfaOrigin = mfa.origin),
+          })
         : loginPage
         ? h(Login)
         : bindingCallbackState()
