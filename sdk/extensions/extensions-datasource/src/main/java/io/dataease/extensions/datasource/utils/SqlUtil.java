@@ -95,11 +95,14 @@ public class SqlUtil {
 
             // 处理注释
             if (quote == '\0') {
-                // 处理单行注释 --
+                // MySQL 将末尾的 -- 或后接 ASCII 空格、控制字符的 -- 视为注释，保留 amount--2 等表达式
                 if (!inMultiLineComment && c == '-' && next == '-') {
-                    inSingleLineComment = true;
-                    i++; // 跳过下一个字符
-                    continue;
+                    char after = i + 2 < sql.length() ? sql.charAt(i + 2) : ' ';
+                    if (!mysql || (after > '\0' && after <= ' ') || after == '\u007f') {
+                        inSingleLineComment = true;
+                        i++; // 跳过下一个字符
+                        continue;
+                    }
                 }
 
                 // 处理单行注释 #
@@ -115,6 +118,15 @@ public class SqlUtil {
 
                 // 处理多行注释 /*
                 if (!inSingleLineComment && c == '/' && next == '*') {
+                    // 去掉块注释后，避免将 amount--/*x*/ 2 或 amount-/*x*/- 2 拼成 MySQL 行注释
+                    if (mysql && !inMultiLineComment && i > 0 && sql.charAt(i - 1) == '-') {
+                        int start = i - 1;
+                        while (start > 0 && sql.charAt(start - 1) == '-') {
+                            start--;
+                        }
+                        result.setLength(result.length() - (i - start));
+                        result.repeat("- ", i - start);
+                    }
                     inMultiLineComment = true;
                     i++; // 跳过下一个字符
                     continue;
