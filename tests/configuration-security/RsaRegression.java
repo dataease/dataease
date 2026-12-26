@@ -1,7 +1,11 @@
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.dataease.config.ConfigurationTransport;
 import io.dataease.rsa.dao.entity.CoreRsa;
 import io.dataease.rsa.manage.RsaManage;
 import io.dataease.utils.RsaUtils;
+import org.slf4j.LoggerFactory;
 import java.nio.file.Path;
 import java.security.KeyPairGenerator;
 import java.util.Arrays;
@@ -50,6 +54,24 @@ public class RsaRegression {
         System.out.println("PASS: " + assertions + " RSA upgrade assertions (1024/2048, no DB/application startup)");
     }
 
+    // checkKeyPair deliberately catches failures so startup can continue.
+    private static void checkStartupDiagnostics(boolean matched, boolean historical) {
+        Logger logger = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+        var events = new ListAppender<ILoggingEvent>();
+        events.start();
+        logger.addAppender(events);
+        try {
+            RsaUtils.checkKeyPair();
+            check(events.list.stream().anyMatch(event ->
+                    event.getFormattedMessage().contains("Persisted RSA key pair check failed")) == !matched);
+            check(events.list.stream().anyMatch(event ->
+                    event.getFormattedMessage().contains("Historical RSA key detected")) == historical);
+        } finally {
+            logger.detachAppender(events);
+            events.stop();
+        }
+    }
+
     static void run(Path root, Path temp) throws Exception {
         for (int bits : new int[]{1024, 2048}) {
             var generator = KeyPairGenerator.getInstance("RSA");
@@ -72,7 +94,7 @@ public class RsaRegression {
             check("historical-rsa-value".equals(RsaUtils.decryptStr(historical, stored.getPrivateKey())));
             denied(() -> RsaUtils.decryptStr(historical));
             denied(() -> RsaUtils.decryptStr("v2." + historical));
-            RsaUtils.checkKeyPair();
+            checkStartupDiagnostics(true, bits == 1024);
             check(stored.getPublicKey().equals(Base64.getEncoder().encodeToString(pair.getPublic().getEncoded())));
             check(stored.getAesKey().equals("abcdefghijklmnop"));
             for (String plain : new String[]{"login-password", "a".repeat(bits / 8 - 11), "中文多块配置".repeat(100)}) {
@@ -121,7 +143,7 @@ public class RsaRegression {
             denied(() -> transport.decrypt(expiredBody, path, true));
             var other = generator.generateKeyPair();
             stored.setPrivateKey(Base64.getEncoder().encodeToString(other.getPrivate().getEncoded()));
-            RsaUtils.checkKeyPair(); // Diagnostic only: no replacement and no startup exception.
+            checkStartupDiagnostics(false, false);
             check(stored.getPrivateKey().equals(Base64.getEncoder().encodeToString(other.getPrivate().getEncoded())));
         }
     }
