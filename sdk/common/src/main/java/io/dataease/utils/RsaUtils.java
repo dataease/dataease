@@ -17,7 +17,6 @@ import javax.crypto.BadPaddingException;
 import javax.crypto.Cipher;
 import javax.crypto.IllegalBlockSizeException;
 import javax.crypto.Mac;
-import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.OAEPParameterSpec;
@@ -301,40 +300,6 @@ public class RsaUtils {
     private static String generateAesKey() {
         return RandomStringUtils.randomAlphanumeric(16);
     }
-
-    private static byte[] deriveIv(String key) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(key.getBytes(StandardCharsets.UTF_8));
-            byte[] iv = new byte[16];
-            System.arraycopy(hash, 0, iv, 0, 16);
-            return iv;
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
-    }
-
-    private static String ascEncrypt(String message, String key) {
-        try {
-            byte[] baseKey = key.getBytes(StandardCharsets.UTF_8);
-            byte[] messageBytes = message.getBytes(StandardCharsets.UTF_8);
-
-            byte[] ivBytes = deriveIv(key);
-            IvParameterSpec ivps = new IvParameterSpec(ivBytes);
-
-            Cipher cipher = Cipher.getInstance("AES/CBC/PKCS7Padding");
-            SecretKey keySpec = new SecretKeySpec(baseKey, "AES");
-            cipher.init(Cipher.ENCRYPT_MODE, keySpec, ivps);
-            byte[] data = cipher.doFinal(messageBytes);
-
-            return Base64.getEncoder().encodeToString(data);
-        } catch (Exception e) {
-            LogUtil.error(e.getMessage(), e);
-            throw new RuntimeException(e);
-        }
-
-    }
-
 
     private static final String ALGORITHM = "AES";
 

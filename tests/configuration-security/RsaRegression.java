@@ -63,6 +63,8 @@ public class RsaRegression {
                 @Override public CoreRsa query() { return stored; }
                 @Override public void save() { throw new AssertionError("Keys must never be replaced"); }
             });
+            // The public endpoint must return the original public key for both generations.
+            check(stored.getPublicKey().equals(new io.dataease.home.RestIndexController().dekey()));
             // Cipher("RSA") is the historical Java transformation; trusted persisted
             // ciphertext made by that implementation must remain decryptable.
             var legacyCipher = javax.crypto.Cipher.getInstance("RSA");
