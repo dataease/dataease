@@ -1553,10 +1553,14 @@ for (const [mobile, codeKey] of [
     expect(login.headers()["x-de-token"]).toBe("synthetic-temporary-ticket");
     if (mobile)
       await expect.poll(() => page.evaluate(() => window.mfaOrigin)).toBe(9);
-    else
-      await expect
-        .poll(() => page.evaluate(() => window.bindingFixture.read("/")))
-        .toBe("synthetic-final-session");
+    else {
+      // The standard code callback navigates back before the fixture mounts again.
+      if (param === "code")
+        await page.waitForURL((url) => !url.searchParams.has("state"));
+      await page.waitForFunction(
+        () => window.bindingFixture?.read("/") === "synthetic-final-session"
+      );
+    }
     const storage = await page.evaluate(() =>
       JSON.stringify([localStorage, sessionStorage])
     );
