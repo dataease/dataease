@@ -15,7 +15,6 @@ import io.dataease.engine.utils.Utils;
 import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.dto.CalParam;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
-import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
 import io.dataease.extensions.datasource.dto.FieldGroupDTO;
 import io.dataease.extensions.view.dto.ColumnPermissionItem;
 import io.dataease.i18n.Translator;
@@ -32,7 +31,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.CollectionUtils;
 
@@ -243,38 +241,6 @@ public class DatasetTableFieldManage {
         return map;
     }
 
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public Map<String, List<DatasetTableFieldDTO>> copilotFields(Long id) throws Exception {
-        DatasetGroupInfoDTO datasetGroupInfoDTO = datasetQueryManage.getDatasetGroupInfoDTO(id, null);
-        Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, null);
-        Map<Long, DatasourceSchemaDTO> dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
-        boolean crossDs = Utils.isCrossDs(dsMap);
-        if (crossDs) {
-            DEException.throwException(Translator.get("i18n_dataset_cross_error"));
-        }
-        if (!isCopilotSupport(dsMap)) {
-            DEException.throwException(Translator.get("i18n_copilot_ds"));
-        }
-        Specification<CoreDatasetTableField> spec = (root, query, cb) -> {
-            List<Predicate> predicates = new ArrayList<>();
-            predicates.add(cb.equal(root.get("datasetGroupId"), id));
-            predicates.add(cb.isTrue(root.get("checked")));
-            predicates.add(cb.equal(root.get("extField"), 0));
-            return cb.and(predicates.toArray(new Predicate[0]));
-        };
-
-        List<DatasetTableFieldDTO> list = transDTO(coreDatasetTableFieldRepository.findAll(spec));
-        Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
-        list = permissionManage.filterColumnPermissions(list, desensitizationList, id, null);
-
-        List<DatasetTableFieldDTO> dimensionList = list.stream().filter(ele -> StringUtils.equalsIgnoreCase(ele.getGroupType(), "d")).collect(Collectors.toList());
-        List<DatasetTableFieldDTO> quotaList = list.stream().filter(ele -> StringUtils.equalsIgnoreCase(ele.getGroupType(), "q")).collect(Collectors.toList());
-        Map<String, List<DatasetTableFieldDTO>> map = new LinkedHashMap<>();
-        map.put("dimensionList", dimensionList);
-        map.put("quotaList", quotaList);
-        return map;
-    }
-
     public List<DatasetTableFieldDTO> listFieldsWithPermissions(Long id) {
         List<DatasetTableFieldDTO> fields = selectByDatasetGroupId(id);
         Map<String, ColumnPermissionItem> desensitizationList = new HashMap<>();
@@ -350,11 +316,6 @@ public class DatasetTableFieldManage {
         if (name != null && name.length() > 100) {
             DEException.throwException(Translator.get("i18n_name_limit_100"));
         }
-    }
-
-    public boolean isCopilotSupport(Map<Long, DatasourceSchemaDTO> dsMap) {
-        DatasourceSchemaDTO value = dsMap.entrySet().iterator().next().getValue();
-        return StringUtils.equalsIgnoreCase(value.getType(), "mysql");
     }
 
     public List<DatasetTableFieldDTO> queryTableFieldWithViewId(Long viewId) {
