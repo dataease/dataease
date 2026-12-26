@@ -17,13 +17,15 @@ import { Icon } from '@/components/icon-custom'
 import { prepareOauth2Login } from '@/utils/oauth2Login'
 import logo_oauth from "@/assets/svg/logo_oauth.svg";
 
-const emits = defineEmits(['switch-category'])
+const emits = defineEmits(['switch-category', 'failed'])
 const execute = () => {
   emits('switch-category', {category: 'oauth2', proxy: '/#'})
 }
 
 const toLoginPage = () => {
-  prepareOauth2Login().then(url => window.open(url, '_self'))
+  prepareOauth2Login()
+    .then(url => window.open(url, '_self'))
+    .catch(() => emits('failed'))
 }
 defineExpose({
   toLoginPage

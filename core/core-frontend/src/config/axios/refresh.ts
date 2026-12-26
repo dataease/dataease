@@ -1,3 +1,4 @@
+import { isOauth2LoginRequest } from '@/utils/platformLogin'
 import { useCache } from '@/hooks/web/useCache'
 import { refreshApi } from '@/api/login'
 import { useUserStoreWithOut } from '@/store/modules/user'
@@ -48,6 +49,8 @@ const setRefreshStatus = (status: boolean) => {
 }
 
 export const configHandler = config => {
+  // A different tab's cached session must never replace this one-use OAuth2 token.
+  if (isOauth2LoginRequest(config.url)) return config
   const desktop = wsCache.get('app.desktop')
   if (desktop) {
     return config

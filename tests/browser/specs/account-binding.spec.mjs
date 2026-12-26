@@ -1,4 +1,10 @@
 import { test, expect } from "@playwright/test";
+import { generateKeyPairSync } from "node:crypto";
+
+const publicKey = generateKeyPairSync("rsa", { modulusLength: 2048 })
+  .publicKey.export({ type: "spki", format: "der" })
+  .toString("base64");
+
 const names = {
   1: "LDAP",
   2: "OIDC",
@@ -30,6 +36,8 @@ async function fixture(page, options = {}) {
     const req = route.request(),
       url = new URL(req.url()),
       path = url.pathname;
+    if (["/dekey", "/casbi/dekey", "/oidcbi/dekey"].includes(path))
+      return route.fulfill({ json: { code: 0, data: publicKey } });
     if (
       ![
         "/platform/",
@@ -1285,8 +1293,10 @@ test("normal OAuth2 login uses its own state and removes stale PKCE parameters",
 }) => {
   await fixture(page);
   const state = "fit2clouddeoauth2" + "L".repeat(43);
-  await page.route("**/oauth2/auth", (route) =>
-    route.fulfill({
+  let firstNonce;
+  await page.route("**/oauth2/auth", (route) => {
+    firstNonce = route.request().headers()["x-de-platform-nonce"];
+    return route.fulfill({
       json: {
         code: 0,
         data: {
@@ -1298,8 +1308,8 @@ test("normal OAuth2 login uses its own state and removes stale PKCE parameters",
           redirectUri: "http://127.0.0.1:4203/",
         },
       },
-    })
-  );
+    });
+  });
   await page.goto("/");
   await expect(page.locator(".account-binding")).toBeVisible();
   const url = new URL(
@@ -1312,12 +1322,17 @@ test("normal OAuth2 login uses its own state and removes stale PKCE parameters",
     client_id: "login-client",
     redirect_uri: "http://127.0.0.1:4203/",
   });
+  expect(firstNonce).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  const storage = await page.evaluate(() => ({ ...localStorage }));
+  const saved = JSON.parse(storage["de-oauth2-authorization:" + state]);
+  expect(saved).toEqual({
+    encryptedNonce: expect.stringMatching(/^v2\.[A-Za-z0-9+/]+=*$/),
+    expiresAt: expect.any(Number),
+  });
+  expect(JSON.stringify(storage)).not.toContain(firstNonce);
   expect(
-    await page.evaluate(
-      (s) => !!localStorage.getItem("de-oauth2-authorization:" + s),
-      state
-    )
-  ).toBe(true);
+    Object.keys(storage).some((key) => key.startsWith("de-platform-login:"))
+  ).toBe(false);
   expect(
     await page.evaluate(() =>
       Object.keys(sessionStorage).some((key) =>
@@ -1326,6 +1341,240 @@ test("normal OAuth2 login uses its own state and removes stale PKCE parameters",
     )
   ).toBe(false);
 });
+
+async function oauthAuthorization(page, state, codeKey = "custom_code") {
+  await page.route("**/oauth2/auth", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          state,
+          authEndpoint: "https://identity.example.test/auth",
+          codeKey,
+          clientId: "login-client",
+          scope: "openid",
+          redirectUri: "http://127.0.0.1:4203/",
+        },
+      },
+    })
+  );
+}
+
+test("OAuth2 rejects old, expired and cancelled transactions without exchanging them", async ({
+  page,
+}) => {
+  await fixture(page);
+  const state = "fit2clouddeoauth2" + "R".repeat(43);
+  const key = "de-oauth2-authorization:" + state;
+  let exchanges = 0;
+  await page.route("**/oauth2/token", (route) => {
+    exchanges++;
+    return route.fulfill({
+      json: { code: 0, data: { token: "unexpected-exchange" } },
+    });
+  });
+  await oauthAuthorization(page, state);
+  await page.goto("/");
+  await expect(page.locator(".account-binding")).toBeVisible();
+  const records = await page.evaluate(
+    async ({ key, state }) => {
+      const expiresAt = Date.now() + 60000;
+      const nonce = "S".repeat(43);
+      for (const origin of [9, 6])
+        localStorage.setItem(
+          "de-platform-login:" + origin,
+          JSON.stringify({ origin, nonce, expiresAt })
+        );
+      localStorage.setItem(
+        key,
+        JSON.stringify({
+          codeKey: "code",
+          headers: { "X-DE-Platform-Nonce": nonce },
+          expiresAt,
+        })
+      );
+      const api = window.bindingFixture;
+      const rejected = async (code) => {
+        try {
+          await api.exchangeOauth2Token(code, state);
+          return false;
+        } catch {
+          return !localStorage.getItem(key);
+        }
+      };
+      const old = await rejected("code");
+      await api.prepareOauth2Login();
+      const saved = JSON.parse(localStorage.getItem(key));
+      localStorage.setItem(key, JSON.stringify({ ...saved, codeKey: 123 }));
+      const invalidName = await rejected("code");
+      localStorage.setItem(key, JSON.stringify({ ...saved, expiresAt: 1 }));
+      const expired = await rejected("code");
+      await api.prepareOauth2Login();
+      const cancelled = await rejected("");
+      return {
+        old,
+        invalidName,
+        expired,
+        cancelled,
+        oauth: !!localStorage.getItem("de-platform-login:9"),
+        other: !!localStorage.getItem("de-platform-login:6"),
+      };
+    },
+    { key, state }
+  );
+  expect(records).toEqual({
+    old: true,
+    invalidName: true,
+    expired: true,
+    cancelled: true,
+    oauth: false,
+    other: true,
+  });
+  expect(exchanges).toBe(0);
+});
+
+test("OAuth2 refreshes a cached key and stops before authorization if the key is unavailable", async ({
+  page,
+}) => {
+  await fixture(page);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/#/login");
+  const entry = page.locator(".login-list .OAUTH");
+  await expect(entry).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(() => !!localStorage.getItem("binding-fixture-public-key"))
+    )
+    .toBe(true);
+  const auth = [];
+  await page.route("**/oauth2/auth", (route) => {
+    auth.push(route.request());
+    return route.fulfill({ json: { code: 1 } });
+  });
+  await page.route("**/dekey", (route) =>
+    route.fulfill({ json: { code: 0, data: null } })
+  );
+  const refresh = page.waitForResponse("**/dekey", { timeout: 4000 });
+  await entry.dispatchEvent("click");
+  await refresh;
+  await expect
+    .poll(() =>
+      page.evaluate(() => localStorage.getItem("binding-fixture-public-key"))
+    )
+    .toBeNull();
+  await expect(page.locator(".preheat-container")).toHaveCount(0);
+  await expect(page.locator(".login-form input").first()).toBeEnabled();
+  expect(auth).toHaveLength(0);
+  expect(errors).toEqual([]);
+});
+
+test("mobile OAuth2 cancellation removes the pending authorization", async ({
+  page,
+}) => {
+  await fixture(page, { disabled: [1, 2, 3] });
+  const state = "fit2clouddeoauth2" + "M".repeat(43);
+  await oauthAuthorization(page, state);
+  await page.goto("/?mobile-login");
+  await page.locator(".platform-icon-div .item").dispatchEvent("click");
+  const saved = () =>
+    page.evaluate(
+      (state) => !!localStorage.getItem("de-oauth2-authorization:" + state),
+      state
+    );
+  await expect.poll(saved).toBe(true);
+  await page.locator(".van-dialog__cancel").click({ timeout: 2000 });
+  await expect.poll(saved).toBe(false);
+});
+
+for (const [mobile, codeKey] of [
+  [false, "custom_code"],
+  [true, "custom_code"],
+  [false, "code"],
+  [true, "null"],
+]) {
+  test(`OAuth2 ${
+    mobile ? "mobile" : "PC"
+  } exchanges once with codeKey=${codeKey} and keeps the platform ticket in memory`, async ({
+    page,
+  }) => {
+    await fixture(page);
+    const state = "fit2clouddeoauth2" + "A".repeat(43);
+    const key = "de-oauth2-authorization:" + state;
+    await oauthAuthorization(page, state, codeKey);
+    const auth = page.waitForRequest("**/oauth2/auth");
+    await page.goto("/");
+    await expect(page.locator(".account-binding")).toBeVisible();
+    const encryptedNonce = await page.evaluate(async (key) => {
+      await window.bindingFixture.prepareOauth2Login();
+      localStorage.removeItem("de_v3_user.token");
+      return JSON.parse(localStorage.getItem(key)).encryptedNonce;
+    }, key);
+    const firstNonce = (await auth).headers()["x-de-platform-nonce"];
+    const exchanges = [];
+    await page.route("**/oauth2/token", async (route) => {
+      exchanges.push(route.request());
+      await page.evaluate(() => window.bindingFixture.otherTabLogin());
+      return route.fulfill({
+        json: { code: 0, data: { token: "synthetic-temporary-ticket" } },
+      });
+    });
+    await page.route("**/login/platformLogin/9", async (route) => {
+      // Permit only the final session write, never an intermediate ticket.
+      if (!mobile)
+        await page.evaluate(() =>
+          sessionStorage.setItem("allow-synthetic-refresh", "1")
+        );
+      const data = mobile
+        ? { mfa: { enabled: true } }
+        : { token: "synthetic-final-session", exp: Date.now() + 3600000 };
+      return route.fulfill({ json: { code: 0, data } });
+    });
+    const final = page.waitForRequest("**/login/platformLogin/9", {
+      timeout: 5000,
+    });
+    const param = codeKey === "custom_code" ? codeKey : "code";
+    await page.goto(
+      `/?state=${state}&${param}=mock-code${
+        mobile ? "&mobile-login" : ""
+      }#/login`
+    );
+    const login = await final;
+    expect(exchanges).toHaveLength(1);
+    expect(exchanges[0].postDataJSON()).toEqual({
+      code: "mock-code",
+      state,
+      encryptedNonce,
+    });
+    const second = exchanges[0].headers()["x-de-platform-nonce"];
+    expect(second).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(second).not.toBe(firstNonce);
+    expect(login.headers()["x-de-platform-nonce"]).toBe(second);
+    expect(login.headers()["x-de-token"]).toBe("synthetic-temporary-ticket");
+    if (mobile)
+      await expect.poll(() => page.evaluate(() => window.mfaOrigin)).toBe(9);
+    else {
+      // The standard code callback navigates back before the fixture mounts again.
+      if (param === "code")
+        await page.waitForURL((url) => !url.searchParams.has("state"));
+      await page.waitForFunction(
+        () => window.bindingFixture?.read("/") === "synthetic-final-session"
+      );
+    }
+    const storage = await page.evaluate(() =>
+      JSON.stringify([localStorage, sessionStorage])
+    );
+    for (const value of [
+      key,
+      firstNonce,
+      second,
+      encryptedNonce,
+      "synthetic-temporary-ticket",
+    ])
+      expect(storage).not.toContain(value);
+    if (mobile) expect(storage).toContain("other-tab-session");
+  });
+}
 
 test("invalid OAuth2 endpoint ends binding instead of leaving the SSO spinner", async ({
   page,

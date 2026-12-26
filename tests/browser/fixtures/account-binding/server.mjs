@@ -54,7 +54,6 @@ const server = await createServer({
         "@/components/icon-custom",
         "@/components/custom-password",
         "@/hooks/web/useI18n",
-        "@/utils/encryption",
         "@/api/common",
         "@/utils/utils",
       ].map((find) => ({ find, replacement: bridge })),
@@ -75,7 +74,6 @@ const server = await createServer({
       ...[
         "QrcodeLdap",
         "Oidc",
-        "Oauth2",
         "Saml2",
         "Cas",
         "QrTab",
