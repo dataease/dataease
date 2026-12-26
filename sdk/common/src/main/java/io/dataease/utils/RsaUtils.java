@@ -106,19 +106,6 @@ public class RsaUtils {
         return (((RSAKey) key).getModulus().bitLength() + 7) / 8;
     }
 
-    private static String encrypt(String data, PublicKey publicKey) throws Exception {
-        Cipher cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding");
-        cipher.init(Cipher.ENCRYPT_MODE, publicKey);
-        byte[] bytes = data.getBytes(StandardCharsets.UTF_8);
-        int blockSize = modulusBytes(publicKey) - 11;
-        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            for (int offset = 0; offset < bytes.length; offset += blockSize) {
-                out.write(cipher.doFinal(bytes, offset, Math.min(blockSize, bytes.length - offset)));
-            }
-            return Base64.getEncoder().encodeToString(out.toByteArray());
-        }
-    }
-
     private static String decrypt(String data, PrivateKey privateKey) throws Exception {
         if (data == null || data.length() > MAX_RSA_CIPHERTEXT_BASE64_CHARS) {
             throw new IllegalArgumentException("RSA ciphertext too long");
@@ -144,8 +131,12 @@ public class RsaUtils {
             CoreRsa stored = rsaManage.query();
             PublicKey publicKey = getPublicKey(stored.getPublicKey());
             PrivateKey privateKey = getPrivateKey(stored.getPrivateKey());
-            String probe = "dataease:rsa:startup-check";
-            if (!probe.equals(decrypt(encrypt(probe, publicKey), privateKey))) {
+            byte[] probe = "dataease:rsa:startup-check".getBytes(StandardCharsets.UTF_8);
+            Cipher cipher = Cipher.getInstance("RSA/ECB/OAEPPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, publicKey, TRANSPORT_OAEP);
+            byte[] encrypted = cipher.doFinal(probe);
+            cipher.init(Cipher.DECRYPT_MODE, privateKey, TRANSPORT_OAEP);
+            if (!MessageDigest.isEqual(probe, cipher.doFinal(encrypted))) {
                 throw new GeneralSecurityException("RSA key pair mismatch");
             }
             int bits = ((RSAKey) publicKey).getModulus().bitLength();
