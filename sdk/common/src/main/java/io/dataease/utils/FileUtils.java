@@ -10,8 +10,16 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.*;
 import java.nio.channels.FileChannel;
+import java.nio.file.DirectoryStream;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributeView;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -210,13 +218,93 @@ public class FileUtils {
         }
     }
 
-    public static void deleteFile(String path) {
-        File file = new File(path);
-        if (file.exists()) {
-            if (file.isDirectory()) {
-                Arrays.stream(file.listFiles()).forEach(item -> deleteFile(item.getAbsolutePath()));
+    /**
+     * 仅清理受信业务目录下的单个普通文件。目录及其上级须由服务控制，不允许外部写入或替换。
+     * 清理失败不覆盖调用方的业务异常。
+     */
+    public static void deleteRegularFile(String directory, String fileName) {
+        if (StringUtils.isBlank(directory) || StringUtils.isBlank(fileName)
+                || ".".equals(fileName) || "..".equals(fileName) || fileName.indexOf('/') >= 0
+                || fileName.indexOf('\\') >= 0 || fileName.indexOf(':') >= 0 || containsControlCharacter(fileName)) {
+            LogUtil.warn("Rejected invalid file cleanup name or directory");
+            return;
+        }
+        try {
+            Path configured = Path.of(directory).toAbsolutePath();
+            Path root = configured.normalize();
+            Path target = root.resolve(fileName).normalize();
+            if (root.getParent() == null || !root.equals(target.getParent())
+                    || !Files.readAttributes(root, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).isDirectory()
+                    || (!root.equals(configured) && !Files.isSameFile(configured, root))) {
+                LogUtil.warn("Rejected file cleanup outside the configured directory");
+                return;
             }
-            file.delete();
+            try (DirectoryStream<Path> stream = Files.newDirectoryStream(root)) {
+                if (stream instanceof SecureDirectoryStream<Path> secure) {
+                    Path name = target.getFileName();
+                    BasicFileAttributeView view = secure.getFileAttributeView(name, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+                    if (view.readAttributes().isRegularFile()) {
+                        secure.deleteFile(name);
+                        return;
+                    }
+                } else if (Files.readAttributes(target, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).isRegularFile()) {
+                    Files.delete(target);
+                    return;
+                }
+                LogUtil.warn("Rejected non-regular file during cleanup");
+            }
+        } catch (NoSuchFileException ignored) {
+            // 已清理。
+        } catch (IOException | RuntimeException e) {
+            LogUtil.warn("File cleanup failed: {}", e.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * @deprecated 仅为调用方已确认可信的历史路径保留。单文件清理使用 {@link #deleteRegularFile(String, String)}。
+     */
+    @Deprecated(forRemoval = false)
+    public static void deleteFile(String path) {
+        if (StringUtils.isBlank(path)) return;
+        try {
+            Path input = Path.of(path);
+            if (input.getFileName() == null || ".".equals(input.getFileName().toString())) return;
+            for (Path part : input) {
+                if ("..".equals(part.toString())) return;
+            }
+            Path target = input.toAbsolutePath().normalize();
+            if (target.getParent() == null) return;
+            for (Path parent = target.getParent(); parent != null; parent = parent.getParent()) {
+                if (Files.isSymbolicLink(parent)) return;
+            }
+            if (Files.isSymbolicLink(target)) return;
+            // 默认不跟随符号链接，目录内链接仅删除链接本身。
+            Files.walkFileTree(target, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                    if (!file.equals(target) || attrs.isRegularFile()) {
+                        Files.deleteIfExists(file);
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFileFailed(Path file, IOException failure) throws IOException {
+                    if (failure instanceof NoSuchFileException) return FileVisitResult.CONTINUE;
+                    throw failure;
+                }
+
+                @Override
+                public FileVisitResult postVisitDirectory(Path dir, IOException failure) throws IOException {
+                    if (failure != null) throw failure;
+                    Files.deleteIfExists(dir);
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (NoSuchFileException ignored) {
+            // 已清理。
+        } catch (IOException | RuntimeException e) {
+            LogUtil.warn("Legacy file cleanup failed: {}", e.getClass().getSimpleName());
         }
     }
 

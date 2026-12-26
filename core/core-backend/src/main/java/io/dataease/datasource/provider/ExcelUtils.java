@@ -218,7 +218,7 @@ public class ExcelUtils {
                     if (sheet.getDeTableName().equalsIgnoreCase(datasourceRequest.getTable())) {
                         List<TableField> tableFields = sheet.getFields();
                         String suffix = fileNames.get("fileName").substring(fileNames.get("fileName").lastIndexOf(".") + 1);
-                        try (InputStream inputStream = new FileInputStream(path + fileNames.get("tranName"))) {
+                        try (InputStream inputStream = new FileInputStream(Path.of(path, fileNames.get("tranName")).toFile())) {
                             if (StringUtils.equalsIgnoreCase(suffix, "csv")) {
                                 BufferedReader reader = csvReader(inputStream);
                                 readCsvRecord(reader);//去掉表头
@@ -231,7 +231,7 @@ public class ExcelUtils {
                 }
             } finally {
                 if (StringUtils.isNotEmpty(fileNames.get("tranName"))) {
-                    FileUtils.deleteFile(path + fileNames.get("tranName"));
+                    FileUtils.deleteRegularFile(path, fileNames.get("tranName"));
                 }
             }
         } else {
@@ -312,7 +312,7 @@ public class ExcelUtils {
                     if (sheet.getDeTableName().equalsIgnoreCase(datasourceRequest.getTable())) {
                         String suffix = fileNames.get("fileName").substring(fileNames.get("fileName").lastIndexOf(".") + 1);
                         List<String> expectedColumns = checkedFieldNames(sheet.getFields());
-                        Path localFile = Path.of(path + fileNames.get("tranName"));
+                        Path localFile = Path.of(path, fileNames.get("tranName"));
                         try (InputStream inputStream = prepareExcelStream(localFile, suffix)) {
                             consumeSheetBatches(sheet.getTableName(), suffix, inputStream, columnCount, batchSize, includeColumnIndexes, expectedColumns, consumer);
                         }
@@ -320,7 +320,7 @@ public class ExcelUtils {
                 }
             } finally {
                 if (StringUtils.isNotEmpty(fileNames.get("tranName"))) {
-                    FileUtils.deleteFile(path + fileNames.get("tranName"));
+                    FileUtils.deleteRegularFile(path, fileNames.get("tranName"));
                 }
             }
         } else {
@@ -800,7 +800,7 @@ public class ExcelUtils {
             throw e;
         } finally {
             if (StringUtils.isNotEmpty(fileNames.get("tranName"))) {
-                FileUtils.deleteFile(path + fileNames.get("tranName"));
+                FileUtils.deleteRegularFile(path, fileNames.get("tranName"));
             }
         }
     }
@@ -824,7 +824,8 @@ public class ExcelUtils {
         } catch (RuntimeException | FileNotFoundException e) {
             throw io.dataease.exception.RemoteFileErrors.classify(e);
         }
-        try (FileInputStream fileInputStream = new FileInputStream(path + fileNames.get("tranName"))) {
+        Path localFile = Path.of(path, fileNames.get("tranName"));
+        try (FileInputStream fileInputStream = new FileInputStream(localFile.toFile())) {
             String remoteName = fileNames.get("tranName").toLowerCase(Locale.ROOT);
             if (!remoteName.endsWith(".csv") && !remoteName.endsWith(".xls") && !remoteName.endsWith(".xlsx")) {
                 throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_unsupported_file_format");
@@ -839,7 +840,7 @@ public class ExcelUtils {
                 excelSheetData.setLastUpdateTime(System.currentTimeMillis());
                 excelSheetData.setTableName(excelSheetData.getExcelLabel());
                 excelSheetData.setDeTableName("excel_" + excelSheetData.getExcelLabel() + "_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10));
-                excelSheetData.setPath(path + fileNames.get("tranName"));
+                excelSheetData.setPath(localFile.toString());
                 excelSheetData.setSheetId(UUID.randomUUID().toString());
                 excelSheetData.setSheetExcelId(fileNames.get("tranName").split("\\.")[0]);
                 excelSheetData.setFileName(fileNames.get("fileName"));
@@ -866,7 +867,7 @@ public class ExcelUtils {
                     }
                 }
                 long size = 0;
-                File file = new File(path + fileNames.get("tranName"));
+                File file = localFile.toFile();
                 String unit = "B";
                 if (file.length() / 1024 == 0) {
                     size = file.length();
@@ -885,7 +886,7 @@ public class ExcelUtils {
             ExcelFileData excelFileData = new ExcelFileData();
             excelFileData.setExcelLabel(fileNames.get("fileName").split("\\.")[0]);
             excelFileData.setId(fileNames.get("tranName").split("\\.")[0]);
-            excelFileData.setPath(path + fileNames.get("tranName"));
+            excelFileData.setPath(localFile.toString());
             excelFileData.setSheets(returnSheetDataList);
             return excelFileData;
         } catch (IOException e) {
@@ -893,7 +894,7 @@ public class ExcelUtils {
             return null;
         } finally {
             if (!Boolean.TRUE.equals(remoteExcelRequest.getPersist())) {
-                FileUtils.deleteFile(path + fileNames.get("tranName"));
+                FileUtils.deleteRegularFile(path, fileNames.get("tranName"));
             }
         }
     }
@@ -948,7 +949,7 @@ public class ExcelUtils {
         try {
             validateRemoteWorkbook(java.nio.file.Path.of(path, fileNames.get("tranName")));
         } catch (IOException e) {
-            FileUtils.deleteFile(path + fileNames.get("tranName"));
+            FileUtils.deleteRegularFile(path, fileNames.get("tranName"));
             throw io.dataease.exception.RemoteFileErrors.parse(e);
         }
         return fileNames;
@@ -1607,7 +1608,7 @@ public class ExcelUtils {
             DEException.throwException(Translator.get("i18n_unsupported_file_format"));
         }
         String tranName = UUID.randomUUID().toString() + "." + suffix;
-        String localFilePath = path + tranName;
+        Path localFilePath = Path.of(path, tranName);
         fileNames.put("fileName", filePath);
         fileNames.put("tranName", tranName);
 
@@ -1633,14 +1634,13 @@ public class ExcelUtils {
                 active.set(raw);
                 transfer.checkLength(conn.getContentLengthLong());
                 try (InputStream input = transfer.wrap(raw);
-                     OutputStream output = new FileOutputStream(localFilePath)) {
+                     OutputStream output = Files.newOutputStream(localFilePath)) {
                     input.transferTo(output);
                 }
             }
 
         } catch (IOException e) {
-            try { java.nio.file.Files.deleteIfExists(java.nio.file.Path.of(localFilePath)); }
-            catch (IOException cleanup) { e.addSuppressed(cleanup); }
+            FileUtils.deleteRegularFile(path, tranName);
             if (StringUtils.containsIgnoreCase(e.getMessage(), "Invalid username/password")) {
                 throw DEException.of(io.dataease.exception.ErrorCategory.UPSTREAM, "i18n_ftp_invalid_credentials").causedBy(e);
             }
