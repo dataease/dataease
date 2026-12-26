@@ -129,9 +129,7 @@ def main():
             *[path for path in libraries if path.is_dir()], boot,
             *(root/'sdk').glob('**/target/classes'), *(root/'de-xpack').glob('**/target/classes'), *libraries,
         ]))
-        product_only = {'AiBaseService.java'}
-        sources = [file for file in (root/'core/core-backend/src/main/java/io/dataease/ai').rglob('*.java')
-                   if file.name not in product_only]
+        sources = list((root/'core/core-backend/src/main/java/io/dataease/ai').rglob('*.java'))
         sources.extend((root/'sdk/api/api-base/src/main/java/io/dataease/api/ai').rglob('*.java'))
         license_source = args.license_source or root.parent / 'dataease-license-sdk'
         sources.append(license_source / 'src/main/java/io/dataease/license/utils/CommunityIdentityPolicy.java')

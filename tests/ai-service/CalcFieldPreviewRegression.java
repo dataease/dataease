@@ -353,6 +353,9 @@ public final class CalcFieldPreviewRegression {
         });
         ReflectionTestUtils.setField(compiler, "datasetCacheManage", new DatasetCacheManage() {
             @Override public List<String> getCachedTablesByDatasource(Long id) { return List.of("events"); }
+            @Override public List<String> getCachedFieldsByTable(Long id, String table) {
+                return List.of("amount", "mode", "ignored", "private_code");
+            }
         });
         var draft = new DatasetGroupInfoDTO();
         draft.setIsCross(false);
@@ -705,7 +708,7 @@ public final class CalcFieldPreviewRegression {
         for (boolean cross : List.of(false, true)) {
             var meta = new SQLMeta();
             Table2SQLObj.table2sqlobj(meta, null, "(SELECT amount, text_amount FROM orders)", cross);
-            Field2SQLObj.field2sqlObj(meta, fields, fields, cross, sources, null, null, null, false);
+            Field2SQLObj.field2sqlObj(meta, fields, fields, cross, sources, null, null, null);
             Order2SQLObj.getOrders(meta, List.of(sort), fields, cross, sources, null, null, null);
             WhereTree2Str.transFilterTrees(meta, List.of(permission), fields, cross, sources, null, null, null);
             String query = SQLProvider.createQuerySQLWithLimit(meta, false, false, false, 0, 4);

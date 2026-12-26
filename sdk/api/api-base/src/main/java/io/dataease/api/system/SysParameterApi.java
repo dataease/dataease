@@ -2,8 +2,6 @@ package io.dataease.api.system;
 
 import com.github.xiaoymin.knife4j.annotations.ApiSupport;
 import io.dataease.api.system.request.OnlineMapEditor;
-import io.dataease.api.system.request.SQLBotConfigCreator;
-import io.dataease.api.system.vo.SQLBotConfigVO;
 import io.dataease.api.system.vo.SettingItemVO;
 import io.dataease.api.system.vo.ShareBaseVO;
 import io.dataease.auth.DeApiPath;
@@ -76,14 +74,4 @@ public interface SysParameterApi {
     @GetMapping("/i18nOptions")
     @Operation(summary = "查询自定义国际化选项")
     Map<String, String> i18nOptions();
-
-    // V3 暂时禁用 SQLBot，保留实现但不注册 HTTP 路由。
-    // @GetMapping("/sqlbot")
-    @Operation(summary = "查询sqlbot嵌入配置")
-    SQLBotConfigVO sqlBotConfig();
-
-    // @PostMapping("/sqlbot")
-    @Operation(summary = "查询sqlbot嵌入配置")
-    void saveSqlBotConfig(@RequestBody SQLBotConfigCreator configVO);
-
 }

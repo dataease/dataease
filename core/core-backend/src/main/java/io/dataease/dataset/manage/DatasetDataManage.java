@@ -229,7 +229,7 @@ public class DatasetDataManage {
         Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
         Long target = fieldId == null ? datasetGroupInfoDTO.getPreviewFieldId() : fieldId;
         boolean aggregatePlaceholder = Field2SQLObj.field2sqlObj(sqlMeta, fields, fields, crossDs, dsMap,
-                Utils.getParams(fields), null, pluginManage, false, target);
+                Utils.getParams(fields), null, pluginManage, target);
         WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, fields, crossDs, dsMap, Utils.getParams(fields), null, pluginManage);
         Order2SQLObj.getOrders(sqlMeta, datasetGroupInfoDTO.getSortFields(), fields, crossDs, dsMap, Utils.getParams(fields), null, pluginManage);
         String querySQL;

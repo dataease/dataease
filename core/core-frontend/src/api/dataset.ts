@@ -332,10 +332,6 @@ export const listFieldsWithPermissions = (datasetId: number) => {
   })
 }
 
-export const copilotFields = (datasetId: number) => {
-  return request.post({ url: '/datasetField/copilotFields/' + datasetId })
-}
-
 export const saveRowPermission = (data = {}) => {
   return request.post({ url: '/dataset/rowPermissions/save', data })
 }

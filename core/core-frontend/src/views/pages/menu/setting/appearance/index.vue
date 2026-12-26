@@ -483,31 +483,26 @@ const rules = reactive<FormRules>({
 
 const topForm = reactive<{
   help: string
-  showAi: string
   showDoc: string
   showAbout: string
 }>({
   help: 'https://docs.fit2cloud.com/dataease/',
-  showAi: '0',
   showDoc: '0',
   showAbout: '0'
 })
 
 const defaultTopForm = reactive<{
   help: string
-  showAi: string
   showDoc: string
   showAbout: string
 }>({
   help: 'https://docs.fit2cloud.com/dataease/',
-  showAi: '0',
   showDoc: '0',
   showAbout: '0'
 })
 
 const topRules = reactive<FormRules>({
   help: [{ required: true, message: t('system.the_help_document'), trigger: 'blur' }],
-  showAi: [{ required: true, message: t('system.assistant'), trigger: 'change' }],
   showDoc: [
     {
       required: true,

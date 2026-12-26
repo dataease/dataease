@@ -57,10 +57,6 @@ quartz:
 dataease:
   version: '@project.version@'
   login_timeout: 2880
-  sqlbot:
-    encrypt: false
-    log: false
-    ds-id-fixed: false
   xpack-front-distributed: true
   origin-list: http://localhost:8080
   apisix-api:
