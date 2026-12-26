@@ -42,3 +42,17 @@ java -cp "/tmp/tapd-1077734-classes:$ticket_test_cp" io.dataease.share.manage.Re
 ```
 
 预期 38 项断言通过。该测试不证明 Spring 事务回滚、真实权限服务或并发刷新正确；这些需要隔离业务环境补充验证。
+
+## Ticket 保存响应回归
+
+在上述后端 classpath 中加入与 Spring MVC 同版本的 spring-test。使用真实控制器和响应包装器，以管理层替身记录保存次数。检查默认、通配和 JSON 请求返回单层 JSON 并保留 Ticket 原值，只有 HTML、XML 或纯文本可接受时返回 406 且不保存。此用例不启动网关或数据库。
+
+```sh
+ticket_mvc_out="$(mktemp -d)"
+javac -proc:none -cp "$ticket_test_cp" -d "$ticket_mvc_out" \
+  sdk/api/api-base/src/main/java/io/dataease/api/xpack/share/ShareTicketApi.java \
+  sdk/common/src/main/java/io/dataease/result/ResultResponseBodyAdvice.java \
+  core/core-backend/src/main/java/io/dataease/share/server/ShareTicketServer.java \
+  tests/ticket-refresh/TicketResponseRegression.java
+java -cp "$ticket_mvc_out:$ticket_test_cp" io.dataease.share.manage.TicketResponseRegression
+```
