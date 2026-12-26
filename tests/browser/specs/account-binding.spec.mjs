@@ -1326,7 +1326,6 @@ test("normal OAuth2 login uses its own state and removes stale PKCE parameters",
   const storage = await page.evaluate(() => ({ ...localStorage }));
   const saved = JSON.parse(storage["de-oauth2-authorization:" + state]);
   expect(saved).toEqual({
-    codeKey: "code",
     encryptedNonce: expect.stringMatching(/^v2\.[A-Za-z0-9+/]+=*$/),
     expiresAt: expect.any(Number),
   });
@@ -1343,7 +1342,7 @@ test("normal OAuth2 login uses its own state and removes stale PKCE parameters",
   ).toBe(false);
 });
 
-async function oauthAuthorization(page, state) {
+async function oauthAuthorization(page, state, codeKey = "custom_code") {
   await page.route("**/oauth2/auth", (route) =>
     route.fulfill({
       json: {
@@ -1351,7 +1350,7 @@ async function oauthAuthorization(page, state) {
         data: {
           state,
           authEndpoint: "https://identity.example.test/auth",
-          codeKey: "custom_code",
+          codeKey,
           clientId: "login-client",
           scope: "openid",
           redirectUri: "http://127.0.0.1:4203/",
@@ -1406,12 +1405,15 @@ test("OAuth2 rejects old, expired and cancelled transactions without exchanging 
       const old = await rejected("code");
       await api.prepareOauth2Login();
       const saved = JSON.parse(localStorage.getItem(key));
+      localStorage.setItem(key, JSON.stringify({ ...saved, codeKey: 123 }));
+      const invalidName = await rejected("code");
       localStorage.setItem(key, JSON.stringify({ ...saved, expiresAt: 1 }));
       const expired = await rejected("code");
       await api.prepareOauth2Login();
       const cancelled = await rejected("");
       return {
         old,
+        invalidName,
         expired,
         cancelled,
         oauth: !!localStorage.getItem("de-platform-login:9"),
@@ -1422,6 +1424,7 @@ test("OAuth2 rejects old, expired and cancelled transactions without exchanging 
   );
   expect(records).toEqual({
     old: true,
+    invalidName: true,
     expired: true,
     cancelled: true,
     oauth: false,
@@ -1484,16 +1487,21 @@ test("mobile OAuth2 cancellation removes the pending authorization", async ({
   await expect.poll(saved).toBe(false);
 });
 
-for (const mobile of [false, true]) {
+for (const [mobile, codeKey] of [
+  [false, "custom_code"],
+  [true, "custom_code"],
+  [false, "code"],
+  [true, "null"],
+]) {
   test(`OAuth2 ${
     mobile ? "mobile" : "PC"
-  } exchanges once and keeps the platform ticket in memory`, async ({
+  } exchanges once with codeKey=${codeKey} and keeps the platform ticket in memory`, async ({
     page,
   }) => {
     await fixture(page);
     const state = "fit2clouddeoauth2" + "A".repeat(43);
     const key = "de-oauth2-authorization:" + state;
-    await oauthAuthorization(page, state);
+    await oauthAuthorization(page, state, codeKey);
     const auth = page.waitForRequest("**/oauth2/auth");
     await page.goto("/");
     await expect(page.locator(".account-binding")).toBeVisible();
@@ -1525,8 +1533,9 @@ for (const mobile of [false, true]) {
     const final = page.waitForRequest("**/login/platformLogin/9", {
       timeout: 5000,
     });
+    const param = codeKey === "custom_code" ? codeKey : "code";
     await page.goto(
-      `/?state=${state}&custom_code=mock-code${
+      `/?state=${state}&${param}=mock-code${
         mobile ? "&mobile-login" : ""
       }#/login`
     );

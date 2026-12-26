@@ -9,7 +9,7 @@ const TTL = 5 * 60 * 1000
 
 interface PendingAuthorization {
   encryptedNonce: string
-  codeKey: string
+  codeKey?: string
   expiresAt: number
 }
 
@@ -52,7 +52,7 @@ const pending = (state: string): PendingAuthorization | null => {
     const value = JSON.parse(localStorage.getItem(PREFIX + state) || 'null')
     if (
       value?.expiresAt > Date.now() &&
-      typeof value.codeKey === 'string' &&
+      (value.codeKey === undefined || typeof value.codeKey === 'string') &&
       typeof value.encryptedNonce === 'string' &&
       /^v2\.[A-Za-z0-9+/]+=*$/.test(value.encryptedNonce) &&
       !value.headers
@@ -83,11 +83,14 @@ export const prepareOauth2Login = async (): Promise<string> => {
   const data = res.data as Authorization
   if (!data || !STATE.test(data.state)) throw new Error('Invalid OAuth2 authorization')
   const url = oauth2AuthorizationUrl(data)
+  // Only a custom callback parameter name needs to survive the redirect.
+  const name = data.codeKey
+  if (name != null && typeof name !== 'string') throw new Error('Invalid OAuth2 callback parameter')
   localStorage.setItem(
     PREFIX + data.state,
     JSON.stringify({
       encryptedNonce,
-      codeKey: normalizeOauth2CodeKey(data.codeKey),
+      codeKey: name && name !== 'code' && name !== 'null' ? name : undefined,
       expiresAt: Date.now() + TTL
     } satisfies PendingAuthorization)
   )
@@ -98,7 +101,8 @@ export const cancelOauth2Login = (state: string) => {
   if (STATE.test(state)) localStorage.removeItem(PREFIX + state)
 }
 
-export const oauth2CodeKey = (state: string): string => pending(state)?.codeKey || 'code'
+export const oauth2CodeKey = (state: string): string =>
+  normalizeOauth2CodeKey(pending(state)?.codeKey)
 
 export const exchangeOauth2Token = async (code: string, state: string) => {
   prunePlatformLogins()
