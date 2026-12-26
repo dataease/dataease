@@ -101,17 +101,7 @@ public class FontManage {
         if (coreFont != null) {
             coreFontRepository.deleteById(id);
             if (StringUtils.isNotEmpty(coreFont.getFileTransName())) {
-                try {
-                    File baseDir = new File(path).getCanonicalFile();
-                    File targetFile = new File(baseDir, coreFont.getFileTransName()).getCanonicalFile();
-                    String basePath = baseDir.getCanonicalPath();
-                    String targetPath = targetFile.getCanonicalPath();
-                    if (targetPath.equals(basePath) || targetPath.startsWith(basePath + File.separator)) {
-                        FileUtils.deleteFile(targetFile.getAbsolutePath());
-                    }
-                } catch (IOException e) {
-                    // skip invalid paths
-                }
+                FileUtils.deleteRegularFile(path, coreFont.getFileTransName());
             }
         }
     }
