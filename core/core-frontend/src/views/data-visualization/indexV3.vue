@@ -59,6 +59,7 @@ import ChartStyleBatchSet from '@/views/chart/components/editor/editor-style/Cha
 import CustomTabsSort from '@/custom-component/de-tabs/CustomTabsSort.vue'
 import { useEditorAuthoring } from '@/views/visualization/ai/useEditorAuthoring'
 import EditorAssistantButton from '@/views/visualization/ai/EditorAssistantButton.vue'
+import DragInfo from '@/components/visualization/common/DragInfo.vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { checkCanvasChange, findCopyResource } from '@/api/visualization/dataVisualization'
 import ComponentToolBarV3 from '@/components/data-visualization/ComponentToolBarV3.vue'
@@ -134,7 +135,7 @@ const canvasOut = ref(null)
 const canvasInner = ref(null)
 const leftSidebarRef = ref(null)
 const dvLayout = ref(null)
-const canvasCenterRef = ref(null)
+const canvasCenterRef = ref<HTMLElement>()
 const mainHeight = ref(300)
 const templateLoadError = ref(false)
 let isDragging = false // 标记是否在拖动
@@ -810,6 +811,10 @@ eventBus.on('tabSort', tabSort)
             </div>
           </div>
         </el-scrollbar>
+        <DragInfo
+          v-if="authoringReady && state.canvasInitStatus && !previewStatus && !componentData.length"
+          class="screen-assistant-entry"
+        />
         <ComponentToolBarV3 :class="{ 'preview-aside-x': previewStatus }"></ComponentToolBarV3>
       </main>
       <AiEditorPanel
@@ -817,6 +822,8 @@ eventBus.on('tabSort', tabSort)
         v-if="authoringMounted"
         v-show="authoringOpen"
         :visible="authoringOpen"
+        :page-stage="canvasCenterRef"
+        :dataset-tree="state.datasetTree"
         :key="authoringKey"
         :resource-id="authoringResourceId"
         canvas-type="dataV"

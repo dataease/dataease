@@ -19,14 +19,14 @@
 
 <script lang="ts" setup>
 import { inject } from 'vue'
-import { dashboardAssistantKey } from '@/views/visualization/ai/dashboardAssistant'
+import { editorAssistantKey } from '@/views/visualization/ai/editorAssistant'
 import AssistantMark from '@/assets/svg/icon_ai_filled.svg'
 import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { storeToRefs } from 'pinia'
 import { useI18n } from '@/hooks/web/useI18n'
 const { t } = useI18n()
-const assistant = inject(dashboardAssistantKey, undefined)
+const assistant = inject(editorAssistantKey, undefined)
 
 const dvMainStore = dvMainStoreWithOut()
 const { dvInfo, mobileInPc } = storeToRefs(dvMainStore)
@@ -67,6 +67,21 @@ const tips =
   line-height: 22px;
   text-align: center;
   color: rgba(100, 106, 115, 1);
+}
+
+.screen-assistant-entry {
+  // The guide sits above the zoomable screen. Only its button may intercept input.
+  z-index: 2;
+  pointer-events: none;
+
+  .tips-info {
+    color: #a6a6a6;
+  }
+
+  .start-assistant {
+    color: #91b3ff;
+    pointer-events: auto;
+  }
 }
 
 .start-assistant {

@@ -6,7 +6,8 @@ import { useUserStoreWithOut } from '@/store/modules/user'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import { chartQueryRetryKey } from '@/hooks/web/useChartDataLoader'
 import router from '@/router'
-import { dashboardAssistantKey } from './dashboardAssistant'
+import { editorAssistantKey } from './editorAssistant'
+import { provideInitialPageQueries } from './initialPageQueries'
 
 export function useEditorAuthoring() {
   const store = dvMainStoreWithOut()
@@ -20,14 +21,14 @@ export function useEditorAuthoring() {
     if (!ready.value) return
     if (!mounted.value && store.componentData.length) {
       // Keep the native sidebar in place while the lazy panel module loads. Collapsing it
-      // first resizes the dashboard twice and can interrupt the initial chart render.
+      // first resizes the canvas twice and can interrupt the initial chart render.
       const request = ++opening
       await import('./AiEditorPanel.vue')
       if (request !== opening || !ready.value) return
     }
     mounted.value = open.value = true
   }
-  provide(dashboardAssistantKey, { ready, show })
+  provide(editorAssistantKey, { ready, show })
   let launchOnReady = false
   const unsaved = shallowRef<{ resourceId: string; isCurrent: () => boolean }>()
   function bindUnsavedCanvas(pid: unknown, isCurrent: () => boolean) {
@@ -54,6 +55,7 @@ export function useEditorAuthoring() {
       user.proxyInfo?.proxyOid
     ])
   )
+  provideInitialPageQueries(key)
   const eligible = computed(
     () =>
       !!resourceId.value &&
