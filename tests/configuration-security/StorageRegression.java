@@ -3,6 +3,7 @@ import io.dataease.dao.auto.interceptor.EncryptDecryptConverter;
 import io.dataease.rsa.dao.entity.CoreRsa;
 import io.dataease.rsa.manage.RsaManage;
 import io.dataease.utils.CommonBeanFactory;
+import io.dataease.utils.EncryptUtils;
 import io.dataease.utils.RsaUtils;
 import org.springframework.context.support.StaticApplicationContext;
 
@@ -24,6 +25,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Separate JVMs prevent startup state, cached keys or an open connection from masking upgrade failures. */
 public class StorageRegression {
+    private static final String V2 = "de:enc:v2:";
     private static final String LONG_TEXT = "历史多块数据".repeat(40);
     private static final Base64.Encoder BASE64 = Base64.getEncoder();
 
@@ -72,9 +74,66 @@ public class StorageRegression {
         }
     }
 
+    private static void rejected(Runnable action) {
+        try {
+            action.run();
+            throw new AssertionError("Expected configuration rejection");
+        } catch (IllegalStateException expected) {
+            // Deliberately no legacy fallback for versioned records.
+        }
+    }
+
+    private static void verifyNewWrites(EncryptDecryptConverter converter) {
+        Regression.check(converter.convertToDatabaseColumn(null) == null);
+        Regression.check(converter.convertToEntityAttribute(null) == null);
+        String plain = "{\"name\":\"历史明文配置\"}";
+        Regression.check(plain.equals(converter.convertToEntityAttribute(plain)));
+        for (String value : List.of("", " ", plain, LONG_TEXT.repeat(128))) {
+            String encoded = converter.convertToDatabaseColumn(value);
+            Regression.check(encoded.startsWith(V2));
+            Regression.check(!encoded.equals(converter.convertToDatabaseColumn(value)));
+            Regression.check(value.equals(converter.convertToEntityAttribute(encoded)));
+            Regression.check(value.equals(EncryptUtils.tryDecryptWithCurrentKey(encoded)));
+        }
+        String stored = converter.convertToDatabaseColumn(plain);
+        byte[] damaged = Base64.getDecoder().decode(stored.substring(V2.length()));
+        damaged[damaged.length - 1] ^= 1;
+        for (String invalid : List.of("de:enc:v3:unknown", V2, V2 + "!", V2 + "AA==",
+                V2 + BASE64.encodeToString(damaged))) {
+            Regression.check(EncryptUtils.tryDecryptWithCurrentKey(invalid) == null);
+            rejected(() -> converter.convertToEntityAttribute(invalid));
+        }
+    }
+
+    // Leave the original row untouched. Re-save just one field in a copy and read both formats after restart.
+    private static void verifyMixedRow(Connection db, EncryptDecryptConverter converter,
+                                       List<String> original, boolean upgrade) throws Exception {
+        if (upgrade) {
+            try (var sql = db.createStatement()) {
+                sql.execute("create table mixed as select datasource, engine, sync_source, sync_log from fixture");
+            }
+            try (var update = db.prepareStatement("update mixed set datasource = ?")) {
+                String existing = converter.convertToEntityAttribute(original.get(4));
+                update.setString(1, converter.convertToDatabaseColumn(existing));
+                Regression.check(update.executeUpdate() == 1);
+            }
+        }
+        try (var sql = db.createStatement(); var row = sql.executeQuery("select * from mixed")) {
+            Regression.check(row.next());
+            for (int i = 1; i <= 4; i++) {
+                String stored = row.getString(i);
+                Regression.check(i == 1 ? stored.startsWith(V2) : stored.equals(original.get(i + 3)));
+                Regression.check(("历史配置-" + (i + 4)).equals(converter.convertToEntityAttribute(stored)));
+            }
+            Regression.check(!row.next());
+        }
+    }
+
     @SuppressWarnings("deprecation") // Explicit compatibility test for trusted historical ciphertext.
-    private static void verify(Connection db) throws Exception {
+    private static void verify(Connection db, boolean upgrade) throws Exception {
         var before = read(db);
+        rejected(() -> EncryptUtils.aesEncrypt("not initialized"));
+        rejected(() -> EncryptUtils.aesDecrypt(V2 + "AA=="));
         var stored = new CoreRsa();
         stored.setPublicKey(before.get(0));
         stored.setPrivateKey(before.get(1));
@@ -99,6 +158,8 @@ public class StorageRegression {
             Regression.denied(() -> RsaUtils.decryptStr(before.get(3)));
             Regression.check(LONG_TEXT.equals(RsaUtils.decryptStr(RsaUtils.encryptStr(LONG_TEXT))));
             Regression.check(before.subList(0, 3).equals(List.of(stored.getPublicKey(), stored.getPrivateKey(), stored.getAesKey())));
+            verifyNewWrites(converter);
+            verifyMixedRow(db, converter, before, upgrade);
             Regression.check(before.equals(read(db)));
         }
     }
@@ -109,7 +170,7 @@ public class StorageRegression {
         boolean seed = "seed".equals(args[2]);
         try (var db = DriverManager.getConnection("jdbc:h2:file:" + file + (seed ? "" : ";IFEXISTS=TRUE"))) {
             if (seed) seed(db, bits);
-            else verify(db);
+            else verify(db, "upgrade".equals(args[2]));
         }
         System.out.println("PASS: isolated H2 " + bits + " " + args[2]);
     }

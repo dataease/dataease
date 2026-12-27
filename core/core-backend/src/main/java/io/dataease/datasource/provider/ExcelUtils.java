@@ -140,22 +140,29 @@ public class ExcelUtils {
         return tableDescs;
     }
 
+    private static String excelConfigurationJson(String configuration) {
+        // JPA 已解密的配置和历史明文均为 JSON，只有原始密文需要解密。
+        if (configuration == null) {
+            return null;
+        }
+        String value = configuration.stripLeading();
+        if (value.startsWith("[") || value.startsWith("{")) {
+            return configuration;
+        }
+        return (String) EncryptUtils.aesDecrypt(configuration);
+    }
+
     public static Map<String, String> getTableNamesMap(String type, String configuration) throws DEException {
         Map<String, String> result = new HashMap<>();
         JsonNode rootNode = null;
-        // 兼容历史未加密信息
-        String sheets = configuration;
+        String json = excelConfigurationJson(configuration);
         try {
-            if (type.equalsIgnoreCase("ExcelRemote")) {
-                sheets = objectMapper.readTree(configuration).get("sheets").toString();
+            rootNode = objectMapper.readTree(json);
+            if (type.equalsIgnoreCase("ExcelRemote") && rootNode.isObject()) {
+                rootNode = rootNode.required("sheets");
             }
-            rootNode = objectMapper.readTree((String) EncryptUtils.aesDecrypt(sheets));
         } catch (Exception e) {
-            try {
-                rootNode = objectMapper.readTree(sheets);
-            } catch (Exception ex) {
-                DEException.throwException(ex);
-            }
+            DEException.throwException(e);
         }
         if (rootNode != null) {
             for (int i = 0; i < rootNode.size(); i++) {
@@ -166,21 +173,18 @@ public class ExcelUtils {
     }
 
     public static String getFileName(CoreDatasource datasource) throws DEException {
+        String configuration = excelConfigurationJson(datasource.getConfiguration());
         if (datasource.getType().equalsIgnoreCase("ExcelRemote")) {
-            ExcelConfiguration excelConfiguration = JsonUtil.parseObject(datasource.getConfiguration(), ExcelConfiguration.class);
+            ExcelConfiguration excelConfiguration = JsonUtil.parseObject(configuration, ExcelConfiguration.class);
             for (ExcelSheetData sheet : excelConfiguration.getSheets()) {
                 return sheet.getFileName();
             }
         }
         JsonNode rootNode = null;
         try {
-            rootNode = objectMapper.readTree((String) EncryptUtils.aesDecrypt(datasource.getConfiguration()));
+            rootNode = objectMapper.readTree(configuration);
         } catch (Exception e) {
-            try {
-                rootNode = objectMapper.readTree(datasource.getConfiguration());
-            } catch (Exception ex) {
-                DEException.throwException(ex);
-            }
+            DEException.throwException(e);
         }
         if (rootNode != null) {
             for (int i = 0; i < rootNode.size(); i++) {

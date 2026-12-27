@@ -439,7 +439,8 @@ public class Regression {
                 encryptedPaths.add(protectedPath);
             }
         }
-        check(encryptedPaths.size() == 19);
+        check(encryptedPaths.contains("/engine/getSchema"));
+        check(encryptedPaths.size() == 20);
         SensitiveRegression.run();
         EngineRegression.run();
         RsaRegression.run(root, temp);
