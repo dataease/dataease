@@ -7,7 +7,7 @@ import java.util.Currency;
 import java.util.Map;
 
 /** Number-format enums used by the native editor. These validate structured model output. */
-record NativeNumberFormat(int divisor, String language, String suffix) {
+record NativeNumberFormat(int divisor, String language, String suffix, Integer decimalCount) {
     private static final Map<Integer,String> CHINESE = Map.of(1, "", 1000, "千", 10000, "万", 1000000, "百万", 100000000, "亿");
     private static final Map<Integer,String> ENGLISH = Map.of(1, "", 1000, "K", 1000000, "M", 1000000000, "B");
 
@@ -21,15 +21,19 @@ record NativeNumberFormat(int divisor, String language, String suffix) {
     }
 
     static NativeNumberFormat read(JsonNode data) {
-        if (!data.isObject() || data.size() != 3 || !data.path("unit").isIntegralNumber()
+        var precision = data.get("decimalCount");
+        if (!data.isObject() || data.size() != (precision == null ? 3 : 4) || !data.path("unit").isIntegralNumber()
                 || !data.path("unit").canConvertToInt() || !data.path("suffix").isTextual()) throw invalid();
+        if (precision != null && (!precision.isIntegralNumber() || !precision.canConvertToInt()
+                || precision.intValue() < 0 || precision.intValue() > 10))
+            throw new InvalidAnswer("小数位数 decimalCount 必须是 0 到 10 的整数。未指定精度时请省略该项。");
         int unit = data.path("unit").intValue();
         String lang = data.path("unitLanguage").asText();
         String suffix = data.path("suffix").textValue();
         String magnitude = scales(lang).get(unit);
         if (magnitude == null || suffix.length() > 64 || suffix.chars().anyMatch(Character::isISOControl)
                 || unit != 1 && suffix.stripLeading().startsWith(magnitude)) throw invalid();
-        return new NativeNumberFormat(unit, lang, suffix);
+        return new NativeNumberFormat(unit, lang, suffix, precision == null ? null : precision.intValue());
     }
 
     String displayUnit() {
@@ -44,6 +48,15 @@ record NativeNumberFormat(int divisor, String language, String suffix) {
         if (!(divisor instanceof Number n) || n.doubleValue() != n.intValue()) return "";
         var magnitude = scales(language).get(n.intValue());
         return magnitude == null ? "" : magnitude + suffix;
+    }
+
+    // New chart bindings encode the scale in the unit string. Do not infer a
+    // conversion or a percentage from the display suffix of another chart.
+    static boolean plainUnit(String suffix) {
+        return !suffix.isBlank() && suffix.equals(suffix.strip()) && suffix.length() <= 32
+                && !suffix.contains("%") && !suffix.contains("％") && suffix.chars().noneMatch(Character::isISOControl)
+                && CHINESE.values().stream().noneMatch(scale -> !scale.isEmpty() && suffix.startsWith(scale))
+                && ENGLISH.values().stream().noneMatch(scale -> !scale.isEmpty() && suffix.startsWith(scale));
     }
 
     // The renderer supplies the magnitude. Native set operations can change the divisor

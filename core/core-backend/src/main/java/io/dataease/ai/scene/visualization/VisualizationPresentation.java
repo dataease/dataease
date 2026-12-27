@@ -27,7 +27,7 @@ final class VisualizationPresentation {
                 (STYLE_KINDS.contains(field.kind()) || STYLE_PROPS.contains(path.substring(path.lastIndexOf('/') + 1)));
     }
 
-    static ArrayNode styleChanges(JsonNode groups, Predicate<JsonNode> permitted) {
+    static ArrayNode styleChanges(JsonNode groups, Predicate<JsonNode> permitted, List<String> chartTitles) {
         require(groups != null && groups.isArray() && !groups.isEmpty() && groups.size() <= 384, "请返回非空的 changes。");
         var result = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
         for (var raw : groups) {
@@ -39,6 +39,17 @@ final class VisualizationPresentation {
                 continue;
             }
             var ids = group.path("ids");
+            if ("allCharts".equals(ids.textValue())) {
+                // Only an explicit request for the whole group expands. Keep subsets and exceptions intact.
+                var values = group.path("values");
+                require("set".equals(group.path("op").asText()) && "canvasViewInfo".equals(group.path("scope").asText())
+                        && values.isObject() && !values.isEmpty(), "allCharts 仅适用于统一图表标题样式。");
+                var paths = values.fieldNames();
+                while (paths.hasNext()) require(paths.next().startsWith("/customStyle/text/"), "请单独指定非标题样式的组件。");
+                var aliases = group.arrayNode();
+                chartTitles.forEach(aliases::add);
+                ids = aliases;
+            }
             require(!group.has("id") && ids.isArray() && !ids.isEmpty() && ids.size() <= 128, "按同类组件分组，提供 ids。");
             for (var id : ids) {
                 require(id.isTextual() && result.size() < 384, "组件编号或分组数量无效。");

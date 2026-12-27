@@ -1,6 +1,7 @@
 package io.dataease.ai.scene.visualization;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Dataset;
@@ -47,6 +48,33 @@ final class VisualizationComposition {
     void resolve(ObjectNode values, String path) {
         String type = types.get(values.path(path).textValue());
         if (type != null) values.put(path, type);
+    }
+
+    // Switching an existing chart already updates its component in the native editor.
+    // Only fold an exact mirror of a view change. A standalone component write,
+    // additional properties and unknown targets still go through normal validation.
+    void foldMirroredTypes(JsonNode changes) {
+        if (!(changes instanceof ArrayNode rows) || rows.size() > 384) return;
+        var views = new HashMap<String, String>();
+        for (var row : rows) {
+            if (!"set".equals(row.path("op").textValue()) || !"canvasViewInfo".equals(row.path("scope").textValue())) continue;
+            var type = row.path("values").path("/type").textValue();
+            if (row.path("id").isTextual() && labels.containsKey(type)) views.put(row.get("id").textValue(), type);
+        }
+        if (views.isEmpty()) return;
+        for (int i = rows.size() - 1; i >= 0; i--) {
+            var row = rows.get(i);
+            if (row.size() != 4 || !"set".equals(row.path("op").textValue())
+                    || !"componentData".equals(row.path("scope").textValue()) || !row.path("id").isTextual()
+                    || !(row.get("values") instanceof ObjectNode values) || !values.has("/innerType")) continue;
+            var expected = views.get(row.get("id").textValue());
+            if (expected == null) continue;
+            var mirror = values.path("/innerType").textValue();
+            if (!expected.equals(types.getOrDefault(mirror, mirror)))
+                throw new InvalidAnswer("同一图表的类型不一致。修改原图只在 canvasViewInfo 中设置 /type。");
+            values.remove("/innerType");
+            if (values.isEmpty()) rows.remove(i);
+        }
     }
 
     static void normalizeNewChart(ObjectNode values) {

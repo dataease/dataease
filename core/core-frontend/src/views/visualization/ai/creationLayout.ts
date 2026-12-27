@@ -1,5 +1,5 @@
 import type { AuthoringCanvasType, AuthoringPlan } from '@/api/visualization/authoringTypes'
-import type { CreationBands, Tile } from './creationGeometry'
+import { queryFieldWidth, type CreationBands, type Tile } from './creationGeometry'
 import { dashboardCreationLayout } from './dashboardCreationLayout'
 import { screenCreationLayout } from './screenCreationLayout'
 
@@ -89,7 +89,7 @@ export function creationLayout(
   }
   const bands: CreationBands = {
     rows: [...rows.entries()].sort(([a], [b]) => a - b).map(([, tiles]) => tiles),
-    queries: plan.queries.length,
+    queryWidths: plan.queries.map(q => queryFieldWidth(q.title, q.control === 'date-range')),
     floating
   }
   if (!bands.rows.length) return

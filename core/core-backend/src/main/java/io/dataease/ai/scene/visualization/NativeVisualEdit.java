@@ -3,6 +3,7 @@ package io.dataease.ai.scene.visualization;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
 import org.springframework.core.io.ClassPathResource;
@@ -285,6 +286,29 @@ final class NativeVisualEdit {
         return values;
     }
 
+    // Seed only a new, single metric with the unanimous unscaled unit of at
+    // least two authorized peers. An explicit unit (including "") takes priority.
+    void inheritMetricUnit(JsonNode binding) {
+        var metrics = binding.path("metrics");
+        if (!metrics.isArray() || metrics.size() != 1 || !(metrics.get(0) instanceof ObjectNode metric)
+                || metric.has("unit") || metric.has("percentPoints") || !metric.path("fieldId").isTextual()
+                || !binding.path("datasetId").isTextual() || !metric.path("aggregation").isTextual()) return;
+        String field = metric.path("fieldId").textValue(), dataset = binding.path("datasetId").textValue();
+        String aggregation = metric.path("aggregation").textValue();
+        String unit = null;
+        int matches = 0;
+        for (var peer : metricDisplays.values()) {
+            var chart = components.get(peer.id());
+            if (!dataset.equals(bindings.datasetAlias(chart.datasetId())) || !field.equals(bindings.fieldAlias(peer.fieldId()))
+                    || !aggregation.equals(chart.axes().get("/yAxis").getFirst().aggregation())) continue;
+            if (!(peer.divisor() instanceof Number divisor) || divisor.doubleValue() != 1
+                    || !NativeNumberFormat.plainUnit(peer.suffix()) || unit != null && !unit.equals(peer.suffix())) return;
+            unit = peer.suffix();
+            matches++;
+        }
+        if (matches >= 2) metric.put("unit", unit);
+    }
+
     private void index(String scope, NativeItem item, Map<String, Object> values) {
         String id = item == null ? null : item.id();
         var accepted = new LinkedHashMap<String, Cell>();
@@ -373,7 +397,7 @@ final class NativeVisualEdit {
             String scope = query ? COMPONENT : VIEW;
             catalog.get(new Target(scope, item.id())).forEach((path, cell) -> {
                 if (filters ? !query || !(NativeChartBindings.CONDITIONS.equals(path) || QUERY_DESCRIPTION.matcher(path).matches())
-                        : !NativeJumpRules.INTERACTIONS.contains(path)) return;
+                        : !VisualizationTaskPlanner.interactionPath(open, path)) return;
                 values.put(path, NativeJumpRules.RULES.equals(path) ? jumpSources.getOrDefault(item.id(), Map.of()).get("rules")
                         : bindings.convert(scope, path, cell.current(), true, this::dialogueId));
             });
@@ -542,6 +566,14 @@ final class NativeVisualEdit {
         var paths = change.path("values").fieldNames();
         while (paths.hasNext()) if (!permitted.containsKey(paths.next())) return false;
         return true;
+    }
+
+    private List<String> writableChartTitles() {
+        return items.values().stream()
+                .filter(item -> "UserView".equals(item.kind()) && writable(item.id()))
+                .filter(item -> catalog.getOrDefault(new Target(VIEW, item.id()), Map.of()).values().stream()
+                        .anyMatch(cell -> "title".equals(cell.field().group()) && VisualizationPresentation.style(cell.field())))
+                .map(item -> modelIds.get(item.id())).toList();
     }
 
     private Map<String,Object> presentationContext(Map<String,Object> data) {
@@ -792,6 +824,8 @@ final class NativeVisualEdit {
                 && node.path("revision").isTextual() && modelRevision.equals(node.path("revision").textValue()),
                 "Return v=1 and revision=\"" + modelRevision + "\".");
         var status = node.path("status").asText("");
+        if (VisualizationTaskPlanner.followUpStyle(open))
+            response(!"unchanged".equals(status), "请用 propose 给出目标组件和要求的样式值，由编辑器逐项比较，即使已有值相同也提供。");
         if ("rebind".equals(specialist()) && "propose".equals(status)) {
             var agent = rebinding();
             var changes = agent.withVerifiedFields(validateChanges(agent.changes(node), true));
@@ -826,8 +860,12 @@ final class NativeVisualEdit {
         List<NativeRead> reads = null;
         List<String> questions = List.of(), advice = List.of();
         if (status.equals("propose")) {
-            if ("style".equals(specialist())) body = VisualizationPresentation.styleChanges(body, this::styleChange);
+            if ("style".equals(specialist()))
+                body = VisualizationPresentation.styleChanges(body, this::styleChange, writableChartTitles());
             response(body.isArray() && !body.isEmpty() && body.size() <= 384, "Provide a nonempty, bounded changes list.");
+            if (filterSpecialist())
+                new NativeFilterSuggestions(open, bindings.sources(), List.copyOf(denied))
+                        .expandAllTargets(body, bindings::datasetAlias, this::dialogueId);
             var proposed = new ArrayList<NativeChange>();
             String formattedUnit = null;
             // An explicit chart/layer name takes priority regardless of operation order.
@@ -1067,6 +1105,8 @@ final class NativeVisualEdit {
         bindings.validate(result, chartSources, chartTypes, conditionValues, originalFilters);
         NativeMobileLayout.validate(items.values().stream().filter(item -> !removed.contains(item.id())).toList(), result);
         validateGeometry(writes, removed, result, layers, order);
+        boolean deferStyle = modelOutput && "compose".equals(specialist()) && VisualizationTaskPlanner.requested(open, "style");
+        boolean verifyStyle = modelOutput && VisualizationTaskPlanner.followUpStyle(open);
         // Finish all indexed writes before comparing against the draft and binding the native receipt.
         for (var entry : writes.entrySet()) {
             var cells = catalog.get(entry.getKey());
@@ -1081,6 +1121,12 @@ final class NativeVisualEdit {
             // A newly enabled item is appended automatically unless the complete mobile rectangle survives.
             boolean addingMobile = Boolean.TRUE.equals(entry.getValue().get("/inMobile"))
                     && Boolean.FALSE.equals(cells.get("/inMobile").current());
+            // Give the style step the original values. Otherwise a content step that
+            // repeats a font change makes the requested follow-up look like a no-op.
+            if (deferStyle) paths.removeIf(path -> VisualizationPresentation.style(cells.get(path).field()));
+            // Keep validated desired values in the signed follow-up. The native writer
+            // skips equal values, but the preceding edits still need a complete receipt.
+            if (verifyStyle) continue;
             entry.getValue().entrySet().removeIf(field -> !NativeJumpRules.RULES.equals(field.getKey())
                     && !(addingMobile && Set.of("/mx","/my","/mSizeX","/mSizeY").contains(field.getKey()))
                     && Objects.equals(normalized(cells.get(field.getKey()).current()), field.getValue()));

@@ -16,6 +16,8 @@ import static io.dataease.ai.scene.visualization.NativeChartBindings.CONDITIONS;
 
 /** Candidate identities come from authorized metadata and the current editor layer. No business rows are needed. */
 final class NativeFilterSuggestions {
+    private static final int DIRECTORY_LIMIT = 12;
+    private static final int ALTERNATIVE_LIMIT = 5;
     private static final Set<Integer> CONTROL_CODES = Set.of(0, 1, 2, 5, 7, 8, 22);
     private static final Set<String> STATIC = Set.of("rich-text", "picture-group", "VQuery");
     private record QueryIntent(String mode, String scope, String datasetId, Set<String> charts, List<String> fieldNames) {
@@ -32,7 +34,11 @@ final class NativeFilterSuggestions {
             return queries.isEmpty() ? QueryIntent.DEFAULT : queries.get(index);
         }
     }
-    private record Candidate(FilterChoice choice, Field field, int uses) { }
+    private record Candidate(FilterChoice choice, Field field, int uses, int groupings) {
+        Candidate withChoice(FilterChoice replacement) {
+            return new Candidate(replacement, field, uses, groupings);
+        }
+    }
     private final Open opening;
     private final List<Dataset> datasets;
     private final Set<String> denied;
@@ -53,6 +59,31 @@ final class NativeFilterSuggestions {
                 && c.datasetId() != null
                 && !c.datasetId().isBlank() && !STATIC.contains(Objects.toString(c.type(), ""))
                 && (Boolean.TRUE.equals(c.filterTarget()) || c.fieldIds() != null && !c.fieldIds().isEmpty());
+    }
+
+    // Expand only explicit all-target requests. Do this before the normal field,
+    // component and receipt checks, using the layer after additions and deletions.
+    void expandAllTargets(JsonNode changes, Function<String,String> datasetAlias, Function<String,String> chartAlias) {
+        var charts = currentCharts(List.of());
+        for (var change : changes) {
+            var conditions = change.path("values").path(CONDITIONS);
+            if (!conditions.isArray()) continue;
+            for (var row : conditions) {
+                if (!(row instanceof ObjectNode condition) || !"all".equals(row.path("targets").textValue())) continue;
+                var field = row.path("fieldId").textValue();
+                var dataset = row.path("datasetId").textValue();
+                if (field == null || dataset == null || charts.isEmpty() || row.has("index"))
+                    throw new InvalidAnswer("全页筛选须指定新条件的 datasetId、fieldId 和可用目标。");
+                var targets = condition.objectNode();
+                for (var chart : charts) {
+                    var alias = chartAlias.apply(chart.id());
+                    if (alias == null || !dataset.equals(datasetAlias.apply(chart.datasetId())))
+                        throw new InvalidAnswer("跨数据集时须逐图提供字段映射，不能用 targets 为 all。");
+                    targets.put(alias, field);
+                }
+                condition.set("targets", targets);
+            }
+        }
     }
 
     private List<Candidate> candidates(List<NativeChange> changes, boolean includeMeasures, QueryIntent intent) {
@@ -87,23 +118,41 @@ final class NativeFilterSuggestions {
             if (charts.isEmpty() && additions.isEmpty()) continue;
             var targetIds = charts.stream().map(Component::id).sorted().toList();
             var uses = new HashMap<String, Integer>();
+            var groupings = new HashMap<String, Integer>();
             for (var addition : additions) {
                 for (var axis : ((Map<?, ?>)addition.get("axes")).values()) {
                     if (axis instanceof List<?> refs)
                         for (var fieldId : refs) if (fieldId instanceof String id) uses.put(id, 1);
                 }
             }
-            for (var chart : charts) if (chart.fieldIds() != null)
-                new HashSet<>(chart.fieldIds()).forEach(id -> uses.merge(id, 1, Integer::sum));
+            for (var chart : charts) {
+                if (chart.fieldIds() == null) continue;
+                var bound = new HashSet<>(chart.fieldIds());
+                bound.forEach(id -> uses.merge(id, 1, Integer::sum));
+                // A dimension used as a distinct count is a measure in that chart. Prefer
+                // actual grouping fields for an unspecified filter, regardless of field ID.
+                if (chart.axes() == null) continue;
+                var grouped = new HashSet<String>();
+                for (var axis : chart.axes().entrySet()) {
+                    if (!NativeChartBindings.axisPaths().contains(axis.getKey()) || "/sortPriority".equals(axis.getKey())) continue;
+                    for (var slot : VisualizationPlanValidator.items(axis.getValue(), 64)) {
+                        if (bound.contains(slot.fieldId()) && (slot.aggregation() == null || slot.aggregation().isBlank()))
+                            grouped.add(slot.fieldId());
+                    }
+                }
+                grouped.forEach(id -> groupings.merge(id, 1, Integer::sum));
+            }
             for (var field : ds.fields()) {
                 if (!NativeChartBindings.queryField(field) || !includeMeasures && !"d".equalsIgnoreCase(field.groupType())
                         || field.name() == null || field.name().isBlank() || field.name().length() > 128
                         || field.deType() < 0 || field.deType() > 4) continue;
-                options.add(new Candidate(new FilterChoice(field.name()+" · "+ds.name(), ds.id(), field.id(), targetIds), field, uses.getOrDefault(field.id(), 0)));
+                var choice = new FilterChoice(field.name()+" · "+ds.name(), ds.id(), field.id(), targetIds);
+                options.add(new Candidate(choice, field, uses.getOrDefault(field.id(), 0), groupings.getOrDefault(field.id(), 0)));
             }
         }
-        // Prefer dimensions already used across charts, then the greatest number of compatible targets.
-        options.sort(Comparator.comparingInt(Candidate::uses).reversed()
+        // Legacy canvases without axis metadata retain their original ranking.
+        options.sort(Comparator.comparingInt(Candidate::groupings).reversed()
+                .thenComparing(Comparator.comparingInt(Candidate::uses).reversed())
                 .thenComparing(Comparator.comparingInt((Candidate c) -> c.choice().targetIds().size()).reversed())
                 .thenComparing(c -> c.choice().datasetId()).thenComparing(c -> c.choice().fieldId()));
         return options;
@@ -111,9 +160,9 @@ final class NativeFilterSuggestions {
 
     List<Map<String, Object>> modelDirectory(java.util.function.Function<String, String> dataset,
                                             java.util.function.Function<String, String> field) {
-        return candidates(List.of(), false, QueryIntent.DEFAULT).stream().limit(12).map(c -> Map.<String, Object>of("name", c.field().name(),
+        return candidates(List.of(), false, QueryIntent.DEFAULT).stream().limit(DIRECTORY_LIMIT).map(c -> Map.<String, Object>of("name", c.field().name(),
                 "datasetId", dataset.apply(c.choice().datasetId()), "fieldId", field.apply(c.field().id()),
-                "targetCount", c.choice().targetIds().size(), "boundChartCount", c.uses())).toList();
+                "targetCount", c.choice().targetIds().size(), "boundChartCount", c.uses(), "groupingChartCount", c.groupings())).toList();
     }
 
     /** Normalize the generic VQuery factory only on newly decoded model answers; older receipts keep their exact shape. */
@@ -222,7 +271,9 @@ final class NativeFilterSuggestions {
                     .toList();
             String requested = names.isEmpty() ? null : String.join("、", names);
             if ("blank".equals(selection.mode())) continue;
-            if ("choose".equals(selection.mode())) {
+            boolean choosing = "choose".equals(selection.mode()) || opening.route() != null
+                    && "chooseFields".equals(opening.route().delivery());
+            if (choosing) {
                 if (queryCount != 1) throw new InvalidAnswer("Offer a field choice for one filter at a time.");
                 questions = List.of(Translator.get("i18n_ai_filter_select_fields"));
             }
@@ -244,7 +295,8 @@ final class NativeFilterSuggestions {
                     changes.set(i, withRows(change, rows));
                 }
                 // Re-selecting same-dataset candidates would discard explicit cross-dataset targets and defaults.
-                if (opening.route() == null || !"filters".equals(opening.route().specialist())) offered = choicesForRows(scoped, rows);
+                if (opening.route() == null || !"filters".equals(opening.route().specialist()))
+                    offered = choicesForRows(scoped, rows, choosing);
                 includeNewTargets(changes, i, selection, available);
                 continue;
             }
@@ -274,10 +326,10 @@ final class NativeFilterSuggestions {
             if (!bound.equals(rows)) changes.set(i, withRows(change, bound));
             includeNewTargets(changes, i, selection, available);
             if (ambiguous.isEmpty()) {
-                offered = choicesForRows(scoped, bound);
+                offered = choicesForRows(scoped, bound, choosing);
             } else {
                 // Keep the other requested conditions in the authenticated template while the author picks the source.
-                offered = choicesForRows(ambiguous, bound);
+                offered = choicesForRows(ambiguous, bound, true);
                 questions = List.of(Translator.get("i18n_ai_filter_choose_source", requested));
             }
         }
@@ -316,7 +368,7 @@ final class NativeFilterSuggestions {
                 && candidate.choice().targetIds().containsAll(targets.keySet());
     }
 
-    private static List<Candidate> choicesForRows(List<Candidate> options, List<?> rows) {
+    private static List<Candidate> choicesForRows(List<Candidate> options, List<?> rows, boolean choosing) {
         var selected = new ArrayList<Candidate>();
         var additional = new ArrayList<Candidate>();
         for (var candidate : options) {
@@ -333,10 +385,12 @@ final class NativeFilterSuggestions {
             // A checkbox represents exactly one source and target mapping. Retain a chart-specific mapping verbatim.
             var c = candidate.choice();
             var ids = c.targetIds().stream().filter(targets::containsKey).toList();
-            selected.add(new Candidate(new FilterChoice(c.label(), c.datasetId(), c.fieldId(), ids), candidate.field(), candidate.uses()));
+            selected.add(candidate.withChoice(new FilterChoice(c.label(), c.datasetId(), c.fieldId(), ids)));
         }
-        // Keep every selected entry representable even when the regular five suggestions are full.
-        additional.stream().limit(Math.max(0, 5 - selected.size())).forEach(selected::add);
+        // Authors who ask to choose should see the same candidate range as the model.
+        // Automatic suggestions stay compact. Keep existing selections in either mode.
+        int limit = choosing ? DIRECTORY_LIMIT : ALTERNATIVE_LIMIT;
+        additional.stream().limit(Math.max(0, limit - selected.size())).forEach(selected::add);
         return selected;
     }
 
@@ -392,7 +446,7 @@ final class NativeFilterSuggestions {
                     || offer.targetIds().isEmpty() && !newTargets.contains(offer.datasetId())
                     || !current.choice().targetIds().containsAll(offer.targetIds()) || offers.containsKey(field))
                 throw AiErrors.error("scope_changed");
-            offers.put(field, new Candidate(offer, current.field(), current.uses()));
+            offers.put(field, current.withChoice(offer));
         }
         if (!offers.keySet().containsAll(fields)) throw AiErrors.error("scope_changed");
         var changes = new ArrayList<>(previous.changes());

@@ -229,7 +229,9 @@ final class VisualizationArrangement {
                     && absentOrEmptyArray(node, "placements") && absentOrEmptyArray(node, "constraints")
                     && summary.isTextual() && !summary.asText().isBlank() && summary.asText().length() <= 1000,
                     "只能选择本轮提供的整页候选并给出摘要。");
-            return plan(name, candidate, List.of(summary.asText().strip()));
+            // The editor can describe the verified changes. A model's prose can
+            // describe different rectangles even when it selects the correct candidate.
+            return plan(name, candidate, List.of());
         }
         require(node.isObject() && only(node, Set.of("status", "placements", "constraints", "summary", "autoRowWidths", "overlayPairs")),
                 "只能返回 status、placements、constraints、summary，以及可选的 autoRowWidths 或 overlayPairs。");

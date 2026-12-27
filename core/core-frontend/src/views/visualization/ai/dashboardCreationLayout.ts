@@ -1,10 +1,9 @@
 import {
   analysisBands,
   balancedRows,
-  dashboardQueryLines,
   distribute,
   metrics,
-  queryHeight,
+  queryBand,
   table,
   type CreationBands,
   type Position,
@@ -82,6 +81,7 @@ export function dashboardCreationLayout(
     return
   const width = columns * cell.width
   const rows = prepareRows(bands.rows, columns, cell.width)
+  const query = queryBand(width, bands.queryWidths, true)
   const unit = (pixels: number) => Math.max(1, Math.ceil(pixels / cell.height))
   const blocks = rows.map(row => {
     const controls = row[0].type === 'query'
@@ -89,7 +89,7 @@ export function dashboardCreationLayout(
     const detail = row.some(table)
     const focus = row.some(tile => tile.focus || trend(tile)) && row.length === 1
     const contentHeight = cards ? 96 : detail ? 248 : 224
-    const minHeight = controls ? queryHeight(width, bands.queries, true) : contentHeight
+    const minHeight = controls ? query.height : contentHeight
     const weight = controls || cards ? 0 : focus ? 1.14 : 1
     const peers = cards || row.every(item => item.type === row[0].type && !item.focus)
     const minWidths = row.map(tile =>
@@ -99,7 +99,7 @@ export function dashboardCreationLayout(
     const widths = distribute(columns, minWidths, weights)
     // Keep enough of the grid for a full-width viewer, even when the editor
     // is very tall. Controls and KPI text zoom independently of the grid.
-    const rowsAt72 = controls ? 1 + 2 * dashboardQueryLines(bands.queries) : cards ? 4 : 0
+    const rowsAt72 = controls ? 1 + 2 * query.lines : cards ? 4 : 0
     const min = Math.max(unit(minHeight), Math.ceil((columns * rowsAt72) / 72))
     return { row, min, weight, widths }
   })

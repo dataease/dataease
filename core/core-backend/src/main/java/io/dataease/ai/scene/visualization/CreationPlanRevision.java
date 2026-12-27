@@ -7,6 +7,8 @@ import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Open;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Plan;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** Reconstruct a creation follow-up before normal binding, permission and proposal validation. */
@@ -61,9 +63,16 @@ final class CreationPlanRevision {
     }
 
     // Compare model references before decoding aliases, never field display names or database IDs.
-    static void normalizeBindings(ObjectNode answer) {
+    static void normalizeBindings(ObjectNode answer, Map<String, String> aliases) {
         for (var chart : answer.path("charts")) {
             if (!(chart instanceof ObjectNode node)) continue;
+            String dataset = chart.path("datasetId").textValue();
+            for (String axis : List.of("dimensions", "metrics", "filters")) {
+                for (var binding : chart.path(axis)) {
+                    if (binding instanceof ObjectNode field) normalizeFieldAlias(field, dataset, aliases);
+                }
+            }
+            if (chart.get("sort") instanceof ObjectNode sort) normalizeFieldAlias(sort, dataset, aliases);
             normalizeSort(node);
             if (node.hasNonNull("limit")) {
                 var limit = node.get("limit");
@@ -71,6 +80,19 @@ final class CreationPlanRevision {
                     throw new InvalidAnswer("图表 limit 需要填写整数。");
             }
         }
+        for (var query : answer.path("queries")) {
+            if (query instanceof ObjectNode field) normalizeFieldAlias(field, query.path("datasetId").textValue(), aliases);
+        }
+    }
+
+    // A model may put a JSON closing delimiter inside a quoted alias. Only repair
+    // an exact field token from this dataset in the current authorized directory.
+    private static void normalizeFieldAlias(ObjectNode field, String dataset, Map<String, String> aliases) {
+        String raw = field.path("fieldId").textValue();
+        if (raw == null || dataset == null || !aliases.containsKey(dataset) || aliases.containsKey(raw)) return;
+        String token = raw.strip();
+        if (token.endsWith("}") || token.endsWith("]")) token = token.substring(0, token.length() - 1).stripTrailing();
+        if (token.startsWith(dataset + "F") && aliases.containsKey(token)) field.put("fieldId", token);
     }
 
     private static void normalizeSort(ObjectNode chart) {

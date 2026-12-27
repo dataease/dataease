@@ -1282,11 +1282,13 @@ export function prepareEditorChange(
                 () => fail('invalid_layout'),
                 allowedTargets
               )
-            result.canvasViewInfo[component.id] = createQueryView(
+            const queryView = createQueryView(
               component,
               rootStyle.component.filterStyle,
               component.name
-            ) as unknown as ChartObj
+            )
+            Object.assign(queryView.customStyle.component, { alignActions: true })
+            result.canvasViewInfo[component.id] = queryView as unknown as ChartObj
             adaptComponentTheme(component, rootStyle, result.canvasViewInfo, target)
           } else {
             component =
@@ -1330,7 +1332,12 @@ export function prepareEditorChange(
         }
         if (scope.tab && !scope.tab.componentData) scope.tab.componentData = items
         if (options.inheritChartStyles)
-          inheritAddedChartStyles(result, target, new Set(newChartFields.map(chart => chart.id)))
+          inheritAddedChartStyles(
+            result,
+            target,
+            new Set(newChartFields.map(chart => chart.id)),
+            result.removedIds.length ? current : undefined
+          )
         if (deferredQueries.length) {
           const ready = filterTargetIds(result, canvasId, target)
           const charts = newChartFields.filter(chart => ready.has(chart.id))

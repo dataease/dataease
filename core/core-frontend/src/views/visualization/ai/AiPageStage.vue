@@ -14,6 +14,7 @@ import AiNativeInsertionPreview from './AiNativeInsertionPreview.vue'
 
 const props = defineProps<{
   canvasType: AuthoringCanvasType
+  centerScreen?: boolean
   reviewKey?: number
   canvas?: NativeCanvasSnapshot
   grid?: DashboardGrid
@@ -31,13 +32,16 @@ const loading = computed(() => t(screen.value ? 'chat.generatingScreen' : 'chat.
 const stage = ref<HTMLElement>()
 const centerOffset = ref(0)
 onMounted(() => {
-  // The native screen is centered between its rulers and scroll origin, not the panel edges.
+  // A new screen will be centered in the visible viewport. An existing screen
+  // keeps its scroll position, so use the editor's current center in that case.
   const host = stage.value?.parentElement
   if (!screen.value || !host) return
-  const editor = host.querySelector(':scope > .content .editor-main')?.getBoundingClientRect()
-  if (!editor) return
+  const target = host
+    .querySelector(props.centerScreen ? ':scope > .content' : ':scope > .content .editor-main')
+    ?.getBoundingClientRect()
+  if (!target) return
   const bounds = host.getBoundingClientRect()
-  centerOffset.value = editor.top + editor.height / 2 - (bounds.top + bounds.height / 2)
+  centerOffset.value = target.top + target.height / 2 - (bounds.top + bounds.height / 2)
 })
 const stageStyle = computed(() => {
   const style = props.canvas?.canvasStyleData

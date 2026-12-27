@@ -72,7 +72,7 @@
       "customAttr": { "indicator": { "fontSize": 26 } },
       "customStyle": { "text": { "fontSize": 15 } }
     },
-    "query": { "btnList": ["sure", "reset"], "btnColor": "$button", "alignActions": true },
+    "query": { "btnList": ["sure", "reset"], "btnColor": "$button", "alignActions": true, "queryConditionWidth": 200 },
     "chart": {
       "customAttr": {
         "basicStyle": { "colors": "$colors" },

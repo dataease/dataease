@@ -1,9 +1,10 @@
 import { useI18n } from '@/hooks/web/useI18n'
 import type { AuthoringCanvasType, AuthoringPlan } from '@/api/visualization/authoringTypes'
+import type { createQueryView } from '@/views/chart/components/editor/util/newChartView'
 import { describeArrangement } from './editorAuthoring'
 import { dashboardCreationLayout } from './dashboardCreationLayout'
 import { validDashboardGrid } from './dashboardGridValidation'
-import type { Tile } from './creationGeometry'
+import { queryFieldWidth, type Tile } from './creationGeometry'
 import {
   canvasItems,
   dashboardLayerItems,
@@ -12,6 +13,27 @@ import {
 } from './nativeCanvas'
 
 type EditorChange = ReturnType<typeof prepareEditorChange>
+type QueryStyle = ReturnType<typeof createQueryView>['customStyle']['component']
+type QueryField = {
+  visible?: boolean
+  queryConditionWidth?: number
+  displayType?: string
+  name?: string
+}
+
+function controlWidths(draft: EditorChange, id: string, fields: QueryField[]) {
+  const style = draft.canvasViewInfo[id]?.customStyle as ChartStyle & { component?: QueryStyle }
+  const input = style?.component?.queryConditionWidth || 227
+  return fields
+    .filter(field => field.visible !== false)
+    .map(field =>
+      queryFieldWidth(
+        field.name || '',
+        String(field.displayType) === '7',
+        field.queryConditionWidth || input
+      )
+    )
+}
 
 export function describeBatchArrangement(
   draft: EditorChange,
@@ -31,12 +53,9 @@ export function describeBatchArrangement(
     for (const item of items) {
       if (item.component !== 'VQuery' || !Array.isArray(item.propValue)) continue
       // Reserve both action buttons plus space for the visible labels and native controls.
-      const needed = item.propValue.reduce(
-        (width: number, field: { visible?: boolean; queryConditionWidth?: number }) =>
-          field.visible === false
-            ? width
-            : width + Math.max(227, Number(field.queryConditionWidth) || 0) + 112,
-        208
+      const needed = controlWidths(draft, String(item.id), item.propValue).reduce(
+        (width, span) => width + span,
+        232
       )
       queryWidths.set(String(item.id), needed)
     }
@@ -101,15 +120,17 @@ export function matchesCreationGrid(
     return false
   const rows = new Map<number, Tile[]>()
   const items = new Map(draft.componentData.map(item => [String(item.id), item]))
-  let queries = 0
+  let queryWidths: number[] = []
   const ordered = [...grid.items].sort((a, b) => a.y - b.y || a.x - b.x)
   for (const { id, y, movable } of ordered) {
     const item = items.get(id)
     if (!item || !movable) return false
     let type: Tile['type'] | undefined
     if (item.component === 'VQuery') {
-      if (queries || !Array.isArray(item.propValue) || !item.propValue.length) return false
-      queries = item.propValue.length
+      if (queryWidths.length || !Array.isArray(item.propValue) || !item.propValue.length)
+        return false
+      queryWidths = controlWidths(draft, id, item.propValue)
+      if (!queryWidths.length) return false
       type = 'query'
     } else if (item.component === 'UserView') {
       type = chartRoles.get(draft.canvasViewInfo[id]?.type)
@@ -127,7 +148,7 @@ export function matchesCreationGrid(
     rows.set(y, row)
   }
   const expected = dashboardCreationLayout(
-    { rows: [...rows.values()], queries, floating: new Map() },
+    { rows: [...rows.values()], queryWidths, floating: new Map() },
     grid.columns,
     cell
   )

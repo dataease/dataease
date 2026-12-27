@@ -12,7 +12,7 @@ import { cloneDeep, isEqual } from 'lodash-es'
 import { getCanvasStyle, getShapeItemStyle } from '@/utils/style'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import ComponentWrapper from '@/components/data-visualization/canvas/ComponentWrapper.vue'
-import { canvasItems, dashboardLayerItems } from './nativeCanvas'
+import { canvasItems, dashboardLayerItems, isAuthoringDataChart } from './nativeCanvas'
 import {
   previewData,
   previewFailed,
@@ -130,7 +130,10 @@ function notifyReady() {
       .then(boxes => {
         if (requestId !== requested || renderFailed || !root.isConnected) return
         for (const box of boxes) {
-          const rows = samples.get(box.id)?.result?.data?.data
+          // Native S2 tables populate tableRow even when the plot series is empty.
+          const result = samples.get(box.id)?.result
+          const type = scene.value?.canvas.canvasViewInfo[box.id]?.type
+          const rows = type?.startsWith('table-') ? result?.data?.tableRow : result?.data?.data
           if (Array.isArray(rows) && !rows.length) box.metrics.empty = 1
         }
         if (boxes.length === root.children.length && boxes.length) measuredId = requestId
@@ -300,11 +303,14 @@ async function receive(event: MessageEvent) {
   }
   try {
     if (next.reviewKey == null || next.reviewKey !== scene.value?.reviewKey) samples.clear()
-    // New whole pages need a successful native query for each bound chart. The
-    // query bar itself is a control and has no chart query of its own.
+    // A static rich text or picture group is also a UserView, but its renderer
+    // never starts a query. Only wait for bound charts without a cached result.
     if (next.waitForChartData) {
       for (const item of next.canvas.componentData) {
-        if (item.component === 'UserView' && !Object.hasOwn(next.cachedData ?? {}, item.id))
+        if (
+          isAuthoringDataChart(item, next.canvas.canvasViewInfo[item.id]) &&
+          !Object.hasOwn(next.cachedData ?? {}, item.id)
+        )
           awaitingData.add(String(item.id))
       }
     }
