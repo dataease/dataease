@@ -298,6 +298,8 @@ export interface AuthoringLayoutCandidate {
   placements: AuthoringLayoutRect[]
 }
 export type RenderMetric =
+  | 'titleContrast'
+  | 'numberContrast'
   | 'empty'
   | 'titlePx'
   | 'titleOverflow'
@@ -310,6 +312,8 @@ export type RenderMetric =
   | 'plotHeight'
   | 'tickCollisions'
   | 'labelCollisions'
+  | 'visibleLabels'
+  | 'brokenLabels'
   | 'legendWidth'
   | 'legendHeight'
   | 'clipped'
@@ -329,6 +333,8 @@ export interface AuthoringRenderBox {
 export interface AuthoringRenderOption {
   after?: { width: number; height: number }[]
   action:
+    | 'restoreContrast'
+    | 'fitPieLabels'
     | 'readableText'
     | 'fitTitle'
     | 'fitNumber'
@@ -342,7 +348,7 @@ export interface AuthoringRenderOption {
 }
 
 export interface AuthoringCheckLayout {
-  render?: { boxes: AuthoringRenderBox[]; options: AuthoringRenderOption[] }
+  render?: { boxes: AuthoringRenderBox[]; options: AuthoringRenderOption[]; previewId?: string }
   modelFirst?: boolean
   layers: {
     unit: 'grid' | 'px'
@@ -411,7 +417,13 @@ export interface AuthoringDataPreparation {
   purpose: string
 }
 
+export interface AuthoringImageFinding {
+  componentId: string
+  issue: 'contrast' | 'background' | 'hierarchy' | 'palette'
+}
+
 export interface AuthoringPlan {
+  imageFindings?: AuthoringImageFinding[]
   visualRepairs?: string[]
   dataPreparation?: AuthoringDataPreparation
   stylePeerGroups?: AuthoringStylePeerGroup[]

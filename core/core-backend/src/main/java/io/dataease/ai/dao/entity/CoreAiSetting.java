@@ -35,6 +35,10 @@ public class CoreAiSetting extends AiConfigEntity {
     @Comment("allow_samples")
     private Boolean allowSamples = false;
 
+    @Column(name = "allow_review_images")
+    @Comment("无组织策略时允许制作助手发送脱敏预览缩略图，空值视为关闭")
+    private Boolean allowReviewImages = false;
+
     @Column(name = "request_timeout_seconds", nullable = false)
     @Comment("Legacy timeout retained for earlier clients and historical compatibility")
     private Integer requestTimeoutSeconds = LEGACY_TIMEOUT;

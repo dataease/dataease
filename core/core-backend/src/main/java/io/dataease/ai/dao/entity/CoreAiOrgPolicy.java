@@ -26,4 +26,8 @@ public class CoreAiOrgPolicy extends AiConfigEntity {
     @Column(name = "model_id")
     @Comment("model_id")
     private Long modelId;
+
+    @Column(name = "allow_review_images")
+    @Comment("本组织允许制作助手发送脱敏预览缩略图，空值视为关闭")
+    private Boolean allowReviewImages = false;
 }

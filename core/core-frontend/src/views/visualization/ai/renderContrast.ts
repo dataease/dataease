@@ -1,0 +1,92 @@
+import type { AuthoringRenderBox } from '@/api/visualization/authoringTypes'
+import type { NativeCanvasSnapshot } from './nativeCanvas'
+
+// Computed, opaque sRGB only. A translucent card, image, effect or gradient
+// cannot be evaluated reliably using the element's CSS color alone.
+function luminance(color: string) {
+  const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color)
+  if (!rgb) return
+  const [r, g, b] = rgb.slice(1).map(value => {
+    const n = Number(value) / 255
+    return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4
+  })
+  return r * 0.2126 + g * 0.7152 + b * 0.0722
+}
+
+// Integer hundredths of the measured ratio. No rendered strings or RGB values leave the frame.
+export function measuredContrast(label: HTMLElement, wrapper: HTMLElement) {
+  const foreground = luminance(getComputedStyle(label).color)
+  if (foreground == null) return
+  let background: number | undefined
+  for (let node: HTMLElement | null = label; node; node = node.parentElement) {
+    const style = getComputedStyle(node)
+    if (style.opacity !== '1' || style.filter !== 'none' || style.mixBlendMode !== 'normal') return
+    if (background == null) {
+      if (style.backgroundImage !== 'none') return
+      if (style.backgroundColor !== 'rgba(0, 0, 0, 0)') {
+        background = luminance(style.backgroundColor)
+        if (background == null) return
+      }
+    }
+    if (node === wrapper) break
+  }
+  if (background == null) return
+  const hi = Math.max(foreground, background)
+  const lo = Math.min(foreground, background)
+  return Math.round((100 * (hi + 0.05)) / (lo + 0.05))
+}
+
+type Ink = 'titleContrast' | 'numberContrast'
+type Item = NativeCanvasSnapshot['componentData'][number]
+
+function ink(view: ChartObj, key: Ink) {
+  return key === 'titleContrast' ? view?.customStyle?.text : view?.customAttr?.indicator
+}
+
+// Require a strict majority in this group and at least two readable references.
+// An intentional exception can still be kept by the model. Never invent a palette.
+export function contrastRepair(
+  page: NativeCanvasSnapshot,
+  boxes: Map<string, AuthoringRenderBox>,
+  item: Item,
+  key: Ink
+) {
+  const current = boxes.get(String(item.id))?.metrics[key]
+  const background = item.commonBackground
+  const from = ink(page.canvasViewInfo[item.id], key)?.color
+  if (
+    !current ||
+    current >= 300 ||
+    !from ||
+    !background?.backgroundColorSelect ||
+    background.backgroundImageEnable
+  )
+    return
+  const votes = new Map<string, number>()
+  let total = 0
+  for (const peer of page.componentData) {
+    const style = peer.commonBackground
+    const metrics = boxes.get(String(peer.id))?.metrics
+    if (
+      peer.component !== 'UserView' ||
+      !style?.backgroundColorSelect ||
+      style.backgroundImageEnable ||
+      style.backgroundColor !== background.backgroundColor ||
+      metrics?.empty ||
+      !metrics?.[key]
+    )
+      continue
+    const color = ink(page.canvasViewInfo[peer.id], key)?.color
+    if (!color) continue
+    total++
+    if (metrics[key] >= 450 && /^#[a-f0-9]{6}$/i.test(color))
+      votes.set(color, (votes.get(color) || 0) + 1)
+  }
+  const choice = Array.from(votes).find(([, count]) => count >= 2 && count > total / 2)?.[0]
+  if (!choice || choice === from) return
+  return (view: ChartObj) => {
+    ink(view, key).color = choice
+    const indicator = view.customAttr?.indicator
+    if (key === 'numberContrast' && indicator?.suffixColor === from) indicator.suffixColor = choice
+  }
+}

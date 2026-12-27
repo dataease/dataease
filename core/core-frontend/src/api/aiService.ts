@@ -57,6 +57,7 @@ export interface AiSettings extends AiCallLimits {
   enabled: boolean
   defaultModelId: string | null
   allowSamples: boolean
+  allowReviewImages?: boolean
   revision: number
   rowVersion: number
   persistedRevision: number
@@ -101,6 +102,7 @@ export interface AiCandidate {
   testProof?: string
 }
 export interface AiOrg {
+  allowReviewImages?: boolean
   id: string
   name: string
   parentName: string
@@ -128,6 +130,7 @@ export const saveAiSettings = (value: AiSettings, impactToken?: string, limits?:
         enabled: value.enabled,
         defaultModelId: value.defaultModelId,
         allowSamples: value.allowSamples,
+        allowReviewImages: value.allowReviewImages,
         expectedVersion: value.rowVersion,
         impactToken
       }
@@ -194,11 +197,17 @@ export const getAiOrgs = (search = '') =>
   data<{ items: AiOrg[]; total: number; available: boolean }>(
     request.get({ url: '/ai/org-policies', params: { search } })
   )
-export const saveAiOrgPolicies = (organizations: AiOrg[], mode: string, modelId: string | null) =>
+export const saveAiOrgPolicies = (
+  organizations: AiOrg[],
+  mode: string,
+  modelId: string | null,
+  allowReviewImages?: boolean
+) =>
   request.post({
     url: '/ai/org-policies/batch',
     data: {
       organizations: organizations.map(org => ({ id: org.id, expectedVersion: org.rowVersion })),
+      allowReviewImages,
       mode,
       modelId: mode === 'SPECIFIED' ? modelId : null
     }

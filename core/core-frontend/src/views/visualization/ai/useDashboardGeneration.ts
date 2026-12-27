@@ -2,12 +2,18 @@ import type { AuthoringRenderBox } from '@/api/visualization/authoringTypes'
 import { initialDashboardQueries } from './initialDashboardQueries'
 import { inject, onScopeDispose, shallowRef } from 'vue'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
+import type { CapturePreview } from './nativePreviewScene'
 import { advance, type AuthoringProgress } from './authoringProgress'
+
+interface MeasuredPage {
+  boxes: AuthoringRenderBox[]
+  capture?: CapturePreview
+}
 
 interface PendingPage {
   canvas: NativeCanvasSnapshot
   progress: AuthoringProgress
-  resolve: (boxes?: AuthoringRenderBox[]) => void
+  resolve: (page?: MeasuredPage) => void
 }
 
 /**
@@ -17,15 +23,23 @@ interface PendingPage {
 export function useDashboardGeneration() {
   const initialQueries = inject(initialDashboardQueries, undefined)
   const pending = shallowRef<PendingPage>()
+  let review: AbortController | undefined
 
-  function finish(canvas: NativeCanvasSnapshot, ready: boolean, boxes: AuthoringRenderBox[] = []) {
+  function finish(
+    canvas: NativeCanvasSnapshot,
+    ready: boolean,
+    boxes: AuthoringRenderBox[] = [],
+    capture?: CapturePreview
+  ) {
     const work = pending.value
     if (!work || work.canvas !== canvas) return
     if (!ready) initialQueries?.clear()
     pending.value = undefined
-    work.resolve(ready ? boxes : undefined)
+    work.resolve(ready ? { boxes, capture } : undefined)
   }
   function cancel() {
+    review?.abort()
+    review = undefined
     if (pending.value) finish(pending.value.canvas, false)
     else initialQueries?.clear()
   }
@@ -42,13 +56,21 @@ export function useDashboardGeneration() {
     stage: 'query' | 'recheck' | 'restore' = 'query'
   ) {
     cancel()
+    if (stage === 'query') review = new AbortController()
     advance(progress, stage)
     progress.total = canvas.componentData.filter(item => item.component === 'UserView').length
     if (stage === 'query') progress.queried = 0
-    return new Promise<AuthoringRenderBox[] | undefined>(resolve => {
+    return new Promise<MeasuredPage | undefined>(resolve => {
       pending.value = { canvas, progress, resolve }
     })
   }
   onScopeDispose(cancel)
-  return { render, finish, progress, cancel, commit: initialQueries?.commit }
+  return {
+    render,
+    finish,
+    progress,
+    cancel,
+    signal: () => review?.signal,
+    commit: initialQueries?.commit
+  }
 }

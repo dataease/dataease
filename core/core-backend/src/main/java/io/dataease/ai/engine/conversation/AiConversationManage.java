@@ -993,6 +993,10 @@ public class AiConversationManage implements AiToolConversationFeature {
                 if (scene instanceof AiVisualizationScene visual && visual.hasSelectedDraft(state.context))
                     complete(run, AnswerSource.DRAFT_SELECTION, "Confirmed authoring selection.");
                 else if (stream instanceof AiRuntimeManage.ToolStreaming tools) tools.send(acceptedInput, () -> progress(run), text -> append(run, text), step -> toolStep(run, step), failure -> fail(run, failure));
+                else if (scene instanceof AiVisualizationScene && imageReview(state)) {
+                    ((AiRuntimeManage.Streaming) stream).startReview(state.context.resourceId(), state.opening.visualization(),
+                            () -> progress(run), text -> append(run, text), () -> complete(run), failure -> fail(run, failure));
+                }
                 else ((AiRuntimeManage.Streaming) stream).start(() -> progress(run), text -> append(run, text), () -> complete(run), failure -> fail(run, failure));
             };
             try {
@@ -1295,6 +1299,35 @@ public class AiConversationManage implements AiToolConversationFeature {
             return result;
         }
     }
+    private boolean imageReview(State state) {
+        var open = state.opening == null ? null : state.opening.visualization();
+        var layout = open == null ? null : open.checkLayout();
+        return layout != null && layout.render() != null && layout.render().previewId() != null;
+    }
+
+    public AiVisualizationDtos.ReviewAccess prepareVisualizationReview(String id, String execution,
+                                                                        AiVisualizationDtos.ReviewRequest request) {
+        var state = owned(id);
+        AiRuntimeManage.ModelSnapshot model;
+        AiVisualizationDtos.Open open;
+        synchronized (state) {
+            if (!(scene(state.view.scene()) instanceof AiVisualizationScene) || state.opening == null
+                    || state.active != null && state.active.active()) throw AiErrors.error("scope_changed");
+            open = state.opening.visualization();
+            if (open == null || !"create".equals(open.action()) || open.components() != null && !open.components().isEmpty())
+                throw AiErrors.error("invalid");
+            var result = checkApplication(id, execution, new Application(request.contextVersion(), request.draftVersion()));
+            var run = run(state, execution);
+            if (run.task.latest != run || run.task.historyVersion != state.historyVersion || result.visualization() == null
+                    || result.visualization().charts() == null || result.visualization().charts().isEmpty())
+                throw AiErrors.error("scope_changed");
+            model = run.stream.model();
+        }
+        // Never hold the editor session lock across a network request. Runtime rechecks the live scope on dispatch.
+        return runtime.getObject().prepareReview(id, request.contextVersion(), execution, model, state.context.resourceId(),
+                open, request.thumbnail());
+    }
+
     /** Author modifications are checked against the exact execution and its live, server-owned catalog. */
     public AiVisualizationDtos.Plan validateVisualizationApplication(AiVisualizationDtos.Proof proof, String action,
                                                                       String canvasType, String resourceId, AiVisualizationDtos.Plan plan) {

@@ -1,5 +1,8 @@
 import { reactive } from 'vue'
-import type { AuthoringRenderOption } from '@/api/visualization/authoringTypes'
+import type {
+  AuthoringImageFinding,
+  AuthoringRenderOption
+} from '@/api/visualization/authoringTypes'
 import type { AiAnswerMetering, AiConversationEvents } from '@/api/aiConversation'
 import type { VisualizationContext } from '@/views/common/ai-visualization/useVisualizationConversation'
 
@@ -19,6 +22,8 @@ type Stage =
   | 'build'
   | 'query'
   | 'measure'
+  | 'vision'
+  | 'mask'
   | 'visualReview'
   | 'recheck'
   | 'restore'
@@ -34,6 +39,9 @@ export interface AuthoringProgress {
   empty?: number
   measured?: number
   choices?: number
+  reviewMode?: 'image' | 'text' | 'fallback'
+  visionStatus?: 'disabled' | 'unconfirmed' | 'verified' | 'unavailable'
+  imageFindings?: (AuthoringImageFinding & { title: string })[]
   adjustments?: AuthoringRenderOption['action'][]
   outcome?: 'unmeasured' | 'unchanged' | 'improved' | 'discarded' | 'unavailable'
   queried: number

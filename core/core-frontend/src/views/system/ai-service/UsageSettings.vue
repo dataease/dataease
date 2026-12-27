@@ -33,6 +33,7 @@ const targets = ref<AiOrg[]>([])
 const showSelected = ref(false)
 const mode = ref('')
 const selectedModel = ref<string | null>(null)
+const allowReviewImages = ref<boolean>()
 const modelOptions = ref<AiModel[]>([])
 const settingsDraft = ref<AiSettings>()
 const limitEditor = ref<InstanceType<typeof CallLimitsSettings>>()
@@ -65,7 +66,8 @@ const effective = computed(() => {
       : null
   return choices.value.find(m => m.id === id && m.enabled && m.validated)?.name
 })
-const formValue = () => JSON.stringify([mode.value, selectedModel.value, settingsDraft.value])
+const formValue = () =>
+  JSON.stringify([mode.value, selectedModel.value, settingsDraft.value, allowReviewImages.value])
 const valid = computed(() => {
   if (drawer.value === 'org' || drawer.value === 'batch')
     return (
@@ -119,6 +121,8 @@ const openOrg = async (org?: AiOrg) => {
   if (!targets.value.length) return
   mode.value = org?.mode ?? ''
   selectedModel.value = org?.modelId ?? null
+  // A batch model change must not silently opt other organizations into sharing previews.
+  allowReviewImages.value = org?.allowReviewImages
   settingsDraft.value = undefined
   if (selectedModel.value && !choices.value.some(m => m.id === selectedModel.value))
     modelOptions.value.push(await getAiModel(selectedModel.value))
@@ -156,7 +160,12 @@ const save = async () => {
   saving.value = true
   try {
     if (drawer.value === 'org' || drawer.value === 'batch') {
-      await saveAiOrgPolicies(targets.value, mode.value, selectedModel.value)
+      await saveAiOrgPolicies(
+        targets.value,
+        mode.value,
+        selectedModel.value,
+        allowReviewImages.value
+      )
       selected.clear()
       await load()
       ElMessage.success(tr('save_success'))
@@ -409,6 +418,20 @@ watch(
           <span>{{ tr('effective_model') }}</span
           ><strong>{{ effective || tr('unavailable') }}</strong>
         </div>
+        <div
+          v-if="drawer === 'org' && mode !== 'DISABLED' && allowReviewImages != null"
+          class="ai-data-row"
+        >
+          <div>
+            <strong>{{ tr('review_images') }}</strong>
+            <p class="ai-secondary">{{ tr('review_images_hint') }}</p>
+          </div>
+          <el-switch
+            v-model="allowReviewImages"
+            :disabled="saving"
+            :aria-label="tr('review_images')"
+          />
+        </div>
         <p v-if="mode === 'DISABLED'" class="ai-policy-notice">
           {{ tr(drawer === 'batch' ? 'batch_disabled_hint' : 'org_disabled_hint') }}
         </p>
@@ -441,6 +464,20 @@ watch(
             v-model="settingsDraft.allowSamples"
             :disabled="saving"
             :aria-label="tr('samples')"
+          />
+        </div>
+        <div v-if="settingsDraft.allowReviewImages != null" class="ai-data-row">
+          <div>
+            <strong>{{ tr('review_images') }}</strong>
+            <p v-if="settings.organizationPolicyAvailable" class="ai-secondary">
+              {{ tr('review_system_scope') }}
+            </p>
+            <p class="ai-secondary">{{ tr('review_images_hint') }}</p>
+          </div>
+          <el-switch
+            v-model="settingsDraft.allowReviewImages"
+            :disabled="saving"
+            :aria-label="tr('review_images')"
           />
         </div>
       </div>

@@ -2,6 +2,7 @@ package io.dataease.api.ai.conversation;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -232,7 +233,23 @@ public final class AiVisualizationDtos {
                                @JsonInclude(JsonInclude.Include.NON_NULL) List<RenderSize> after) {
         public RenderOption(String action, List<String> targets) { this(action, targets, null); }
     }
-    public record RenderReview(List<RenderBox> boxes, List<RenderOption> options) { }
+    public record RenderReview(List<RenderBox> boxes, List<RenderOption> options,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) String previewId) {
+        public RenderReview(List<RenderBox> boxes, List<RenderOption> options) { this(boxes, options, null); }
+    }
+
+    /** Only a bounded, masked RGB565 raster. No URLs, markup or client-supplied file formats. */
+    public record ReviewThumbnail(@NotBlank @Size(max = 36) String ticket, int width, int height,
+                                  @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+                                  @NotNull @Size(max = 131072) byte[] pixels) {
+        @Override public String toString() { return "ReviewThumbnail[masked]"; }
+    }
+    public record ReviewRequest(@NotBlank @Size(max = 100) String contextVersion,
+                                @NotBlank @Size(max = 100) String draftVersion,
+                                @Valid ReviewThumbnail thumbnail) { }
+    public record ReviewAccess(String status, String ticket, String previewId, String executionId, AiConversationDtos.Metering metering) {
+        public static ReviewAccess textOnly() { return new ReviewAccess("DISABLED", null, null, null, null); }
+    }
     public record CheckLayout(List<CheckLayer> layers, List<LayoutCandidate> candidates,
                               @JsonInclude(JsonInclude.Include.NON_NULL) Boolean modelFirst,
                               @JsonInclude(JsonInclude.Include.NON_NULL) RenderReview render) {
@@ -250,6 +267,7 @@ public final class AiVisualizationDtos {
     }
 
     public record StylePeerGroup(List<String> members, String reason) { }
+    public record ImageFinding(String componentId, String issue) { }
 
     public record DataPreparation(String kind, @JsonInclude(JsonInclude.Include.NON_NULL) String datasetId, String purpose) { }
 
@@ -268,7 +286,18 @@ public final class AiVisualizationDtos {
                        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> verifiedLayoutComponentIds,
                        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<StylePeerGroup> stylePeerGroups,
                        @JsonInclude(JsonInclude.Include.NON_NULL) DataPreparation dataPreparation,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) List<String> visualRepairs) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<String> visualRepairs,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<ImageFinding> imageFindings) {
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
+                    List<String> deletionMovableIds, Route route, List<ReadingSuggestion> readingSuggestions, String checkFocus,
+                    List<LayoutSuggestion> layoutSuggestions, List<String> verifiedGridCandidateIds, List<String> verifiedLayoutComponentIds,
+                    List<StylePeerGroup> stylePeerGroups, DataPreparation dataPreparation, List<String> visualRepairs) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads, filterChoices,
+                    deletionMovableIds, route, readingSuggestions, checkFocus, layoutSuggestions, verifiedGridCandidateIds,
+                    verifiedLayoutComponentIds, stylePeerGroups, dataPreparation, visualRepairs, null);
+        }
         public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
                     List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
                     List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,

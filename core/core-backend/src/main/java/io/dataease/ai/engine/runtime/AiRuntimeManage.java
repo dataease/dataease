@@ -11,11 +11,13 @@ import io.dataease.ai.security.identity.AiDeploymentMode;
 import io.dataease.ai.support.AiErrors;
 
 import io.dataease.api.ai.audit.AiAuditApi.TaskDiagnostics;
+import io.dataease.api.ai.conversation.AiVisualizationDtos;
 import io.dataease.api.ai.runtime.*;
 import io.dataease.permission.util.V3UserUtil;
 import org.springframework.ai.chat.model.*;
 import org.springframework.ai.chat.prompt.*;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.context.request.*;
@@ -86,6 +88,11 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
     private final ObjectMapper json;
     private final AiAccess access;
     private final AiAuditManage audit;
+    private final AiReviewImages reviewImages = new AiReviewImages();
+
+    @Scheduled(fixedDelay = 15000)
+    void expireReviewImages() { reviewImages.cleanUp(); }
+
     public AiRuntimeManage(ObjectProvider<AiFeature> features, AiConfigurationManage configuration,
                            CoreAiOrgPolicyRepository policies, AiSecrets secrets, AiTransport transport, ObjectMapper json, AiAccess access) {
         this(features, configuration, policies, secrets, transport, json, access, null);
@@ -280,6 +287,42 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
     }
     /** Created only in the authenticated request; the worker receives no Servlet state or request-bound model. */
     public record ModelSnapshot(Long id, Long revision, Long credentialRevision, String identifier) { }
+
+    private boolean permitsImage(Context ctx, ModelSnapshot expected) {
+        if (ctx.background() || !"development-assistant".equals(ctx.feature())) return false;
+        var live = configuration.setting();
+        var policy = enabledPolicy(ctx.organizationId(), live);
+        // System administrators outside an organization use the independent system policy.
+        // A proxied or ordinary organization never inherits the system administrator's consent.
+        boolean allowed = ctx.organizationId() != null
+                ? policy != null && Boolean.TRUE.equals(policy.getAllowReviewImages())
+                : Boolean.TRUE.equals(live.getAllowReviewImages());
+        if (!allowed) return false;
+        // executionModel verifies structured output for the exact configuration revision.
+        var model = resolveModel(live, policy);
+        return expected.equals(new ModelSnapshot(model.getId(), model.getConfigRevision(),
+                model.getCredentialRevision(), model.getModelIdentifier()));
+    }
+
+    private AiReviewImages.Scope reviewScope(Context ctx, ModelSnapshot model, String resource, AiVisualizationDtos.Open open) {
+        return new AiReviewImages.Scope(ctx.actorId(), ctx.organizationId(), ctx.proxyOrganizationId(),
+                ctx.deployment().revision(), model, resource, open.canvasType(), open.draftRevision());
+    }
+
+    /** The caller has verified a completed creation receipt. No screenshot is requested until the probe succeeds. */
+    public AiVisualizationDtos.ReviewAccess prepareReview(String session, String version, String execution,
+            ModelSnapshot expected, String resource, AiVisualizationDtos.Open open, AiVisualizationDtos.ReviewThumbnail thumbnail) {
+        var probe = new AiReviewImages.Probe();
+        var prompt = probe.prompt();
+        var scope = new AiDataScope(session, version, AiPromptFingerprint.of(prompt), false, null);
+        try (Context ctx = foreground("development-assistant", scope, true)) {
+            if (!permitsImage(ctx, expected)) return AiVisualizationDtos.ReviewAccess.textOnly();
+            var owner = reviewScope(ctx, expected, resource, open);
+            if (thumbnail != null) return reviewImages.stage(owner, execution, thumbnail);
+            return reviewImages.negotiate(owner, execution, () -> stream(ctx, prompt, 1), probe, json);
+        }
+    }
+
     public interface StreamHandle extends AutoCloseable {
         AiAdmission.Ticket admitForeground();
         ModelSnapshot model();
@@ -357,11 +400,31 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         public AiAdmission.Ticket admitForeground() { return admit(context); }
         public void verifyDelivery() { delivery.run(); }
         public synchronized void start(Runnable progress, java.util.function.Consumer<String> delta, Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            start(null, context.deadline(), progress, delta, completed, failed);
+        }
+        public synchronized void startReview(String resource, AiVisualizationDtos.Open open, Runnable progress,
+                                             java.util.function.Consumer<String> delta, Runnable completed,
+                                             java.util.function.Consumer<Throwable> failed) {
+            if (!"check".equals(open.action()) || !permitsImage(context, model)) throw AiErrors.error("scope_changed");
+            var image = reviewImages.take(reviewScope(context, model, resource, open), open.checkLayout().render().previewId());
+            start(image, Math.min(context.deadline(), System.currentTimeMillis() + 7000), progress, delta, completed, failure -> {
+                if (!(failure instanceof AiErrors.Failure known && "cancelled".equals(known.safeCode())))
+                    reviewImages.coolDown(model);
+                failed.accept(failure);
+            });
+        }
+        synchronized void start(AiReviewImages.Image image, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
+                                Runnable completed, java.util.function.Consumer<Throwable> failed) {
             if (connection == null) throw AiErrors.error("cancelled");
             try {
                 var text = new ConversationText(connection.key(), delta);
-                stream.start(connection, settings, prompt, context.deadline(), verify, progress,
-                        context.background() ? delta : text::append, () -> { text.finish(); completed.run(); }, failed, recovery);
+                var accepted = verify;
+                Runnable guard = image == null ? accepted : () -> {
+                    accepted.run();
+                    if (!permitsImage(context, model)) throw AiErrors.error("scope_changed");
+                };
+                stream.start(connection, settings, prompt, deadline, guard, progress,
+                        context.background() ? delta : text::append, () -> { text.finish(); completed.run(); }, failed, recovery, image);
             } finally { connection = null; prompt = null; verify = null; }
         }
         /** A bounded read-only review may precede the existing layout stage of a multi-source draft. */

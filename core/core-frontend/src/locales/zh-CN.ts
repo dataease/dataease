@@ -817,6 +817,10 @@ export default {
     rules_text: '每个组织独立生效，不继承上级组织策略。指定模型不可用时不自动换用其他模型。',
     data_title: '数据使用范围',
     metadata_summary: '元数据与授权聚合结果 · 不发送样本明细',
+    review_images: '允许制作助手使用脱敏缩略图',
+    review_system_scope: '此处只适用于未进入组织的系统管理员。各组织需在组织策略中单独开启。',
+    review_images_hint:
+      '生成整页时，先用随机图卡验证当前模型。验证通过后，向模型发送隐藏文字和数值的画布缩略图，保留图形轮廓和配色。可能增加耗时和 Token 用量。关闭后仅使用文本评审。',
     samples_summary: '元数据与授权聚合结果 · 样本明细逐次确认',
     configure_settings: '设置',
     data_hint: '始终遵循资源权限、行列权限及脱敏规则。',

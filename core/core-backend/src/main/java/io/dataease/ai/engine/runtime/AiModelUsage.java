@@ -64,6 +64,10 @@ public final class AiModelUsage {
         private final Runnable onSend;
         Request(Runnable onSend) { this.onSend = onSend; }
 
+        ObjectNode reportedUsage() {
+            synchronized (AiModelUsage.this) { return report.json(); }
+        }
+
         void sent() {
             synchronized (AiModelUsage.this) {
                 if (finished) throw AiErrors.error("cancelled");

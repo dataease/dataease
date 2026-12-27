@@ -155,6 +155,11 @@ public class AiTransport {
     private <T> T perform(Connection c, CoreAiSetting s, long deadline, Runnable recheck,
                           RequestCancellation cancellation, Work<T> work, AiAuditManage.ModelCapture audit,
                           AiModelUsage.Request usage) {
+        return perform(c, s, deadline, recheck, cancellation, work, audit, usage, null);
+    }
+    private <T> T perform(Connection c, CoreAiSetting s, long deadline, Runnable recheck,
+                          RequestCancellation cancellation, Work<T> work, AiAuditManage.ModelCapture audit,
+                          AiModelUsage.Request usage, AiReviewImages.Image image) {
         cancellation.providerTimeout = null; // A technical retry owns a new HTTP exchange.
         recheck.run();
         outbound.normalize(c.url());
@@ -195,8 +200,13 @@ public class AiTransport {
                     if (audit == null) dispatch.run();
                     else capture[0] = audit.begin(new String(bytes, java.nio.charset.StandardCharsets.UTF_8), c.key(), dispatch);
                 };
-                var response = bounded(execution.execute(request, bytes), deadline, capture[0]);
-                var observed = capture[0] == null ? response : captured(response, capture[0]);
+                // The audit owns only the text envelope. Attach the server-encoded raster at the last
+                // hop and never persist the raw response (including provider error bodies that echo it).
+                byte[] wire = image == null ? bytes : image.attach(json, bytes);
+                if (wire.length > 4 * 1024 * 1024) throw AiErrors.error("input_limit");
+                if (image != null) request.getHeaders().setContentLength(wire.length);
+                var response = bounded(execution.execute(request, wire), deadline, image == null ? capture[0] : null);
+                var observed = capture[0] == null || image != null ? response : captured(response, capture[0]);
                 int status = observed.getStatusCode().value();
                 if (status < 300) return observed;
                 try (observed) {
@@ -226,6 +236,11 @@ public class AiTransport {
             error = failure instanceof AiErrors.Failure ? AiErrors.taskCode(failure) : connectionFailure(failure); throw failure;
         } finally {
             clock.close();
+            if (capture[0] != null && image != null) {
+                var metadata = json.createObjectNode().put("image", image.kind).put("content", "omitted");
+                if (usage != null) metadata.set("usage", usage.reportedUsage());
+                capture[0].output(metadata.toString());
+            }
             if (capture[0] != null) capture[0].finish(succeeded, succeeded ? null : error != null ? error : cancellation.cancelled() ? "cancelled" : "upstream_failed");
         }
     }
@@ -239,6 +254,11 @@ public class AiTransport {
         public synchronized void start(Connection c, CoreAiSetting s, Prompt prompt, long deadline, Runnable recheck, Runnable progress,
                                        java.util.function.Consumer<String> delta, Runnable completed,
                                        java.util.function.Consumer<Throwable> failed, AiRecovery recovery) {
+            start(c, s, prompt, deadline, recheck, progress, delta, completed, failed, recovery, null);
+        }
+        synchronized void start(Connection c, CoreAiSetting s, Prompt prompt, long deadline, Runnable recheck, Runnable progress,
+                                java.util.function.Consumer<String> delta, Runnable completed,
+                                java.util.function.Consumer<Throwable> failed, AiRecovery recovery, AiReviewImages.Image image) {
             if (started || closed) throw AiErrors.error("cancelled");
             started = true;
             Runnable guard = () -> {
@@ -251,7 +271,7 @@ public class AiTransport {
                     try {
                         var delivered = new java.util.concurrent.atomic.AtomicBoolean();
                         var budget = new AiToolProtocol.Budget(s.getMaxOutputTokens());
-                        recovery.model(deadline, guard, delivered::get, modelRequest -> perform(c, s, deadline, recheck, cancellation, (builder, usage, clock) -> {
+                        recovery.model(deadline, guard, () -> image != null || delivered.get(), modelRequest -> perform(c, s, deadline, recheck, cancellation, (builder, usage, clock) -> {
                             var options = (org.springframework.ai.openai.OpenAiChatOptions) prompt.getOptions();
                             var payload = json.createObjectNode();
                             if (includeUsage) payload.putObject("stream_options").put("include_usage", true);
@@ -276,7 +296,7 @@ public class AiTransport {
                                             return Boolean.TRUE;
                                         });
                                     });
-                        }, modelCapture(recovery), modelRequest));
+                        }, modelCapture(recovery), modelRequest, image));
                         if (!cancellation.cancelled()) completed.run();
                     } catch (Throwable failure) {
                         if (!cancellation.cancelled()) failed.accept(safeFailure(failure, deadline));

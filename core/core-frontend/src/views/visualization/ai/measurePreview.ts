@@ -1,5 +1,6 @@
 import type { Chart as G2Chart } from '@antv/g2'
 import type { AuthoringRenderBox } from '@/api/visualization/authoringTypes'
+import { measuredContrast } from './renderContrast'
 
 type Metrics = AuthoringRenderBox['metrics']
 type Bounds = { left: number; top: number; right: number; bottom: number }
@@ -38,6 +39,7 @@ function plotMeasurements(chart: G2Chart): Metrics {
   const sizes: number[] = []
   function measure(group: string) {
     const bounds: Bounds[] = []
+    let broken = 0
     const nodes = doc!.getElementsByClassName(group)
     // Never treat a partial sample of a dense graph as evidence that the labels fit.
     if (nodes.length > 256) return
@@ -55,7 +57,17 @@ function plotMeasurements(chart: G2Chart): Metrics {
       if (!(max[0] > min[0] && max[1] > min[1])) continue
       const size = Math.round(Number(text.style.fontSize))
       if (size > 0) sizes.push(size)
+      if (group === 'label') {
+        const displayed = String(text.style.text ?? '')
+        if (displayed.includes('\n') || displayed.endsWith('...') || displayed.endsWith('…'))
+          broken++
+      }
       bounds.push({ left: min[0], top: min[1], right: max[0], bottom: max[1] })
+    }
+    if (group === 'label' && bounds.length) {
+      // Count only. A wrapped number can be unreadable even without a collision.
+      metrics.visibleLabels = bounds.length
+      metrics.brokenLabels = broken
     }
     if (bounds.length) return collisions(bounds)
   }
@@ -85,6 +97,7 @@ function measureContents(el: HTMLElement, chart?: G2Chart) {
   const frame = el.getBoundingClientRect()
   const title = el.querySelector<HTMLElement>('.title-content p.ellipsis')
   if (title?.clientWidth) {
+    metrics.titleContrast = measuredContrast(title, el)
     metrics.titlePx = Math.round(parseFloat(getComputedStyle(title).fontSize))
     metrics.titleOverflow = Math.max(
       0,
@@ -95,6 +108,7 @@ function measureContents(el: HTMLElement, chart?: G2Chart) {
   const value = el.querySelector<HTMLElement>('.indicator-value')
   const line = value?.closest<HTMLElement>('.indicator-value-line')
   if (value && line?.offsetWidth) {
+    metrics.numberContrast = measuredContrast(value, el)
     const range = document.createRange()
     range.selectNodeContents(line)
     const rect = range.getBoundingClientRect()

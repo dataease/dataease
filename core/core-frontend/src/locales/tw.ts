@@ -821,6 +821,10 @@ export default {
     rules_text: '每個組織獨立生效，不繼承上級組織策略。指定模型不可用時不自動換用其他模型。',
     data_title: '資料使用範圍',
     metadata_summary: '中繼資料與授權聚合結果 · 不傳送樣本明細',
+    review_images: '允許製作助手使用脫敏縮圖',
+    review_system_scope: '此處只適用於未進入組織的系統管理員。各組織需在組織策略中單獨開啟。',
+    review_images_hint:
+      '產生整頁時，先用隨機圖卡驗證目前模型。通過後，向模型傳送隱藏文字和數值的畫布縮圖，保留圖形輪廓和配色。可能增加耗時和 Token 用量。關閉後僅使用文字評審。',
     samples_summary: '中繼資料與授權聚合結果 · 樣本明細逐次確認',
     configure_settings: '設定',
     data_hint: '一律遵循資源權限、列與欄權限及資料遮罩規則。',

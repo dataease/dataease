@@ -6,6 +6,7 @@ import type {
 } from '@/api/visualization/authoringTypes'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
 import { dashboardNumberLimit, dashboardReading, numberRatio } from './creationGeometry'
+import { contrastRepair } from './renderContrast'
 import {
   aspectCost,
   compositionOptions,
@@ -109,7 +110,8 @@ export function prepareRenderRepairs<T extends NativeCanvasSnapshot>(
   boxes: Box[],
   grid?: ReviewGrid,
   fixedFont = false,
-  fixedLayoutIds?: ReadonlySet<string>
+  fixedLayoutIds?: ReadonlySet<string>,
+  withImage = false
 ) {
   const measured = collect(page, boxes)
   if (!measured) return
@@ -150,6 +152,31 @@ export function prepareRenderRepairs<T extends NativeCanvasSnapshot>(
       }
     }
     if (c.component !== 'UserView') continue
+    if (withImage) {
+      const label = view.customAttr?.label
+      if (
+        view.type === 'pie' &&
+        label?.show &&
+        label.position === 'outer' &&
+        !label.fullDisplay &&
+        label.showProportion &&
+        !label.showDimension &&
+        !label.showQuota &&
+        m.brokenLabels &&
+        m.visibleLabels &&
+        m.labelCollisions === 0
+      )
+        add('fitPieLabels', next => {
+          next.customAttr.label.fullDisplay = true
+        })
+      const title = contrastRepair(page, measured, c, 'titleContrast')
+      const number = contrastRepair(page, measured, c, 'numberContrast')
+      if (title || number)
+        add('restoreContrast', next => {
+          title?.(next)
+          number?.(next)
+        })
+    }
     if (!fixedFont) {
       const limit = grid && c.sizeY ? dashboardNumberLimit(c.sizeY, grid.columns) : undefined
       textOptions(box, view, sizing, add, limit)
@@ -212,7 +239,7 @@ export function prepareRenderRepairs<T extends NativeCanvasSnapshot>(
         draft,
         accepted: selected.map(describe),
         actions: selected.map(c => c.action),
-        improves: (after: Box[]) => improves(page, measured, after, sizing)
+        improves: (after: Box[]) => improves(page, measured, after, sizing, draft)
       }
     }
   }
@@ -235,7 +262,8 @@ function improves(
   page: NativeCanvasSnapshot,
   before: Map<string, Box>,
   after: Box[],
-  { titleSize, labelSize }: ReadingSize
+  { titleSize, labelSize }: ReadingSize,
+  draft: NativeCanvasSnapshot
 ) {
   const next = collect(page, after)
   if (!next) return false
@@ -244,6 +272,33 @@ function improves(
     const id = String(item.id),
       a = before.get(id)!,
       b = next.get(id)!
+    const view = page.canvasViewInfo[id]
+    const changed = draft.canvasViewInfo[id]
+    if (view?.customAttr?.label?.fullDisplay !== changed?.customAttr?.label?.fullDisplay) {
+      // Enabling native full display can expose hidden labels on dense pies.
+      if (
+        !a.metrics.brokenLabels ||
+        !a.metrics.visibleLabels ||
+        !b.metrics.visibleLabels ||
+        b.metrics.visibleLabels < a.metrics.visibleLabels ||
+        b.metrics.brokenLabels !== 0 ||
+        b.metrics.labelCollisions !== 0
+      )
+        return false
+      gain++
+    }
+    for (const [key, updated] of [
+      ['titleContrast', view?.customStyle?.text?.color !== changed?.customStyle?.text?.color],
+      [
+        'numberContrast',
+        view?.customAttr?.indicator?.color !== changed?.customAttr?.indicator?.color
+      ]
+    ] as const) {
+      if (!updated) continue
+      const measured = b.metrics[key]
+      if (!measured || measured < 450 || measured <= (a.metrics[key] || 0)) return false
+      gain++
+    }
     for (const metric of defects) {
       const previous = a.metrics[metric],
         current = b.metrics[metric]

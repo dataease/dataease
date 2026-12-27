@@ -12,6 +12,9 @@ public interface AiVisualizationApi {
     List<Dataset> catalog(@RequestParam String action, @RequestParam String canvasType, @RequestParam String resourceId,
                           @RequestParam(required = false) String afterId);
 
+    @PostMapping("/{id}/executions/{execution}/visualization-review")
+    ReviewAccess review(@PathVariable String id, @PathVariable String execution, @Valid @RequestBody ReviewRequest request);
+
     @PostMapping("/{id}/executions/{execution}/visualization-application")
     Plan validate(@PathVariable String id, @PathVariable String execution, @Valid @RequestBody Application request);
 
