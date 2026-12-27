@@ -43,8 +43,29 @@ export default {
     details: 'Chart type, data and settings',
     measured: 'Measured {count} components with {choices} possible adjustments',
     choices: 'Reviewing {count} adjustments',
+    visionStatus: {
+      disabled: 'Image review is disabled. Using text review.',
+      unconfirmed: 'Image recognition could not be verified. Using text review.',
+      verified: 'The current model passed the image recognition check.',
+      unavailable: 'A masked preview was unavailable. Using text review.'
+    },
+    reviewMode: {
+      image: 'Review with a masked preview and measured bounds.',
+      text: 'Review with measured component, text and chart bounds.',
+      fallback: 'Image review unavailable. Using text and measured bounds.'
+    },
+    imageFinding: {
+      contrast:
+        'In the first draft of “{title}”, increase contrast between the foreground and background.',
+      background:
+        'In the first draft of “{title}”, tone down the background to help the chart stand out.',
+      hierarchy: 'In the first draft of “{title}”, give the main chart more visual emphasis.',
+      palette: 'In the first draft of “{title}”, use more distinct colors for adjacent series.'
+    },
     chartCount: 'Charts in this draft · {count}',
     repairs: {
+      restoreContrast: 'Restore readable colors from similar charts',
+      fitPieLabels: 'Keep pie percentages on one line',
       readableText: 'Larger text',
       fitTitle: 'Title size',
       fitNumber: 'Fit metric values',
@@ -69,6 +90,8 @@ export default {
       style: 'Unify page styles',
       measure: 'Measure text and chart bounds',
       visualReview: 'Review layout and readability',
+      vision: 'Check image recognition and permissions',
+      mask: 'Create a masked preview thumbnail',
       recheck: 'Try adjustments and recheck',
       restore: 'Restore original design',
       route: 'Understand the request and canvas',

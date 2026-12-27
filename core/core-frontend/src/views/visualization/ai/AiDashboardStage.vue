@@ -5,6 +5,7 @@ import { getShapeItemStyle } from '@/utils/style'
 import { useI18n } from '@/hooks/web/useI18n'
 import type { DashboardGrid } from '@/api/visualization/authoringTypes'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
+import type { CapturePreview } from './nativePreviewScene'
 import AssistantMark from '@/assets/svg/icon_ai_filled.svg'
 import AiNativeInsertionPreview from './AiNativeInsertionPreview.vue'
 
@@ -16,7 +17,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   progress: [canvas: NativeCanvasSnapshot, remaining: number]
-  rendered: [canvas: NativeCanvasSnapshot, boxes?: AuthoringRenderBox[]]
+  rendered: [canvas: NativeCanvasSnapshot, boxes?: AuthoringRenderBox[], capture?: CapturePreview]
   failed: [canvas: NativeCanvasSnapshot]
 }>()
 const { t } = useI18n('ai_authoring')
@@ -56,7 +57,7 @@ const tiles = computed(() => {
       :grid="grid"
       :cell="cell"
       @progress="(page, count) => emit('progress', page, count)"
-      @rendered="(page, boxes) => emit('rendered', page, boxes)"
+      @rendered="(page, boxes, capture) => emit('rendered', page, boxes, capture)"
       @failed="page => emit('failed', page)"
     >
       <template #loading="{ scale }">

@@ -16,6 +16,7 @@ import {
 } from './authoringProgress'
 import { mergeTaskChange, startTasks, type TaskRun } from './authoringTasks'
 import { reviewGeneratedPage } from './reviewGeneratedPage'
+import type { CapturePreview } from './nativePreviewScene'
 import { useDashboardGeneration } from './useDashboardGeneration'
 import { DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK } from '@/views/chart/components/editor/util/dataVisualization'
 import AssistantMark from '@/assets/svg/icon_ai_filled.svg'
@@ -1093,13 +1094,16 @@ async function previewGeneratedPage(turn: Turn, current: () => boolean) {
     !activePage()
   )
     throw Error(t('outdated'))
+  let capture: CapturePreview | undefined
   async function render(page: Change, stage: 'query' | 'recheck' | 'restore') {
     if (!current()) return
     if (!activePage()) throw Error(t('outdated'))
     turn.change = page
     turn.batchRendered = undefined
     update()
-    const boxes = await generation.render(page, turn.progress, stage)
+    const measured = await generation.render(page, turn.progress, stage)
+    const boxes = measured?.boxes
+    if (stage === 'query') capture = measured?.capture
     if (!current()) return
     if (!activePage() || turn.change !== page) throw Error(t('outdated'))
     if (!boxes && stage !== 'recheck') {
@@ -1115,11 +1119,15 @@ async function previewGeneratedPage(turn: Turn, current: () => boolean) {
   turn.visualRepairs = await reviewGeneratedPage({
     base,
     boxes,
+    proof: turn.proof,
+    capture,
+    tasks: turn.tasks,
+    signal: generation.signal(),
     previous: turn.visualRepairs,
     context: turn.ctx,
     input: turn.input,
     conversation,
-    current,
+    current: () => current() && activePage(),
     progress: turn.progress,
     grid,
     fixedFont: turn.plan?.fontSize != null,
@@ -2833,9 +2841,14 @@ function requiresPagePreview(turn: Turn) {
   )
 }
 
-function pageRendered(turn: Turn, canvas: NativeCanvasSnapshot, boxes?: AuthoringRenderBox[]) {
+function pageRendered(
+  turn: Turn,
+  canvas: NativeCanvasSnapshot,
+  boxes?: AuthoringRenderBox[],
+  capture?: CapturePreview
+) {
   if (turn === requesting.value && turn.ctx.action === 'create' && !turn.route?.review)
-    generation.finish(canvas, true, boxes)
+    generation.finish(canvas, true, boxes, capture)
   else batchPreviewState(turn, canvas, true)
 }
 function batchPreviewState(turn: Turn, canvas: NativeCanvasSnapshot, rendered: boolean) {
@@ -3315,7 +3328,7 @@ function chartDiff(turn: Turn, id: string) {
         :cell="activePage.gridCell"
         :grid="activePage.previewGrid"
         @progress="generation.progress"
-        @rendered="(page, boxes) => generation.finish(page, true, boxes)"
+        @rendered="(page, boxes, capture) => generation.finish(page, true, boxes, capture)"
         @failed="page => generation.finish(page, false)"
       />
     </Teleport>
@@ -3835,7 +3848,7 @@ function chartDiff(turn: Turn, id: string) {
                 "
                 @progress="generation.progress"
                 @failed="canvas => generation.finish(canvas, false)"
-                @rendered="(canvas, boxes) => pageRendered(turn, canvas, boxes)"
+                @rendered="(canvas, boxes, capture) => pageRendered(turn, canvas, boxes, capture)"
                 @unavailable="canvas => batchPreviewState(turn, canvas, false)"
                 :canvas="turn.change"
                 :canvas-id="turn.canvasId"

@@ -41,8 +41,27 @@ export default {
     details: '调整图表类型、数据与配置',
     measured: '测量了 {count} 个组件，可选调整 {choices} 项',
     choices: '评估 {count} 项可选调整',
+    visionStatus: {
+      disabled: '当前未授权图片评审，沿用文本评审。',
+      unconfirmed: '未确认当前模型能识别图片，沿用文本评审。',
+      verified: '当前模型已通过图片识别验证。',
+      unavailable: '未取得可用的脱敏预览图，沿用文本评审。'
+    },
+    reviewMode: {
+      image: '结合脱敏预览图和实测尺寸评审。',
+      text: '依据组件尺寸、文字和图表边界评审。',
+      fallback: '图片评审不可用，沿用文字和边界测量结果。'
+    },
+    imageFinding: {
+      contrast: '首稿中「{title}」的前景与底色较接近，建议加大明暗对比。',
+      background: '首稿中「{title}」的背景较抢眼，建议降低背景装饰的亮度或透明度。',
+      hierarchy: '首稿中「{title}」的视觉层次较弱，建议突出主要图形。',
+      palette: '首稿中「{title}」的相邻颜色较难区分，建议选用差异更大的配色。'
+    },
     chartCount: '共 {count} 张图表',
     repairs: {
+      restoreContrast: '沿用同组清晰配色',
+      fitPieLabels: '完整显示饼图百分比',
       readableText: '放大偏小文字',
       fitTitle: '调整标题字号',
       fitNumber: '完整显示指标值',
@@ -67,6 +86,8 @@ export default {
       style: '统一页面样式',
       measure: '测量文字与图表边界',
       visualReview: '评审布局与可读性',
+      vision: '检查当前模型的图片识别能力和使用权限',
+      mask: '生成脱敏预览缩略图',
       recheck: '调整样式与布局并复测',
       restore: '恢复原方案',
       route: '分析需求和当前画布',

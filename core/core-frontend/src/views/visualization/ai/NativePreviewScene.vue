@@ -19,6 +19,7 @@ import {
   previewProgress,
   previewReady,
   previewRendered,
+  previewThumbnail,
   type NativePreviewScene
 } from './nativePreviewScene'
 
@@ -30,6 +31,7 @@ const scene = ref<NativePreviewScene>()
 const chartRevision = ref(0)
 const renderer = ref<HTMLElement>()
 let requestId: number | undefined
+let measuredId: number | undefined
 let firstRender: MessagePort | undefined
 let renderFailed = false
 let wrappersReady = false
@@ -71,7 +73,10 @@ async function loadPageChart(view: ChartObj, request: QueryRequest) {
 function bindingOf(view: ChartObj) {
   const binding = cloneDeep(view)
   const { customStyle: style, customAttr: attr } = binding
-  if (style?.text) delete style.text.fontSize
+  if (style?.text) {
+    delete style.text.fontSize
+    delete style.text.color
+  }
   for (const axis of [style?.xAxis, style?.yAxis, style?.yAxisExt]) {
     if (!axis?.axisLabel) continue
     delete axis.axisLabel.fontSize
@@ -83,8 +88,15 @@ function bindingOf(view: ChartObj) {
     delete style.legend.hPosition
     delete style.legend.orient
   }
-  if (attr?.label) delete attr.label.fontSize
-  if (attr?.indicator) delete attr.indicator.fontSize
+  if (attr?.label) {
+    delete attr.label.fontSize
+    if (view.type === 'pie') delete attr.label.fullDisplay
+  }
+  if (attr?.indicator) {
+    delete attr.indicator.fontSize
+    delete attr.indicator.color
+    delete attr.indicator.suffixColor
+  }
   return binding
 }
 let rendering: MutationObserver | undefined
@@ -121,6 +133,7 @@ function notifyReady() {
           const rows = samples.get(box.id)?.result?.data?.data
           if (Array.isArray(rows) && !rows.length) box.metrics.empty = 1
         }
+        if (boxes.length === root.children.length && boxes.length) measuredId = requestId
         window.parent.postMessage({ type: previewRendered, requestId, boxes }, location.origin)
       })
   } else window.parent.postMessage({ type: previewRendered, requestId }, location.origin)
@@ -232,16 +245,47 @@ function frame(item: (typeof items.value)[number]) {
     opacity: item.style.opacity
   }
 }
+async function respondWithThumbnail(requested: number, port?: MessagePort) {
+  if (!port) return
+  const root = renderer.value
+  const snapshot = scene.value
+  const current = () =>
+    !renderFailed && root?.isConnected && requested === requestId && snapshot === scene.value
+  try {
+    if (
+      requested == null ||
+      measuredId !== requested ||
+      snapshot?.reviewKey == null ||
+      !root ||
+      !current()
+    )
+      return port.postMessage(undefined)
+    measuredId = undefined
+    const { maskedReviewPreview } = await import('./maskedReviewPreview')
+    if (!current()) return port.postMessage(undefined)
+    const pixels = await maskedReviewPreview(root, snapshot, plots)
+    port.postMessage(current() ? pixels : undefined)
+  } catch {
+    // Unsupported renderer, blocked raster or an obsolete request. Keep the measured text review.
+    port.postMessage(undefined)
+  } finally {
+    port.close()
+  }
+}
+
 async function receive(event: MessageEvent) {
   if (
     window.parent === window ||
     event.origin !== location.origin ||
-    event.source !== window.parent ||
-    event.data?.type !== previewData
+    event.source !== window.parent
   )
     return
+  if (event.data?.type === previewThumbnail)
+    return respondWithThumbnail(event.data.requestId, event.ports[0])
+  if (event.data?.type !== previewData) return
   const requested: number | undefined = event.data.requestId
   stopObserving()
+  measuredId = undefined
   requestId = requested
   renderFailed = false
   wrappersReady = false

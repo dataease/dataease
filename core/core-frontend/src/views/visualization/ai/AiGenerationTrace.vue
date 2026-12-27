@@ -95,8 +95,12 @@ const status = computed(() => {
             {{ t('chat.measured', { count: progress.measured, choices: progress.choices }) }}
           </span>
           <span v-else-if="step.stage === 'recheck' && actions">{{ actions }}</span>
-          <span v-else-if="step.stage === 'visualReview' && progress.choices">
-            {{ t('chat.choices', { count: progress.choices }) }}
+          <span v-else-if="step.stage === 'vision' && progress.visionStatus">
+            {{ t('chat.visionStatus.' + progress.visionStatus) }}
+          </span>
+          <span v-else-if="step.stage === 'visualReview' && progress.reviewMode">
+            {{ t('chat.reviewMode.' + progress.reviewMode) }}
+            {{ progress.choices ? t('chat.choices', { count: progress.choices }) : '' }}
           </span>
           <span v-else-if="['query', 'build'].includes(step.stage) && progress.total">{{
             t('chat.chartCount', { count: progress.total })
@@ -114,6 +118,14 @@ const status = computed(() => {
       class="trace-result"
     >
       {{ t('chat.outcome.' + progress.outcome, { actions }) }}
+    </div>
+    <div
+      v-if="progress.imageFindings?.length && !failed && !stopped && !running"
+      class="trace-result"
+    >
+      <div v-for="finding in progress.imageFindings" :key="finding.componentId + finding.issue">
+        {{ t('chat.imageFinding.' + finding.issue, { title: finding.title }) }}
+      </div>
     </div>
     <div v-if="progress.empty && !failed && !stopped" class="trace-result">
       {{ t('chat.emptyCharts', { count: progress.empty }) }}

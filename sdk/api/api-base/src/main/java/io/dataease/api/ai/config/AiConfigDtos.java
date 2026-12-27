@@ -120,7 +120,20 @@ public final class AiConfigDtos {
             long persistedRevision, long appliedRevision, String runtimeState, boolean organizationPolicyAvailable,
             TaskScheduling taskScheduling, Recovery recovery, Retention retention, int maxModelRequests,
             int modelIdleTimeoutSeconds, int interactiveTimeoutSeconds, int backgroundTimeoutSeconds, int interactiveMaxWaitSeconds,
-            String maxInputCharsText, String maxOutputTokensText, int interactiveMaxRunning, CallLimitDefaults defaults) {
+            String maxInputCharsText, String maxOutputTokensText, int interactiveMaxRunning, CallLimitDefaults defaults,
+            boolean allowReviewImages) {
+        public Settings(boolean enabled, Long defaultModelId, boolean allowSamples, int requestTimeoutSeconds, int maxInputChars,
+                int maxOutputTokens, int interactiveConcurrency, int backgroundConcurrency, long revision, long rowVersion,
+                long persistedRevision, long appliedRevision, String runtimeState, boolean organizationPolicyAvailable,
+                TaskScheduling taskScheduling, Recovery recovery, Retention retention, int maxModelRequests,
+                int modelIdleTimeoutSeconds, int interactiveTimeoutSeconds, int backgroundTimeoutSeconds, int interactiveMaxWaitSeconds,
+                String maxInputCharsText, String maxOutputTokensText, int interactiveMaxRunning, CallLimitDefaults defaults) {
+            this(enabled, defaultModelId, allowSamples, requestTimeoutSeconds, maxInputChars, maxOutputTokens, interactiveConcurrency,
+                    backgroundConcurrency, revision, rowVersion, persistedRevision, appliedRevision, runtimeState, organizationPolicyAvailable,
+                    taskScheduling, recovery, retention, maxModelRequests, modelIdleTimeoutSeconds, interactiveTimeoutSeconds,
+                    backgroundTimeoutSeconds, interactiveMaxWaitSeconds, maxInputCharsText, maxOutputTokensText, interactiveMaxRunning,
+                    defaults, false);
+        }
         public Settings(boolean enabled, Long defaultModelId, boolean allowSamples, int requestTimeoutSeconds, int maxInputChars,
                 int maxOutputTokens, int interactiveConcurrency, int backgroundConcurrency, long revision, long rowVersion,
                 long persistedRevision, long appliedRevision, String runtimeState, boolean organizationPolicyAvailable,
@@ -174,7 +187,18 @@ public final class AiConfigDtos {
             @ExactInteger @Min(5) @Max(3600) Integer modelIdleTimeoutSeconds, @ExactInteger @Min(10) @Max(7200) Integer interactiveTimeoutSeconds,
             @ExactInteger @Min(10) @Max(86400) Integer backgroundTimeoutSeconds, @ExactInteger @Min(0) @Max(600) Integer interactiveMaxWaitSeconds,
             String maxInputCharsText, String maxOutputTokensText,
-            @ExactInteger @Min(1) @Max(MAX_RUNNING_PER_CATEGORY) Integer interactiveMaxRunning) {
+            @ExactInteger @Min(1) @Max(MAX_RUNNING_PER_CATEGORY) Integer interactiveMaxRunning, Boolean allowReviewImages) {
+        public SettingsChange(Long expectedVersion, Boolean enabled, Long defaultModelId, Boolean allowSamples,
+                Integer legacyTimeout, Integer inputChars, Integer outputTokens, Integer legacyInteractiveConcurrency,
+                Integer legacyBackgroundConcurrency, String impactToken, TaskScheduling taskScheduling, Recovery recovery,
+                Retention retention, BigDecimal maxModelRequests, Integer modelIdleTimeoutSeconds, Integer interactiveTimeoutSeconds,
+                Integer backgroundTimeoutSeconds, Integer interactiveMaxWaitSeconds, String maxInputCharsText, String maxOutputTokensText,
+                Integer interactiveMaxRunning) {
+            this(expectedVersion, enabled, defaultModelId, allowSamples, legacyTimeout, inputChars, outputTokens,
+                    legacyInteractiveConcurrency, legacyBackgroundConcurrency, impactToken, taskScheduling, recovery, retention,
+                    maxModelRequests, modelIdleTimeoutSeconds, interactiveTimeoutSeconds, backgroundTimeoutSeconds,
+                    interactiveMaxWaitSeconds, maxInputCharsText, maxOutputTokensText, interactiveMaxRunning, null);
+        }
         // Keep binary accessors used by older extension clients. New code uses the nullable components to distinguish omission.
         public int requestTimeoutSeconds() { return legacyTimeout == null ? LEGACY_TIMEOUT : legacyTimeout; }
         public int interactiveConcurrency() { return legacyInteractiveConcurrency == null ? LEGACY_INTERACTIVE : legacyInteractiveConcurrency; }
@@ -214,11 +238,20 @@ public final class AiConfigDtos {
     public record Impact(String token, boolean systemDefault, long organizationCount, List<String> organizations) { }
     public record Org(@JsonSerialize(using = ToStringSerializer.class) Long id, String name, String parentName,
             String mode, @JsonSerialize(using = ToStringSerializer.class) Long modelId,
-            Long rowVersion, String effectiveModel, String unavailableReason) { }
+            Long rowVersion, String effectiveModel, String unavailableReason, boolean allowReviewImages) {
+        public Org(Long id, String name, String parentName, String mode, Long modelId, Long rowVersion,
+                   String effectiveModel, String unavailableReason) {
+            this(id, name, parentName, mode, modelId, rowVersion, effectiveModel, unavailableReason, false);
+        }
+    }
     public record ExpectedOrg(@JsonSerialize(using = ToStringSerializer.class) Long id, Long expectedVersion) { }
     public record OrgBatch(@NotEmpty @Size(max = 2000) List<ExpectedOrg> organizations,
             @NotBlank @Pattern(regexp = "INHERIT|SPECIFIED|DISABLED") String mode,
-            @JsonSerialize(using = ToStringSerializer.class) Long modelId) { }
+            @JsonSerialize(using = ToStringSerializer.class) Long modelId, Boolean allowReviewImages) {
+        public OrgBatch(List<ExpectedOrg> organizations, String mode, Long modelId) {
+            this(organizations, mode, modelId, null);
+        }
+    }
     public record Page<T>(List<T> items, long total) { }
     public record OrgPage(List<Org> items, long total, boolean available) { }
 }

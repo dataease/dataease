@@ -41,8 +41,27 @@ export default {
     details: '調整圖表類型、資料與設定',
     measured: '測量了 {count} 個元件，可選調整 {choices} 項',
     choices: '評估 {count} 項可選調整',
+    visionStatus: {
+      disabled: '目前未授權圖片評審，沿用文字評審。',
+      unconfirmed: '尚未確認目前的模型能識別圖片，沿用文字評審。',
+      verified: '目前的模型已通過圖片識別驗證。',
+      unavailable: '未取得可用的去識別化預覽圖，沿用文字評審。'
+    },
+    reviewMode: {
+      image: '結合脫敏預覽圖和實測尺寸評審。',
+      text: '依據元件尺寸、文字和圖表邊界評審。',
+      fallback: '圖片評審無法使用，沿用文字和邊界測量結果。'
+    },
+    imageFinding: {
+      contrast: '初稿中「{title}」的前景與底色較接近，建議加大明暗對比。',
+      background: '初稿中「{title}」的背景較搶眼，建議降低背景裝飾的亮度或透明度。',
+      hierarchy: '初稿中「{title}」的視覺層次較弱，建議凸顯主要圖形。',
+      palette: '初稿中「{title}」的相鄰顏色較難區分，建議選用差異更大的配色。'
+    },
     chartCount: '共 {count} 張圖表',
     repairs: {
+      restoreContrast: '沿用同組清晰配色',
+      fitPieLabels: '完整顯示圓餅圖百分比',
       readableText: '放大過小文字',
       fitTitle: '調整標題字級',
       fitNumber: '完整顯示指標值',
@@ -67,6 +86,8 @@ export default {
       style: '統一頁面樣式',
       measure: '測量文字與圖表邊界',
       visualReview: '評審配置與可讀性',
+      vision: '檢查目前模型的圖片辨識能力和使用權限',
+      mask: '產生脫敏預覽縮圖',
       recheck: '調整樣式與配置並複測',
       restore: '恢復原方案',
       route: '分析需求和目前畫布',

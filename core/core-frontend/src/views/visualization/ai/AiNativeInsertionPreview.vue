@@ -22,6 +22,8 @@ import {
   previewProgress,
   previewReady,
   previewRendered,
+  requestThumbnail,
+  type CapturePreview,
   type NativePreviewScene
 } from './nativePreviewScene'
 import router from '@/router'
@@ -42,7 +44,7 @@ const props = defineProps<{
   firstRender?: boolean
 }>()
 const emit = defineEmits<{
-  rendered: [canvas: NativeCanvasSnapshot, boxes?: AuthoringRenderBox[]]
+  rendered: [canvas: NativeCanvasSnapshot, boxes?: AuthoringRenderBox[], capture?: CapturePreview]
   progress: [canvas: NativeCanvasSnapshot, remaining: number]
   failed: [canvas: NativeCanvasSnapshot]
   unavailable: [canvas: NativeCanvasSnapshot]
@@ -192,7 +194,14 @@ function receive(event: MessageEvent) {
   if (event.data?.type === previewRendered && current && props.requireRendered) {
     clearTimeout(readyTimeout)
     hasRendered.value = true
-    emit('rendered', active.canvas, event.data.boxes)
+    const measured = active
+    const capture: CapturePreview = async () => {
+      const target = frame.value?.contentWindow
+      if (!target || active !== measured || props.canvas !== measured.canvas) return
+      const image = await requestThumbnail(target, measured.requestId)
+      if (active === measured && props.canvas === measured.canvas) return image
+    }
+    emit('rendered', active.canvas, event.data.boxes, props.reviewKey != null ? capture : undefined)
   } else if (event.data?.type === previewProgress && current && props.waitForChartData) {
     const remaining = event.data.remaining
     if (Number.isInteger(remaining) && remaining >= 0) emit('progress', active.canvas, remaining)

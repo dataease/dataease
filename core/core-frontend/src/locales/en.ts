@@ -952,6 +952,11 @@ export default {
       'Each organization has an independent policy and does not inherit its parent policy. An unavailable specified model has no automatic fallback.',
     data_title: 'Data usage scope',
     metadata_summary: 'Metadata and authorized aggregates · No sample rows',
+    review_images: 'Allow masked thumbnails in the authoring assistant',
+    review_system_scope:
+      'Applies to system administrators outside an organization. Enable this separately in each organization’s policy.',
+    review_images_hint:
+      'For full pages, the assistant tests the current model with a random image first. Supported models receive a thumbnail with text and values masked. Chart shapes and colors remain visible. This can increase latency and token use. Turn this off for text-only reviews.',
     samples_summary: 'Metadata and authorized aggregates · Confirm samples per call',
     configure_settings: 'Settings',
     data_hint: 'Resource permissions, row/column permissions and masking always apply.',

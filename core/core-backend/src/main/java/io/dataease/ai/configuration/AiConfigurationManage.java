@@ -66,7 +66,8 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 s.getModelIdleTimeoutSeconds(), s.getInteractiveTimeoutSeconds(), s.getBackgroundTimeoutSeconds(), s.getInteractiveMaxWaitSeconds(),
                 new AiLengthLimit(s.getMaxInputChars(), s.getMaxInputUnit()).display(),
                 new AiLengthLimit(s.getMaxOutputTokens(), s.getMaxOutputUnit()).display(),
-                s.getInteractiveConcurrency(), CALL_LIMIT_DEFAULTS);
+                s.getInteractiveConcurrency(), CALL_LIMIT_DEFAULTS,
+                Boolean.TRUE.equals(s.getAllowReviewImages()));
         access.verify(identity, true);
         return result;
     }
@@ -108,6 +109,7 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 }
                 if (Boolean.TRUE.equals(s.getEnabled()) && !c.enabled()) s.setUsageEpoch(Math.addExact(s.getUsageEpoch(), 1L));
                 s.setEnabled(c.enabled()); s.setDefaultModelId(c.defaultModelId()); s.setAllowSamples(c.allowSamples());
+                if (c.allowReviewImages() != null) s.setAllowReviewImages(c.allowReviewImages());
                 if (c.maxModelRequests() != null) s.setMaxModelRequests(c.maxModelRequests().intValueExact());
                 var input = resolveLength(c.maxInputCharsText(), c.inputChars(), s.getMaxInputChars(), s.getMaxInputUnit());
                 var output = resolveLength(c.maxOutputTokensText(), c.outputTokens(), s.getMaxOutputTokens(), s.getMaxOutputUnit());
@@ -415,7 +417,8 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
             String reason = "DISABLED".equals(mode) ? "organization_disabled" : model == null || !Boolean.TRUE.equals(model.getEnabled())
                     || !Objects.equals(model.getValidatedRevision(), model.getConfigRevision()) ? "model_unavailable" : null;
             result.add(new Org(node.id(), node.name(), names.getOrDefault(node.parentId(), ""), mode, selected,
-                    p == null ? null : p.getRowVersion(), reason == null ? model.getName() : null, reason));
+                    p == null ? null : p.getRowVersion(), reason == null ? model.getName() : null, reason,
+                    p != null && Boolean.TRUE.equals(p.getAllowReviewImages())));
         }
         result.sort(Comparator.comparing(Org::name).thenComparing(Org::id));
         return new OrgPage(result, result.size(), true);
@@ -447,6 +450,8 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 boolean create = p == null;
                 if (create) { p = new CoreAiOrgPolicy(); p.setOrgId(expected.id()); p.setCreateBy(V3UserUtil.getUid()); }
                 if ("DISABLED".equals(batch.mode()) && !"DISABLED".equals(p.getMode())) p.setUsageEpoch(Math.addExact(p.getUsageEpoch(), 1L));
+                if ("DISABLED".equals(batch.mode())) p.setAllowReviewImages(false);
+                else if (batch.allowReviewImages() != null) p.setAllowReviewImages(batch.allowReviewImages());
                 p.setMode(batch.mode()); p.setModelId("SPECIFIED".equals(batch.mode()) ? batch.modelId() : null); touch(p);
                 if (create) em.persist(p);
                 if ("DISABLED".equals(batch.mode())) disabled(expected.id(), "organization_disabled");

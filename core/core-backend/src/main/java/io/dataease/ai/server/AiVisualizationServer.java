@@ -27,6 +27,10 @@ public class AiVisualizationServer implements AiVisualizationApi {
         return catalog.catalog(action, canvasType, resourceId, afterId);
     }
 
+    @Override public ReviewAccess review(String id, String execution, ReviewRequest request) {
+        return conversations.prepareVisualizationReview(id, execution, request);
+    }
+
     @Override public Plan validate(String id, String execution, Application request) {
         var proof = new Proof(id, execution, request.contextVersion(), request.draftVersion());
         return conversations.validateVisualizationApplication(proof, request.action(), request.canvasType(), request.resourceId(), request.plan());

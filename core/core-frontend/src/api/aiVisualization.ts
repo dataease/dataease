@@ -3,6 +3,7 @@ import { uuid } from 'vue-uuid'
 import { isRequestError } from '@/config/axios/error'
 import { useI18n } from '@/hooks/web/useI18n'
 import { admissionReasonKey, rejectedAdmission } from '@/api/aiService'
+import type { AiAnswerMetering } from '@/api/aiConversation'
 import type {
   AuthoringAction,
   AuthoringCheckFinding,
@@ -105,6 +106,35 @@ export async function getVisualizationCatalog(
     if (page.length < 32) return datasets
     afterId = page[page.length - 1].id
   }
+}
+
+export interface ReviewPixels {
+  width: number
+  height: number
+  pixels: string
+}
+
+export interface ReviewAccess {
+  status: 'DISABLED' | 'UNCONFIRMED' | 'VERIFIED' | 'READY'
+  ticket?: string
+  previewId?: string
+  executionId?: string
+  metering?: AiAnswerMetering
+}
+
+export async function requestVisualizationReview(
+  proof: AuthoringProof,
+  signal: AbortSignal,
+  thumbnail?: ReviewPixels & { ticket: string }
+): Promise<ReviewAccess> {
+  const { sessionId, executionId, contextVersion, draftVersion } = proof
+  const response = await request.post({
+    url: `/ai/conversations/${sessionId}/executions/${executionId}/visualization-review`,
+    data: { contextVersion, draftVersion, thumbnail },
+    signal,
+    handleErrorLocally: true
+  })
+  return response.data
 }
 
 export async function checkVisualizationApplication(
