@@ -174,9 +174,7 @@ const isEmbedded = computed(() => appStore.getIsDataEaseBi || appStore.getIsIfra
 const aiAvailable = ref(false)
 const aiDestination = ref<{ pid?: string }>()
 const aiUser = useUserStoreWithOut()
-const aiCreateLabel = computed(() =>
-  t(curCanvasType.value === 'dataV' ? 'ai_authoring.create_screen' : 'ai_authoring.chat.create')
-)
+const aiCreateLabel = computed(() => t('ai_authoring.chat.create'))
 let aiAvailabilityRead: AbortController | undefined
 async function refreshAiAvailability() {
   aiAvailabilityRead?.abort()
@@ -214,7 +212,7 @@ const createOptions = computed(() => {
   }
   if (!aiAvailable.value) return [blank, template]
   const dashboard = curCanvasType.value === 'dashboard'
-  const ai = { label: aiCreateLabel.value, svgName: dashboard ? aiCreate : dvAi, command: 'newAi' }
+  const ai = { label: aiCreateLabel.value, svgName: aiCreate, command: 'newAi' }
   const wizard = {
     label: t('ai_authoring.chat.screenWizard'),
     svgName: dvAi,

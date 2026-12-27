@@ -1,5 +1,5 @@
 import type { AuthoringRenderBox } from '@/api/visualization/authoringTypes'
-import { initialDashboardQueries } from './initialDashboardQueries'
+import { initialPageQueries } from './initialPageQueries'
 import { inject, onScopeDispose, shallowRef } from 'vue'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
 import type { CapturePreview } from './nativePreviewScene'
@@ -20,8 +20,8 @@ interface PendingPage {
  * Keep the page isolated until the native renderer has mounted every component and
  * queried every chart. Only the caller may commit, after rechecking the editor revision.
  */
-export function useDashboardGeneration() {
-  const initialQueries = inject(initialDashboardQueries, undefined)
+export function usePageGeneration() {
+  const initialQueries = inject(initialPageQueries, undefined)
   const pending = shallowRef<PendingPage>()
   let review: AbortController | undefined
 

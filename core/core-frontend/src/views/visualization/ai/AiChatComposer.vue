@@ -10,6 +10,7 @@ import AiContextChip from './AiContextChip.vue'
 import AiDatasetPicker from './AiDatasetPicker.vue'
 
 const props = defineProps<{
+  popperClass?: string
   modelValue: string
   canSend: boolean
   busy: boolean
@@ -108,6 +109,7 @@ defineExpose({ focus })
     </div>
     <div class="composer-bar">
       <AiDatasetPicker
+        :popper-class="popperClass"
         :catalog="catalog"
         :tree="tree"
         :selected="dataset"
@@ -148,14 +150,14 @@ defineExpose({ focus })
   flex: none;
   margin: 0 16px 16px;
   padding: 11px;
-  background: #fff;
-  border: 1px solid rgb(191 196 204 / 60%);
-  box-shadow: 0 6px 24px rgb(31 35 41 / 8%);
+  background: var(--composer-bg, #fff);
+  border: 1px solid var(--composer-border, rgb(191 196 204 / 60%));
+  box-shadow: 0 6px 24px var(--composer-shadow, rgb(31 35 41 / 8%));
   border-radius: 16px;
   transition: border-color 0.14s;
 
   &:focus-within {
-    border-color: #3370ff;
+    border-color: var(--accent);
   }
 }
 
@@ -191,7 +193,7 @@ textarea {
   scrollbar-width: thin;
 
   &::placeholder {
-    color: #8f959e;
+    color: var(--placeholder, #8f959e);
   }
 }
 
@@ -210,7 +212,7 @@ textarea {
   height: 32px;
   margin-inline-start: auto;
   padding: 0;
-  background: var(--accent);
+  background: #3370ff;
   color: #fff;
   border: none;
   border-radius: 50%;
@@ -223,7 +225,7 @@ textarea {
 
   &:disabled {
     cursor: not-allowed;
-    background: #bbbfc4;
+    background: var(--disabled-bg, #bbbfc4);
   }
 
   svg {

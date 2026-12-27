@@ -35,8 +35,8 @@ const { t } = useI18n('ai_authoring')
   padding: 0 6px;
   margin-right: 4px;
   border-radius: 6px;
-  background: rgb(31 35 41 / 10%);
-  color: #1f2329;
+  background: var(--chip-bg, rgb(31 35 41 / 10%));
+  color: var(--text);
   font-weight: 400;
   line-height: 22px;
   vertical-align: middle;
@@ -66,7 +66,7 @@ const { t } = useI18n('ai_authoring')
 
     &:hover,
     &:focus-visible {
-      background: rgb(31 35 41 / 12%);
+      background: var(--control-hover, rgb(31 35 41 / 12%));
     }
 
     svg {

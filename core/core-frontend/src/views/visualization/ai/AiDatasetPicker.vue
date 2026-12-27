@@ -10,6 +10,7 @@ import CloseIcon from '@/assets/svg/icon_close_outlined.svg'
 import SearchIcon from '@/assets/svg/icon_search-outline_outlined.svg'
 
 const props = defineProps<{
+  popperClass?: string
   catalog: AuthoringDataset[]
   tree?: Tree[]
   selected: string
@@ -84,6 +85,7 @@ function choose(data: Option) {
 <template>
   <el-popover
     ref="popover"
+    :popper-class="popperClass"
     trigger="click"
     :width="320"
     :disabled="disabled"
@@ -161,13 +163,13 @@ button {
   cursor: pointer;
 
   &:disabled {
-    color: #8f959e;
+    color: var(--placeholder, #8f959e);
     cursor: not-allowed;
   }
 
   &:hover:not(:disabled),
   &:focus-visible {
-    background: #f0f1f3;
+    background: var(--control-hover, #f0f1f3);
   }
 
   svg {
@@ -183,7 +185,7 @@ button {
 }
 
 .dataset-menu {
-  color: #1f2329;
+  color: var(--text, #1f2329);
   font-size: 14px;
 
   header {
@@ -201,10 +203,10 @@ button {
 
   p {
     padding: 8px;
-    color: #646a73;
+    color: var(--muted, #646a73);
 
     button {
-      color: #3370ff;
+      color: var(--accent, #3370ff);
     }
   }
 

@@ -3,7 +3,7 @@ import { computed, nextTick, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import type { Tree } from '@/views/visualized/data/dataset/form/CreatDsGroup.vue'
 import AiChatComposer from './AiChatComposer.vue'
 import AiContextChip from './AiContextChip.vue'
-import AiDashboardStage from './AiDashboardStage.vue'
+import AiPageStage from './AiPageStage.vue'
 import AiGenerationTrace from './AiGenerationTrace.vue'
 import AiPageReceipt from './AiPageReceipt.vue'
 import {
@@ -17,7 +17,7 @@ import {
 import { mergeTaskChange, startTasks, type TaskRun } from './authoringTasks'
 import { reviewGeneratedPage } from './reviewGeneratedPage'
 import type { CapturePreview } from './nativePreviewScene'
-import { useDashboardGeneration } from './useDashboardGeneration'
+import { usePageGeneration } from './usePageGeneration'
 import { DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK } from '@/views/chart/components/editor/util/dataVisualization'
 import AssistantMark from '@/assets/svg/icon_ai_filled.svg'
 import NewChatIcon from '@/assets/svg/icon_new-chat_outlined.svg'
@@ -155,14 +155,13 @@ import addIcon from '@/assets/svg/icon_add_outlined.svg'
 import editIcon from '@/assets/svg/icon_edit_outlined.svg'
 import layoutIcon from '@/assets/svg/icon_style-set_outlined.svg'
 import reviewIcon from '@/assets/svg/icon_search-outline_outlined.svg'
-import assistantIcon from '@/assets/svg/dv-ai.svg'
 import closeIcon from '@/assets/svg/icon_close_outlined.svg'
 
 const props = defineProps<{
   canvasType: AuthoringCanvasType
   resourceId: string
   visible: boolean
-  dashboardStage?: HTMLElement
+  pageStage?: HTMLElement
   datasetTree?: Tree[]
 }>()
 const emit = defineEmits<{ close: [] }>()
@@ -178,7 +177,8 @@ const actions = [
   { id: 'check', label: 'page_check', icon: reviewIcon }
 ] as const
 const dashboard = computed(() => props.canvasType === 'dashboard')
-const generation = useDashboardGeneration()
+const popperClass = computed(() => (dashboard.value ? undefined : 'authoring-dark-popper'))
+const generation = usePageGeneration()
 const requesting = shallowRef<Turn>()
 const conversation = useVisualizationConversation(
   (operation, page) => {
@@ -319,19 +319,19 @@ const editPrompt = computed(() => {
   if (editBlocked.value) return t(editBlocked.value)
   return t('editor.modify_target', { name: item.name || store.canvasViewInfo[item.id]?.title })
 })
-const dashboardStarters = [
+const pageStarters = [
   { key: 'overview', action: 'create' },
   { key: 'trend', action: 'add' },
   { key: 'detail', action: 'add' }
 ] as const
-type DashboardStarter = (typeof dashboardStarters)[number]
+type PageStarter = (typeof pageStarters)[number]
 
 type Change = ReturnType<typeof prepareEditorChange>
 type TaskReceipt = { ctx: VisualizationContext; plan: AuthoringPlan; proof: AuthoringProof }
 interface Turn {
   input: string
   progress: AuthoringProgress
-  starter?: DashboardStarter
+  starter?: PageStarter
   sourceName?: string
   selectedTitle?: string
   directPage?: boolean
@@ -449,6 +449,10 @@ const fixIds = ref<string[]>([])
 const keyFor = (task: EditorAction) => actions.find(a => a.id === task)!.label
 const currentTask = computed(() => (explicitAction.value || latest.value ? action.value : 'home'))
 const emptyRoot = computed(() => canvasId.value === 'canvas-main' && !store.componentData.length)
+const greeting = computed(() => {
+  if (!emptyRoot.value) return t('chat.editGreeting')
+  return t(dashboard.value ? 'chat.greeting' : 'chat.screenGreeting')
+})
 const activePage = computed(() => {
   // Turns are shallow to keep the frozen canvas out of Vue proxies. Read the versioned list
   // directly so a new plan on the same turn also refreshes the stage.
@@ -461,24 +465,6 @@ const activePage = computed(() => {
         previewGrid: turn.previewGrid
       }
     : undefined
-})
-const targetLabel = computed(() =>
-  currentTask.value === 'modify'
-    ? editTarget.value?.name ||
-      (editTarget.value && store.canvasViewInfo[editTarget.value.id]?.title) ||
-      t('editor.scope_pick')
-    : arranging.value
-    ? t('editor.arrange_scope', { count: arrangementContext.value.components.length })
-    : t('editor.scope_count', {
-        count: scopedItems().filter(isDataChart).length
-      })
-)
-const inputHint = computed(() => {
-  if (emptyRoot.value && !explicitAction.value) {
-    if (latest.value?.ctx.action === 'create') return t('editor.input_modify')
-    if (currentTask.value === 'home') return t('editor.input_page')
-  }
-  return t('editor.input_' + (currentTask.value === 'home' ? 'add' : action.value))
 })
 const canSend = computed(() => !!input.value.trim() && !busy.value && !applying.value)
 function update() {
@@ -507,17 +493,6 @@ function scrollToActive(selector = '[data-active]') {
     if (body && target)
       body.scrollTop += target.getBoundingClientRect().top - body.getBoundingClientRect().top - 16
   })
-}
-function starter(index: number) {
-  if (index === 2 && currentTask.value === 'home' && emptyRoot.value)
-    return t(
-      props.canvasType === 'dashboard' ? 'editor.starter_dashboard' : 'editor.starter_screen'
-    )
-  return t('editor.starter_' + currentTask.value + '_' + index)
-}
-function useStarter(index: number) {
-  input.value = starter(index)
-  composer.value?.focus()
 }
 function sendOnEnter(event: KeyboardEvent) {
   if (event.shiftKey || event.isComposing || event.keyCode === 229) return
@@ -1087,12 +1062,7 @@ async function previewGeneratedPage(turn: Turn, current: () => boolean) {
     fresh(turn) &&
     emptyRoot.value &&
     sameConfig(snapshot(), turn.version, turn.ctx)
-  if (
-    !base ||
-    (dashboard.value && !grid) ||
-    (turn.directPage && !props.dashboardStage) ||
-    !activePage()
-  )
+  if (!base || (dashboard.value && !grid) || (turn.directPage && !props.pageStage) || !activePage())
     throw Error(t('outdated'))
   let capture: CapturePreview | undefined
   async function render(page: Change, stage: 'query' | 'recheck' | 'restore') {
@@ -1177,6 +1147,7 @@ function newChat() {
   explicitAction.value = undefined
   action.value = 'add'
   layout.value = 'keep'
+  screenPalette.value = 'keep'
   preparedPage.value = undefined
   pendingTheme.value = undefined
   showOptions.value = false
@@ -1311,9 +1282,9 @@ async function generatePage(turn: Turn, isCurrent: () => boolean, revisePage: bo
   )
     turn.visualRepairs = previous.visualRepairs
   if (
-    dashboard.value &&
     !turn.version.savedResource &&
-    turn.version.resource?.name === translate('visualization.new_dashboard') &&
+    turn.version.resource?.name ===
+      translate(dashboard.value ? 'visualization.new_dashboard' : 'visualization.new_screen') &&
     plan.name.trim()
   ) {
     turn.change.resource = { ...turn.version.resource, name: plan.name.trim() }
@@ -1388,13 +1359,13 @@ async function resolveRoute(
 }
 
 async function generate(
-  preset?: string | DashboardStarter,
+  preset?: string | PageStarter,
   automatic = false,
   answer?: { question: Turn; fields: AuthoringFilterField[] }
 ) {
   preparationError.value = ''
   const starter = typeof preset === 'object' ? preset : undefined
-  if (starter && (!dashboard.value || !emptyRoot.value)) return
+  if (starter && !emptyRoot.value) return
   const text =
     typeof preset === 'object' ? t('chat.starter.' + preset.key) : preset || input.value.trim()
   if (!text || busy.value || applying.value) return
@@ -1517,8 +1488,7 @@ async function generate(
     if (emptyRoot.value && !question && (revisePage || turn.route?.action === 'create')) {
       // Only an empty root can accept a complete page. A requested preview or review remains pending.
       turn.directPage =
-        dashboard.value &&
-        !!props.dashboardStage &&
+        !!props.pageStage &&
         !turn.route?.review &&
         (revisePage ? previous?.directPage : turn.route?.delivery === 'apply')
       explicitAction.value = undefined
@@ -1734,18 +1704,12 @@ async function generate(
     if (seq === run) requesting.value = undefined
     recentDialogue()
     update()
-    if (seq === run && dashboard.value && !arranging.value && turn.action !== 'check')
-      scrollToActive(
-        turn.directPage && turn.applied ? '[data-active] .chat-message.assistant' : undefined
-      )
-    else if (
-      seq === run &&
-      fresh(turn) &&
-      turn.ctx.action === 'create' &&
-      turn.change &&
-      !turn.error
-    )
-      scrollToActive('article[data-active] .proposal-card, article[data-active] .draft-review')
+    if (seq === run && !arranging.value && turn.action !== 'check') {
+      if (turn.directPage && turn.applied) scrollToActive('[data-active] .chat-message.assistant')
+      else if (turn.ctx.action === 'create' && turn.change && !turn.error && fresh(turn))
+        scrollToActive('article[data-active] :is(.proposal-card, .draft-review)')
+      else scrollToActive()
+    }
   }
 }
 function pageCheckIssues(
@@ -3198,7 +3162,8 @@ async function apply(turn: Turn, copy = false) {
     if (
       !dashboard.value &&
       turn.ctx.action === 'create' &&
-      next.canvasStyleData.tScale !== turn.version.canvasStyleData.tScale
+      ((turn.directPage && !turn.version.savedResource) ||
+        next.canvasStyleData.tScale !== turn.version.canvasStyleData.tScale)
     )
       emitter.emit('initScroll')
     // The native chart's selection watcher resumes refreshes on its own next tick.
@@ -3232,8 +3197,7 @@ async function apply(turn: Turn, copy = false) {
     // Keep the native selection for follow-ups, but let the router determine the new scope.
     if (turn.action === explicitAction.value && (turn.action === 'add' || turn.action === 'modify'))
       explicitAction.value = undefined
-    if (dashboard.value && (turn.ctx.action === 'create' || singleAddedChart(turn)))
-      dataset.value = ''
+    if (turn.ctx.action === 'create' || singleAddedChart(turn)) dataset.value = ''
     turn.previewContents = undefined
   } catch (error) {
     turn.error = error instanceof Error ? error.message : t('outdated')
@@ -3315,14 +3279,11 @@ function chartDiff(turn: Turn, id: string) {
 </script>
 
 <template>
-  <aside
-    class="authoring-panel"
-    :class="{ dark: canvasType === 'dataV', 'dashboard-chat': dashboard }"
-    :aria-label="t('assistant')"
-  >
-    <Teleport v-if="activePage && dashboardStage" :to="dashboardStage">
-      <AiDashboardStage
+  <aside class="authoring-panel" :class="{ dark: !dashboard }" :aria-label="t('assistant')">
+    <Teleport v-if="activePage && pageStage" :to="pageStage">
+      <AiPageStage
         :key="activePage.progress.started"
+        :canvas-type="canvasType"
         :canvas="activePage.change"
         :review-key="activePage.progress.started"
         :cell="activePage.gridCell"
@@ -3334,11 +3295,10 @@ function chartDiff(turn: Turn, id: string) {
     </Teleport>
     <header class="panel-heading">
       <h2>
-        <AssistantMark v-if="dashboard" width="24" height="24" aria-hidden="true" />
-        <assistantIcon v-else class="ai-icon" aria-hidden="true" /><span>{{ t('assistant') }}</span>
+        <AssistantMark width="24" height="24" aria-hidden="true" />
+        <span>{{ t('assistant') }}</span>
       </h2>
       <button
-        v-if="dashboard"
         type="button"
         class="close-button new-chat"
         :disabled="applying"
@@ -3358,31 +3318,12 @@ function chartDiff(turn: Turn, id: string) {
         <closeIcon aria-hidden="true" />
       </button>
     </header>
-    <div v-if="!dashboard" class="target">
-      <span :title="store.dvInfo.name">{{ store.dvInfo.name }}</span
-      ><strong :title="targetLabel">{{ targetLabel }}</strong>
-    </div>
-    <div v-if="!dashboard" class="taskbar" role="group" :aria-label="t('editor.actions_label')">
-      <button
-        v-for="item in actions"
-        :key="item.id"
-        type="button"
-        :aria-pressed="currentTask === item.id"
-        :aria-label="t('editor.' + item.label)"
-        :title="t('editor.' + item.label + '_tip')"
-        @click="selectTask(item.id)"
-      >
-        <component :is="item.icon" aria-hidden="true" /><span>{{
-          t('editor.' + (item.id === 'layout' ? 'layout_short' : item.label))
-        }}</span>
-      </button>
-    </div>
     <section ref="panelBody" class="panel-content">
-      <div v-if="dashboard && currentTask === 'home'" class="dashboard-greeting">
-        <p>{{ t(emptyRoot ? 'chat.greeting' : 'chat.editGreeting') }}</p>
+      <div v-if="currentTask === 'home'" class="chat-greeting">
+        <p>{{ greeting }}</p>
         <template v-if="emptyRoot">
           <button
-            v-for="item in dashboardStarters"
+            v-for="item in pageStarters"
             :key="item.key"
             type="button"
             @click="generate(item)"
@@ -3416,17 +3357,13 @@ function chartDiff(turn: Turn, id: string) {
           "
         >
           <div v-if="!turn.automatic" class="chat-message user">
-            <span v-if="!dashboard"
-              >{{ t('editor.from_you')
-              }}<template v-if="turn.scope"> · {{ turn.scope }}</template></span
-            >
             <p>
               <AiContextChip
-                v-if="dashboard && turn.sourceName"
+                v-if="turn.sourceName"
                 kind="dataset"
                 :label="turn.sourceName"
               /><AiContextChip
-                v-if="dashboard && turn.selectedTitle"
+                v-if="turn.selectedTitle"
                 kind="chart"
                 :label="turn.selectedTitle"
               />{{ turn.input }}
@@ -3453,7 +3390,7 @@ function chartDiff(turn: Turn, id: string) {
                   turn.proof.executionId
               "
             />
-            <p v-else-if="dashboard && turn === latest && previewChart && !turn.error">
+            <p v-else-if="turn === latest && previewChart && !turn.error">
               {{ t('chat.output') }}
             </p>
             <div v-else-if="turn.applied && turn.resultDetails" class="draft-result">
@@ -3536,7 +3473,7 @@ function chartDiff(turn: Turn, id: string) {
               </p>
               <template
                 v-if="
-                  !(dashboard && turn === latest && previewChart) &&
+                  !(turn === latest && previewChart) &&
                   !(turn.applied && turn.ctx.action === 'create' && turn.change) &&
                   (!turn.applied || !turn.resultDetails) &&
                   (turn.ctx.action !== 'arrange' || !turn.change)
@@ -3700,15 +3637,7 @@ function chartDiff(turn: Turn, id: string) {
               turn.action !== 'check'
             "
           >
-            <template
-              v-if="
-                previewChart &&
-                turn.plan &&
-                turn.change &&
-                (!turn.applied || dashboard) &&
-                (!busy || adjustingChart)
-              "
-            >
+            <template v-if="previewChart && turn.plan && turn.change && (!busy || adjustingChart)">
               <AiSingleChartProposal
                 :applied="turn.applied"
                 :mode="turn.ctx.action === 'modify' ? 'modify' : 'add'"
@@ -3931,7 +3860,7 @@ function chartDiff(turn: Turn, id: string) {
                 <span>{{ t('editor.proposal_type') }}</span>
                 <el-select
                   :model-value="turn.plan.charts[0].type"
-                  :effect="canvasType === 'dataV' ? 'dark' : 'light'"
+                  :effect="dashboard ? 'light' : 'dark'"
                   :disabled="!fresh(turn) || applying || !!turn.error"
                   :aria-label="t('editor.proposal_type')"
                   @change="selectType(turn, $event)"
@@ -4072,20 +4001,8 @@ function chartDiff(turn: Turn, id: string) {
           <p v-if="tokens(turn)" class="usage">{{ tokens(turn) }}</p>
         </article>
       </div>
-      <div v-if="!dashboard && !turns.length && currentTask !== 'check'" class="task-starters">
-        <button v-for="i in [1, 2]" :key="i" type="button" @click="useStarter(i)">
-          {{ starter(i) }}
-        </button>
-      </div>
-      <section v-if="!dashboard && currentTask === 'home'" class="task-body home">
-        <h3>{{ t('editor.home_heading') }}</h3>
-        <p>{{ t('editor.home_text') }}</p>
-        <div class="notice">{{ t('editor.home_notice') }}</div>
-      </section>
       <section
-        v-else-if="
-          arranging && (!latest?.draftReview || latest.applied || latest.error || showOptions)
-        "
+        v-if="arranging && (!latest?.draftReview || latest.applied || latest.error || showOptions)"
         class="task-body layout-style-pane"
         data-active
       >
@@ -4102,7 +4019,7 @@ function chartDiff(turn: Turn, id: string) {
               :model-value="layout"
               @update:model-value="chooseLayout"
               :disabled="busy || applying"
-              :effect="canvasType === 'dataV' ? 'dark' : 'light'"
+              :effect="dashboard ? 'light' : 'dark'"
               :aria-label="t('layout')"
             >
               <el-option
@@ -4118,10 +4035,11 @@ function chartDiff(turn: Turn, id: string) {
             :disabled="busy || applying"
             v-model="pendingTheme"
           />
-          <label v-else>
+          <label v-else class="field">
             <span>{{ t('theme') }}</span>
             <el-select
               v-model="screenPalette"
+              :effect="dashboard ? 'light' : 'dark'"
               :aria-label="t('theme')"
               :disabled="busy || applying"
             >
@@ -4299,19 +4217,6 @@ function chartDiff(turn: Turn, id: string) {
       >
         <h3>{{ t('editor.' + keyFor(action)) }}</h3>
         <template v-if="action === 'add'">
-          <div v-if="!dashboard" class="field">
-            <span>{{ t('dataset') }}</span
-            ><el-select
-              v-model="dataset"
-              clearable
-              filterable
-              :effect="canvasType === 'dataV' ? 'dark' : 'light'"
-              :placeholder="t('editor.auto_match')"
-              :aria-label="t('dataset')"
-              ><el-option v-for="d in catalog" :key="d.id" :value="d.id" :label="d.name"
-            /></el-select>
-            <small>{{ t('editor.match_hint') }}</small>
-          </div>
           <p>{{ t('editor.intro_add') }}</p>
         </template>
         <template v-else-if="action === 'modify'">
@@ -4346,7 +4251,8 @@ function chartDiff(turn: Turn, id: string) {
       @saved="resumeDataset"
     />
     <AiChatComposer
-      v-if="dashboard && !checkExampleOpen"
+      v-if="!checkExampleOpen"
+      :popper-class="popperClass"
       ref="composer"
       v-model="input"
       v-model:dataset="dataset"
@@ -4380,6 +4286,7 @@ function chartDiff(turn: Turn, id: string) {
         trigger="click"
         placement="top-start"
         :disabled="busy || applying"
+        :popper-class="popperClass"
         @command="selectTask"
       >
         <button
@@ -4404,26 +4311,6 @@ function chartDiff(turn: Turn, id: string) {
         </template>
       </el-dropdown>
     </AiChatComposer>
-    <form v-else-if="!checkExampleOpen" class="composer" @submit.prevent="generate()">
-      <textarea
-        ref="composer"
-        v-model="input"
-        :maxlength="2000"
-        :placeholder="inputHint"
-        :aria-label="inputHint"
-        rows="2"
-        @keydown.enter="sendOnEnter"
-        @keydown.stop
-      ></textarea>
-      <div class="composer-actions">
-        <small>{{ t('editor.composer_shortcut') }}</small
-        ><button v-if="busy" type="button" class="btn" @click="stop">
-          {{ t('editor.stop_generation') }}</button
-        ><button v-else type="submit" class="btn primary" :disabled="!canSend">
-          {{ t('send') }}
-        </button>
-      </div>
-    </form>
   </aside>
 </template>
 
@@ -4439,15 +4326,12 @@ function chartDiff(turn: Turn, id: string) {
   --notice-bg: #f5f8ff;
   --notice-line: #d6e1fa;
   --notice-text: #58657a;
-  --bubble-bg: #edf3ff;
-  --bubble-line: #d3e1ff;
-  --bubble-text: #244782;
 
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
   box-sizing: border-box;
-  width: 430px;
+  width: min(420px, max(340px, 40vw));
   max-width: 100%;
   height: 100%;
   min-width: 0;
@@ -4456,26 +4340,8 @@ function chartDiff(turn: Turn, id: string) {
   background: var(--surface);
   color: var(--text);
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 24px;
 
-  &.dark {
-    --surface: #1f1f1f;
-    --text: #ebebeb;
-    --muted: #a6a6a6;
-    --soft: #282828;
-    --line: #464646;
-    --accent: #91b3ff;
-    --active-bg: #263b5c;
-    --notice-bg: #233151;
-    --notice-line: #3c5380;
-    --notice-text: #b5c5df;
-    --bubble-bg: #263b5c;
-    --bubble-line: #3c5380;
-    --bubble-text: #c9daff;
-
-    color-scheme: dark;
-    scrollbar-color: #606060 #282828;
-  }
   *,
   *::before,
   *::after {
@@ -4506,18 +4372,10 @@ function chartDiff(turn: Turn, id: string) {
   }
   button:focus-visible,
   summary:focus-visible {
-    outline: 2px solid #3370ff;
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
   .panel-heading,
-  .target,
-  .taskbar,
-  .composer {
-    flex-shrink: 0;
-  }
-  .panel-heading,
-  .target,
-  .composer-actions,
   .proposal-actions,
   .proposal-heading,
   .preview-type {
@@ -4527,8 +4385,10 @@ function chartDiff(turn: Turn, id: string) {
     gap: 12px;
   }
   .panel-heading {
-    padding: 0 16px;
-    height: 48px;
+    flex-shrink: 0;
+    padding: 0 11px 0 16px;
+    gap: 6px;
+    height: 56px;
     border-bottom: 1px solid var(--line);
   }
   .panel-heading h2 {
@@ -4538,17 +4398,11 @@ function chartDiff(turn: Turn, id: string) {
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 14px;
+    font-size: 16px;
+    font-weight: 500;
   }
-  .ai-icon {
-    flex: none;
-    width: 16px;
-    height: 16px;
-    color: #7862ff;
-    fill: #7862ff;
-  }
-  .ai-icon :deep(rect) {
-    fill: #7862ff;
+  .new-chat {
+    margin-inline-start: auto;
   }
   .close-button {
     width: 28px;
@@ -4561,74 +4415,15 @@ function chartDiff(turn: Turn, id: string) {
   .close-button:hover {
     background: var(--soft);
   }
-  .close-button :deep(path),
-  .taskbar button :deep(path) {
+  .close-button :deep(path) {
     fill: currentColor;
   }
   .close-button :deep(svg) {
-    width: 16px;
-    height: 16px;
-  }
-  .target {
-    min-height: 34px;
-    padding: 8px 16px;
-    color: var(--muted);
-    font-size: 11px;
-  }
-  .target span,
-  .target strong {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .target strong {
-    min-width: 0;
-    max-width: 65%;
-    color: var(--text);
-    font-weight: 600;
-  }
-  .taskbar {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 4px;
-    padding: 0 12px 10px;
-    border-bottom: 1px solid var(--line);
-  }
-  .taskbar button {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    min-width: 0;
-    height: 34px;
-    padding: 0 5px;
-    border: 1px solid transparent;
-    border-radius: 4px;
-    background: var(--soft);
-    font-size: 11px;
-    color: var(--muted);
-  }
-  .taskbar button span {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .taskbar button :deep(svg) {
-    fill: currentColor;
-    width: 16px;
-    height: 16px;
-    flex: none;
-  }
-  .taskbar button:hover,
-  .taskbar button[aria-pressed='true'] {
-    color: var(--accent);
-    border-color: var(--accent);
-  }
-  .taskbar button[aria-pressed='true'] {
-    background: var(--active-bg);
+    width: 18px;
+    height: 18px;
   }
   .panel-content {
+    margin-bottom: 12px;
     flex: 1;
     min-height: 0;
     overflow: auto;
@@ -4669,26 +4464,10 @@ function chartDiff(turn: Turn, id: string) {
     margin: 0 0 12px;
     font-size: 13px;
   }
-  .task-body.home h3 {
-    margin-bottom: 12px;
-    font-size: 14px;
-  }
   .task-body p {
     color: var(--muted);
-  }
-  .task-body:not(.home) p {
     margin: 8px 0 14px;
     line-height: 1.8;
-  }
-  .notice {
-    margin: 14px 0 0;
-    padding: 12px;
-    border: 1px solid var(--notice-line);
-    border-radius: 4px;
-    background: var(--notice-bg);
-    color: var(--notice-text);
-    font-size: 12px;
-    line-height: 1.7;
   }
   .field {
     display: flex;
@@ -4746,16 +4525,15 @@ function chartDiff(turn: Turn, id: string) {
   }
   .conversation-log {
     padding: 16px 16px 0;
-    font-size: 12px;
+    font-size: 14px;
   }
   .conversation-log article {
     margin-bottom: 16px;
   }
   .chat-message {
     margin-bottom: 12px;
-    line-height: 1.75;
+    line-height: 24px;
   }
-  .chat-message > span,
   .proposal-heading div > span {
     display: block;
     color: var(--muted);
@@ -4768,9 +4546,6 @@ function chartDiff(turn: Turn, id: string) {
   .proposal-heading h3 {
     overflow-wrap: anywhere;
     white-space: pre-wrap;
-  }
-  .chat-message.user {
-    margin-left: 24px;
   }
   .filter-choices {
     display: flex;
@@ -4813,16 +4588,6 @@ function chartDiff(turn: Turn, id: string) {
   }
   .query-bindings p {
     margin: 2px 0;
-  }
-  .chat-message.user > span {
-    text-align: right;
-  }
-  .chat-message.user > p {
-    padding: 10px 12px;
-    border: 1px solid var(--bubble-line);
-    border-radius: 4px;
-    background: var(--bubble-bg);
-    color: var(--bubble-text);
   }
   .chat-message p + p {
     margin-top: 6px;
@@ -4928,78 +4693,6 @@ function chartDiff(turn: Turn, id: string) {
   .btn.primary:hover:enabled {
     background: #2962df;
   }
-  .composer {
-    padding: 12px 16px;
-    border-top: 1px solid var(--line);
-    background: var(--surface);
-  }
-  .composer textarea {
-    display: block;
-    width: 100%;
-    height: 64px;
-    min-height: 64px;
-    max-height: 128px;
-    resize: vertical;
-    padding: 8px 10px;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    background: var(--surface);
-    color: var(--text);
-    font-size: 12px;
-    line-height: 1.7;
-  }
-  .composer textarea::placeholder {
-    color: var(--muted);
-  }
-  .composer textarea:focus {
-    outline: 0;
-    border-color: #3370ff;
-    box-shadow: 0 0 0 1px #3370ff;
-  }
-  .composer-actions {
-    margin-top: 8px;
-  }
-  .composer-actions small {
-    font-size: 10px;
-    color: var(--muted);
-  }
-  .composer-actions .btn {
-    font-weight: 500;
-    font-size: 13px;
-    min-width: 64px;
-  }
-}
-.authoring-panel.dashboard-chat {
-  width: min(420px, max(340px, 40vw));
-  line-height: 24px;
-
-  .panel-heading {
-    height: 56px;
-    gap: 6px;
-    padding: 0 11px 0 16px;
-
-    h2 {
-      font-size: 16px;
-      font-weight: 500;
-    }
-  }
-
-  .new-chat {
-    margin-inline-start: auto;
-  }
-  .close-button :deep(svg) {
-    width: 18px;
-    height: 18px;
-  }
-  .panel-content {
-    margin-bottom: 12px;
-  }
-  .conversation-log {
-    font-size: 14px;
-  }
-  .chat-message {
-    line-height: 24px;
-  }
   .chat-message.user {
     display: flex;
     justify-content: flex-end;
@@ -5019,7 +4712,7 @@ function chartDiff(turn: Turn, id: string) {
     line-height: 22px;
   }
 
-  .dashboard-greeting {
+  .chat-greeting {
     display: flex;
     align-items: flex-start;
     flex-direction: column;
@@ -5027,6 +4720,7 @@ function chartDiff(turn: Turn, id: string) {
     padding: 16px;
     p {
       margin-bottom: 4px;
+      text-wrap: balance;
     }
     button {
       padding: 7px 11px;
@@ -5046,6 +4740,8 @@ function chartDiff(turn: Turn, id: string) {
 
   .more-actions,
   .task-choice {
+    color: var(--text);
+    background: transparent;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -5060,7 +4756,7 @@ function chartDiff(turn: Turn, id: string) {
       fill: currentColor;
     }
     &:hover {
-      background: var(--soft);
+      background: var(--control-hover, var(--soft));
     }
   }
   .task-choice {
@@ -5069,56 +4765,54 @@ function chartDiff(turn: Turn, id: string) {
     font-size: 12px;
   }
 }
-@media (max-height: 760px) {
-  .authoring-panel {
-    .target {
-      min-height: 30px;
-      padding-block: 6px;
-    }
-    .taskbar {
-      padding-bottom: 8px;
-    }
-    .composer {
-      padding-block: 10px;
-    }
-    .composer textarea {
-      height: 56px;
-      min-height: 56px;
-    }
-  }
-}
-@media (max-width: 1150px) {
-  .authoring-panel {
-    width: 400px;
-  }
-}
-
-@media (max-width: 900px) {
-  .authoring-panel {
-    width: 380px;
-  }
-}
-
 @media (max-width: 700px) {
   .authoring-panel {
-    width: 340px;
-
-    .taskbar {
-      padding-inline: 10px;
-      gap: 3px;
-    }
-    .taskbar button {
-      padding: 0 3px;
-      gap: 3px;
-      font-size: 10px;
-    }
-    .taskbar button :deep(svg) {
-      width: 15px;
-      height: 15px;
-    }
     .proposal-card {
       padding: 12px;
     }
   }
+}
+
+// The dataset picker and actions menu are teleported outside the editor panel.
+.authoring-panel.dark,
+:global(.ed-popper.authoring-dark-popper) {
+  --surface: #1f1f1f;
+  --text: #ebebeb;
+  --muted: #a6a6a6;
+  --soft: #282828;
+  --line: #464646;
+  --accent: #91b3ff;
+  --active-bg: #263b5c;
+  --notice-bg: #233151;
+  --notice-line: #3c5380;
+  --notice-text: #b5c5df;
+  --composer-bg: var(--soft);
+  --composer-border: #505050;
+  --composer-shadow: rgb(0 0 0 / 20%);
+  --chip-bg: rgb(255 255 255 / 12%);
+  --control-hover: rgb(255 255 255 / 10%);
+  --placeholder: var(--muted);
+  --disabled-bg: #505050;
+  --ed-text-color-primary: var(--text);
+  --ed-text-color-regular: var(--text);
+  --ed-text-color-secondary: var(--muted);
+  --ed-text-color-placeholder: var(--muted);
+  --ed-bg-color: var(--soft);
+  --ed-bg-color-overlay: var(--soft);
+  --ed-fill-color-blank: var(--soft);
+  --ed-fill-color-light: var(--control-hover);
+  --ed-border-color: var(--line);
+  --ed-border-color-light: var(--line);
+  --ed-border-color-lighter: var(--line);
+  --ed-color-primary-light-9: var(--active-bg);
+  --ed-color-warning-dark-2: #ffcc7a;
+  --ed-color-warning-light-9: #493616;
+
+  color-scheme: dark;
+  scrollbar-color: #606060 #282828;
+}
+
+:global(.ed-popper.authoring-dark-popper .ed-dropdown-menu__item svg path) {
+  fill: currentColor;
 }
 </style>
