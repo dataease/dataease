@@ -1,20 +1,28 @@
 package io.dataease.utils;
 
-import io.dataease.utils.BeanUtils;
 import org.apache.commons.codec.binary.Base64;
 import org.apache.commons.lang3.StringUtils;
 
 import javax.crypto.BadPaddingException;
 import javax.crypto.Cipher;
 import javax.crypto.IllegalBlockSizeException;
+import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.List;
 import java.util.stream.Collectors;
 
 public class EncryptUtils extends CodingUtil {
+
+    private static final String STORAGE_PREFIX = "de:enc:";
+    private static final String V2_PREFIX = STORAGE_PREFIX + "v2:";
+    private static final int NONCE_BYTES = 12;
+    private static final int TAG_BITS = 128;
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     private static volatile String secretKey;
     private static volatile String iv;
@@ -49,7 +57,50 @@ public class EncryptUtils extends CodingUtil {
         if (!initialized) {
             throw new IllegalStateException("Per-install encryption key is not initialized; refusing to encrypt with the legacy key");
         }
-        return aesEncrypt(o.toString(), secretKey, iv);
+        byte[] nonce = new byte[NONCE_BYTES];
+        RANDOM.nextBytes(nonce);
+        try {
+            Cipher cipher = storageCipher(Cipher.ENCRYPT_MODE, nonce);
+            byte[] plaintext = o.toString().getBytes(StandardCharsets.UTF_8);
+            byte[] envelope = new byte[NONCE_BYTES + cipher.getOutputSize(plaintext.length)];
+            System.arraycopy(nonce, 0, envelope, 0, NONCE_BYTES);
+            cipher.doFinal(plaintext, 0, plaintext.length, envelope, NONCE_BYTES);
+            return V2_PREFIX + java.util.Base64.getEncoder().encodeToString(envelope);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("Cannot encrypt stored configuration", e);
+        }
+    }
+
+    private static Cipher storageCipher(int mode, byte[] nonce) throws GeneralSecurityException {
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        SecretKeySpec key = new SecretKeySpec(secretKey.getBytes(StandardCharsets.UTF_8), "AES");
+        cipher.init(mode, key, new GCMParameterSpec(TAG_BITS, nonce));
+        cipher.updateAAD(V2_PREFIX.getBytes(StandardCharsets.US_ASCII));
+        return cipher;
+    }
+
+    private static boolean isVersionedConfiguration(String value) {
+        return value != null && value.startsWith(STORAGE_PREFIX);
+    }
+
+    // The reserved namespace must never reach the legacy plaintext fallback.
+    private static String decryptVersioned(String value) {
+        if (!initialized || !value.startsWith(V2_PREFIX)) {
+            throw new IllegalStateException("Unavailable key or unsupported configuration version");
+        }
+        try {
+            byte[] envelope = java.util.Base64.getDecoder().decode(value.substring(V2_PREFIX.length()));
+            if (envelope.length < NONCE_BYTES + TAG_BITS / 8) {
+                throw new IllegalStateException("Incomplete stored configuration");
+            }
+            byte[] nonce = new byte[NONCE_BYTES];
+            System.arraycopy(envelope, 0, nonce, 0, NONCE_BYTES);
+            Cipher cipher = storageCipher(Cipher.DECRYPT_MODE, nonce);
+            byte[] plaintext = cipher.doFinal(envelope, NONCE_BYTES, envelope.length - NONCE_BYTES);
+            return new String(plaintext, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException | GeneralSecurityException e) {
+            throw new IllegalStateException("Cannot decrypt stored configuration", e);
+        }
     }
 
     public static Object aesDecrypt(Object o) {
@@ -58,6 +109,9 @@ public class EncryptUtils extends CodingUtil {
         }
         String str = o.toString();
 
+        if (isVersionedConfiguration(str)) {
+            return decryptVersioned(str);
+        }
         String result = tryDecryptWithCurrentKey(str);
         if (result != null) {
             return result;
@@ -72,6 +126,14 @@ public class EncryptUtils extends CodingUtil {
     }
 
     public static String tryDecryptWithCurrentKey(String src) {
+        if (isVersionedConfiguration(src)) {
+            try {
+                return decryptVersioned(src);
+            } catch (IllegalStateException e) {
+                // Preserve the SDK probe's null-on-failure contract.
+                return null;
+            }
+        }
         if (!initialized || StringUtils.isBlank(src)) {
             return null;
         }
