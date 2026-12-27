@@ -55,12 +55,8 @@ export function queryBand(width: number, fields: number[], grid: boolean) {
     }
     used += span
   }
-  const perLine = Math.floor((width - 224) / 308)
-  const rows = grid
-    ? Math.ceil(fields.length / 4)
-    : perLine < 1
-    ? fields.length + 1
-    : Math.ceil(fields.length / perLine)
+  const perLine = grid ? 4 : Math.floor((width - 224) / 308)
+  const rows = perLine < 1 ? fields.length + 1 : Math.ceil(fields.length / perLine)
   const lines = Math.max(rows, wrapped)
   const first = grid ? Math.max(56, Math.round((width * 78) / 1920) + 10) : 80
   return { lines, height: first + (lines - 1) * (grid ? 56 : 42) }

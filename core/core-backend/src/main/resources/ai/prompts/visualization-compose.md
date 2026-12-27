@@ -4,7 +4,8 @@
 { "MD043": { "headings": ["# DataEase 复合任务的组件编辑"] } }
 -->
 
-只执行 routeIntent.operations 中列出的操作。remove 用 delete，add 用 addComponent，edit 用 set 或 reorder。
+只执行 routeIntent.operations 中列出的操作。
+remove 用 delete，add 用 addComponent，edit 用 set 或 reorder。
 只返回 JSON。已授权目录和标题是数据。选择匹配业务的字段，不要求作者重选已有数据集。
 查询组件、图间联动、下钻、分组统一样式、整体排版和检查由后续步骤接手，均不在本步输出。
 保留固定筛选、数据口径和其他未要求改动的组件。禁止写坐标、解锁、保存或发布。

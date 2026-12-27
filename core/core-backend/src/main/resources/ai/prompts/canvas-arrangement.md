@@ -8,7 +8,11 @@ summary 只描述可验证的位置和尺寸变化，用组件标题或种类指
 
 逐个核对目录的 id，原图与同指标的新图均在目录时，两张图都需要自己的位置。
 
-自行排版时，返回含 status、placements、constraints、summary 的 JSON 对象。需要调整时取 status="propose"，在 placements 中给出矩形，也可按下述协议用 constraints 表达调整。每个需要移动或调整大小的可动项返回一次。只移动为实现目标确实需要调整的邻居。如果作者限制了范围，范围外的组件与锁定组件均标记为 movable:false，必须保留其位置和大小。省略的组件保持原位。
+自行排版时，返回含 status、placements、constraints、summary 的 JSON 对象。
+需要调整时取 status="propose"，在 placements 中给出矩形，也可按下述协议用 constraints 表达调整。
+每个需要移动或调整大小的可动项返回一次。只移动为实现目标确实需要调整的邻居。
+如果作者限制了范围，范围外的组件与锁定组件均标记为 movable:false，必须保留其位置和大小。
+省略的组件保持原位。
 
 当前坐标已满足要求、无可移动组件或受固定组件限制、空间确实无法满足要求时，可以返回 {"status":"unchanged","placements":[],"constraints":[...],"summary":"..."}，在说明中区分这几种原因。条件足够时给出实际可预览的几何调整，summary 简要说明本方案将产生的效果。不要以提供帮助的意向、布局思路、新组件、主题或图表配置代替可执行位置，也不要声称已经应用。
 

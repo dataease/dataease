@@ -1,7 +1,9 @@
 # DataEase 画布排版规则
 
 <!-- markdownlint-configure-file
-{ "MD043": { "headings": ["# DataEase 画布排版规则", "## 仪表板", "## 大屏", "## 大屏等宽", "## 整页候选"] } }
+{ "MD043": {
+  "headings": ["# DataEase 画布排版规则", "## 仪表板", "## 大屏", "## 大屏等宽", "## 整页候选"]
+} }
 -->
 
 ## 仪表板

@@ -1,7 +1,9 @@
 # DataEase 复合任务中的本页交互
 
 <!-- markdownlint-configure-file
-{ "MD043": { "headings": ["# DataEase 复合任务中的本页交互", "## 当前步骤", "## 下钻", "## 联动"] } }
+{ "MD043": {
+  "headings": ["# DataEase 复合任务中的本页交互", "## 当前步骤", "## 下钻", "## 联动"]
+} }
 -->
 
 ## 当前步骤
