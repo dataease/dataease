@@ -24,7 +24,7 @@ import { authoringUnit, filterDescription, periodLabel } from './authoringChartO
 import type { SingleChartChoice } from './singleChartChoice'
 import AiChartMatchEditor from './AiChartMatchEditor.vue'
 import AiNativeInsertionPreview from './AiNativeInsertionPreview.vue'
-import { chartPreviewCell, chartPreviewGrid as grid, frameNativeChart } from './nativeChartPreview'
+import { chartPreviewGrid as grid, frameNativeChart } from './nativeChartPreview'
 
 const props = defineProps<{
   view: ChartObj
@@ -61,7 +61,6 @@ const emit = defineEmits<{
 }>()
 const { t } = useI18n('ai_authoring')
 const { t: tr } = useI18n()
-const compact = computed(() => props.canvasType === 'dashboard')
 const detailsOpen = ref(false)
 const rendered = shallowRef<NativeCanvasSnapshot>()
 const editing = ref<string>()
@@ -102,10 +101,10 @@ const component = computed(() =>
 )
 const title = computed(() => props.view.title || component.value?.name)
 // Allow more vertical space for the native legend and labels in the narrow chat card.
-const cell = computed(() => (compact.value ? { width: 310, height: 222 } : chartPreviewCell))
+const cell = { width: 310, height: 222 }
 const preview = computed(() => {
   const item = component.value
-  return item && frameNativeChart(props.canvas, item, props.view, cell.value)
+  return item && frameNativeChart(props.canvas, item, props.view, cell)
 })
 // Committing a chart advances the native selection and revision before the receipt is marked
 // applied. Keep the confirmed frame mounted during that interval, without enabling any controls.
@@ -115,7 +114,6 @@ const showPreview = computed(
 // The native renderer already draws a visible title, including its actual alignment and style.
 const nativeHeading = computed(
   () =>
-    compact.value &&
     showPreview.value &&
     !props.adjusting &&
     !detailsOpen.value &&
@@ -440,7 +438,6 @@ watch([() => props.plan, () => props.fresh], () => {
 <template>
   <section
     class="single-chart-proposal"
-    :class="{ compact }"
     :data-mode="modifying ? 'modify' : 'add'"
     :aria-label="title || heading"
   >
@@ -451,12 +448,11 @@ watch([() => props.plan, () => props.fresh], () => {
       }"
     >
       <div v-if="!nativeHeading">
-        <span v-if="!compact" class="eyebrow">{{ heading }}</span>
         <h3>{{ title }}</h3>
       </div>
       <AiThinkingIndicator v-if="adjusting" class="tag" :label="t('editor.loading')" />
       <button
-        v-else-if="compact"
+        v-else
         :aria-label="t('chat.details')"
         :title="t('chat.details')"
         :aria-expanded="detailsOpen"
@@ -466,9 +462,8 @@ watch([() => props.plan, () => props.fresh], () => {
       >
         <MoreIcon aria-hidden="true" />
       </button>
-      <span v-else-if="fresh" class="tag">{{ t('editor.pending') }}</span>
     </header>
-    <p v-if="!compact || detailsOpen" class="scope">
+    <p v-if="detailsOpen" class="scope">
       {{
         (modifying
           ? [t('editor.modify_scope', { name: originalView?.title || scope }), dataset?.name]
@@ -489,8 +484,8 @@ watch([() => props.plan, () => props.fresh], () => {
         v-if="showPreview && preview"
         :key="view.id + '-' + view.type"
         :canvas="preview"
-        :require-rendered="compact"
-        :wait-for-chart-data="compact"
+        require-rendered
+        wait-for-chart-data
         @rendered="page => (rendered = page)"
         @unavailable="() => (rendered = undefined)"
         canvas-id="canvas-main"
@@ -508,7 +503,7 @@ watch([() => props.plan, () => props.fresh], () => {
       </AiNativeInsertionPreview>
       <span v-else>{{ fresh ? t('empty_chart') : t('outdated') }}</span>
     </div>
-    <div v-show="!compact || detailsOpen" class="chart-options">
+    <div v-show="detailsOpen" class="chart-options">
       <label class="type-row">
         <span>{{ t('editor.proposal_type') }}</span>
         <el-select
@@ -646,9 +641,6 @@ watch([() => props.plan, () => props.fresh], () => {
       </details>
     </div>
     <footer>
-      <span v-if="!compact">{{
-        t(modifying ? 'editor.modify_undo_note' : 'editor.undo_note')
-      }}</span>
       <el-button
         type="primary"
         :loading="applying"
@@ -656,13 +648,14 @@ watch([() => props.plan, () => props.fresh], () => {
           locked ||
           !!editing ||
           (modifying && !diffRows.length) ||
-          (compact && (!rendered || rendered !== preview))
+          !rendered ||
+          rendered !== preview
         "
         @click="emit('apply')"
         :class="{ applied }"
       >
         <DoneIcon v-if="applied" aria-hidden="true" />
-        <AddIcon v-else-if="compact && !modifying" aria-hidden="true" />
+        <AddIcon v-else-if="!modifying" aria-hidden="true" />
         {{
           applied
             ? t(modifying ? 'chat.modified' : 'chat.added')
@@ -670,18 +663,18 @@ watch([() => props.plan, () => props.fresh], () => {
         }}
       </el-button>
     </footer>
-    <p v-if="!compact" class="draft-note">{{ t('editor.chart_preview_draft') }}</p>
   </section>
 </template>
 
 <style scoped>
 .single-chart-proposal {
+  position: relative;
   min-width: 0;
-  padding: 14px;
+  padding: 15px;
   font-size: 12px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 12px;
   overflow-wrap: anywhere;
 }
 
@@ -696,21 +689,15 @@ footer {
 }
 
 header {
-  align-items: flex-start;
-}
-
-.eyebrow,
-.scope,
-footer span,
-.draft-note {
-  font-size: 11px;
-  color: var(--muted);
+  margin-bottom: 12px;
 }
 
 h3 {
-  margin: 6px 0 0;
-  font-size: 14px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
   line-height: 1.5;
+  color: var(--text);
 }
 
 .tag {
@@ -724,21 +711,22 @@ h3 {
 
 .scope {
   margin: 8px 0 12px;
+  font-size: 11px;
   line-height: 1.7;
+  color: var(--muted);
 }
 
 .candidate-chart {
   display: grid;
   min-height: 150px;
-  padding: 8px;
   color: var(--muted);
-  background: var(--soft);
   border-radius: 4px;
   align-content: center;
 }
 
 .candidate-chart :deep(.native-insertion-preview) {
   overflow: hidden;
+  scrollbar-gutter: auto;
   border: 0;
   border-radius: 0;
 }
@@ -873,21 +861,6 @@ td:last-child {
   color: var(--accent);
 }
 
-footer {
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
-}
-
-footer :deep(.ed-button) {
-  font-size: 12px;
-}
-
-.draft-note {
-  margin: 10px 0 0;
-  font-size: 10px;
-  text-align: end;
-}
-
 .stale {
   display: flex;
   justify-content: space-between;
@@ -897,18 +870,7 @@ footer :deep(.ed-button) {
   color: var(--ed-color-danger);
 }
 
-.compact {
-  position: relative;
-  padding: 15px;
-  border-radius: 12px;
-}
-
-.compact header {
-  margin-bottom: 12px;
-  align-items: center;
-}
-
-.compact header.native-heading {
+header.native-heading {
   position: absolute;
   top: 19px;
   right: 19px;
@@ -918,19 +880,12 @@ footer :deep(.ed-button) {
   border-radius: 4px;
 }
 
-.compact header.native-heading.leading {
+header.native-heading.leading {
   right: auto;
   left: 19px;
 }
 
-.compact h3 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 500;
-  color: var(--text);
-}
-
-.compact .chart-details {
+.chart-details {
   display: inline-flex;
   width: 24px;
   height: 24px;
@@ -944,43 +899,33 @@ footer :deep(.ed-button) {
   justify-content: center;
 }
 
-.compact .chart-details:hover,
-.compact .chart-details[aria-expanded='true'] {
+.chart-details:hover,
+.chart-details[aria-expanded='true'] {
   color: var(--accent);
   background: var(--soft);
 }
 
-.compact .chart-details svg,
-.compact footer svg {
+.chart-details svg,
+footer svg {
   width: 16px;
   height: 16px;
   fill: currentcolor;
 }
 
-.compact .candidate-chart {
-  padding: 0;
-  background: transparent;
-}
-
-.compact .candidate-chart :deep(.native-insertion-preview) {
-  scrollbar-gutter: auto;
-}
-
-.compact footer {
+footer {
   padding-top: 16px;
-  border: 0;
 }
 
-.compact footer :deep(.ed-button) {
+footer :deep(.ed-button) {
   width: 100%;
   height: 32px;
   font-size: 14px;
 }
 
-.compact footer :deep(.ed-button.applied) {
+footer :deep(.ed-button.applied) {
   color: #fff;
-  background: #bbbfc4;
-  border-color: #bbbfc4;
+  background: var(--disabled-bg, #bbbfc4);
+  border-color: var(--disabled-bg, #bbbfc4);
 }
 
 @media (max-width: 700px) {

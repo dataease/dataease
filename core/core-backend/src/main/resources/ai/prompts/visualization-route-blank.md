@@ -4,11 +4,9 @@
 数据集选择、字段核验和制图交给后续步骤。仅返回 JSON，layer 使用输入的 activeLayer。
 
 1. 制作整页仪表板、大屏、看板，或提出多角度的分析目标时选 create，例如销售经营总览。
-   数据来源、指标、筛选、位置、叠放和配色要求都由整页流程处理，直接返回对应的三个字段。
-   - 大屏（canvasType=dataV）返回
-     {"action":"create","layer":"L0","delivery":"preview"}。
-   - 仪表板（canvasType=dashboard）返回
-     {"action":"create","layer":"L0","delivery":"apply"}。要求先看方案或确认后再用时取 preview。
+   数据来源、指标、筛选、位置、叠放和配色要求都由整页流程处理。
+   仪表板（canvasType=dashboard）和大屏（canvasType=dataV）默认都返回 {"action":"create","layer":"L0","delivery":"apply"}。
+   作者要求先看方案或确认后再用时，delivery 取 preview。
    若另需图间点击联动、下钻或页面检查，仍用 create，另附 tasks 数组。创建已包含选数，不填写 specialist 和 target。
    例如创建整页、配置下钻、同时先预览，返回
    {"action":"create","layer":"L0","delivery":"preview","tasks":["drill"]}。

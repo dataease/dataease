@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { AuthoringRenderBox } from '@/api/visualization/authoringTypes'
-import { initialDashboardQueries } from './initialDashboardQueries'
+import { initialPageQueries } from './initialPageQueries'
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useElementSize } from '@vueuse/core'
 import { useI18n } from '@/hooks/web/useI18n'
@@ -49,7 +49,7 @@ const emit = defineEmits<{
   failed: [canvas: NativeCanvasSnapshot]
   unavailable: [canvas: NativeCanvasSnapshot]
 }>()
-const initialQueries = inject(initialDashboardQueries, undefined)
+const initialQueries = inject(initialPageQueries, undefined)
 const store = dvMainStoreWithOut()
 const { t } = useI18n('ai_authoring')
 const { t: translate } = useI18n()

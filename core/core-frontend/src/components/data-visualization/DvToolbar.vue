@@ -415,7 +415,6 @@ const fullScreenPreview = () => {
                 </Icon>
               </el-icon>
             </el-tooltip>
-            <div class="authoring-toolbar-entry"><slot name="authoring" /></div>
           </div>
         </div>
         <div class="middle-area">
@@ -489,6 +488,7 @@ const fullScreenPreview = () => {
           />
         </el-tooltip>
         <div v-show="editMode === 'edit'" class="divider"></div>
+        <slot v-if="editMode === 'edit'" name="authoring" />
         <el-button
           v-if="editMode === 'preview'"
           :icon="EditPen"
@@ -660,16 +660,6 @@ const fullScreenPreview = () => {
       .opt-icon-redo {
         margin-left: 12px;
       }
-
-      .authoring-toolbar-entry {
-        position: absolute;
-        top: 0;
-        left: 68px;
-
-        :deep(.editor-assistant-button) {
-          height: 24px;
-        }
-      }
     }
   }
 
@@ -685,6 +675,16 @@ const fullScreenPreview = () => {
     display: flex;
     align-items: center;
     justify-content: right;
+  }
+
+  // Let the resource name shrink before the assistant and save controls scroll out of view.
+  &:has(.editor-assistant-button) .left-area {
+    min-width: 120px;
+
+    .name-area,
+    .opt-area {
+      width: 100%;
+    }
   }
 
   .custom-el-icon {

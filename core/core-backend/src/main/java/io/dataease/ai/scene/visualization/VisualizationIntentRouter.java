@@ -212,7 +212,7 @@ final class VisualizationIntentRouter {
                         throw new InvalidAnswer("只在修改单张图表时填写 target。布局调整用 moveOnly，删除等编辑省略 target。");
                 }
                 // If a model omits delivery on an addition or a targeted chart edit, a preview is safe.
-                // Do not infer permission to apply, even on a blank dashboard.
+                // Do not infer permission to apply, even on a blank canvas.
                 boolean defaultPreview = !result.has("delivery")
                         && (chartId != null || "add".equals(action) || taskPlan != null || filter != null);
                 String delivery = defaultPreview ? "preview" : result.path("delivery").textValue();
@@ -220,7 +220,6 @@ final class VisualizationIntentRouter {
                         (chartId != null || specialist != null || rearrange != null || review != null || "arrange".equals(action)))
                     delivery = "preview";
                 if (taskPlan != null && !"create".equals(action)) delivery = "preview";
-                if (taskPlan != null && "dataV".equals(open.canvasType())) delivery = "preview";
                 Route route = new Route(action, layer.key(), delivery, null, placement,
                         rearrange, review, moveOnly, specialist, chartId, taskPlan, appendOnly);
                 if (result.size() == (defaultPreview ? 2 : 3) + (positioned ? 1 : 0) + (result.has("review") ? 1 : 0)

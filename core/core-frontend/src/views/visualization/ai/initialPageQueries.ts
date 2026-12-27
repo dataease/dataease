@@ -15,14 +15,14 @@ interface Handoff {
   clear: () => void
 }
 
-export const initialDashboardQueries: InjectionKey<Handoff> = Symbol('dashboard-first-render')
+export const initialPageQueries: InjectionKey<Handoff> = Symbol('authoring-first-render')
 
 /**
  * A private port belongs to one isolated page preview. Its results cannot be read by
  * charts until the page has passed server verification. A different request (including
  * filters, drill state and parameters) always goes through the native query service.
  */
-export function provideInitialDashboardQueries(editorKey: Readonly<Ref<string>>) {
+export function provideInitialPageQueries(editorKey: Readonly<Ref<string>>) {
   let port: MessagePort | undefined
   let candidate: NativeCanvasSnapshot | undefined
   const initial = new Map<string, InitialQuery>()
@@ -68,7 +68,7 @@ export function provideInitialDashboardQueries(editorKey: Readonly<Ref<string>>)
     expiration = window.setTimeout(clear, 3000)
   }
 
-  provide(initialDashboardQueries, { connect, commit, clear })
+  provide(initialPageQueries, { connect, commit, clear })
   provide(chartDataLoaderKey, (view, request) => {
     const id = String(view.id)
     const query = committed && initial.get(id)

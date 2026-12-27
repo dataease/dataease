@@ -1,15 +1,19 @@
 <script setup lang="ts">
-import type { AuthoringRenderBox } from '@/api/visualization/authoringTypes'
-import { computed } from 'vue'
+import type {
+  AuthoringCanvasType,
+  AuthoringRenderBox,
+  DashboardGrid
+} from '@/api/visualization/authoringTypes'
+import { computed, onMounted, ref } from 'vue'
 import { getShapeItemStyle } from '@/utils/style'
 import { useI18n } from '@/hooks/web/useI18n'
-import type { DashboardGrid } from '@/api/visualization/authoringTypes'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
 import type { CapturePreview } from './nativePreviewScene'
 import AssistantMark from '@/assets/svg/icon_ai_filled.svg'
 import AiNativeInsertionPreview from './AiNativeInsertionPreview.vue'
 
 const props = defineProps<{
+  canvasType: AuthoringCanvasType
   reviewKey?: number
   canvas?: NativeCanvasSnapshot
   grid?: DashboardGrid
@@ -22,29 +26,59 @@ const emit = defineEmits<{
 }>()
 const { t } = useI18n('ai_authoring')
 
-// Use the same grid, viewport and gaps as the isolated native renderer.
+const screen = computed(() => props.canvasType === 'dataV')
+const loading = computed(() => t(screen.value ? 'chat.generatingScreen' : 'chat.generating'))
+const stage = ref<HTMLElement>()
+const centerOffset = ref(0)
+onMounted(() => {
+  // The native screen is centered between its rulers and scroll origin, not the panel edges.
+  const host = stage.value?.parentElement
+  if (!screen.value || !host) return
+  const editor = host.querySelector(':scope > .content .editor-main')?.getBoundingClientRect()
+  if (!editor) return
+  const bounds = host.getBoundingClientRect()
+  centerOffset.value = editor.top + editor.height / 2 - (bounds.top + bounds.height / 2)
+})
+const stageStyle = computed(() => {
+  const style = props.canvas?.canvasStyleData
+  if (!screen.value || !style) return
+  const space = Math.max(0, ((stage.value?.clientHeight ?? 0) - style.height * style.tScale) / 2)
+  return {
+    width: style.width * style.tScale + 'px',
+    top: Math.abs(centerOffset.value) < space ? centerOffset.value + 'px' : undefined
+  }
+})
+
+// Match the isolated renderer: dashboard grid cells or screen design pixels.
 const tiles = computed(() => {
   const { canvas, cell } = props
-  if (!canvas || !cell) return []
+  if (!canvas || (!screen.value && !cell)) return []
   const dashboard = canvas.canvasStyleData.dashboard
   return canvas.componentData.map(item => ({
     id: item.id,
     title: canvas.canvasViewInfo[item.id]?.title || item.name,
     style: getShapeItemStyle(item, {
-      dvModel: 'dashboard',
-      showPosition: 'canvas',
-      cellWidth: cell.width,
-      cellHeight: cell.height,
-      curGap: dashboard?.gap === 'yes' ? dashboard.gapSize : 0
+      dvModel: props.canvasType,
+      showPosition: screen.value ? 'canvasDataV' : 'canvas',
+      cellWidth: cell?.width ?? 0,
+      cellHeight: cell?.height ?? 0,
+      curGap: !screen.value && dashboard?.gap === 'yes' ? dashboard.gapSize : 0
     })
   }))
 })
 </script>
 
 <template>
-  <div class="dashboard-generation" :aria-label="t('chat.generating')" aria-busy="true">
+  <div
+    ref="stage"
+    class="page-generation"
+    :class="{ screen }"
+    :aria-label="loading"
+    aria-busy="true"
+  >
     <AiNativeInsertionPreview
-      v-if="canvas && grid && cell"
+      v-if="canvas && (screen || (grid && cell))"
+      :style="stageStyle"
       class="page-stage"
       full-page
       require-rendered
@@ -52,7 +86,7 @@ const tiles = computed(() => {
       first-render
       :review-key="reviewKey"
       :canvas="canvas"
-      canvas-type="dashboard"
+      :canvas-type="canvasType"
       canvas-id="canvas-main"
       :grid="grid"
       :cell="cell"
@@ -73,18 +107,30 @@ const tiles = computed(() => {
     </AiNativeInsertionPreview>
     <div v-else class="building" role="status">
       <AssistantMark aria-hidden="true" />
-      <span>{{ t('chat.generating') }}</span>
+      <span>{{ loading }}</span>
     </div>
   </div>
 </template>
 
 <style scoped lang="less">
-.dashboard-generation {
+.page-generation {
   position: absolute;
   z-index: 10;
   inset: 0;
   background: #f5f6f7;
   overflow: hidden;
+
+  &.screen {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #333;
+    --stage-muted: #a6a6a6;
+    --stage-card: #1f1f1f;
+    --stage-title: #ebebeb;
+    --skeleton-base: #282828;
+    --skeleton-light: #383838;
+  }
 }
 
 .building {
@@ -95,7 +141,7 @@ const tiles = computed(() => {
   justify-content: center;
   align-items: center;
   gap: 12px;
-  color: #646a73;
+  color: var(--stage-muted, #646a73);
   font-size: 14px;
   line-height: 22px;
 
@@ -106,7 +152,8 @@ const tiles = computed(() => {
   }
 }
 
-.dashboard-generation .page-stage {
+.page-generation .page-stage {
+  max-width: 100%;
   max-height: 100%;
   scrollbar-gutter: auto;
   border: none;
@@ -127,7 +174,7 @@ const tiles = computed(() => {
 .tile-content {
   box-sizing: border-box;
   height: 100%;
-  background: white;
+  background: var(--stage-card, white);
   border-radius: 12px;
   display: flex;
   flex-direction: column;
@@ -137,7 +184,7 @@ const tiles = computed(() => {
 
   span {
     flex: none;
-    color: #1f2329;
+    color: var(--stage-title, #1f2329);
     font-weight: 500;
     font-size: 16px;
     line-height: 24px;
@@ -150,7 +197,12 @@ const tiles = computed(() => {
 .skeleton {
   flex: 1;
   border-radius: 6px;
-  background: linear-gradient(100deg, #eeeff0 25%, #f6f7f8 45%, #eeeff0 65%);
+  background: linear-gradient(
+    100deg,
+    var(--skeleton-base, #eeeff0) 25%,
+    var(--skeleton-light, #f6f7f8) 45%,
+    var(--skeleton-base, #eeeff0) 65%
+  );
   background-size: 220% 100%;
   animation: loading 1.8s ease-in-out infinite;
 }
