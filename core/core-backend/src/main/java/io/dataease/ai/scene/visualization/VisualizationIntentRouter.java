@@ -115,7 +115,7 @@ final class VisualizationIntentRouter {
         hint.put("action", r.action());
         hint.put("delivery", r.delivery());
         if (r.specialist() != null) hint.put("specialist", r.specialist());
-        var operations = VisualizationTaskPlanner.operations(r);
+        var operations = VisualizationTaskPlanner.stepOperations(r);
         if (!operations.isEmpty()) hint.put("operations", operations);
         if (layerName != null) hint.put("layerName", layerName);
         if (r.placementIntent() != null) hint.put("placementIntent", r.placementIntent());
@@ -166,13 +166,29 @@ final class VisualizationIntentRouter {
                 Boolean review = flag(result, "review");
                 TaskPlan taskPlan = null;
                 Boolean appendOnly = null;
-                String filter = singleFilter(action, result.get("tasks"));
-                if (filter != null) {
+                String single = singleOperation(action, result.get("tasks"));
+                boolean remove = "remove".equals(single);
+                boolean filter = "filters".equals(single) || "appendFilters".equals(single);
+                if (remove) {
+                    // A standalone deletion uses the existing native edit preview. Do not drop
+                    // a supplied target or accept extra steps under the one-operation alias.
+                    if (layer.components().isEmpty() || specialist != null || result.has("target")
+                            || positioned || result.has("rearrange") || result.has("review") || result.has("moveOnly"))
+                        throw new InvalidAnswer("仅删除组件时只返回 action=remove、实际 layer 和 delivery=preview，具体组件由下一步核对。");
+                    action = "layout";
+                } else if (filter) {
                     if (specialist != null && !"filters".equals(specialist))
                         throw new InvalidAnswer("单独编辑查询条件只能交给 filters。");
-                    action = "layout";
-                    specialist = "filters";
-                    if ("appendFilters".equals(filter)) appendOnly = true;
+                    if ("filters".equals(single) && "chooseFields".equals(result.path("delivery").textValue())) {
+                        // The field picker belongs to a new query. The filters specialist
+                        // returns bound conditions and would discard the author's choice.
+                        action = "add";
+                        specialist = null;
+                    } else {
+                        action = "layout";
+                        specialist = "filters";
+                        if ("appendFilters".equals(single)) appendOnly = true;
+                    }
                 } else if (result.has("tasks")) {
                     if (!Set.of("batch", "create", "layout", "add", "modify").contains(Objects.toString(action, ""))
                             || result.has("target"))
@@ -190,6 +206,7 @@ final class VisualizationIntentRouter {
                 } else if ("compose".equals(specialist)) {
                     throw new InvalidAnswer("用 tasks 列出本轮操作。");
                 }
+                verifyInteractionTriggers(taskPlan, result.get("triggers"), open.purpose());
                 var scope = result.get("moveOnly");
                 List<String> moveOnly = null;
                 if (scope != null) {
@@ -214,10 +231,10 @@ final class VisualizationIntentRouter {
                 // If a model omits delivery on an addition or a targeted chart edit, a preview is safe.
                 // Do not infer permission to apply, even on a blank canvas.
                 boolean defaultPreview = !result.has("delivery")
-                        && (chartId != null || "add".equals(action) || taskPlan != null || filter != null);
+                        && (chartId != null || "add".equals(action) || taskPlan != null || filter || remove);
                 String delivery = defaultPreview ? "preview" : result.path("delivery").textValue();
                 if (DELIVERIES.contains(Objects.toString(delivery, "")) &&
-                        (chartId != null || specialist != null || rearrange != null || review != null || "arrange".equals(action)))
+                        (remove || chartId != null || specialist != null || rearrange != null || review != null || "arrange".equals(action)))
                     delivery = "preview";
                 if (taskPlan != null && !"create".equals(action)) delivery = "preview";
                 Route route = new Route(action, layer.key(), delivery, null, placement,
@@ -225,7 +242,8 @@ final class VisualizationIntentRouter {
                 if (result.size() == (defaultPreview ? 2 : 3) + (positioned ? 1 : 0) + (result.has("review") ? 1 : 0)
                         + (result.has("target") ? 1 : 0)
                         + (result.has("rearrange") ? 1 : 0) + (scope == null ? 0 : 1)
-                        + (result.has("specialist") ? 1 : 0) + (result.has("tasks") ? 1 : 0) && valid(route)) {
+                        + (result.has("specialist") ? 1 : 0) + (result.has("tasks") ? 1 : 0)
+                        + (result.has("triggers") ? 1 : 0) && valid(route)) {
                     return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(), List.of(), null,
                             null, null, null, null, null, route);
                 }
@@ -236,15 +254,41 @@ final class VisualizationIntentRouter {
         throw new InvalidAnswer("Return action, a layer key from the directory and delivery, or a single clarification question.");
     }
 
-    // One filter operation may be returned in the action slot or as a one-item batch.
-    // Keep the existing filter preview and carry the narrower append contract across requests.
-    private static String singleFilter(String action, JsonNode tasks) {
-        String operation = action;
-        if (tasks != null) {
-            if (!"batch".equals(action) || !tasks.isArray() || tasks.size() != 1) return null;
-            operation = tasks.get(0).textValue();
+    // Query targets and click targets can coincide. Require independent source
+    // evidence before scheduling both writes. Only the model interprets the text.
+    private static void verifyInteractionTriggers(TaskPlan plan, JsonNode triggers, String request) {
+        var actions = plan == null ? List.<String>of() : plan.operations();
+        var allowed = new HashSet<String>();
+        // A page's own query bar is part of creation. A redundant "filters" tag
+        // must not turn a valid create + drill/click request into a batch of adds.
+        boolean separateFilters = plan != null && plan.steps().stream().anyMatch(step -> "filters".equals(step.kind()));
+        if (separateFilters || actions.contains("create")) allowed.add("query");
+        if (actions.contains("link")) allowed.add("click");
+        if (actions.contains("drill")) allowed.add("drill");
+        boolean mixed = separateFilters && allowed.contains("click");
+        if (!mixed && triggers == null) return;
+        // An amended plan may retain evidence for an operation it still performs.
+        // Evidence can never add an operation or change the authorization scope.
+        if (triggers != null && triggers.isObject() && !triggers.isEmpty() && request != null
+                && (!mixed || triggers.size() == allowed.size())) {
+            var quotes = new ArrayList<String>();
+            for (var entry : triggers.properties()) {
+                String quote = entry.getValue().asText("").strip();
+                if (!allowed.contains(entry.getKey()) || !entry.getValue().isTextual() || quote.isEmpty()
+                        || !request.contains(quote) || quotes.stream().anyMatch(other ->
+                        other.contains(quote) || quote.contains(other))) break;
+                quotes.add(quote);
+            }
+            if (quotes.size() == triggers.size()) return;
         }
-        return "filters".equals(operation) || "appendFilters".equals(operation) ? operation : null;
+        throw new InvalidAnswer("查询栏筛选全页、下钻都不增加 chartClick。移除多余操作和 triggers。"
+                + "确需同时配置查询栏和图间点击联动时，triggers 的 query、click 以及涉及的 drill 分别摘录独立的原话。");
+    }
+
+    // A single operation may be returned in the action slot or as a one-item batch.
+    private static String singleOperation(String action, JsonNode tasks) {
+        if (tasks == null) return action;
+        return "batch".equals(action) && tasks.isArray() && tasks.size() == 1 ? tasks.get(0).textValue() : null;
     }
 
     private static String resolveComponent(RouteLayer layer, JsonNode ref, List<String> unavailable) {

@@ -32,4 +32,7 @@
   "values":{"unit":10000,"unitLanguage":"ch","suffix":"元"}}。
   示例为原值按元统计、改用万元显示，倍率会自动附加“万”。按实际口径选整数除数 unit、倍率语言和剩余后缀。
   编辑器同步已生效的轴、标签、提示和匹配的标题单位，要求保留标题时加与 values 同级的 keepTitle:true。
-  仅改某一位置或没有 metricDisplay 时读取相应分组，沿已提供的原生路径 set，保留精度和显示开关。
+  同时指定小数位数时，必须在同一个 values 中写 decimalCount（0 到 10 的整数），例如保留三位小数用
+  {"unit":10000,"unitLanguage":"ch","suffix":"元","decimalCount":3}。没有精度要求时省略 decimalCount。
+  仅改某一位置或没有 metricDisplay 时读取相应分组，沿已提供的原生路径 set。显式小数位需要数值格式 type=value。
+  百分比保持原有 percent 类型。保留未要求变化的精度和显示开关。

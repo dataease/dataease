@@ -36,6 +36,11 @@ public class AiVisualizationScene implements AiConversationScene {
     private static final String ARRANGEMENT = AiPromptResources.read("canvas-arrangement.md");
     private static final String DASHBOARD_GEOMETRY = AiPromptResources.section("canvas-arrangement-rules.md", "仪表板");
     private static final String SCREEN_GEOMETRY = AiPromptResources.section("canvas-arrangement-rules.md", "大屏");
+    private static final String BATCH_GEOMETRY = AiPromptResources.section("canvas-arrangement-rules.md", "整页候选");
+    private static final String SCREEN_ROW_WIDTHS = AiPromptResources.section("canvas-arrangement-rules.md", "大屏等宽");
+    private static final String BATCH_INTERACTIONS = AiPromptResources.section("visualization-batch-interactions.md", "当前步骤");
+    private static final String BATCH_DRILL = AiPromptResources.section("visualization-batch-interactions.md", "下钻");
+    private static final String BATCH_LINK = AiPromptResources.section("visualization-batch-interactions.md", "联动");
     private static final String NATIVE_EDIT = AiPromptResources.read("native-visual-edit.md");
     private static final String CHART_REVISION = AiPromptResources.read("visualization-modify.md");
     private static final Map<String, String> EDIT_INSTRUCTIONS = Map.of(
@@ -135,17 +140,12 @@ public class AiVisualizationScene implements AiConversationScene {
         }
         if ("arrange".equals(action)) {
             var arrangement = new VisualizationArrangement(initial);
-            var metadata = json(arrangement.context(null));
+            var geometry = arrangement.context(null);
+            var metadata = json(geometry);
             var empty = new VisualizationCatalog.Snapshot(List.of(), List.of());
             var state = new Draft(initial, destination, empty, Map.of(), List.of());
             String revision = AiPromptFingerprint.of(new Prompt(json(List.of(destination, metadata))));
-            String instruction = Boolean.TRUE.equals(initial.presetOnly()) ? ARRANGEMENT_PRESET
-                    : ARRANGEMENT + "\n\n" + ("dashboard".equals(initial.canvasType()) ? DASHBOARD_GEOMETRY : SCREEN_GEOMETRY);
-            if (initial.route() != null && initial.route().taskPlan() != null) {
-                instruction += "\n当前为复合任务的排版步骤。内容、条件和交互由其他步骤负责，"
-                        + "只说明本步实际几何，不声称其他功能未实现，也不要索要其他步骤已经拿到的字段。";
-            }
-            return new Context(request.resourceId(), destination.name(), revision, instruction,
+            return new Context(request.resourceId(), destination.name(), revision, arrangementInstruction(initial, geometry),
                     null, false, null, new Input(state, metadata, null, null));
         }
         if ("route".equals(action)) {
@@ -264,8 +264,19 @@ public class AiVisualizationScene implements AiConversationScene {
             String instructions = VisualizationChartRevision.applies(initial) ? CHART_REVISION
                     : EDIT_INSTRUCTIONS.getOrDefault(edit.specialist(), NATIVE_EDIT);
             if (initial.route() != null && initial.route().taskPlan() != null) {
-                instructions += "\n本轮按同一个计划分工。只处理 routeIntent.specialist 负责的部分，"
-                        + "其余操作由其他步骤完成。以当前已更新的目录为准，新图已获得本步真实别名。"
+                if (edit.interactionSpecialist()) instructions = batchInteractionInstruction(initial);
+                if (VisualizationTaskPlanner.followUpStyle(initial))
+                    instructions += "\n本步只给出样式目标。前一步已经完成的改名、类型或其他内容不影响样式判断。"
+                            + "用 propose 逐项列出要求的样式目标值，即使当前值相同也照常列出，由编辑器核对。"
+                            + "不能只返回 unchanged 或文字说明。";
+                if ("compose".equals(edit.specialist())) {
+                    instructions += "\n当前步骤只输出 " + VisualizationTaskPlanner.stepOperations(initial.route())
+                            + " 对应的操作。新增图表将在下一步获得别名，本步不写联动、下钻或查询栏。";
+                    if (VisualizationTaskPlanner.requested(initial, "style"))
+                        instructions += "\n本轮另有样式步骤。本步只改标题文字 /title、图表类型和其他内容，"
+                                + "不要读取或写入字号、颜色等样式，也不要为只涉及样式的图表输出 set。";
+                }
+                instructions += "\n本轮按同一个计划分工。只处理 routeIntent.specialist 负责的部分，以本步目录为准。"
                         + "仅在本步骤所需的关键信息缺失时提问，不因其他步骤的要求澄清或重复制作。";
             }
             return new Context(request.resourceId(), destination.name(), revision, instructions, null, false, null,
@@ -472,6 +483,26 @@ public class AiVisualizationScene implements AiConversationScene {
                         List.copyOf(scopes), selected, pending, chartOrigin));
     }
 
+    static String batchInteractionInstruction(Open opening) {
+        String instruction = BATCH_INTERACTIONS;
+        if (VisualizationTaskPlanner.requested(opening, "drill")) instruction += "\n\n" + BATCH_DRILL;
+        if (VisualizationTaskPlanner.requested(opening, "link")) instruction += "\n\n" + BATCH_LINK;
+        return instruction;
+    }
+
+    // Follow-ups can have a different baseline. Advertise only the options verified for this draft.
+    static String arrangementInstruction(Open opening, Map<String, Object> geometry) {
+        if (Boolean.TRUE.equals(opening.presetOnly())) return ARRANGEMENT_PRESET;
+        String instruction = ARRANGEMENT + "\n\n" + ("dashboard".equals(opening.canvasType()) ? DASHBOARD_GEOMETRY : SCREEN_GEOMETRY);
+        if (Boolean.TRUE.equals(geometry.get("autoRowWidthsAllowed"))) instruction += "\n\n" + SCREEN_ROW_WIDTHS;
+        if (geometry.containsKey("batchCandidate")) instruction += "\n\n" + BATCH_GEOMETRY;
+        if (opening.route() != null && opening.route().taskPlan() != null) {
+            instruction += "\n当前为复合任务的排版步骤。内容、条件和交互由其他步骤负责，"
+                    + "只说明本步实际几何，不声称其他功能未实现，也不要索要其他步骤已经拿到的字段。";
+        }
+        return instruction;
+    }
+
     private Context arrangementDialogue(Context current, Input input, List<CompletedTurn> history) {
         var opening = input.draft().opening();
         Plan pending = null;
@@ -492,9 +523,10 @@ public class AiVisualizationScene implements AiConversationScene {
         }
         if (opening.plan() != null && pending == null) throw AiErrors.error("scope_changed");
         if (exchanges.isEmpty()) return current;
-        var metadata = json(new VisualizationArrangement(opening).context(pending));
-        return new Context(current.resourceId(), current.resourceName(), current.revision(), ARRANGEMENT, null, false,
-                null, new Input(input.draft(), metadata, null, null, json(exchanges), List.of(), null, pending, null));
+        var geometry = new VisualizationArrangement(opening).context(pending);
+        return new Context(current.resourceId(), current.resourceName(), current.revision(),
+                arrangementInstruction(opening, geometry), null, false, null,
+                new Input(input.draft(), json(geometry), null, null, json(exchanges), List.of(), null, pending, null));
     }
 
     private Plan selectedChart(Context current, Input input, List<CompletedTurn> history, Proof origin) {
@@ -806,7 +838,7 @@ public class AiVisualizationScene implements AiConversationScene {
                 if (!note.isBlank()) notes.add(note);
             }
             if ("create".equals(scope.opening().action()) || "add".equals(scope.opening().action()))
-                CreationPlanRevision.normalizeBindings(object);
+                CreationPlanRevision.normalizeBindings(object, scope.aliases());
             decode(object, scope.aliases());
             var validator = new VisualizationPlanValidator(scope.snapshot().datasets(), scope.opening());
             var proposed = "create".equals(scope.opening().action())
@@ -922,6 +954,7 @@ public class AiVisualizationScene implements AiConversationScene {
             if (Set.of("rich-text", "picture-group").contains(kind) || !input.additions().dataChart(kind)) continue;
             if (composition != null) VisualizationComposition.normalizeNewChart(values);
             var binding = values.path(NativeComponentAdditions.BINDINGS);
+            if (composition != null && input.nativeEdit() != null) input.nativeEdit().inheritMetricUnit(binding);
             var empty = values.remove("/empty");
             if (empty != null && (!empty.isBoolean() || !empty.booleanValue())) {
                 throw new InvalidAnswer("The explicit empty-chart marker must be true.");
@@ -939,6 +972,7 @@ public class AiVisualizationScene implements AiConversationScene {
             if (empty != null) continue;
             throw new InvalidAnswer("This data chart has no bound axes. Use the authorized dataset and verified dimensions/measures in /bindings.axes. Follow the requested metric and targets. When there is no suitable data or a named field is unavailable, ask one specific clarifying question.");
         }
+        if (composition != null) composition.foldMirroredTypes(response.path("changes"));
     }
 
     /** Accept neutral Plan metadata around an ADD batch; all actual edits must be represented in changes. */

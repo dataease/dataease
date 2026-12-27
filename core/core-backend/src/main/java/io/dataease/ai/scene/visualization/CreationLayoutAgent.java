@@ -13,6 +13,7 @@ import io.dataease.api.ai.conversation.AiVisualizationDtos.CreationSlot;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Plan;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Query;
 
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -70,16 +71,16 @@ final class CreationLayoutAgent {
         }
         var before = prior.queries() == null ? List.<Query>of() : prior.queries();
         var after = plan.queries() == null ? List.<Query>of() : plan.queries();
-        if (before.isEmpty() != after.isEmpty()
-                || surface.queryHeight(before.size()) != surface.queryHeight(after.size())) return plan;
+        int queryHeight = surface.queryHeight(after);
+        if (surface.queryHeight(before) != queryHeight) return plan;
         Integer queryRow = before.isEmpty() ? null : before.getFirst().row();
-        if (placementProblem(surface, ordered, queryRow, after.size()) != null) return plan;
+        if (placementProblem(surface, ordered, queryRow, queryHeight) != null) return plan;
         return withPositions(plan, ordered, queryRow);
     }
 
     static Map<String, Object> context(CreationSurface surface, Plan plan) {
         var directory = new LinkedHashMap<String, Object>();
-        directory.put("canvas", surface.describe(plan.queries() == null ? 0 : plan.queries().size()));
+        directory.put("canvas", surface.describe(plan.queries()));
         directory.put("pageTitle", plan.name());
         directory.put("layoutPreference", plan.layout());
         directory.put("charts", plan.charts().stream().map(chart -> {
@@ -254,7 +255,7 @@ final class CreationLayoutAgent {
             int row = integer(slot.path("row"), 1, 64);
             // A single in-flow chart fills the row for any valid weight. Accept an omitted
             // weight only in this unambiguous case, checked after collecting the whole row.
-            int weight = slot.has("weight") ? integer(slot.get("weight"), 1, 12) : 1;
+            int weight = slot.has("weight") ? integer(slot.get("weight"), 1, Math.max(12, surface.columns())) : 1;
             if (!slot.has("weight") || slot.path("fullWidth").asBoolean(false)) {
                 require(!slot.has("overlay"), "全宽图表不能同时是悬浮卡片。");
                 wholeRows.add(row);
@@ -280,6 +281,7 @@ final class CreationLayoutAgent {
             var placement = new CreationSlot(row, weight, focus, overlay, anchor, null);
             rows.computeIfAbsent(row, unused -> new ArrayList<>()).add(position(chart, placement));
         }
+        if (dashboard) rows.values().forEach(row -> normalizeGridWeights(row, surface.columns()));
         // Some models repeat a row-level constraint on individual slots. Only accept the
         // annotation when the actual placement already satisfies it.
         for (int row : equalRows) {
@@ -299,7 +301,7 @@ final class CreationLayoutAgent {
             return anchored;
         }
         var ordered = rows.values().stream().flatMap(List::stream).toList();
-        String capacity = placementProblem(surface, ordered, queryRow, queries.size());
+        String capacity = placementProblem(surface, ordered, queryRow, surface.queryHeight(queries));
         require(capacity == null, capacity);
         return withPositions(original, ordered, queryRow);
     }
@@ -419,7 +421,6 @@ final class CreationLayoutAgent {
             for (var host : ordered.get(i)) if (layers.containsKey(host.key())) group.add(layers.get(host.key()));
             ordered.set(i, group);
         }
-        int queryCount = plan.queries() == null ? 0 : plan.queries().size();
         int firstLabel = total == 65 && ordered.getFirst().isEmpty() ? 0 : 1;
         var charts = new ArrayList<Chart>();
         Integer queryLabel = null;
@@ -438,7 +439,7 @@ final class CreationLayoutAgent {
                         slot == null ? null : slot.overlay(), slot == null ? null : slot.anchor(), fixed ? true : null)));
             }
         }
-        String capacity = placementProblem(surface, charts, queryLabel, queryCount);
+        String capacity = placementProblem(surface, charts, queryLabel, surface.queryHeight(plan.queries()));
         require(capacity == null, capacity);
         return withPositions(plan, List.copyOf(charts), queryLabel);
     }
@@ -467,8 +468,8 @@ final class CreationLayoutAgent {
     /** Keep the native wizard layout when it fits. Repack only an overflowing fixed-size screen. */
     private static Fallback fallback(CreationSurface surface, Plan original) {
         if (surface.dashboard()) return new Fallback(original, "native");
-        int queries = original.queries() == null ? 0 : original.queries().size();
-        if (capacityProblem(surface, nativeRows(original, false), queries) == null) return new Fallback(original, "native");
+        int queryHeight = surface.queryHeight(original.queries());
+        if (capacityProblem(surface, nativeRows(original, false), queryHeight) == null) return new Fallback(original, "native");
 
         var indicators = new ArrayList<Chart>();
         var analysis = new ArrayList<Chart>();
@@ -494,12 +495,12 @@ final class CreationLayoutAgent {
                     used = end;
                     rows.add(row);
                 }
-                if (used == indicators.size() && capacityProblem(surface, rows, queries) == null) {
+                if (used == indicators.size() && capacityProblem(surface, rows, queryHeight) == null) {
                     var positioned = new ArrayList<Chart>();
                     for (int i = 0; i < rows.size(); i++) {
                         for (var chart : rows.get(i)) positioned.add(position(chart, i + 1, 1));
                     }
-                    return new Fallback(withPositions(original, List.copyOf(positioned), queries == 0 ? null : 0), "compact");
+                    return new Fallback(withPositions(original, List.copyOf(positioned), queryHeight == 0 ? null : 0), "compact");
                 }
             }
         }
@@ -536,6 +537,19 @@ final class CreationLayoutAgent {
         return rows;
     }
 
+    // Some models supply actual dashboard columns instead of relative weights.
+    // Only a complete row with an exact ratio in the native range is unambiguous.
+    private static void normalizeGridWeights(List<Chart> row, int columns) {
+        int max = row.stream().mapToInt(chart -> chart.slot().weight()).max().orElse(0);
+        if (max <= 12) return;
+        require(row.stream().mapToInt(chart -> chart.slot().weight()).sum() == columns,
+                "宽度权重为 1 至 12 的整数。使用实际列数时必须填满整行。");
+        int unit = row.stream().map(chart -> BigInteger.valueOf(chart.slot().weight()))
+                .reduce(BigInteger.ZERO, BigInteger::gcd).intValueExact();
+        require(max / unit <= 12, "请按 1 至 12 的整数比例提供行内宽度。");
+        row.replaceAll(chart -> position(chart, chart.slot().row(), chart.slot().weight() / unit));
+    }
+
     private static Chart position(Chart chart, int row, int weight) {
         var old = chart.slot();
         return position(chart, old == null ? new CreationSlot(row, weight)
@@ -558,16 +572,16 @@ final class CreationLayoutAgent {
                 original.verifiedGridCandidateIds(), original.verifiedLayoutComponentIds());
     }
 
-    private static String placementProblem(CreationSurface surface, List<Chart> charts, Integer queryRow, int queries) {
+    private static String placementProblem(CreationSurface surface, List<Chart> charts, Integer queryRow, int queryHeight) {
         var rows = new TreeMap<Integer, List<Chart>>();
         for (var chart : charts) rows.computeIfAbsent(chart.slot().row(), unused -> new ArrayList<>()).add(chart);
-        var problem = capacityProblem(surface, rows.values(), queries);
+        var problem = capacityProblem(surface, rows.values(), queryHeight);
         if (problem == null) return null;
 
         // The grid can wrap free rows. Screens can also pack consecutive analytical charts, but
         // never move them through an authored row, table, filter or overlay to make them fit.
         if (surface.dashboard()) {
-            return capacityProblem(surface, rows.values().stream().filter(CreationLayoutAgent::fixed).toList(), queries);
+            return capacityProblem(surface, rows.values().stream().filter(CreationLayoutAgent::fixed).toList(), queryHeight);
         }
         if (queryRow != null) rows.put(queryRow, List.of());
         int width = surface.width() - 2 * surface.margin() + surface.gap();
@@ -586,17 +600,17 @@ final class CreationLayoutAgent {
             if (!row.isEmpty()) packed.add(row);
         }
         packed.addAll(balancedRows(pending, Math.ceilDiv(pending.size(), limit)));
-        return capacityProblem(surface, packed, queries);
+        return capacityProblem(surface, packed, queryHeight);
     }
 
     private static boolean fixed(List<Chart> row) {
         return row.stream().anyMatch(c -> Boolean.TRUE.equals(c.slot().fixedRow()) || c.slot().overlay() != null);
     }
 
-    private static String capacityProblem(CreationSurface surface, Collection<List<Chart>> rows, int queryCount) {
+    private static String capacityProblem(CreationSurface surface, Collection<List<Chart>> rows, int queryHeight) {
         int gap = surface.gap();
-        int rowCount = rows.size() + (queryCount > 0 ? 1 : 0);
-        int requiredHeight = 2 * surface.margin() + (rowCount - 1) * gap + surface.queryHeight(queryCount);
+        int rowCount = rows.size() + (queryHeight > 0 ? 1 : 0);
+        int requiredHeight = 2 * surface.margin() + (rowCount - 1) * gap + queryHeight;
         for (var row : rows) {
             int requiredWidth = 2 * surface.margin() - gap;
             boolean hasOverlay = false;

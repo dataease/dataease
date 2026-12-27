@@ -1,5 +1,6 @@
 package io.dataease.ai.scene.visualization;
 
+import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
 
 import java.util.*;
@@ -83,7 +84,15 @@ record NativeMetricDisplay(String id, String fieldName, String fieldId, String s
         values.put(root + "unitLanguage", format.language());
         values.put(root + "suffix", format.suffix());
         if (cells.containsKey(root + "explicitUnitLanguage")) values.put(root + "explicitUnitLanguage", true);
-        if (cells.containsKey(root + "type") && cells.get(root + "type") == null) values.put(root + "type", "value");
+        if (format.decimalCount() != null) {
+            // Native automatic formatting bypasses decimal rounding.
+            if (!cells.containsKey(root + "type") || !cells.containsKey(root + "decimalCount"))
+                throw new InvalidAnswer("当前显示位置没有可写的小数位配置，请核对指标格式。");
+            values.put(root + "type", "value");
+            values.put(root + "decimalCount", format.decimalCount());
+        } else if (cells.containsKey(root + "type") && cells.get(root + "type") == null) {
+            values.put(root + "type", "value");
+        }
         return true;
     }
 

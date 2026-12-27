@@ -461,6 +461,7 @@ const activePage = computed(() => {
     ? {
         progress: turn.progress,
         change: turn.change,
+        centerScreen: !turn.version.savedResource,
         gridCell: turn.gridCell,
         previewGrid: turn.previewGrid
       }
@@ -929,6 +930,22 @@ function fitNewScreen(style: NativeCanvasSnapshot['canvasStyleData']) {
   )
   if (fit > 0 && fit < style.tScale) style.tScale = Math.max(10, Math.floor(fit * 100)) / 100
 }
+
+// After native ruler initialization, align the newly created screen with the
+// preview. The scroll surface can be wider than the scaled design on portrait screens.
+function centerNewScreen() {
+  const viewport = props.pageStage?.querySelector<HTMLElement>(
+    ':scope > .content .ed-scrollbar__wrap'
+  )
+  const editor = viewport?.querySelector('.editor-main')?.getBoundingClientRect()
+  if (!viewport || !editor) return
+  const visible = viewport.getBoundingClientRect()
+  viewport.scrollBy(
+    editor.left + editor.width / 2 - (visible.left + visible.width / 2),
+    editor.top + editor.height / 2 - (visible.top + visible.height / 2)
+  )
+}
+
 let catalogRequest = 0
 async function loadCatalog(ctx: VisualizationContext, valid: () => boolean = () => true) {
   const ticket = ++catalogRequest
@@ -3168,6 +3185,8 @@ async function apply(turn: Turn, copy = false) {
       emitter.emit('initScroll')
     // The native chart's selection watcher resumes refreshes on its own next tick.
     await nextTick()
+    if (!dashboard.value && turn.ctx.action === 'create' && !turn.version.savedResource)
+      centerNewScreen()
     for (const id of repairedLayers) eventBus.emit('restoreDashboardGrid-' + id)
     // Newly mounted charts load themselves. Existing targets of a removed filter must query again.
     for (const id of next.affectedIds) {
@@ -3284,6 +3303,7 @@ function chartDiff(turn: Turn, id: string) {
       <AiPageStage
         :key="activePage.progress.started"
         :canvas-type="canvasType"
+        :center-screen="activePage.centerScreen"
         :canvas="activePage.change"
         :review-key="activePage.progress.started"
         :cell="activePage.gridCell"
@@ -3596,8 +3616,16 @@ function chartDiff(turn: Turn, id: string) {
               @rendered="canvas => reviewedPreviewState(turn, canvas, true)"
               @unavailable="canvas => reviewedPreviewState(turn, canvas, false)"
             />
+            <details v-if="turn.interactionRows?.length" class="proposal-scope">
+              <summary>{{ t('editor.specialist_interactions') }}</summary>
+              <AiInteractionSummary :rows="turn.interactionRows" />
+            </details>
             <h3>{{ t('editor.page_check') }}</h3>
-            <p v-for="message in turn.draftReview.plan.advice" :key="message">{{ message }}</p>
+            <!-- The reviewer sees layout evidence before the native checks run. In a
+                 compound preview, use verified interactions and the combined findings. -->
+            <template v-if="!turn.tasks || turn.draftReview.plan.checkFocus === 'data'">
+              <p v-for="message in turn.draftReview.plan.advice" :key="message">{{ message }}</p>
+            </template>
             <AiPageCheckResults
               pending-draft
               :issues="turn.draftReview.issues"
@@ -3730,7 +3758,10 @@ function chartDiff(turn: Turn, id: string) {
                   }}</template
                 >
               </p>
-              <p v-if="turn.needsScreenLayout" class="proposal-scope">
+              <p
+                v-if="turn.needsScreenLayout && turn.route?.placementIntent !== 'specified'"
+                class="proposal-scope"
+              >
                 {{ t('editor.screen_reflow') }}
               </p>
               <p v-for="id in removedIds(turn.plan)" :key="id" class="proposal-scope">
@@ -3978,6 +4009,8 @@ function chartDiff(turn: Turn, id: string) {
                             'editor.' +
                               (turn.ctx.action === 'create'
                                 ? 'apply_existing'
+                                : turn.route?.taskPlan
+                                ? 'apply_draft'
                                 : turn.action === 'modify' && !turn.ctx.nativeEdit
                                 ? 'modify_apply'
                                 : !removedIds(turn.plan).length &&

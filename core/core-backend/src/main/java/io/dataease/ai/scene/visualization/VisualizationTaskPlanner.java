@@ -13,6 +13,8 @@ final class VisualizationTaskPlanner {
     private static final List<String> OPERATIONS = List.of("create", "remove", "add", "edit",
             "filters", "appendFilters", "drill", "link", "style", "arrange", "check");
     private static final Set<String> CONTENT = Set.of("remove", "add", "edit");
+    private static final Map<String, String> INTERACTION_OPERATIONS = Map.of(
+            "/drillFields", "drill", "/linkages", "link", "/linkageActive", "link");
     private static final int RECOVERY_EXECUTIONS = 3;
 
     private VisualizationTaskPlanner() { }
@@ -26,6 +28,7 @@ final class VisualizationTaskPlanner {
             String operation = switch (task.textValue()) {
                 case "modify", "editProperties" -> "edit";
                 case "delete" -> "remove";
+                case "chartClick" -> "link";
                 default -> task.textValue();
             };
             if (!OPERATIONS.contains(operation)) throw invalid();
@@ -88,6 +91,28 @@ final class VisualizationTaskPlanner {
 
     static boolean requested(Open open, String operation) {
         return operations(open.route()).contains(operation);
+    }
+
+    static boolean followUpStyle(Open open) {
+        var route = open.route();
+        return route != null && "style".equals(route.specialist()) && route.taskPlan() != null
+                && !"style".equals(first(route.taskPlan()));
+    }
+
+    // The model and the result validator must see the same work for this step.
+    static List<String> stepOperations(Route route) {
+        var operations = operations(route);
+        if ("compose".equals(route.specialist())) return operations.stream().filter(CONTENT::contains).toList();
+        if ("style".equals(route.specialist())) return operations.stream().filter("style"::equals).toList();
+        if ("interactions".equals(route.specialist()))
+            return operations.stream().filter(INTERACTION_OPERATIONS::containsValue).toList();
+        return operations;
+    }
+
+    static boolean interactionPath(Open open, String path) {
+        if (open.route() == null || open.route().taskPlan() == null) return NativeJumpRules.INTERACTIONS.contains(path);
+        String operation = INTERACTION_OPERATIONS.get(path);
+        return operation != null && requested(open, operation);
     }
 
     static void validateScope(Open open, Route route) {
@@ -171,18 +196,16 @@ final class VisualizationTaskPlanner {
                 }
                 case "interactions" -> {
                     for (var path : change.values().keySet()) {
-                        switch (path) {
-                            case "/drillFields" -> actions.add("drill");
-                            case "/linkages", "/linkageActive" -> actions.add("link");
-                            default -> throw new InvalidAnswer("复合任务仅包含本页联动和下钻，跨页跳转须在已保存的页面单独确认。");
-                        }
+                        String operation = INTERACTION_OPERATIONS.get(path);
+                        if (operation == null)
+                            throw new InvalidAnswer("复合任务仅包含本页联动和下钻，跨页跳转须在已保存的页面单独确认。");
+                        actions.add(operation);
                     }
                 }
                 default -> { return; } // Other specialists already validate their own exclusive scope.
             }
         }
-        var required = new HashSet<>(route.taskPlan().operations());
-        required.retainAll("compose".equals(route.specialist()) ? CONTENT : Set.of("link", "drill"));
+        var required = new LinkedHashSet<>(stepOperations(route));
         if (!actions.equals(required))
             throw new InvalidAnswer("请完整执行当前步骤 " + required + "，不要遗漏或增加其他操作。");
     }

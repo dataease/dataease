@@ -409,7 +409,8 @@ export function inspectPeerStyle(
   type: AuthoringCanvasType,
   locations = inspectableComponents(canvas, type),
   styleGroups: AuthoringStylePeerGroup[] = [],
-  inserted?: ReadonlySet<string>
+  inserted?: ReadonlySet<string>,
+  beforeRemoval?: NativeCanvasSnapshot
 ): PeerFinding[] {
   const { t } = useI18n()
   const properties = new Map<string, Map<string, Sample | null>>()
@@ -423,7 +424,8 @@ export function inspectPeerStyle(
       transparent.add(item)
       continue
     }
-    for (const sample of styleSamples(canvas, type, location)) {
+    const source = beforeRemoval && !canvas.canvasViewInfo[item.id] ? beforeRemoval : canvas
+    for (const sample of styleSamples(source, type, location)) {
       const key = JSON.stringify([location.canvasId, sample.kind, sample.compareIn])
       if (!properties.has(key)) properties.set(key, new Map())
       const voters = properties.get(key)!
@@ -467,9 +469,16 @@ export function inspectPeerStyle(
   function compare(peers: Sample[], groupReason?: string) {
     if (peers.length < 3) return
     // New defaults must not outvote the author's existing style in a multi-chart insertion.
-    const voters = inserted
+    let voters = inserted
       ? peers.filter(peer => !inserted.has(String(peer.location.item.id)))
       : peers
+    if (beforeRemoval) {
+      // When replacing one of two matching charts, the surviving reference still
+      // needs corroboration. Removed charts must never override the remaining set.
+      const retained = voters.filter(peer => canvas.canvasViewInfo[peer.location.item.id])
+      if (retained.length !== 1) voters = retained
+      else if (majority(voters, sample => sample.key)?.[0].key !== retained[0].key) return
+    }
     if (voters.length < 2) return
     const reference = majority(voters, sample => sample.key)
     if (!reference || reference.length === peers.length) return
@@ -520,11 +529,26 @@ export function inspectPeerStyle(
 export function inheritAddedChartStyles(
   canvas: NativeCanvasSnapshot,
   type: AuthoringCanvasType,
-  inserted: ReadonlySet<string>
+  inserted: ReadonlySet<string>,
+  beforeRemoval?: NativeCanvasSnapshot
 ) {
   if (!inserted.size) return
   const locations = inspectableComponents(canvas, type).filter(l => l.item.component === 'UserView')
-  for (const { target, differences } of inspectPeerStyle(canvas, type, locations, [], inserted)) {
+  if (beforeRemoval) {
+    locations.push(
+      ...inspectableComponents(beforeRemoval, type).filter(
+        l => l.item.component === 'UserView' && !canvas.canvasViewInfo[l.item.id]
+      )
+    )
+  }
+  for (const { target, differences } of inspectPeerStyle(
+    canvas,
+    type,
+    locations,
+    [],
+    inserted,
+    beforeRemoval
+  )) {
     if (target.locked) continue
     const view = canvas.canvasViewInfo[target.item.id]
     for (const peer of differences) {

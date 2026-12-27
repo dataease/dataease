@@ -1,7 +1,7 @@
 import {
   analysis,
   balancedRows,
-  queryHeight,
+  queryBand,
   distribute,
   metrics,
   type CreationBands,
@@ -52,10 +52,11 @@ export function screenCreationLayout(bands: CreationBands, width: number, height
   const gap = px(16, 8)
   const margin = px(24, 12)
   const inner = width - 2 * margin
+  const query = queryBand(inner, bands.queryWidths, false)
   const usable = height - 2 * margin
   const minWidth = (tile: Tile) => (tile.type === 'indicator' ? px(240, 168) : px(400, 260))
   const minHeight = (tile: Tile) => {
-    if (tile.type === 'query') return queryHeight(inner, bands.queries, false)
+    if (tile.type === 'query') return query.height
     if (tile.type === 'indicator') return px(128, 96)
     const chart = px(260, 180)
     return bands.floating.has(tile.key) ? Math.max(360, chart + 100) : chart

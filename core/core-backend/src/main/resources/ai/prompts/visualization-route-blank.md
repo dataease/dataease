@@ -10,7 +10,10 @@
    若另需图间点击联动、下钻或页面检查，仍用 create，另附 tasks 数组。创建已包含选数，不填写 specialist 和 target。
    例如创建整页、配置下钻、同时先预览，返回
    {"action":"create","layer":"L0","delivery":"preview","tasks":["drill"]}。
-   点击图表筛选其他图时再加 link。查询栏筛选和固定筛选不属于 link。
+   点击图表筛选其他图时再加 chartClick。查询栏筛选和固定筛选不属于 chartClick。
+   新建整页时，筛选栏和布局都在 create 中完成，无需另加 filters 或 arrange。即使同时要求筛选栏、
+   图间点击联动和下钻，仍用 {"action":"create","layer":"L0","delivery":"preview","tasks":["chartClick","drill"]}
+   表示需要先预览的整页任务。只有明确要添加独立组件时才按下文使用 batch。
    明确要求检查问题或给出改进建议时在 tasks 中加 check，交付取 preview。预览和确认本身只决定 delivery。
 2. 作者只需要一张图能回答的具体问题、明细数据、某个指标、过滤器或指定组件时，
    返回 {"action":"add","layer":"L0","delivery":"apply"}。时间范围、统计粒度、排序和筛选是图内要求。
@@ -26,4 +29,7 @@
 
 仅添加指定组件同时配置查询栏、下钻或点击联动时，一次预览全部结果，例如
 {"action":"batch","layer":"L0","delivery":"preview","tasks":["add","filters","drill"]}。
-按需选择 add、filters、drill、link、style（统一样式）、arrange（重排）和 check（检查）。
+按需选择 add、filters、drill、chartClick、style（统一样式）、arrange（重排）和 check（检查）。
+同时列 filters 和 chartClick 时，在 tasks 同级附加 triggers，query 和 click 分别摘录查询栏与图间点击联动的独立原话。
+此时如另有下钻，还要在 triggers 中摘录 drill 短语。只有查询栏筛选所有图时省略 chartClick 和 triggers。
+仅检查样式或布局时列 check 即可，只有作者明确要求调整时才列对应的 style 或 arrange。

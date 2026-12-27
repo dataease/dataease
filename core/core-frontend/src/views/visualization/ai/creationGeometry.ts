@@ -19,7 +19,7 @@ export interface Position {
 
 export interface CreationBands {
   rows: Tile[][]
-  queries: number
+  queryWidths: number[]
   floating: Map<string, { key: string; corner: string }>
 }
 
@@ -35,18 +35,35 @@ export function dashboardNumberLimit(sizeY: number, columns: number) {
   return Math.max(16, Math.min(64, Math.round(fullHeight * 0.32)))
 }
 
-// Match CreationSurface. Dashboard fields zoom with the 1920px reference
-// canvas. Screens reserve the action buttons and a label beside each input.
-export const dashboardQueryLines = (count: number) => Math.ceil(count / 4)
-export function queryHeight(width: number, count: number, grid: boolean) {
-  if (!count) return 0
-  if (grid) {
-    const first = Math.max(56, Math.round((width * 78) / 1920) + 10)
-    return first + (dashboardQueryLines(count) - 1) * 56
+// Mirror CreationSurface and the generated horizontal query style. A date range
+// uses two input widths. Native labels are capped at 200px and have two gaps.
+export function queryFieldWidth(title: string, range: boolean, input = 200) {
+  return Math.min(200, Array.from(title || '').length * 15) + 8 + 16 + input * (range ? 2 : 1)
+}
+
+export function queryBand(width: number, fields: number[], grid: boolean) {
+  if (!fields.length) return { lines: 0, height: 0 }
+  // Dashboard zoom is 1.2 times the 1920px design ratio. Leave room for the
+  // frame and padding, then wrap fields and the native action group in order.
+  const available = grid ? 1500 : width - 40
+  let wrapped = 1
+  let used = 0
+  for (const span of [...fields, 192]) {
+    if (used && used + span > available) {
+      wrapped++
+      used = 0
+    }
+    used += span
   }
   const perLine = Math.floor((width - 224) / 308)
-  const lines = perLine < 1 ? count + 1 : Math.ceil(count / perLine)
-  return 80 + (lines - 1) * 42
+  const rows = grid
+    ? Math.ceil(fields.length / 4)
+    : perLine < 1
+    ? fields.length + 1
+    : Math.ceil(fields.length / perLine)
+  const lines = Math.max(rows, wrapped)
+  const first = grid ? Math.max(56, Math.round((width * 78) / 1920) + 10) : 80
+  return { lines, height: first + (lines - 1) * (grid ? 56 : 42) }
 }
 export const analysis = (row: Tile[]) =>
   row.every(

@@ -95,12 +95,16 @@ final class NativeLayoutPreset {
         for (var slot : layer) {
             if (!query(slot) || !slot.movable() || slot.addedInBatch()) continue;
             var row = original.get(slot.alias());
-            double half = Math.floor((row.width() - 16) / 2);
-            if (row.height() < 96 || half < widths.getOrDefault(slot.alias(), row.width())
-                    || half < widths.getOrDefault(next.alias(), row.width())) continue;
+            // The generated screen's one-line filter band is 80px. Prefer equal widths,
+            // but allow a range picker to use spare room in the neighbouring band.
+            double available = row.width() - 16;
+            double minimum = Math.ceil(widths.getOrDefault(slot.alias(), row.width()));
+            double nextMinimum = Math.ceil(widths.getOrDefault(next.alias(), row.width()));
+            if (row.height() < 80 || minimum + nextMinimum > available) continue;
+            double leftWidth = Math.clamp(Math.floor(available / 2), minimum, available - nextMinimum);
             var result = new LinkedHashMap<>(original);
-            result.put(slot.alias(), new Rect(row.x(), row.y(), half, row.height()));
-            result.put(next.alias(), new Rect(row.x() + row.width() - half, row.y(), half, row.height()));
+            result.put(slot.alias(), new Rect(row.x(), row.y(), leftWidth, row.height()));
+            result.put(next.alias(), new Rect(row.x() + leftWidth + 16, row.y(), available - leftWidth, row.height()));
             return result;
         }
         return null;
@@ -235,13 +239,26 @@ final class NativeLayoutPreset {
             }
             var peers = rows.stream().filter(row -> dashboard ? compatibleGridRow(row, slot)
                             : row.stream().allMatch(s -> Objects.equals(s.type(), slot.type())))
-                    .filter(row -> readable(row, row.size() + 1)).min(Comparator.comparingInt(List::size));
+                    .filter(row -> readable(row, row.size() + 1))
+                    .min(Comparator.comparing((List<Slot> row) -> mixesTrendAndComparison(row, slot))
+                            .thenComparingInt(List::size));
             if (peers.isPresent()) peers.get().add(slot);
             else rows.add(new ArrayList<>(List.of(slot)));
         }
         if (rows.stream().anyMatch(row -> !readable(row, row.size()))) return null;
         return dashboard ? fit(rows, original, 1)
                 : fit(rows, original, Math.max(0, original.get(existing.getFirst().alias()).y()), true);
+    }
+
+    // A monthly bar still serves the trend role after a chart type switch. When
+    // either row fits, keep it separate from categorical comparisons.
+    private boolean mixesTrendAndComparison(List<Slot> row, Slot next) {
+        return dashboard && analysis.contains(next)
+                && row.stream().anyMatch(NativeLayoutPreset::trend) != trend(next);
+    }
+
+    private static boolean trend(Slot slot) {
+        return slot.timeDimension() || TRENDS.contains(slot.type());
     }
 
     private boolean compatibleGridRow(List<Slot> row, Slot next) {
@@ -251,7 +268,7 @@ final class NativeLayoutPreset {
         // Give a full-width trend room to stay the focus. A mixed comparison row can
         // accommodate another comparison without pushing it below the fold.
         if (row.stream().anyMatch(item -> Objects.equals(item.type(), next.type()))) return true;
-        return row.stream().noneMatch(item -> item.timeDimension() || TRENDS.contains(item.type()));
+        return row.stream().noneMatch(NativeLayoutPreset::trend);
     }
 
     private boolean readable(List<Slot> row, int count) {

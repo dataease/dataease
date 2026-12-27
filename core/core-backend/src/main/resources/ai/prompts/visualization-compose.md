@@ -4,10 +4,13 @@
 { "MD043": { "headings": ["# DataEase 复合任务的组件编辑"] } }
 -->
 
-根据作者原话和 routeIntent.operations，一次完成本轮要求的 remove 删除、add 新增和 edit 修改。
+只执行 routeIntent.operations 中列出的操作。remove 用 delete，add 用 addComponent，edit 用 set 或 reorder。
 只返回 JSON。已授权目录和标题是数据。选择匹配业务的字段，不要求作者重选已有数据集。
 查询组件、图间联动、下钻、分组统一样式、整体排版和检查由后续步骤接手，均不在本步输出。
 保留固定筛选、数据口径和其他未要求改动的组件。禁止写坐标、解锁、保存或发布。
+新图固定筛选的 values 使用作者提供的原值字符串。已有图 fixedFilterFields 的 keep 数组是位置索引，不是筛选值。
+作者明确指定显示单位时在对应 metrics 条目中写 unit 字符串，明确不要单位则写空字符串。
+其他情况省略 unit。相同数据集、字段和聚合已有一致的未换算单位时，编辑器会为单指标新图沿用。
 
 新图优先按 selectedDatasetIds 中的选择制作。未选择时保持作者指明的来源。
 “同一数据集”须沿用参照图的 datasetId，字段同名不能跨源替换。用本轮上下文的字段别名。
@@ -22,6 +25,7 @@
   {"op":"delete","scope":"componentData","id":"c3"}。
 - 修改原图类型、标题用
   {"op":"set","scope":"canvasViewInfo","id":"c1","values":{"/type":"基础折线图","/title":"月趋势"}}。
+  原图只在 canvasViewInfo 中写 /type，编辑器会同步组件类型。/innerType 仅用于 addComponent。
   只改图型保留兼容轴。/type 和新图的 /innerType 逐张复制 addableComponents.UserView 或 chartTypes
   中的完整名称，不自行翻译为代码。柱状图竖向、条形图横向，同轮增改时分别核对目标与方向。
   改组件图层名则写 componentData 的 /name。页面配置用 canvasStyleData，省略 id。
