@@ -2319,6 +2319,8 @@ export default {
     remark: '備註',
     column_name: '欄位名稱',
     field_type: '欄位類型',
+    target_field_type: '目標欄位類型',
+    source_field_type: '來源欄位類型',
     field_description: '欄位備註',
     dl: '資料湖',
     other: '其他',

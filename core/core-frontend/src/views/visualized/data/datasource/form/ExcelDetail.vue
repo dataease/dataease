@@ -744,7 +744,7 @@ defineExpose({
               <template #default="scope">{{ scope.row.title }}</template>
             </el-table-column>
 
-            <el-table-column prop="deExtractType" :label="t('datasource.field_type')">
+            <el-table-column prop="deExtractType" :label="t('datasource.target_field_type')">
               <template #default="scope">
                 <el-select
                   v-model="scope.row.deExtractType"
@@ -785,6 +785,22 @@ defineExpose({
                     }}</span>
                   </el-option>
                 </el-select>
+              </template>
+            </el-table-column>
+            <el-table-column :label="t('datasource.source_field_type')">
+              <template #default="scope">
+                <div class="flex-align-center">
+                  <el-icon>
+                    <Icon>
+                      <component
+                        :class="`svg-icon field-icon-${fieldType[scope.row.fieldType]}`"
+                        :is="iconFieldMap[fieldType[scope.row.fieldType]]"
+                      ></component>
+                    </Icon>
+                  </el-icon>
+
+                  {{ t(`dataset.${fieldType[scope.row.fieldType]}`) }}
+                </div>
               </template>
             </el-table-column>
             <el-table-column

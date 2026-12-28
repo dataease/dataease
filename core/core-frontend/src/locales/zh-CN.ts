@@ -2314,6 +2314,8 @@ export default {
     remark: '备注',
     column_name: '字段名',
     field_type: '字段类型',
+    target_field_type: '目标字段类型',
+    source_field_type: '源字段类型',
     field_description: '字段备注',
     dl: '数据湖',
     other: '其他',

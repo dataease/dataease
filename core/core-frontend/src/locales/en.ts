@@ -2522,6 +2522,8 @@ export default {
     remark: 'Remark',
     column_name: 'Field name',
     field_type: 'Field type',
+    target_field_type: 'Target field type',
+    source_field_type: 'Source field type',
     field_description: 'Field remark',
     dl: 'Data lake',
     other: 'Other',
