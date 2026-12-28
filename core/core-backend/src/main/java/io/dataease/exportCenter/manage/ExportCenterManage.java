@@ -650,7 +650,7 @@ public class ExportCenterManage implements BaseExportApi {
                     deleteExportTaskDirectory(resolveExportTaskDirectory(validateExportTaskId(task.getId())));
                 }
             } else {
-                coreExportTaskRepository.markExportTaskFailedIfOwned(task.getId(), owner, "执行节点失联，任务已标记失败，可重试");
+                coreExportTaskRepository.markExportTaskFailedIfOwned(task.getId(), owner, Translator.get("i18n_export_interrupted_retry"));
             }
         }
     }
