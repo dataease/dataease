@@ -130,7 +130,7 @@ export default {
     },
     chartCount: '共 {count} 張圖表',
     repairs: {
-      protectText: '減弱背景對文字的干擾',
+      protectText: '淡化背景以提升文字可讀性',
       fitArtwork: '減少圖片裁切和拉伸',
       balanceHeading: '調整頁頭標題層級',
       restoreContrast: '沿用同組清晰配色',
