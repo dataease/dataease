@@ -426,7 +426,7 @@ public class ExportCenterManage implements BaseExportApi {
     public String generateDownloadUri(String id) {
         String safeTaskId = validateExportTaskId(id);
         CoreExportTask exportTask = getCurrentUserExportTask(safeTaskId);
-        if (SpreadsheetTaskParameters.TYPE.equals(exportTask.getExportFromType()) && !"SUCCESS".equals(exportTask.getExportStatus())) {
+        if (!"SUCCESS".equals(exportTask.getExportStatus())) {
             throw DEException.getException("导出文件尚未生成");
         }
         long createTime = System.currentTimeMillis();
