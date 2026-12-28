@@ -4195,6 +4195,10 @@ export default {
     running_one: 'Execute once',
     trigger_last_time: 'Last execution time',
     trigger_next_time: 'Next execution time',
+    cron_next_run: 'Next execution time: {time}',
+    cron_no_schedule:
+      'No runs scheduled in this time range. Adjust the frequency or start and end times.',
+    cron_preview_failed: 'Unable to preview the next run. Try again later.',
     status_success: 'Success',
     status_running: 'Synchronizing',
     status_failed: 'Failed',
