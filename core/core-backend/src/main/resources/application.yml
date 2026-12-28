@@ -57,9 +57,9 @@ quartz:
 dataease:
   version: '@project.version@'
   login_timeout: 2880
-  # 计算服务升级后可切换为 auto，预检不支持的工作簿仍走浏览器导出。
+  # auto 优先使用 Java 导出，预检不支持的工作簿仍走浏览器导出。请先升级计算服务。
   spreadsheet-export:
-    engine: playwright
+    engine: auto
     java:
       concurrency: 2
       timeout-ms: 600000
