@@ -227,11 +227,7 @@
                         </el-select>
                       </div>
                     </div>
-                    <el-icon class="link-icon-join">
-                      <Icon style="width: 20px; height: 20px" name="dv-link-target"
-                        ><dvLinkTarget style="width: 20px; height: 20px" class="svg-icon"
-                      /></Icon>
-                    </el-icon>
+                    <span class="link-icon-join">=</span>
                     <div style="flex: 1">
                       <div class="select-filed">
                         <el-select
@@ -308,7 +304,6 @@ import { CaretBottom, CaretRight, Plus } from '@element-plus/icons-vue'
 import { iconFieldMap } from '@/components/icon-group/field-list'
 import { iconChartMap } from '@/components/icon-group/chart-list'
 import datasetOutline from '@/assets/svg/dataset-outline.svg'
-import dvLinkTarget from '@/assets/svg/dv-link-target.svg'
 import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
 import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { queryVisualizationJumpInfo } from '@/api/visualization/linkJump'
@@ -967,8 +962,12 @@ span {
   margin-right: 16px;
 }
 .link-icon-join {
-  font-size: 20px;
-  margin-top: 7px;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--deTextSecondary, #646a73);
   margin-left: 8px;
   margin-right: 8px;
 }
