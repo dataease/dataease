@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { cloneDeep, isEqual } from 'lodash-es'
 import { useI18n } from '@/hooks/web/useI18n'
 import type { AuthoringDataset, AuthoringPlan } from '@/api/visualization/authoringTypes'
@@ -10,6 +10,8 @@ const props = defineProps<{
   choice: SingleChartChoice
   initialDatasetId?: string
   datasets: AuthoringDataset[]
+  directory?: Pick<AuthoringDataset, 'id' | 'name'>[]
+  loadDataset?: (id: string) => Promise<AuthoringDataset | undefined>
   plan: AuthoringPlan
   disabled?: boolean
   dark?: boolean
@@ -19,7 +21,16 @@ const emit = defineEmits<{ confirm: [choice: SingleChartChoice]; cancel: [] }>()
 const { t } = useI18n('ai_authoring')
 const { t: tr } = useI18n()
 const draft = ref(cloneDeep(props.choice))
-const dataset = computed(() => props.datasets.find(item => item.id === draft.value.datasetId))
+const choices = computed(() => props.directory ?? props.datasets)
+const selected = computed(() => choices.value.find(item => item.id === draft.value.datasetId))
+const bound = computed(() => props.datasets.find(item => item.id === selected.value?.id))
+const loaded = shallowRef<AuthoringDataset>()
+const status = ref<'loading' | 'failed'>()
+const retry = ref(0)
+const dataset = computed(() => {
+  if (!selected.value) return
+  return bound.value ?? (loaded.value?.id === selected.value.id ? loaded.value : undefined)
+})
 const fields = computed(() => dataset.value?.fields || [])
 const dimensions = computed(() => fields.value.filter(f => !f.agg && f.id !== '-1'))
 const metrics = computed(() => fields.value.filter(f => aggregationsFor(f).length))
@@ -41,6 +52,27 @@ function selectDataset(id: string) {
     draft.value = { type: draft.value.type, datasetId: id, dimensions: [], metrics: [] }
 }
 if (props.initialDatasetId) selectDataset(props.initialDatasetId)
+// The preview already has its bound fields. Other sources are authorized on demand.
+watch(
+  [() => selected.value?.id, bound, retry],
+  async ([id, existing], _, onCleanup) => {
+    loaded.value = undefined
+    status.value = undefined
+    if (!id || existing || !props.loadDataset) return
+    let current = true
+    onCleanup(() => (current = false))
+    status.value = 'loading'
+    try {
+      const result = await props.loadDataset(id)
+      if (!current) return
+      if (result?.id === id) loaded.value = result
+      status.value = undefined
+    } catch {
+      if (current) status.value = 'failed'
+    }
+  },
+  { immediate: true }
+)
 function selectDimension(index: number, id: string) {
   draft.value.dimensions[index] = {
     fieldId: id,
@@ -59,22 +91,30 @@ function confirm() {
   <form class="chart-match-editor" @submit.prevent="confirm">
     <div v-if="fixedDataset" class="field">
       <span>{{ t('dataset') }}</span>
-      <strong>{{ dataset?.name }}</strong>
+      <strong>{{ selected?.name }}</strong>
     </div>
     <label v-else class="field">
       <span>{{ t('dataset') }}</span>
       <el-select
-        :model-value="draft.datasetId"
+        :model-value="selected?.id"
         :aria-label="t('dataset')"
         filterable
         :effect="effect"
-        :disabled="disabled || datasets.length < 2"
+        :disabled="disabled || choices.length === 0 || (!!selected && choices.length === 1)"
         @change="selectDataset"
       >
-        <el-option v-for="d in datasets" :key="d.id" :value="d.id" :label="d.name" />
+        <el-option v-for="d in choices" :key="d.id" :value="d.id" :label="d.name" />
       </el-select>
     </label>
-    <div class="field">
+    <p v-if="status === 'loading'" role="status">{{ t('chat.steps.catalog') }}</p>
+    <p v-else-if="status === 'failed'" role="status">
+      {{ t('editor.retry_access') }}
+      <button type="button" class="link" :disabled="disabled" @click="retry++">
+        {{ t('retry') }}
+      </button>
+    </p>
+    <p v-else-if="!fields.length" role="status">{{ t('chat.noFields') }}</p>
+    <div v-if="fields.length" class="field">
       <span>{{ t('dimension') }}</span>
       <div v-for="(d, index) in draft.dimensions" :key="index" class="binding">
         <el-select
@@ -123,7 +163,7 @@ function confirm() {
         + {{ t('dimension') }}
       </button>
     </div>
-    <div class="field">
+    <div v-if="fields.length" class="field">
       <span>{{ t('metric') }}</span>
       <div v-for="(m, index) in draft.metrics" :key="index" class="binding">
         <el-select
@@ -176,7 +216,7 @@ function confirm() {
         + {{ t('metric') }}
       </button>
     </div>
-    <p v-if="changed && !valid" role="status">{{ t('invalid_chart') }}</p>
+    <p v-if="fields.length && changed && !valid" role="status">{{ t('invalid_chart') }}</p>
     <div class="actions">
       <el-button size="small" @click="emit('cancel')">{{ tr('commons.cancel') }}</el-button>
       <el-button

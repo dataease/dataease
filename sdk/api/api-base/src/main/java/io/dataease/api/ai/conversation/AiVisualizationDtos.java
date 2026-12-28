@@ -36,6 +36,11 @@ public final class AiVisualizationDtos {
         }
     }
     public record Dataset(String id, String name, List<Field> fields) { }
+    public record DatasetEntry(String id, String name) { }
+    public record DatasetPage(List<DatasetEntry> items, String nextAfterId) { }
+    public record DatasetFieldsRequest(@NotBlank String action, @NotBlank String canvasType,
+                                       @NotBlank @Size(max = 128) String resourceId,
+                                       @NotNull @Size(min = 1, max = 128) List<@NotBlank @Size(max = 19) String> datasetIds) { }
     public record Dimension(String fieldId, String dateStyle,
                             @JsonInclude(JsonInclude.Include.NON_NULL) String sort) {
         public Dimension(String fieldId, String dateStyle) { this(fieldId, dateStyle, null); }

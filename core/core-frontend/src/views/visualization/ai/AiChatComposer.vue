@@ -2,8 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useElementSize } from '@vueuse/core'
 import { useI18n } from '@/hooks/web/useI18n'
-import type { AuthoringDataset } from '@/api/visualization/authoringTypes'
-import type { Tree } from '@/views/visualized/data/dataset/form/CreatDsGroup.vue'
+import type { DatasetDirectory } from './authoringDatasets'
 import SendIcon from '@/assets/svg/icon_arrow-up_outlined.svg'
 import StopIcon from '@/assets/svg/icon_square_filled.svg'
 import AiContextChip from './AiContextChip.vue'
@@ -15,17 +14,15 @@ const props = defineProps<{
   canSend: boolean
   busy: boolean
   applying: boolean
-  catalog: AuthoringDataset[]
-  tree?: Tree[]
-  dataset: string
-  datasetName?: string
+  directory: DatasetDirectory
+  datasetIds: string[]
   chartName?: string
   loading: boolean
   failed: boolean
 }>()
 const emit = defineEmits<{
   'update:modelValue': [text: string]
-  'update:dataset': [id: string]
+  'update:datasetIds': [ids: string[]]
   clearChart: []
   refresh: []
   enter: [event: KeyboardEvent]
@@ -37,13 +34,17 @@ const field = ref<HTMLTextAreaElement>()
 const chips = ref<HTMLElement>()
 const scrollTop = ref(0)
 const { width: chipWidth } = useElementSize(chips)
+const stacked = computed(() => props.datasetIds.length + Number(!!props.chartName) > 1)
 const { width } = useElementSize(field)
 const disabled = computed(() => props.busy || props.applying)
 function focus() {
   field.value?.focus()
 }
-function choose(id: string) {
-  emit('update:dataset', id)
+function removeDataset(id: string) {
+  emit(
+    'update:datasetIds',
+    props.datasetIds.filter(item => item !== id)
+  )
   nextTick(focus)
 }
 function clearChart() {
@@ -53,10 +54,10 @@ function clearChart() {
 function backspace(event: KeyboardEvent) {
   if (event.isComposing || disabled.value || field.value?.selectionEnd !== 0) return
   if (props.chartName) clearChart()
-  else if (props.dataset) choose('')
+  else if (props.datasetIds.length) removeDataset(props.datasetIds[props.datasetIds.length - 1])
 }
 watch(
-  [field, width, chipWidth, () => props.modelValue],
+  [field, width, chipWidth, stacked, () => props.modelValue],
   () => {
     const input = field.value
     if (!input || !width.value) return
@@ -70,20 +71,22 @@ defineExpose({ focus })
 </script>
 
 <template>
-  <form class="chat-composer" @submit.prevent="emit('send')" @keydown.stop>
+  <form class="chat-composer" @submit.prevent="emit('send')" @keydown.stop @keyup.space.stop>
     <div class="message-input">
       <div
-        v-if="datasetName || chartName"
+        v-if="datasetIds.length || chartName"
         ref="chips"
         class="chips"
-        :style="{ transform: 'translateY(-' + scrollTop + 'px)' }"
+        :class="{ stacked }"
+        :style="stacked ? undefined : { transform: 'translateY(-' + scrollTop + 'px)' }"
       >
         <AiContextChip
-          v-if="datasetName"
+          v-for="id in datasetIds"
+          :key="id"
           kind="dataset"
-          :label="datasetName"
+          :label="directory.labels.get(id) || t('chat.unavailableDataset')"
           :removable="!disabled"
-          @remove="choose('')"
+          @remove="removeDataset(id)"
         />
         <AiContextChip
           v-if="chartName"
@@ -99,7 +102,7 @@ defineExpose({ focus })
         :value="modelValue"
         @scroll="scrollTop = ($event.target as HTMLTextAreaElement).scrollTop"
         :maxlength="2000"
-        :style="{ textIndent: chipWidth + 'px' }"
+        :style="{ textIndent: (stacked ? 0 : chipWidth) + 'px' }"
         :placeholder="chipWidth ? '' : t('chat.placeholder')"
         :aria-label="t('chat.placeholder')"
         @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
@@ -110,13 +113,13 @@ defineExpose({ focus })
     <div class="composer-bar">
       <AiDatasetPicker
         :popper-class="popperClass"
-        :catalog="catalog"
-        :tree="tree"
-        :selected="dataset"
+        :options="directory.options"
+        :selected="datasetIds"
         :loading="loading"
         :failed="failed"
         :disabled="disabled"
-        @select="choose"
+        @select="emit('update:datasetIds', $event)"
+        @done="focus"
         @refresh="emit('refresh')"
       />
       <slot />
@@ -175,6 +178,18 @@ defineExpose({ focus })
   left: 0;
   max-width: 75%;
   z-index: 1;
+
+  &.stacked {
+    position: static;
+    flex-wrap: wrap;
+    row-gap: 4px;
+    max-width: 100%;
+    max-height: 80px;
+    margin-bottom: 6px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
 }
 
 textarea {

@@ -12,6 +12,13 @@ public interface AiVisualizationApi {
     List<Dataset> catalog(@RequestParam String action, @RequestParam String canvasType, @RequestParam String resourceId,
                           @RequestParam(required = false) String afterId);
 
+    @GetMapping("/visualization-directory")
+    DatasetPage directory(@RequestParam String action, @RequestParam String canvasType, @RequestParam String resourceId,
+                          @RequestParam(required = false) String afterId);
+
+    @PostMapping("/visualization-dataset-fields")
+    List<Dataset> datasetFields(@Valid @RequestBody DatasetFieldsRequest request);
+
     @PostMapping("/{id}/executions/{execution}/visualization-review")
     ReviewAccess review(@PathVariable String id, @PathVariable String execution, @Valid @RequestBody ReviewRequest request);
 

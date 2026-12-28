@@ -4,6 +4,9 @@ import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.api.ai.conversation.AiVisualizationDtos;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Dataset;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.DatasetEntry;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.DatasetFieldsRequest;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.DatasetPage;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Field;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.FilterField;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Open;
@@ -16,6 +19,9 @@ import io.dataease.chart.util.PercentScale;
 import io.dataease.constant.AuthEnum;
 import io.dataease.constant.BusiResourceEnum;
 import io.dataease.dataset.manage.DatasetGroupManage;
+import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
+import io.dataease.result.ResultCode;
 import com.querydsl.jpa.impl.JPAQueryFactory;
 import io.dataease.dao.auto.entity.QCoreDatasetGroup;
 import io.dataease.dao.auto.entity.QCoreDatasetTableField;
@@ -48,6 +54,8 @@ import java.util.regex.Pattern;
 
 @Component
 public class VisualizationCatalog {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(VisualizationCatalog.class);
+    private static final int DIRECTORY_PAGE_SIZE = 256;
     private static final Pattern UNSAVED_CANVAS = Pattern.compile(AiVisualizationDtos.UNSAVED_CANVAS);
     @Resource
     private ObjectProvider<io.dataease.api.material.MaterialApi> materialSelector;
@@ -242,13 +250,50 @@ public class VisualizationCatalog {
     record Snapshot(List<Dataset> datasets, List<String> revisions) { }
     record Destination(String name, String revision) { }
 
-    public List<Dataset> catalog(String action, String canvasType, String resourceId, String afterId) {
+    private TreeMap<Long, String> editorSources(String action, String canvasType, String resourceId) {
         access.verify(access.capture(), false);
         destination(action, canvasType, resourceId);
-        var visible = sources();
+        return sources();
+    }
+
+    /** The cursor follows the authorized tree, even if every entry on this page has disappeared. */
+    public DatasetPage directory(String action, String canvasType, String resourceId, String afterId) {
+        var visible = editorSources(action, canvasType, resourceId);
+        var remaining = visible.tailMap(afterId == null ? 0 : id(afterId), false);
+        var page = remaining.keySet().stream().limit(DIRECTORY_PAGE_SIZE).toList();
+        var existing = versions(page);
+        var readable = readableEntries(existing.keySet());
+        var entries = new ArrayList<DatasetEntry>();
+        for (Long id : page) {
+            if (!existing.containsKey(id)) {
+                LOG.warn("Skipping missing visualization dataset id={}", id);
+            } else if (readable.contains(id)) {
+                entries.add(new DatasetEntry(id.toString(), visible.get(id)));
+            }
+        }
+        String next = !page.isEmpty() && remaining.higherKey(page.getLast()) != null ? page.getLast().toString() : null;
+        return new DatasetPage(List.copyOf(entries), next);
+    }
+
+    /** Resolves only currently authorized IDs. No distinction between unknown and inaccessible IDs. */
+    public List<Dataset> datasetFields(DatasetFieldsRequest request) {
+        var visible = editorSources(request.action(), request.canvasType(), request.resourceId());
+        var ids = selected(visible, VisualizationPlanValidator.items(request.datasetIds(), 128), true);
+        return available(visible, ids).datasets();
+    }
+
+    // Older clients infer end-of-directory from a short page. Refill after skipped records.
+    public List<Dataset> catalog(String action, String canvasType, String resourceId, String afterId) {
+        var visible = editorSources(action, canvasType, resourceId);
         long after = afterId == null ? 0 : id(afterId);
-        var page = visible.tailMap(after, false).keySet().stream().limit(32).toList();
-        return fields(visible, page).datasets();
+        var page = new ArrayList<Dataset>();
+        while (page.size() < 32) {
+            var ids = visible.tailMap(after, false).keySet().stream().limit(32 - page.size()).toList();
+            if (ids.isEmpty()) break;
+            page.addAll(available(visible, ids).datasets());
+            after = ids.getLast();
+        }
+        return List.copyOf(page);
     }
 
     Destination destination(Open request, String resource) {
@@ -290,7 +335,7 @@ public class VisualizationCatalog {
         var ids = VisualizationPlanValidator.items(request.components(), 128).stream()
                 .map(io.dataease.api.ai.conversation.AiVisualizationDtos.Component::datasetId)
                 .filter(value -> value != null && !value.isBlank()).distinct().toList();
-        return fields(visible, selected(visible, ids, true));
+        return available(visible, selected(visible, ids, true));
     }
 
     Snapshot candidates(Open request) {
@@ -300,19 +345,25 @@ public class VisualizationCatalog {
                 && "compose".equals(request.route().specialist());
         boolean inspecting = Set.of("check", "layout").contains(request.action());
         if (request.chartChoice() != null) {
-            var selected = new TreeSet<>(selected(visible, explicit, inspecting));
+            var required = new HashSet<>(selected(visible, explicit, false));
+            required.addAll(selected(visible, List.of(request.chartChoice().datasetId()), false));
+            var selected = new TreeSet<>(required);
             selected.addAll(selected(visible, List.copyOf(VisualizationCandidates.references(request)), true));
-            selected.addAll(selected(visible, List.of(request.chartChoice().datasetId()), false));
             if (selected.size() > 128) throw AiErrors.error("input_limit");
-            return fields(visible, List.copyOf(selected));
+            return fields(visible, List.copyOf(selected), required);
         }
-        if (!explicit.isEmpty() && !addingToDraft) return fields(visible, selected(visible, explicit, inspecting));
+        if (!explicit.isEmpty() && !addingToDraft) {
+            var ids = selected(visible, explicit, inspecting);
+            return inspecting ? available(visible, ids) : fields(visible, ids);
+        }
         var required = VisualizationCandidates.references(request);
-        if (request.filterChoice()!=null) {
+        if (request.filterChoice() != null) {
+            var bound = NativeFilterSuggestions.selectionFields(request.filterChoice()).stream()
+                    .map(FilterField::datasetId).toList();
             // On an empty layer a pending chart has no persistent component ID. Candidate clicks are still receipt-checked.
-            if (request.components() == null || request.components().isEmpty())
-                NativeFilterSuggestions.selectionFields(request.filterChoice()).stream().map(FilterField::datasetId).forEach(required::add);
-            return fields(visible,selected(visible,List.copyOf(required),true));
+            if (request.components() == null || request.components().isEmpty()) required.addAll(bound);
+            return fields(visible, selected(visible, List.copyOf(required), true),
+                    Set.copyOf(selected(visible, bound, false)));
         }
         if (request.nativeEdit() != null) {
             for (var item : VisualizationPlanValidator.items(request.nativeEdit().items(), 128)) {
@@ -346,15 +397,19 @@ public class VisualizationCatalog {
                     ? explicit.isEmpty() && (ids.isEmpty() || VisualizationCandidates.readsCreationBindings(request))
                     : VisualizationCandidates.readsCreationBindings(request)
                         || request.route() != null && "rebind".equals(request.route().specialist());
-            return expand ? discover(visible, request, List.copyOf(ids)) : fields(visible, List.copyOf(ids));
+            if (expand) return discover(visible, request, List.copyOf(ids));
+            return fields(visible, List.copyOf(ids), Set.copyOf(selected(visible, explicit, false)));
         }
         var current = selected(visible, List.copyOf(required), true);
-        if (!Set.of("create", "add").contains(request.action())) return fields(visible, current);
+        if (!Set.of("create", "add").contains(request.action())) return available(visible, current);
         return discover(visible, request, current);
     }
 
-    private Snapshot discover(Map<Long,String> visible, Open request, List<Long> current) {
+    private record Candidate(Dataset dataset, String revision) { }
+
+    private Snapshot discover(Map<Long, String> visible, Open request, List<Long> current) {
         var selected = new TreeSet<>(VisualizationCandidates.shortlist(visible, current, request.purpose()));
+        var ranked = new ArrayDeque<Long>();
         if (selected.size() < visible.size() && selected.size() < 128 && request.purpose() != null && !request.purpose().isBlank()) {
             // Only preselect IDs from the caller's tree. Never use raw labels for the prompt or
             // final ranking. fields() checks dataset and column permissions and masks before both.
@@ -372,15 +427,49 @@ public class VisualizationCatalog {
                     if (score > 0) scores.merge(row.get(f.datasetGroupId), score, Integer::sum);
                 }
             }
-            scores.entrySet().stream().sorted(Map.Entry.<Long,Integer>comparingByValue().reversed())
-                    .limit(Math.min(16, 128 - selected.size())).map(Map.Entry::getKey).forEach(selected::add);
+            scores.entrySet().stream().sorted(Map.Entry.<Long, Integer>comparingByValue().reversed())
+                    .map(Map.Entry::getKey).forEach(ranked::add);
         }
-        return VisualizationCandidates.choose(fields(visible, List.copyOf(selected)), request, current);
+        // Keep an ordered, revision-paired pool. Failed field hits must not displace
+        // the next ranked hit, even when the initial directory already contains eight entries.
+        var pool = new TreeMap<Long, Candidate>();
+        var batch = new ArrayList<>(selected);
+        int hitsNeeded = Math.min(16, 128 - selected.size());
+        do {
+            int count = Math.min(hitsNeeded, ranked.size());
+            for (int i = 0; i < count; i++) batch.add(ranked.removeFirst());
+            collectCandidates(visible, batch, pool);
+            for (Long key : batch) {
+                if (!selected.contains(key) && pool.containsKey(key)) hitsNeeded--;
+            }
+            selected.addAll(batch);
+            batch.clear();
+        } while (hitsNeeded > 0 && !ranked.isEmpty());
+
+        if (pool.size() < VisualizationCandidates.LIMIT) {
+            var remaining = visible.keySet().stream().filter(id -> !selected.contains(id)).iterator();
+            while (pool.size() < VisualizationCandidates.LIMIT && remaining.hasNext()) {
+                while (remaining.hasNext() && batch.size() < 32) batch.add(remaining.next());
+                collectCandidates(visible, batch, pool);
+                batch.clear();
+            }
+        }
+        var candidates = new Snapshot(pool.values().stream().map(Candidate::dataset).toList(),
+                pool.values().stream().map(Candidate::revision).toList());
+        return VisualizationCandidates.choose(candidates, request, current);
+    }
+
+    private void collectCandidates(Map<Long, String> visible, List<Long> ids, Map<Long, Candidate> pool) {
+        var found = available(visible, ids);
+        for (int i = 0; i < found.datasets().size(); i++) {
+            var dataset = found.datasets().get(i);
+            pool.put(id(dataset.id()), new Candidate(dataset, found.revisions().get(i)));
+        }
     }
 
     Snapshot readableJumpSources(List<String> ids) {
         var visible = sources();
-        return fields(visible, selected(visible, ids, true));
+        return available(visible, selected(visible, ids, true));
     }
 
     Snapshot read(List<String> ids) {
@@ -408,8 +497,42 @@ public class VisualizationCatalog {
         return selected;
     }
 
-    private Snapshot fields(Map<Long, String> visible, List<Long> selected) {
+    private Set<Long> readableEntries(Set<Long> ids) {
+        if (ids.isEmpty()) return Set.of();
         boolean enterprise = access.capture().deployment().organizations();
+        if (enterprise) {
+            try {
+                var allowed = authorization.getObject().readableAiAuditResources(BusiResourceEnum.DATASET, ids);
+                if (allowed == null) throw AiErrors.error("permission_unconfirmed");
+                return allowed;
+            } catch (UnsupportedOperationException legacy) {
+                // Older permissions providers implement only single-resource READ.
+            }
+        }
+        var allowed = new HashSet<Long>();
+        for (Long id : ids) if (readable(id, enterprise)) allowed.add(id);
+        return allowed;
+    }
+
+    private boolean readable(Long id, boolean enterprise) {
+        var permission = new BusiPerCheckDTO(id, BusiResourceEnum.DATASET, AuthEnum.READ);
+        try {
+            if (!enterprise) return permissions.checkAuth(permission);
+            authorization.getObject().checkAuth(permission);
+            return true;
+        } catch (DEException denied) {
+            if (denied.getCode() == ResultCode.RESOURCE_NOT_EXIST.code()) return false;
+            // Legacy providers can wrap a typed denial in their generic resource error.
+            for (Throwable cause = denied; cause != null; cause = cause.getCause()) {
+                if (cause instanceof DEException error
+                        && (error.getCategory() == ErrorCategory.FORBIDDEN || error.getCategory() == ErrorCategory.NOT_FOUND))
+                    return false;
+            }
+            throw denied;
+        }
+    }
+
+    private Map<Long, String> versions(List<Long> selected) {
         var versionById = new HashMap<Long, String>();
         if (!selected.isEmpty()) {
             var group = QCoreDatasetGroup.coreDatasetGroup;
@@ -418,18 +541,50 @@ public class VisualizationCatalog {
                 versionById.put(tuple.get(group.id), Objects.toString(tuple.get(group.lastUpdateTime), ""));
             }
         }
+        return versionById;
+    }
+
+    private Snapshot available(Map<Long, String> visible, List<Long> selected) {
+        return fields(visible, selected, Set.of());
+    }
+
+    private Snapshot fields(Map<Long, String> visible, List<Long> selected) {
+        return fields(visible, selected, Set.copyOf(selected));
+    }
+
+    /** Only discovery and unrelated draft bindings may omit a source. Author selections
+     * and revalidation of previously issued snapshots must not silently change scope. */
+    private Snapshot fields(Map<Long, String> visible, List<Long> selected, Set<Long> required) {
+        boolean enterprise = access.capture().deployment().organizations();
+        var versionById = versions(selected);
         var datasets = new ArrayList<Dataset>();
         var revisions = new ArrayList<String>();
         int fieldCount = 0;
         for (Long id : selected) {
-            if (!versionById.containsKey(id)) throw AiErrors.error("scope_changed");
-            var permission = new BusiPerCheckDTO(id, BusiResourceEnum.DATASET, AuthEnum.READ);
-            if (enterprise) authorization.getObject().checkAuth(permission);
-            else if (!permissions.checkAuth(permission)) throw AiErrors.error("forbidden");
-            var fieldMap = charts.listByDQ(id, null, null);
+            if (!versionById.containsKey(id)) {
+                LOG.warn("Skipping missing visualization dataset id={}", id);
+                if (required.contains(id)) throw AiErrors.error("scope_changed");
+                continue;
+            }
+            if (!readable(id, enterprise)) {
+                if (required.contains(id)) throw AiErrors.error("forbidden");
+                continue;
+            }
+            Map<String, List<ChartViewFieldDTO>> fieldMap;
+            try {
+                fieldMap = charts.listByDQ(id, null, null);
+            } catch (ChartViewQueryManage.InvalidDatasetCalculation invalid) {
+                LOG.warn("Invalid calculation in visualization dataset id={}", id);
+                if (required.contains(id)) throw AiErrors.error("scope_changed");
+                continue;
+            }
             var fields = fieldMap.values().stream().flatMap(List::stream)
                     .filter(f -> !Boolean.TRUE.equals(f.getDesensitized()) && f.getDeType() != null && f.getDeType() != 6)
                     .sorted(Comparator.comparing(ChartViewFieldDTO::getId)).map(this::project).toList();
+            if (fields.isEmpty()) {
+                if (required.contains(id)) throw AiErrors.error("scope_changed");
+                continue;
+            }
             fieldCount += fields.size();
             if (fieldCount > 8192) throw AiErrors.error("input_limit");
             datasets.add(new Dataset(id.toString(), visible.get(id), fields));
@@ -450,7 +605,9 @@ public class VisualizationCatalog {
     private static void collect(List<BusiNodeVO> nodes, Map<Long, String> visible) {
         if (nodes == null) return;
         for (var node : nodes) {
-            if (Boolean.TRUE.equals(node.getLeaf()) && node.getId() != null && node.getId() > 0)
+            if (Boolean.TRUE.equals(node.getLeaf()) && !node.isOrgRoot() && node.getId() != null && node.getId() > 0
+                    && node.getName() != null && !node.getName().isBlank()
+                    && (node.getWeight() == null || node.getWeight() >= AuthEnum.READ.getWeight()))
                 visible.put(node.getId(), node.getName());
             collect(node.getChildren(), visible);
         }

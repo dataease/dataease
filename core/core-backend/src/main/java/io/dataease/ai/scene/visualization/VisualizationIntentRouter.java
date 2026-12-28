@@ -93,6 +93,8 @@ final class VisualizationIntentRouter {
         check(keys.contains(route.activeLayer()) && (route.previousLayer() == null || keys.contains(route.previousLayer())));
         var data = new LinkedHashMap<String, Object>();
         data.put("canvasType", open.canvasType());
+        long selected = items(open.datasetIds(), 128).stream().distinct().count();
+        if (selected > 0) data.put("selectedDatasetCount", selected);
         data.put("layers", directory);
         data.put("activeLayer", route.activeLayer());
         if (route.previousLayer() != null) data.put("previousLayer", route.previousLayer());

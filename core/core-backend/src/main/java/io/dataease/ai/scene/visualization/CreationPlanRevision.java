@@ -154,6 +154,21 @@ final class CreationPlanRevision {
         return reflow || prior == null ? content : CreationLayoutAgent.reusePositions(surface, content, prior);
     }
 
+    // Some models echo the read-only selection alongside a complete page. Accept only
+    // an exact echo. It must never redefine the scope or the meaning of “the first dataset”.
+    static void removeSelectionEcho(ObjectNode answer, List<String> selected, Map<String, String> aliases) {
+        var echo = answer.remove("selectedDatasetIds");
+        if (echo == null || echo.isNull() || echo.isArray() && echo.isEmpty()) return;
+        var expected = selected == null ? List.<String>of() : selected.stream().distinct().toList();
+        if (!echo.isArray() || echo.size() != expected.size())
+            throw new InvalidAnswer("selectedDatasetIds 是只读输入，不要在方案中返回或修改。");
+        for (int i = 0; i < echo.size(); i++) {
+            var key = echo.get(i).asText();
+            if (key.contains("F") || !expected.get(i).equals(aliases.get(key)))
+                throw new InvalidAnswer("请按输入中所选数据集的原始顺序理解作者的指代，切勿重新选择或排序。");
+        }
+    }
+
     // Compare model references before decoding aliases, never field display names or database IDs.
     static void normalizeBindings(ObjectNode answer, Map<String, String> aliases) {
         for (var chart : answer.path("charts")) {
@@ -194,7 +209,14 @@ final class CreationPlanRevision {
     // an exact field token from this dataset in the current authorized directory.
     private static void normalizeFieldAlias(ObjectNode field, String dataset, Map<String, String> aliases) {
         String raw = field.path("fieldId").textValue();
-        if (raw == null || dataset == null || !aliases.containsKey(dataset) || aliases.containsKey(raw)) return;
+        if (raw == null || dataset == null || !aliases.containsKey(dataset)) return;
+        // Some system fields have the same native ID in every dataset. A cross-source
+        // alias must be rejected before decoding loses the identity of its source.
+        if (aliases.containsKey(raw)) {
+            if (!raw.startsWith(dataset + "F"))
+                throw new InvalidAnswer("字段 " + raw + " 不属于 " + dataset + "。请核对该图或查询条件的来源，只引用同一数据集的字段别名。");
+            return;
+        }
         String token = raw.strip();
         if (token.endsWith("}") || token.endsWith("]")) token = token.substring(0, token.length() - 1).stripTrailing();
         if (token.startsWith(dataset + "F") && aliases.containsKey(token)) field.put("fieldId", token);

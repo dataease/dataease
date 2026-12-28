@@ -40,6 +40,8 @@ const props = defineProps<{
   types: { value: string; label: string }[]
   scope: string
   datasets: AuthoringDataset[]
+  directory?: Pick<AuthoringDataset, 'id' | 'name'>[]
+  loadDataset?: (id: string) => Promise<AuthoringDataset | undefined>
   datasetSelection?: string
   existingSourceTitle?: string
   basis?: string
@@ -72,7 +74,12 @@ const autoDataset = 'auto'
 const locked = computed(() =>
   Boolean(props.applied || !props.fresh || props.disabled || props.applying)
 )
-const dataset = computed(() => props.datasets.find(d => d.id === String(props.view.tableId)))
+const choices = computed(() => props.directory ?? props.datasets)
+const dataset = computed(() => {
+  const id = String(props.view.tableId)
+  if (!choices.value.some(item => item.id === id)) return
+  return props.datasets.find(d => d.id === id)
+})
 const sourceBasis = computed(() => {
   if (!dataset.value) return t('dataset_required')
   if (modifying.value) return t('editor.match_bound_source')
@@ -419,14 +426,14 @@ const diffRows = computed(() => {
   return [...rows.values()]
 })
 function confirmMatch(choice: SingleChartChoice) {
-  if (!locked.value && (!modifying.value || choice.datasetId === dataset.value?.id))
-    emit('adjust-match', choice)
+  if (locked.value || !choices.value.some(item => item.id === choice.datasetId)) return
+  if (!modifying.value || choice.datasetId === dataset.value?.id) emit('adjust-match', choice)
 }
 function selectDataset(id: string) {
   if (modifying.value || locked.value || !props.choice) return
   if (id === autoDataset) {
     if (props.canAutoReset) emit('auto-match')
-  } else if (props.datasets.some(d => d.id === id)) {
+  } else if (choices.value.some(d => d.id === id)) {
     editing.value = id
   }
 }
@@ -528,7 +535,9 @@ watch([() => props.plan, () => props.fresh], () => {
           :choice="choice"
           :initial-dataset-id="editing"
           :fixed-dataset="modifying"
-          :datasets="modifying ? (dataset ? [dataset] : []) : datasets"
+          :datasets="datasets"
+          :directory="choices"
+          :load-dataset="loadDataset"
           :plan="plan"
           :dark="canvasType === 'dataV'"
           :disabled="locked"
@@ -539,7 +548,7 @@ watch([() => props.plan, () => props.fresh], () => {
           <label v-if="!modifying" class="dataset-choice">
             <span>{{ t('dataset') }}</span>
             <el-select
-              :model-value="datasetSelection || autoDataset"
+              :model-value="datasetSelection ? dataset?.id : autoDataset"
               :aria-label="t('dataset')"
               :effect="canvasType === 'dataV' ? 'dark' : 'light'"
               filterable
@@ -551,7 +560,7 @@ watch([() => props.plan, () => props.fresh], () => {
                 :label="t('editor.auto_match')"
                 :disabled="!!datasetSelection && !canAutoReset"
               />
-              <el-option v-for="d in datasets" :key="d.id" :value="d.id" :label="d.name" />
+              <el-option v-for="d in choices" :key="d.id" :value="d.id" :label="d.name" />
             </el-select>
             <small>{{ t('editor.match_hint') }}</small>
           </label>

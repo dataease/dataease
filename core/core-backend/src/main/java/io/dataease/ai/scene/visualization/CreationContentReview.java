@@ -1,7 +1,10 @@
 package io.dataease.ai.scene.visualization;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Chart;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.Dataset;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Filter;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Plan;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Query;
@@ -18,9 +21,56 @@ final class CreationContentReview {
 
     private record Indicator(String dataset, String field, String aggregation, Set<Filter> filters, Set<String> controls) { }
 
+    // Check the first page only. A follow-up may intentionally remove the last chart of a dataset.
+    // Chart bindings have been decoded. An unused source is identified by its alias, never by
+    // substring matching in prose, since different folders may have datasets with identical names.
+    static void checkSelectedSources(ObjectNode answer, List<String> selected, List<Dataset> catalog, Map<String, String> aliases) {
+        var unused = answer.remove("unusedDatasets");
+        if (selected == null || selected.size() < 2 || !answer.path("questions").isEmpty()) return;
+        var missing = new LinkedHashSet<>(selected);
+        for (var chart : answer.path("charts")) {
+            if (!chart.path("questions").isEmpty()) return;
+            missing.remove(chart.path("datasetId").textValue());
+        }
+        if (unused != null && !unused.isNull()) {
+            // A list of alias-to-reason objects is equivalent to one map. Consume each
+            // missing ID once so duplicates or reasons for a used source cannot pass.
+            if (!unused.isContainerNode() || unused.size() > selected.size())
+                throw new InvalidAnswer("unusedDatasets 应按未用数据集别名说明具体原因。");
+            Iterable<JsonNode> groups = unused.isArray() ? unused : List.of(unused);
+            var names = catalog.stream().collect(Collectors.toMap(Dataset::id, Dataset::name));
+            if (answer.hasNonNull("advice") && !answer.path("advice").isArray())
+                throw new InvalidAnswer("advice 应为文字数组。");
+            var notes = answer.withArray("advice");
+            for (var group : groups) {
+                if (!group.isObject()) throw new InvalidAnswer("unusedDatasets 只填写数据集别名和未用原因。");
+                for (var entry : group.properties()) {
+                    var id = aliases.get(entry.getKey());
+                    var reason = entry.getValue().textValue();
+                    if (id == null || entry.getKey().contains("F") || !missing.remove(id)
+                            || reason == null || reason.isBlank() || reason.length() > 400)
+                        throw new InvalidAnswer("unusedDatasets 只填写确实未用的已选数据集别名和具体原因，每条不超过 400 字。");
+                    notes.add("#" + (selected.indexOf(id) + 1) + " · " + names.get(id) + " — " + reason.strip());
+                }
+            }
+        }
+        if (missing.isEmpty()) return;
+        var tokens = aliases.entrySet().stream().filter(e -> !e.getKey().contains("F") && missing.contains(e.getValue()))
+                .map(Map.Entry::getKey).sorted().toList();
+        throw new InvalidAnswer("整页方案遗漏了作者已选的数据集 " + tokens
+                + "。保留已确定的需求和图表，根据遗漏数据集自己的字段补齐有用的分析，返回完整方案。"
+                + "确受作者要求或可用字段限制时，在 unusedDatasets 中按数据集别名逐项说明具体原因。");
+    }
+
     static void check(Plan plan, String request, boolean quotedScope) {
         var charts = plan.charts();
         var issues = new ArrayList<String>();
+        var byTitle = charts.stream().collect(Collectors.groupingBy(c -> c.title().strip().toLowerCase(Locale.ROOT),
+                Collectors.mapping(Chart::datasetId, Collectors.toSet())));
+        if (byTitle.values().stream().anyMatch(sources -> sources.size() > 1))
+            issues.add("不同数据集存在同名图表。整页按业务问题分工，避免为每个来源复制一套相同的图。"
+                    + "保留每个所选集的有效分析和用户指定的全部内容，同一指标跨集比较时用简短、真实的来源限定词区分。"
+                    + "如作者明确要求同名则保留原题，同步更新筛选目标和布局要求。");
         var seen = new HashMap<Indicator, Integer>();
         for (int i = 0; i < charts.size(); i++) {
             var chart = charts.get(i);
