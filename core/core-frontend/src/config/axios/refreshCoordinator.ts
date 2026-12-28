@@ -123,8 +123,10 @@ async function waitFor(item: Attempt, source: Credentials, signal?: AbortSignal)
 // Each contender owns only its own record. A suspended tab cannot overwrite another sender.
 export class RefreshAttempt {
   private item: Attempt
+  private shared: boolean
   #source: Credentials
-  constructor(source: Credentials, private shared = true) {
+  constructor(source: Credentials, shared = true) {
+    this.shared = shared
     this.#source = source
     this.item = {
       id: randomId(),
