@@ -3,36 +3,40 @@ package io.dataease.utils;
 import org.apache.commons.codec.binary.Base64;
 import org.apache.commons.lang3.StringUtils;
 
-import javax.crypto.BadPaddingException;
 import javax.crypto.Cipher;
-import javax.crypto.IllegalBlockSizeException;
+import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
+import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 public class AesUtils {
 
-    public static String aesDecrypt(String src, String secretKey, String iv) {
-        if (StringUtils.isBlank(secretKey)) {
-            throw new RuntimeException("secretKey is empty");
+    private static final String ASK_PREFIX = "v2:";
+    private static final int NONCE_BYTES = 12;
+    private static final int TAG_BITS = 128;
+
+    /** ASK v2: Base64(nonce || ciphertext || tag), bound to the access key. */
+    public static String aesDecrypt(String src, String secretKey, String accessKey) {
+        if (src == null || !src.startsWith(ASK_PREFIX) || StringUtils.isBlank(secretKey)
+                || StringUtils.isBlank(accessKey)) {
+            throw new IllegalArgumentException("Invalid ASK signature");
+        }
+        byte[] envelope = java.util.Base64.getDecoder().decode(src.substring(ASK_PREFIX.length()));
+        if (envelope.length <= NONCE_BYTES + TAG_BITS / 8) {
+            throw new IllegalArgumentException("Invalid ASK signature");
         }
         try {
-            byte[] raw = secretKey.getBytes(UTF_8);
-            SecretKeySpec secretKeySpec = new SecretKeySpec(raw, "AES");
-            Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
-            IvParameterSpec iv1 = new IvParameterSpec(iv.getBytes());
-            cipher.init(Cipher.DECRYPT_MODE, secretKeySpec, iv1);
-            byte[] encrypted1 = Base64.decodeBase64(src);
-            byte[] original = cipher.doFinal(encrypted1);
-            return new String(original, UTF_8);
-        } catch (BadPaddingException | IllegalBlockSizeException e) {
-            // 解密的原字符串为非加密字符串，则直接返回原字符串
-            return src;
-        } catch (Exception e) {
-            throw new RuntimeException("decrypt error，please check parameters", e);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(secretKey.getBytes(UTF_8), "AES"),
+                    new GCMParameterSpec(TAG_BITS, envelope, 0, NONCE_BYTES));
+            cipher.updateAAD(accessKey.getBytes(UTF_8));
+            return new String(cipher.doFinal(envelope, NONCE_BYTES, envelope.length - NONCE_BYTES), UTF_8);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalArgumentException("Invalid ASK signature", e);
         }
     }
 
