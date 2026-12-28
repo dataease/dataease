@@ -35,27 +35,27 @@ public interface TaskApi {
 
     @Operation(hidden = true)
     @PostMapping("/add")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     void add(@RequestBody TaskInfoDTO jobInfo) throws DEException;
 
     @Operation(hidden = true)
     @PostMapping("/update")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     void update(@RequestBody TaskInfoDTO jobInfo) throws DEException;
 
     @Operation(hidden = true)
     @PostMapping("/remove/{id}")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     void remove(@PathVariable(value = "id") String id) throws DEException;
 
     @Operation(hidden = true)
     @GetMapping("start/{id}")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     void startJob(@PathVariable(value = "id") String id) throws DEException;
 
     @Operation(hidden = true)
     @GetMapping("stop/{id}")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     void stopJob(@PathVariable(value = "id") String id) throws DEException;
 
     @Operation(hidden = true)
@@ -70,12 +70,12 @@ public interface TaskApi {
 
     @Operation(summary = "执行一次任务")
     @GetMapping("/execute/{id}")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     void execute(@PathVariable(value = "id") String id) throws DEException;
 
     @Operation(hidden = true)
     @PostMapping("/batch/del")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     void batchDelete(@RequestBody List<String> ids) throws DEException;
 
     @Operation(hidden = true)

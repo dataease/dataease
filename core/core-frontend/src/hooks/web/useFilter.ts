@@ -4,7 +4,7 @@ import type { ManipulateType } from 'dayjs'
 import { storeToRefs } from 'pinia'
 import dayjs from 'dayjs'
 import { getDynamicRange, getCustomTime } from '@/custom-component/v-query/time-format'
-import { getCustomRange } from '@/custom-component/v-query/time-format-dayjs'
+import { getDynamicTimeDefault } from '@/custom-component/v-query/dynamic-time-default'
 const dvMainStore = dvMainStoreWithOut()
 const { componentData, canvasStyleData, componentDataMultiply } = storeToRefs(dvMainStore)
 
@@ -95,22 +95,54 @@ const getDayEnd = timestamp => {
   ]
 }
 
-const getFieldId = (arr, result, relationshipChartIndex, ids) => {
-  const [obj] = [...result].reverse()
-  const valArr = obj.split(',')
-  const idArr = arr.map(ele => ele.id)
-  const indexArr = relationshipChartIndex.filter(ele => valArr[ele])
-  if (!relationshipChartIndex.length) {
-    return [idArr.slice(0, valArr.length).join(','), [...new Set(result)]]
-  } else {
-    for (const key in result) {
-      result[key] = indexArr.map(ele => result[key].split(',')[ele]).join(',')
+const getTreePaths = (value: unknown) =>
+  (Array.isArray(value) ? value : [value])
+    .filter((path): path is string => typeof path === 'string' && !!path)
+    .map(path => path.split('-de-'))
+
+const appendTreeFilters = (
+  filter,
+  paths: string[][],
+  treeFieldIds: (string | undefined)[],
+  source: { filterId: string; componentId: string; filterFrom?: 'optionFilter' }
+) => {
+  // 各条路径只匹配自己包含的层级，同一规则下的匹配组取并集。
+  const pathsByFields = new Map<string, Map<string, string[]>>()
+  for (const path of paths) {
+    const fields: string[] = []
+    const values: string[] = []
+    treeFieldIds.forEach((fieldId, index) => {
+      if (fieldId && path[index]) {
+        fields.push(fieldId)
+        values.push(path[index])
+      }
+    })
+    if (!fields.length) {
+      continue
     }
-    return [
-      indexArr.map(ele => ids[ele]).join(','),
-      result.filter(ele => !ele.endsWith(',') && !!ele)
-    ]
+
+    const fieldId = fields.join(',')
+    if (!pathsByFields.has(fieldId)) {
+      pathsByFields.set(fieldId, new Map())
+    }
+    pathsByFields.get(fieldId).set(JSON.stringify(values), values)
   }
+
+  const treeFilterGroup =
+    pathsByFields.size > 1
+      ? `${source.componentId}:${source.filterId}:${source.filterFrom || 'selection'}`
+      : undefined
+  pathsByFields.forEach((paths, fieldId) => {
+    filter.push({
+      ...source,
+      fieldId,
+      operator: 'in',
+      treePaths: [...paths.values()],
+      parameters: [],
+      isTree: true,
+      treeFilterGroup
+    })
+  })
 }
 
 const getValueByDefaultValueCheckOrFirstLoad = (
@@ -125,20 +157,6 @@ const getValueByDefaultValueCheckOrFirstLoad = (
   displayType: string,
   displayId: string
 ) => {
-  if (+displayType === 9) {
-    if (firstLoad) {
-      return defaultValueCheck
-        ? multiple
-          ? defaultValue.map(ele => ele.split('-de-').join(','))
-          : (defaultValue || '').split('-de-').join(',')
-        : []
-    }
-    return selectValue?.length
-      ? multiple
-        ? selectValue.map(ele => ele.split('-de-').join(','))
-        : (selectValue || '').split('-de-').join(',')
-      : []
-  }
   if (
     optionValueSource === 1 &&
     (defaultMapValue?.length || displayId) &&
@@ -160,6 +178,7 @@ export const useFilter = (curComponentId: string, firstLoad = false, showPositio
   // 弹窗区域过滤组件是否生效
   const popupAvailable = canvasStyleData.value.popupAvailable
   const filter = []
+  const treeSelections: Record<string, string[][]> = {}
   const componentDataCustom =
     showPosition === 'multiplexing' ? componentDataMultiply.value : componentData.value
   const queryComponentList = componentDataCustom.filter(
@@ -167,7 +186,7 @@ export const useFilter = (curComponentId: string, firstLoad = false, showPositio
       ele.component === 'VQuery' &&
       (popupAvailable || (!popupAvailable && ele.category !== 'hidden'))
   )
-  searchQuery(queryComponentList, filter, curComponentId, firstLoad)
+  searchQuery(queryComponentList, filter, curComponentId, firstLoad, treeSelections)
   componentDataCustom.forEach(ele => {
     if (ele.component === 'Group') {
       const list = ele.propValue.filter(
@@ -175,7 +194,7 @@ export const useFilter = (curComponentId: string, firstLoad = false, showPositio
           item.innerType === 'VQuery' &&
           (popupAvailable || (!popupAvailable && ele.category !== 'hidden'))
       )
-      searchQuery(list, filter, curComponentId, firstLoad)
+      searchQuery(list, filter, curComponentId, firstLoad, treeSelections)
 
       list.forEach(element => {
         if (element.innerType === 'DeTabs') {
@@ -185,7 +204,7 @@ export const useFilter = (curComponentId: string, firstLoad = false, showPositio
                 item.innerType === 'VQuery' &&
                 (popupAvailable || (!popupAvailable && ele.category !== 'hidden'))
             )
-            searchQuery(elementArr, filter, curComponentId, firstLoad)
+            searchQuery(elementArr, filter, curComponentId, firstLoad, treeSelections)
           })
         }
       })
@@ -198,7 +217,7 @@ export const useFilter = (curComponentId: string, firstLoad = false, showPositio
                 item.innerType === 'VQuery' &&
                 (popupAvailable || (!popupAvailable && ele.category !== 'hidden'))
             )
-            searchQuery(elementArr, filter, curComponentId, firstLoad)
+            searchQuery(elementArr, filter, curComponentId, firstLoad, treeSelections)
           })
         }
       })
@@ -213,17 +232,18 @@ export const useFilter = (curComponentId: string, firstLoad = false, showPositio
                 item.innerType === 'VQuery' &&
                 (popupAvailable || (!popupAvailable && v.category !== 'hidden'))
             )
-            searchQuery(listGroup, filter, curComponentId, firstLoad)
+            searchQuery(listGroup, filter, curComponentId, firstLoad, treeSelections)
           }
         })
 
         const arr = itx.componentData.filter(item => item.innerType === 'VQuery')
-        searchQuery(arr, filter, curComponentId, firstLoad)
+        searchQuery(arr, filter, curComponentId, firstLoad, treeSelections)
       })
     }
   })
   return {
-    filter
+    filter,
+    treeSelections
   }
 }
 
@@ -273,10 +293,6 @@ const getOperator = (
   conditionValueS,
   firstLoad
 ) => {
-  if (+displayType === 9) {
-    return 'in'
-  }
-
   if (+displayType === 22) {
     return 'between'
   }
@@ -314,29 +330,58 @@ const duplicateRemoval = arr => {
   return objList
 }
 
-export const searchQuery = (queryComponentList, filter, curComponentId, firstLoad) => {
+export const searchQuery = (
+  queryComponentList,
+  filter,
+  curComponentId,
+  firstLoad,
+  treeSelections: Record<string, string[][]> = {}
+) => {
   queryComponentList.forEach(ele => {
     if (!!ele.propValue?.length) {
       ele.propValue.forEach(item => {
-        let shouldSearch = false
-        const relationshipChartIndex = []
-        const ids = Array(5).fill(1)
-        if (item.displayType === '9' && item.treeCheckedList?.length) {
-          item.treeCheckedList.forEach((itx, idx) => {
-            if (
-              itx.checkedFields.includes(curComponentId) &&
-              itx.checkedFieldsMap[curComponentId] &&
-              idx < item.treeFieldList.length
-            ) {
-              relationshipChartIndex.push(idx)
-              ids[idx] = itx.checkedFieldsMap[curComponentId]
+        if (+item.displayType === 9) {
+          const hasLevelMappings = !!item.treeCheckedList?.length
+          if (
+            !hasLevelMappings &&
+            (!item.checkedFields?.includes(curComponentId) ||
+              !item.checkedFieldsMap?.[curComponentId])
+          ) {
+            return
+          }
+          const treeFieldIds = (item.treeFieldList || []).map((field, index) => {
+            if (!hasLevelMappings) {
+              return field?.id
             }
+            const level = item.treeCheckedList[index]
+            return level?.checkedFields?.includes(curComponentId)
+              ? level.checkedFieldsMap?.[curComponentId]
+              : undefined
           })
-        } else {
-          shouldSearch =
-            item.checkedFields.includes(curComponentId) && item.checkedFieldsMap[curComponentId]
+          if (!treeFieldIds.some(Boolean)) {
+            return
+          }
+          const source = { filterId: item.id, componentId: ele.id }
+          appendTreeFilters(filter, getTreePaths(item.optionFilter), treeFieldIds, {
+            ...source,
+            filterFrom: 'optionFilter'
+          })
+          const selected = firstLoad
+            ? item.defaultValueCheck
+              ? item.defaultValue
+              : []
+            : item.selectValue
+          if (dvMainStore.canvasAttachInfo?.taskId) {
+            rememberQueryDefault(item, selected, firstLoad)
+          }
+          const selectedPaths = getTreePaths(selected)
+          if (selectedPaths.length) {
+            treeSelections[item.id] = selectedPaths
+          }
+          appendTreeFilters(filter, selectedPaths, treeFieldIds, source)
+          return
         }
-        if (shouldSearch || relationshipChartIndex.length) {
+        if (item.checkedFields.includes(curComponentId) && item.checkedFieldsMap[curComponentId]) {
           let selectValue
           const {
             id,
@@ -347,7 +392,6 @@ export const searchQuery = (queryComponentList, filter, curComponentId, firstLoa
             numValueStart,
             defaultNumValueStart,
             conditionType = 0,
-            treeFieldList = [],
             defaultConditionValueOperatorF = 'eq',
             defaultConditionValueF = '',
             defaultConditionValueOperatorS = 'like',
@@ -370,30 +414,16 @@ export const searchQuery = (queryComponentList, filter, curComponentId, firstLoa
             optionFilter
           } = item
 
-          const isTree = +displayType === 9
           if (optionFilter) {
-            let fieldIdOption = item.checkedFieldsMap[curComponentId]
-            const optionFilterValue = isTree
-              ? optionFilter.map(itemOption => itemOption.replace(/-de-/g, ','))
-              : optionFilter
-            if (isTree) {
-              const [i, r] = getFieldId(
-                treeFieldList,
-                optionFilterValue,
-                relationshipChartIndex,
-                ids
-              )
-              fieldIdOption = i
-            }
             filter.push({
               filterId: id,
               filterFrom: 'optionFilter',
               componentId: ele.id,
-              fieldId: fieldIdOption,
+              fieldId: item.checkedFieldsMap[curComponentId],
               operator: 'in',
-              value: optionFilterValue,
+              value: optionFilter,
               parameters: [],
-              isTree
+              isTree: false
             })
           }
 
@@ -408,45 +438,9 @@ export const searchQuery = (queryComponentList, filter, curComponentId, firstLoa
               item.defaultValue = new Date(selectValue[0])
               item.selectValue = new Date(selectValue[0])
             } else {
-              const {
-                timeNum,
-                relativeToCurrentType,
-                around,
-                relativeToCurrentRange,
-                arbitraryTime,
-                timeGranularity,
-                timeNumRange,
-                relativeToCurrentTypeRange,
-                aroundRange,
-                timeGranularityMultiple,
-                arbitraryTimeRange
-              } = item
-
-              let startTime = getCustomTime(
-                timeNum,
-                relativeToCurrentType,
-                timeGranularity,
-                around,
-                arbitraryTime,
-                timeGranularityMultiple,
-                'start-panel'
-              )
-              let endTime = getCustomTime(
-                timeNumRange,
-                relativeToCurrentTypeRange,
-                timeGranularity,
-                aroundRange,
-                arbitraryTimeRange,
-                timeGranularityMultiple,
-                'end-panel'
-              )
-
-              if (!!relativeToCurrentRange && relativeToCurrentRange !== 'custom') {
-                ;[startTime, endTime] = getCustomRange(relativeToCurrentRange)
-              }
-              item.defaultValue = [startTime, endTime]
-              item.selectValue = [startTime, endTime]
-              selectValue = [startTime, endTime]
+              selectValue = getDynamicTimeDefault(item)
+              item.defaultValue = selectValue
+              item.selectValue = Array.isArray(selectValue) ? [...selectValue] : selectValue
             }
           } else if (displayType === '8') {
             selectValue = getResult(
@@ -512,12 +506,7 @@ export const searchQuery = (queryComponentList, filter, curComponentId, firstLoa
             )
 
             if (result?.length) {
-              let fieldId = item.checkedFieldsMap[curComponentId]
-              if (isTree) {
-                const [i, r] = getFieldId(treeFieldList, result, relationshipChartIndex, ids)
-                fieldId = i
-                result = r
-              }
+              const fieldId = item.checkedFieldsMap[curComponentId]
               let parametersFilter = duplicateRemoval(
                 parameters.reduce((pre, next) => {
                   if (next.id === fieldId && !pre.length) {
@@ -559,7 +548,7 @@ export const searchQuery = (queryComponentList, filter, curComponentId, firstLoa
                   operator,
                   value: resultEnd,
                   parameters: parametersFilterEnd,
-                  isTree
+                  isTree: false
                 })
               }
 
@@ -595,7 +584,7 @@ export const searchQuery = (queryComponentList, filter, curComponentId, firstLoa
                   operator,
                   value: resultEnd,
                   parameters: parametersFilterEnd,
-                  isTree
+                  isTree: false
                 })
               }
 
@@ -609,7 +598,7 @@ export const searchQuery = (queryComponentList, filter, curComponentId, firstLoa
                 operator,
                 value: result,
                 parameters: parametersFilter,
-                isTree
+                isTree: false
               })
             }
           }

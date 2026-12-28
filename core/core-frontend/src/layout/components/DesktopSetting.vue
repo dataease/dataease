@@ -2,13 +2,9 @@
 import iconSetting from '@/assets/svg/icon-setting.svg'
 import LangSelector from '@/layout/components/LangSelector.vue'
 import { useRouter } from 'vue-router_2'
-import TopDesktopCard from './TopDesktopCard.vue'
 import icon_right_outlined from '@/assets/svg/icon_right_outlined.svg'
-import dvAi from '@/assets/svg/dv-ai.svg'
-import AiComponent from '@/layout/components/AiComponent.vue'
 import dvPreviewDownload from '@/assets/svg/icon_download_outlined.svg'
 import ToolboxCfg from './ToolboxCfg.vue'
-import { findBaseParams } from '@/api/aiComponent'
 import icon_more_outlined from '@/assets/svg/icon_more_outlined.svg'
 import { usePermissionStore } from '@/store/modules/permission'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
@@ -16,7 +12,6 @@ import { msgCountApi } from '@/api/msg'
 import { computed, ref, onMounted } from 'vue'
 import { useEmitt } from '@/hooks/web/useEmitt'
 
-const aiBaseUrl = ref('https://maxkb.fit2cloud.com/ui/chat/2ddd8b594ce09dbb?mode=embed')
 const showToolbox = ref(false)
 
 const badgeCount = ref('0')
@@ -36,24 +31,9 @@ const initShowToolbox = () => {
 const downloadClick = params => {
   useEmitt().emitter.emit('data-export-center', params)
 }
-const initAiBase = async () => {
-  await findBaseParams().then(rsp => {
-    const params = rsp.data
-    if (params && params['ai.baseUrl']) {
-      aiBaseUrl.value = params['ai.baseUrl']
-    } else {
-      aiBaseUrl.value = null
-    }
-  })
-}
-
-const handleAiClick = () => {
-  useEmitt().emitter.emit('aiComponentChange')
-}
 
 onMounted(() => {
   initShowToolbox()
-  initAiBase()
   msgCountApi().then(res => {
     badgeCount.value = (res?.data > 99 ? '99+' : res?.data) || '0'
   })
@@ -90,45 +70,31 @@ onMounted(() => {
   </el-tooltip>
 
   <el-popover
-    popper-class="popper-class_ai-copilot"
+    popper-class="desktop-more-popover"
     placement="bottom-end"
     :width="224"
     trigger="hover"
   >
     <template #default>
-      <div>
-        <div class="card-content_desk">
-          <TopDesktopCard
-            v-if="aiBaseUrl && appearanceStore.getShowAi"
-            @openBlank="handleAiClick"
-            :cardInfo="{
-              icon: dvAi,
-              name: $t('commons.assistant')
-            }"
-          ></TopDesktopCard>
-        </div>
-        <div class="border-top">
-          <el-popover
-            :teleported="false"
-            popper-class="popper-class_ai-copilot"
-            placement="left-start"
-            :width="224"
-            trigger="click"
-            ><template #default>
-              <div style="padding: 8px 0">
-                <LangSelector />
-              </div>
-            </template>
-            <template #reference>
-              <div class="item-select_info">
-                {{ $t('commons.language') }}
-                <el-icon style="font-size: 16px">
-                  <Icon><icon_right_outlined></icon_right_outlined></Icon>
-                </el-icon>
-              </div> </template
-          ></el-popover>
-        </div>
-      </div>
+      <el-popover
+        :teleported="false"
+        popper-class="desktop-more-popover"
+        placement="left-start"
+        :width="224"
+        trigger="click"
+      >
+        <template #default>
+          <LangSelector />
+        </template>
+        <template #reference>
+          <div class="item-select_info">
+            {{ $t('commons.language') }}
+            <el-icon style="font-size: 16px">
+              <Icon><icon_right_outlined /></Icon>
+            </el-icon>
+          </div>
+        </template>
+      </el-popover>
     </template>
     <template #reference>
       <el-icon class="preview-download_icon" :class="navigateBg === 'light' && 'is-light-setting'">
@@ -136,7 +102,6 @@ onMounted(() => {
       </el-icon>
     </template>
   </el-popover>
-  <ai-component v-if="aiBaseUrl && appearanceStore.getShowAi" :base-url="aiBaseUrl"></ai-component>
 </template>
 
 <style lang="less" scoped>
@@ -181,19 +146,9 @@ onMounted(() => {
 }
 </style>
 <style lang="less">
-.popper-class_ai-copilot {
-  padding: 0 !important;
+.desktop-more-popover {
+  padding: 8px 0 !important;
 
-  .card-content_desk {
-    display: flex;
-    justify-content: space-between;
-    padding: 12px 12px 8px;
-  }
-  .border-top {
-    border-top: 1px solid #1f232926;
-    padding-top: 4px;
-    padding-bottom: 8px;
-  }
   .item-select_info {
     cursor: pointer;
     height: 40px;

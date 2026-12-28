@@ -10,8 +10,8 @@ import { ElMessage } from 'element-plus-secondary'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import QueryConditionConfiguration from './QueryConditionConfiguration.vue'
 import type { ComponentInfo } from '@/api/chart'
-import { getDynamicRange, getCustomTime } from '@/custom-component/v-query/time-format'
-import { getCustomRange } from '@/custom-component/v-query/time-format-dayjs'
+import { getDynamicTimeDefault } from '@/custom-component/v-query/dynamic-time-default'
+import { resolveConditionDisplayName } from '@/custom-component/v-query/condition-name-utils'
 import { infoFormat } from './options'
 import {
   onBeforeUnmount,
@@ -324,10 +324,21 @@ watch(
 const list = ref([])
 let oldList = []
 let isResetData = false
+/**
+ * 只读解析展示名：查询条标签与校验提示共用，历史空名不再显示空白。
+ * 不改写 propValue / 不记快照，落库仍走查询条件设置确认（#20176）。
+ */
+const getConditionDisplayName = (ele: any, conditionList: any[] = list.value) => {
+  const index = Math.max(
+    0,
+    conditionList.findIndex((item: any) => item?.id === ele?.id)
+  )
+  return resolveConditionDisplayName(ele, index, t('v_query.unnamed'))
+}
 watch(
   () => props.element.propValue,
   () => {
-    list.value = [...props.element.propValue]
+    list.value = [...(props.element.propValue || [])]
     if (isResetData) {
       isResetData = false
       return
@@ -360,7 +371,9 @@ const releaseSelect = id => {
 }
 
 const fillRequireVal = arr => {
-  element.value.propValue?.forEach(next => {
+  const conditionList = element.value.propValue
+  if (!Array.isArray(conditionList)) return
+  conditionList.forEach(next => {
     if (arr.some(itx => next.checkedFields.includes(itx)) && next.required) {
       if (next.displayType === '8') {
         const { conditionValueF, conditionValueS, conditionType } = next
@@ -403,22 +416,24 @@ const fillRequireVal = arr => {
 const queryDataForId = id => {
   let requiredName = ''
   let numName = ''
-  const emitterList = (element.value.propValue || [])
+  const conditionList = element.value.propValue || []
+  const resolveName = (ele: any) => getConditionDisplayName(ele, conditionList)
+  const emitterList = conditionList
     .filter(ele => ele.id === id)
     .reduce((pre, next) => {
       if (next.required) {
         if (!next.defaultValueCheck) {
-          requiredName = next.name
+          requiredName = resolveName(next)
         }
 
         if (next.displayType === '8') {
           const { conditionValueF, conditionValueS, conditionType } = next
           if (conditionType === 0) {
-            requiredName = conditionValueF === '' ? next.name : ''
+            requiredName = conditionValueF === '' ? resolveName(next) : ''
           } else {
             requiredName =
               [conditionValueF || '', conditionValueS || ''].filter(ele => ele !== '').length < 2
-                ? next.name
+                ? resolveName(next)
                 : ''
           }
         } else if (next.displayType === '22') {
@@ -426,13 +441,13 @@ const queryDataForId = id => {
             (next.numValueStart !== 0 && !next.numValueStart) ||
             (next.numValueEnd !== 0 && !next.numValueEnd)
           ) {
-            requiredName = next.name
+            requiredName = resolveName(next)
           }
         } else if (
           (Array.isArray(next.selectValue) && !next.selectValue.length) ||
           (next.selectValue !== 0 && !next.selectValue)
         ) {
-          requiredName = next.name
+          requiredName = resolveName(next)
         }
       }
 
@@ -442,13 +457,13 @@ const queryDataForId = id => {
           !isNaN(next.numValueStart) &&
           next.numValueEnd < next.numValueStart
         ) {
-          numName = next.name
+          numName = resolveName(next)
         }
         if (
           [next.numValueEnd, next.numValueStart].filter(itx => ![null, undefined, ''].includes(itx))
             .length === 1
         ) {
-          requiredName = next.name
+          requiredName = resolveName(next)
         }
       }
 
@@ -479,7 +494,8 @@ const getQueryConditionWidth = () => {
 
 const getCascadeList = () => {
   const { propValue, cascade = [] } = props.element
-  const defaultValueFirstItemMap = propValue.reduce((pre, next) => {
+  const conditionList = Array.isArray(propValue) ? propValue : []
+  const defaultValueFirstItemMap = conditionList.reduce((pre, next) => {
     pre[next.id] = next.defaultValueFirstItem
     return pre
   }, {})
@@ -506,7 +522,9 @@ const isConfirmSearchNoRequiredName = id => {
   if (componentWithSure.value) return
   let requiredName = ''
   let numName = ''
-  const emitterList = (element.value.propValue || [])
+  const conditionList = element.value.propValue || []
+  const resolveName = (ele: any) => getConditionDisplayName(ele, conditionList)
+  const emitterList = conditionList
     .filter(ele => ele.id === id)
     .reduce((pre, next) => {
       if (next.displayType === '22') {
@@ -515,13 +533,13 @@ const isConfirmSearchNoRequiredName = id => {
           !isNaN(next.numValueStart) &&
           next.numValueEnd < next.numValueStart
         ) {
-          numName = next.name
+          numName = resolveName(next)
         }
         if (
           [next.numValueEnd, next.numValueStart].filter(itx => ![null, undefined, ''].includes(itx))
             .length === 1
         ) {
-          requiredName = next.name
+          requiredName = resolveName(next)
         }
       }
 
@@ -705,50 +723,9 @@ const resetData = () => {
         [1, 7].includes(+next.displayType) &&
         next.timeType === 'dynamic'
       ) {
-        if (+next.displayType === 1) {
-          let selectValue = getDynamicRange(next) || []
-          next.defaultValue = new Date(selectValue[0])
-          next.selectValue = new Date(selectValue[0])
-        } else {
-          const {
-            timeNum,
-            relativeToCurrentType,
-            around,
-            relativeToCurrentRange,
-            arbitraryTime,
-            timeGranularity,
-            timeNumRange,
-            relativeToCurrentTypeRange,
-            aroundRange,
-            timeGranularityMultiple,
-            arbitraryTimeRange
-          } = next
-
-          let startTime = getCustomTime(
-            timeNum,
-            relativeToCurrentType,
-            timeGranularity,
-            around,
-            arbitraryTime,
-            timeGranularityMultiple,
-            'start-panel'
-          )
-          let endTime = getCustomTime(
-            timeNumRange,
-            relativeToCurrentTypeRange,
-            timeGranularity,
-            aroundRange,
-            arbitraryTimeRange,
-            timeGranularityMultiple,
-            'end-panel'
-          )
-
-          if (!!relativeToCurrentRange && relativeToCurrentRange !== 'custom') {
-            ;[startTime, endTime] = getCustomRange(relativeToCurrentRange)
-          }
-          next.defaultValue = [startTime, endTime]
-          next.selectValue = [startTime, endTime]
-        }
+        const value = getDynamicTimeDefault(next)
+        next.defaultValue = value
+        next.selectValue = Array.isArray(value) ? [...value] : value
       }
 
       ;(props.element.cascade || []).forEach(ele => {
@@ -831,20 +808,22 @@ const boxHeight = computed(() => {
 const queryData = () => {
   let requiredName = ''
   let numName = ''
-  const emitterList = (element.value.propValue || []).reduce((pre, next) => {
+  const conditionList = element.value.propValue || []
+  const resolveName = (ele: any) => getConditionDisplayName(ele, conditionList)
+  const emitterList = conditionList.reduce((pre, next) => {
     if (next.required) {
       if (!next.defaultValueCheck) {
-        requiredName = next.name
+        requiredName = resolveName(next)
       }
 
       if (next.displayType === '8') {
         const { conditionValueF, conditionValueS, conditionType } = next
         if (conditionType === 0) {
-          requiredName = conditionValueF === '' ? next.name : ''
+          requiredName = conditionValueF === '' ? resolveName(next) : ''
         } else {
           requiredName =
             [conditionValueF || '', conditionValueS || ''].filter(ele => ele !== '').length < 2
-              ? next.name
+              ? resolveName(next)
               : ''
         }
       } else if (next.displayType === '22') {
@@ -852,13 +831,13 @@ const queryData = () => {
           (next.numValueEnd !== 0 && !next.numValueEnd) ||
           (next.numValueStart !== 0 && !next.numValueStart)
         ) {
-          requiredName = next.name
+          requiredName = resolveName(next)
         }
       } else if (
         (Array.isArray(next.selectValue) && !next.selectValue.length) ||
         (next.selectValue !== 0 && !next.selectValue)
       ) {
-        requiredName = next.name
+        requiredName = resolveName(next)
       }
     }
 
@@ -868,13 +847,13 @@ const queryData = () => {
         !isNaN(next.numValueStart) &&
         next.numValueEnd < next.numValueStart
       ) {
-        numName = next.name
+        numName = resolveName(next)
       }
       if (
         [next.numValueEnd, next.numValueStart].filter(itx => ![null, undefined, ''].includes(itx))
           .length === 1
       ) {
-        requiredName = next.name
+        requiredName = resolveName(next)
       }
     }
     const keyList = getKeyList(next)
@@ -993,11 +972,11 @@ const autoStyle = computed(() => {
                   <el-tooltip
                     popper-class="label-wrapper-text_tooltip"
                     effect="dark"
-                    :content="ele.name"
+                    :content="getConditionDisplayName(ele)"
                     :show-arrow="false"
                     placement="top-start"
                   >
-                    {{ ele.name }}
+                    {{ getConditionDisplayName(ele) }}
                   </el-tooltip>
                 </div>
                 <span v-if="ele.required" class="required">*</span>

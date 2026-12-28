@@ -15,7 +15,7 @@ import {
   mergeTooltipFormat
 } from '@/views/chart/components/js/formatter'
 import { fieldType } from '@/utils/attr'
-import { defaultTo, partition, map, includes, isEmpty } from 'lodash-es'
+import { defaultTo, partition, isEmpty } from 'lodash-es'
 import chartViewManager from '../../../js/panel'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { storeToRefs } from 'pinia'
@@ -147,17 +147,6 @@ const quotaAxis = computed(() => {
   return result
 })
 
-const quotaAxisIds = computed(() => {
-  return map(quotaAxis.value, a => a.id)
-})
-
-function showOption(item) {
-  if (props.chart.type.includes('chart-mix')) {
-    return includes(quotaAxisIds.value, item.id)
-  }
-  return true
-}
-
 const extTooltip = computed(() => {
   const quotaIds = quotaAxis.value?.map(i => i.id)
   return state.tooltipForm.seriesTooltipFormatter.filter(
@@ -244,6 +233,29 @@ const state = reactive({
     tooltipFormatter: DEFAULT_TOOLTIP.tooltipFormatter,
     carousel: DEFAULT_TOOLTIP.carousel
   } as DeepPartial<ChartTooltipAttr>
+})
+
+const selectableFormatters = computed(() => {
+  const formatters = state.tooltipForm.seriesTooltipFormatter ?? []
+  if (!props.chart.type.includes('chart-mix')) {
+    return formatters
+  }
+  const seriesIds = new Set(quotaAxis.value.map(item => item.seriesId))
+  const fieldIds = new Set(quotaAxis.value.map(item => item.id))
+  return formatters.filter(item =>
+    item.seriesId && item.seriesId !== item.id
+      ? seriesIds.has(item.seriesId)
+      : fieldIds.has(item.id)
+  )
+})
+
+watch([selectableFormatters, () => props.chart.id], ([formatters]) => {
+  if (props.chart.type.includes('chart-mix')) {
+    curSeriesFormatter.value =
+      formatters.find(item => item.seriesId === curSeriesFormatter.value?.seriesId) ??
+      formatters[0] ??
+      {}
+  }
 })
 
 const fontSizeList = computed(() => {
@@ -420,7 +432,7 @@ const removeAxis = (form: AxisEditForm) => {
     return pre
   }, {})
   state.tooltipForm.seriesTooltipFormatter = state.tooltipForm.seriesTooltipFormatter?.filter(
-    i => quotaIds?.includes(i.id) && !formatterDupMap[i.seriesId]
+    i => quotaIds?.includes(i.id) && !(axisMap[i.seriesId] && formatterDupMap[i.seriesId])
   )
   state.tooltipForm.seriesTooltipFormatter.forEach(ele => {
     if (axisMap[ele.seriesId]) {
@@ -826,14 +838,13 @@ onMounted(() => {
               ></Icon>
             </el-icon>
           </template>
-          <template v-for="item in state.tooltipForm.seriesTooltipFormatter" :key="item.seriesId">
+          <template v-for="item in selectableFormatters" :key="item.seriesId">
             <el-option
               class="series-select-option"
               :value="item"
               :label="`${item.name}${
                 !isMultiScatter && item.summary !== '' ? '(' + t('chart.' + item.summary) + ')' : ''
               }`"
-              v-if="showOption(item)"
             >
               <el-icon style="margin-right: 8px">
                 <Icon :className="`field-icon-${fieldType[item.deType]}`"

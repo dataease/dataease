@@ -1,15 +1,24 @@
 package io.dataease.job.schedule;
 
+import io.dataease.commons.utils.CronUtils;
 import io.dataease.license.config.XpackInteract;
 import jakarta.annotation.Resource;
+import org.quartz.CronScheduleBuilder;
+import org.quartz.CronTrigger;
+import org.quartz.JobBuilder;
 import org.quartz.JobDataMap;
+import org.quartz.JobDetail;
 import org.quartz.JobKey;
+import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
+import org.quartz.TriggerBuilder;
 import org.quartz.TriggerKey;
 import org.springframework.stereotype.Component;
 
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Component("deXpackDataSyncTaskExecutor")
 public class DeXpackDataSyncTaskExecutor {
@@ -19,6 +28,9 @@ public class DeXpackDataSyncTaskExecutor {
 
     @Resource
     private ScheduleManager scheduleManager;
+
+    @Resource
+    private Scheduler scheduler;
 
     @XpackInteract(value = "dataSyncTaskExecutor", replace = true)
     public boolean execute(Map<String, Object> taskData) {
@@ -39,6 +51,18 @@ public class DeXpackDataSyncTaskExecutor {
      * @param jobData   任务数据
      */
     public void addOrUpdateSyncTask(String taskId, String cron, Long startTime, Long endTime, Map<String, Object> jobData) {
+        scheduleSyncCron(taskId, cron, startTime, endTime, jobData);
+    }
+
+    /**
+     * 按注册时的生效窗口确定首个触发点，返回实际注册时间，无后续触发时返回 -1
+     */
+    public long scheduleSyncCron(String taskId, String cron, Long startTime, Long endTime, Map<String, Object> jobData) {
+        List<Long> times = CronUtils.getNextTriggerTimes(cron, startTime, endTime, 1);
+        if (times.isEmpty()) {
+            removeSyncTask(taskId, false);
+            return -1L;
+        }
         JobKey jobKey = new JobKey(taskId, SYNC_JOB_GROUP);
         TriggerKey triggerKey = new TriggerKey(taskId, SYNC_JOB_GROUP);
 
@@ -49,8 +73,19 @@ public class DeXpackDataSyncTaskExecutor {
         jobDataMap.put("startTime", startTime);
         jobDataMap.put("endTime", endTime);
         jobDataMap.put("executeOnce", Boolean.FALSE);
-        scheduleManager.addOrUpdateCronJob(jobKey, triggerKey, DeXpackDataSyncTaskScheduleJob.class,
-                cron, new Date(startTime), endTime != null ? new Date(endTime) : null, jobDataMap);
+        JobDetail job = JobBuilder.newJob(DeXpackDataSyncTaskScheduleJob.class)
+                .withIdentity(jobKey).usingJobData(jobDataMap).build();
+        // 使用同一触发点构建并替换任务，避免再次推算时跨过截止时间
+        CronTrigger trigger = TriggerBuilder.newTrigger().withIdentity(triggerKey).forJob(job)
+                .startAt(new Date(times.getFirst()))
+                .endAt(endTime != null && endTime > 0 ? new Date(endTime) : null)
+                .withSchedule(CronScheduleBuilder.cronSchedule(cron)).build();
+        try {
+            scheduler.scheduleJob(job, Set.of(trigger), true);
+            return times.getFirst();
+        } catch (SchedulerException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /**

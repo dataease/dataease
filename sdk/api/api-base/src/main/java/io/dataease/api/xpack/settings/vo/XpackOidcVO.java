@@ -16,6 +16,8 @@ public class XpackOidcVO implements Serializable {
 
     private String clientSecret;
 
+    private String tokenEndpointAuthMethod;
+
     private String realm;
 
     private String scope;

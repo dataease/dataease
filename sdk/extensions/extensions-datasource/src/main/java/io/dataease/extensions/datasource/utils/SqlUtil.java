@@ -56,19 +56,27 @@ public class SqlUtil {
      * 移除SQL注释
      * 单行的 -- 注释 或者 # 注释
      * 多行的 /* 注释
-     * 忽略单引号或双引号中的内容
+     * 保留单引号或双引号中的内容
      * @param sql
      * @return
      */
     public static String removeSqlComments(String sql) {
+        return removeSqlComments(sql, false);
+    }
+
+    /**
+     * MySQL 允许反引号引用标识符，引用外的 # 即使紧接文字也表示行注释
+     *
+     * @param mysql 是否使用 MySQL 的标识符和注释规则
+     */
+    public static String removeSqlComments(String sql, boolean mysql) {
         if (sql == null || sql.isEmpty()) {
             return sql;
         }
 
         // 识别和处理SQL注释
         StringBuilder result = new StringBuilder();
-        boolean inSingleQuote = false;
-        boolean inDoubleQuote = false;
+        char quote = '\0';
         boolean inSingleLineComment = false;
         boolean inMultiLineComment = false;
 
@@ -76,34 +84,33 @@ public class SqlUtil {
             char c = sql.charAt(i);
             char next = (i < sql.length() - 1) ? sql.charAt(i + 1) : '\0';
 
-            // 处理引号
+            // 只有匹配的引号才能结束引用，连续两个相同引号之间不会识别注释
             if (!inSingleLineComment && !inMultiLineComment) {
-                if (c == '\'' && !inDoubleQuote) {
-                    inSingleQuote = !inSingleQuote;
-                    result.append(c);
-                    continue;
-                } else if (c == '"' && !inSingleQuote) {
-                    inDoubleQuote = !inDoubleQuote;
-                    result.append(c);
-                    continue;
+                if (quote == '\0' && (c == '\'' || c == '"' || (mysql && c == '`'))) {
+                    quote = c;
+                } else if (quote != '\0' && c == quote) {
+                    quote = '\0';
                 }
             }
 
             // 处理注释
-            if (!inSingleQuote && !inDoubleQuote) {
-                // 处理单行注释 --
+            if (quote == '\0') {
+                // MySQL 将末尾的 -- 或后接 ASCII 空格、控制字符的 -- 视为注释，保留 amount--2 等表达式
                 if (!inMultiLineComment && c == '-' && next == '-') {
-                    inSingleLineComment = true;
-                    i++; // 跳过下一个字符
-                    continue;
+                    char after = i + 2 < sql.length() ? sql.charAt(i + 2) : ' ';
+                    if (!mysql || (after > '\0' && after <= ' ') || after == '\u007f') {
+                        inSingleLineComment = true;
+                        i++; // 跳过下一个字符
+                        continue;
+                    }
                 }
 
                 // 处理单行注释 #
                 if (!inMultiLineComment && !inSingleLineComment && c == '#') {
-                    // 检查#前后为字符，若是则认为是标识符一部分
+                    // 其他方言保留 C## 等标识符
                     boolean isIdentifier = (i > 0 && Character.isJavaIdentifierPart(sql.charAt(i - 1)))
                             || (i < sql.length() - 1 && Character.isJavaIdentifierPart(sql.charAt(i + 1)));
-                    if (!isIdentifier) {
+                    if (mysql || !isIdentifier) {
                         inSingleLineComment = true;
                         continue;
                     }
@@ -111,6 +118,15 @@ public class SqlUtil {
 
                 // 处理多行注释 /*
                 if (!inSingleLineComment && c == '/' && next == '*') {
+                    // 去掉块注释后，避免将 amount--/*x*/ 2 或 amount-/*x*/- 2 拼成 MySQL 行注释
+                    if (mysql && !inMultiLineComment && i > 0 && sql.charAt(i - 1) == '-') {
+                        int start = i - 1;
+                        while (start > 0 && sql.charAt(start - 1) == '-') {
+                            start--;
+                        }
+                        result.setLength(result.length() - (i - start));
+                        result.repeat("- ", i - start);
+                    }
                     inMultiLineComment = true;
                     i++; // 跳过下一个字符
                     continue;

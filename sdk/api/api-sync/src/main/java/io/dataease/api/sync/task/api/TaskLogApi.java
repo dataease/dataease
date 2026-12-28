@@ -40,27 +40,27 @@ public interface TaskLogApi {
     LogResultVO logDetail(@PathVariable("logId") String logId, @PathVariable("fromLineNum") int fromLineNum);
 
     @PostMapping("/save")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     void saveLog(@RequestBody TaskLogVO logDetail);
 
     @PostMapping("/update")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     void updateLog(@RequestBody TaskLogVO logDetail);
 
     @PostMapping("/deleteByJobId/{jobId}")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     void deleteByJobId(@PathVariable("jobId") String jobId);
 
     @PostMapping("/delete/{logId}")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     void deleteById(@PathVariable("logId") String logId);
 
     @PostMapping("/clear")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     void clearJobLog(@RequestBody TaskLogVO taskLogVO);
 
     @PostMapping("terminationTask/{logId}")
-    @DePermit("m:manage")
+    @DePermit("m:read")
     void terminationTask(@PathVariable("logId") String logId);
 
     @GetMapping("/getLogResourceId")

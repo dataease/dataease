@@ -34,6 +34,9 @@ import { formatterItem } from '@/views/chart/components/js/formatter'
 import { checkFilterRemove } from '@/custom-component/v-query/QueryUtils'
 const { t } = useI18n()
 
+const normalizeOuterTreePath = (path: string) =>
+  path.includes('-de-') ? path : path.replace(/,/g, '-de-')
+
 const collectComponentIds = (component, ids = new Set<string>()) => {
   if (!component) {
     return ids
@@ -1290,6 +1293,17 @@ export const dvMainStore = defineStore('dataVisualization', {
           paramValueStr = params[sourceInfo]
           parmaValueSource = params[sourceInfo]
         }
+        const rawTreePaths = outerParamsVersion === 'v2' ? params[sourceInfo].treePaths : undefined
+        const treePaths = Array.isArray(rawTreePaths)
+          ? rawTreePaths
+              .filter(
+                path =>
+                  Array.isArray(path) &&
+                  path.length &&
+                  path.every(level => typeof level === 'string')
+              )
+              .map(path => path.join('-de-'))
+          : []
         let operator = 'in'
         if (paramValue && !Array.isArray(paramValue)) {
           paramValue = [paramValue]
@@ -1338,19 +1352,28 @@ export const dvMainStore = defineStore('dataVisualization', {
             }
             preActiveComponentIds.push(element.id)
           }
-          if (element.component === 'VQuery') {
-            element.propValue?.forEach(filterItem => {
+          if (element.component === 'VQuery' && Array.isArray(element.propValue)) {
+            element.propValue.forEach(filterItem => {
               if (filterItem.id === targetViewId) {
                 let queryParams = paramValue
+                const isTree = filterItem.displayType === '9'
+                const originalPaths = isTree && treePaths.length ? treePaths : undefined
+                if (!isTree && treePaths.length && !paramValue?.length) {
+                  return
+                }
                 const targetMatchMode = targetInfoArray[2] // 目标匹配模式
                 if (targetMatchMode === 'filter') {
-                  paramValue = paramValue.map(option => {
-                    if (typeof option === 'string' && option.includes(',')) {
-                      return option.replace(/,/g, '-de-')
-                    }
-                    return option
-                  })
-                  queryParams = paramValue
+                  queryParams =
+                    originalPaths ||
+                    paramValue.map(option => {
+                      if (isTree && option != null) {
+                        return normalizeOuterTreePath(String(option))
+                      }
+                      if (typeof option === 'string' && option.includes(',')) {
+                        return option.replace(/,/g, '-de-')
+                      }
+                      return option
+                    })
                   // do filter
                   filterItem['optionFilter'] = queryParams
                   if (filterItem.defaultValueCheck) {
@@ -1366,7 +1389,7 @@ export const dvMainStore = defineStore('dataVisualization', {
                     }
                   }
                 } else {
-                  if (!['1', '7'].includes(filterItem.displayType)) {
+                  if (!originalPaths && !['1', '7'].includes(filterItem.displayType)) {
                     // 查询组件除了时间组件 其他入参只支持文本 这里全部转为文本
                     queryParams = paramValue.map(number => String(number))
                   }
@@ -1407,16 +1430,16 @@ export const dvMainStore = defineStore('dataVisualization', {
                     // 8 文本搜索
                     filterItem['conditionValueF'] = parmaValueSource + ''
                     filterItem['defaultConditionValueF'] = parmaValueSource + ''
-                  } else if (filterItem.displayType === '9') {
-                    // 9 下拉树
+                  } else if (isTree) {
+                    const paths = originalPaths || queryParams.map(normalizeOuterTreePath)
                     if (filterItem.multiple) {
                       // multiple === true 多选
-                      filterItem['selectValue'] = queryParams
-                      filterItem['defaultValue'] = queryParams
+                      filterItem['selectValue'] = paths
+                      filterItem['defaultValue'] = paths
                     } else {
                       // 单选
-                      filterItem['selectValue'] = queryParams[0]
-                      filterItem['defaultValue'] = queryParams[0]
+                      filterItem['selectValue'] = paths[0]
+                      filterItem['defaultValue'] = paths[0]
                     }
                   } else if (filterItem.displayType === '22') {
                     filterItem['defaultNumValueStart'] = queryParams[0]
@@ -1424,7 +1447,7 @@ export const dvMainStore = defineStore('dataVisualization', {
                     filterItem['numValueStart'] = queryParams[0]
                     filterItem['numValueEnd'] = queryParams[1]
                   }
-                  if ('DE_EMPTY' === paramValueStr) {
+                  if (!originalPaths && 'DE_EMPTY' === paramValueStr) {
                     filterItem['selectValue'] = null
                     filterItem['defaultValue'] = null
                     filterItem['conditionValueF'] = null

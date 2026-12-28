@@ -26,8 +26,10 @@ public class SubstituleLoginServer {
     public TokenVO localLogin(@RequestBody PwdLoginDTO dto) {
 
         String name = dto.getName();
+        RsaUtils.checkCiphertextLength(name);
         name = RsaUtils.decryptStr(name);
         String pwd = dto.getPwd();
+        RsaUtils.checkCiphertextLength(pwd);
         pwd = RsaUtils.decryptStr(pwd);
 
         dto.setName(name);

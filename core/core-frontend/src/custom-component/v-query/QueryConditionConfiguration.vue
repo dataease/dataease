@@ -27,6 +27,11 @@ import { storeToRefs } from 'pinia'
 import { enumValueObj } from '@/api/dataset'
 import CustomSortFilter from './CustomSortFilter.vue'
 import { addQueryCriteriaConfig } from './options'
+import {
+  buildUnnamedConditionName,
+  normalizeConditionName as normalizeConditionNameUtil,
+  shouldApplyAsyncResult
+} from './condition-name-utils'
 import { getCustomTime } from './time-format'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import {
@@ -57,6 +62,7 @@ import { iconFieldMap } from '@/components/icon-group/field-list'
 import treeSort from '@/utils/treeSortUtils'
 import { useCache } from '@/hooks/web/useCache'
 import { cancelAllRequest } from '@/config/axios/service'
+import { guid } from '@/views/visualized/data/dataset/form/util'
 
 const { t } = useI18n()
 const { wsCache } = useCache()
@@ -1005,6 +1011,14 @@ const handleDatasetTreeChange = () => {
 }
 
 const handleFieldChange = () => {
+  // 同步 field.name，避免后续空名称回填读到过期字段名
+  const fieldId = curComponent.value.field?.id
+  const matched = (curComponent.value.dataset?.fields || []).find(ele => ele.id === fieldId)
+  if (matched) {
+    curComponent.value.field.name = matched.name
+    curComponent.value.field.deType = matched.deType
+    curComponent.value.field.type = matched.type
+  }
   if (!curComponent.value.defaultValueCheck) return
   curComponent.value.defaultValue = curComponent.value.multiple ? [] : undefined
   if (!curComponent.value.displayId) {
@@ -1580,8 +1594,40 @@ const handleBeforeClose = () => {
   dialogVisible.value = false
 }
 const emits = defineEmits(['queryData', 'reRenderAll'])
+// 收集可用于按 field.id 解析名称的字段池，避免 field.name 与 id 脱节
+const collectFieldPools = (ele?) => {
+  const pools = []
+  if (Array.isArray(ele?.dataset?.fields)) {
+    pools.push(ele.dataset.fields)
+  }
+  Object.values(datasetMap || {}).forEach((ds: any) => {
+    if (ds?.fields) {
+      pools.push(ds.fields)
+    }
+  })
+  ;(fields.value || []).forEach(ds => {
+    if (ds?.fields) {
+      pools.push(ds.fields)
+    }
+  })
+  return pools
+}
+const normalizeConditionName = (ele, index = 0) => {
+  normalizeConditionNameUtil(ele, index, t('v_query.unnamed'), collectFieldPools(ele))
+}
+// 条件切换世代号：丢弃过期异步回写，避免串写把名称/字段打空
+let conditionSwitchToken = 0
+// 确认提交锁：弹窗关闭动画期间按钮仍可点击，连续点击只允许提交一次
+let confirmSubmitting = false
+
 const confirmClick = () => {
+  if (confirmSubmitting) return
+  // 退出重命名态，避免未提交的空名称残留
+  activeConditionForRename.id = ''
+  // 落库前强制清洗空名称，杜绝脏数据再次写入
+  conditions.value.forEach((ele, index) => normalizeConditionName(ele, index))
   if (validate()) return
+  confirmSubmitting = true
   defaultConfigurationRef.value?.mult()
   defaultConfigurationRef.value?.single()
   handleDialogClick()
@@ -1612,7 +1658,6 @@ const confirmClick = () => {
     cascadeArr = []
     queryElement.value.propValue = cloneDeep(conditions.value)
     snapshotStore.recordSnapshotCache('confirmClick')
-    curComponent.value.id = ''
     relationshipChartIndex.value = 0
     nextTick(() => {
       emits('reRenderAll', oldArr, cloneDeep(unref(conditions)))
@@ -1665,15 +1710,19 @@ const confirmValueSource = () => {
 }
 
 const setCondition = (queryId: string) => {
-  conditions.value = (cloneDeep(props.queryElement.propValue) || []).map(ele =>
-    parameterCompletion(ele)
+  conditions.value = (cloneDeep(props.queryElement.propValue) || []).map((ele, index) =>
+    parameterCompletion(ele, index)
   )
-  init(queryId)
+  // 历史空 ID 会在 parameterCompletion 中补齐，按实际存在的条件重新定位
+  const activeId = conditions.value.some(ele => ele.id === queryId)
+    ? queryId
+    : conditions.value[0]?.id
+  init(activeId)
 }
 
 const setConditionOut = () => {
-  conditions.value = (cloneDeep(props.queryElement.propValue) || []).map(ele =>
-    parameterCompletion(ele)
+  conditions.value = (cloneDeep(props.queryElement.propValue) || []).map((ele, index) =>
+    parameterCompletion(ele, index)
   )
   addQueryCriteria()
   init(conditions.value[conditions.value.length - 1].id)
@@ -1693,9 +1742,11 @@ const setActiveSelectTab = (arr, id) => {
 }
 
 const init = (queryId: string) => {
+  confirmSubmitting = false
   initDataset()
   relationshipChartIndex.value = 0
   renameInput.value = []
+  activeConditionForRename.id = ''
   handleCondition({ id: queryId })
   cascadeArr = cloneDeep(queryElement.value.cascade || [])
   dialogVisible.value = true
@@ -1732,22 +1783,34 @@ const init = (queryId: string) => {
         ele.fields.quotaList = (ele.fields.quotaList || []).filter(itx => !itx.params?.length)
         datasetMap[ele.id] = ele
       })
+      // fields 是弹窗级共享状态，必须始终刷新；activelist 按「当前」条件计算
       fields.value = datasetFieldList.value
         .map(ele => {
           if (!datasetMap[ele.tableId]) return null
           const activeCom = datasetMap[ele.tableId].fields || {}
-          const activelist = setActiveSelectTab(
-            [activeCom.dimensionList, activeCom.quotaList, activeCom.parameterList],
-            curComponent.value.checkedFieldsMap[ele.id]
-          )
+          const activelist = curComponent.value
+            ? setActiveSelectTab(
+                [activeCom.dimensionList, activeCom.quotaList, activeCom.parameterList],
+                curComponent.value?.checkedFieldsMap?.[ele.id]
+              )
+            : 'dimensionList'
           return { ...datasetMap[ele.tableId], componentId: ele.id, activelist }
         })
         .filter(ele => !!ele)
+      // datasetMap 就绪后，把仍是占位名的条件升级为按 field.id 解析的字段名
+      conditions.value.forEach((ele, index) => normalizeConditionName(ele, index))
     })
+    .catch(e => console.error(e))
     .finally(() => {
+      // 只写当前选中条件；请求被取消时 fields 可能仍为空，避免 TypeError
+      if (!curComponent.value || !fields.value) return
+      const tokenAtFinally = conditionSwitchToken
       if (!curComponent.value.treeDatasetId) {
         nextTick(() => {
-          setTreeDefault()
+          if (conditionSwitchToken !== tokenAtFinally || !curComponent.value) return
+          if (!curComponent.value.treeDatasetId) {
+            setTreeDefault()
+          }
         })
       }
       handleCheckedFieldsChange(curComponent.value.checkedFields)
@@ -1758,7 +1821,11 @@ const weightlessness = () => {
   valueSource.value = Array.from(new Set(valueSource.value))
 }
 
-const parameterCompletion = ele => {
+const parameterCompletion = (ele, index = 0) => {
+  // 历史草稿可能存在空条件 ID（重复 key 会导致多行共用输入框），打开时补齐
+  if (!ele.id) {
+    ele.id = guid()
+  }
   const attributes = {
     timeType: 'fixed',
     hideConditionSwitching: false,
@@ -1829,6 +1896,9 @@ const parameterCompletion = ele => {
     ele.timeRange.relativeToCurrentRange = 'custom'
   }
 
+  // 打开配置时自动修复历史空名称（按 field.id 解析，失败则未命名N）
+  normalizeConditionName(ele, index)
+
   return ele
 }
 let fastClickId
@@ -1866,11 +1936,16 @@ onUnmounted(() => {
 })
 
 const handleCondition = (item, idx = 0) => {
+  // token 必须在所有提前返回之前推进，避免取消请求后旧 finally 误写
+  const switchToken = ++conditionSwitchToken
   handleDialogClick()
   oldDisplayType = null
   if (activeConditionForRename.id) return
   activeCondition.value = item.id
-  const obj = conditions.value.find(ele => ele.id === item.id)
+  const objIndex = conditions.value.findIndex(ele => ele.id === item.id)
+  const obj = objIndex >= 0 ? conditions.value[objIndex] : null
+  if (!obj) return
+  normalizeConditionName(obj, objIndex)
   if (!obj.checkedFieldsMapArr) {
     obj.checkedFieldsMapArr = {}
     obj.checkedFieldsMapArrNum = {}
@@ -1880,15 +1955,37 @@ const handleCondition = (item, idx = 0) => {
     obj.checkedFieldsMapEndNum = {}
     obj.parametersArr = {}
   }
+  const targetId = obj.id
   curComponent.value = obj
   curComponent.value.dataset.fields = []
   nextTick(() => {
-    defaultConfigurationRef.value.changeMultiple(curComponent.value.multiple)
+    if (
+      !shouldApplyAsyncResult(conditionSwitchToken, switchToken, activeCondition.value, targetId)
+    ) {
+      return
+    }
+    defaultConfigurationRef.value?.changeMultiple(curComponent.value.multiple)
   })
   if (curComponent.value.dataset.id) {
-    listFieldsWithPermissions(curComponent.value.dataset.id).then(res => {
-      curComponent.value.dataset.fields = res.data
-    })
+    const datasetId = curComponent.value.dataset.id
+    listFieldsWithPermissions(datasetId)
+      .then(res => {
+        // 仅当仍停留在发起请求的条件时才回写，避免异步串写
+        if (
+          !shouldApplyAsyncResult(
+            conditionSwitchToken,
+            switchToken,
+            activeCondition.value,
+            targetId
+          )
+        ) {
+          return
+        }
+        obj.dataset.fields = res.data
+        // 字段列表就绪后，再按 id 纠正可能仍为空的名称
+        normalizeConditionName(obj, objIndex)
+      })
+      .catch(e => console.error(e))
   }
   if (!curComponent.value.checkedFieldsMapStart) {
     curComponent.value.checkedFieldsMapStart = {}
@@ -1959,11 +2056,26 @@ const handleCondition = (item, idx = 0) => {
     valueSource.value.push('')
   }
   nextTick(() => {
+    if (
+      !shouldApplyAsyncResult(conditionSwitchToken, switchToken, activeCondition.value, targetId)
+    ) {
+      return
+    }
     if (curComponent.value.displayType === '9') {
       oldDisplayType = '9'
       handleRelationshipChart(idx, true)
       if (!curComponent.value.treeDatasetId && fields.value?.length) {
         nextTick(() => {
+          if (
+            !shouldApplyAsyncResult(
+              conditionSwitchToken,
+              switchToken,
+              activeCondition.value,
+              targetId
+            )
+          ) {
+            return
+          }
           setTreeDefault()
         })
       } else if (curComponent.value.treeDatasetId) {
@@ -1976,9 +2088,16 @@ const handleCondition = (item, idx = 0) => {
 }
 
 const getOptions = (id, component) => {
-  listFieldsWithPermissions(id).then(res => {
-    component.dataset.fields = res.data
-  })
+  const targetId = component?.id
+  const token = conditionSwitchToken
+  listFieldsWithPermissions(id)
+    .then(res => {
+      if (!shouldApplyAsyncResult(conditionSwitchToken, token, activeCondition.value, targetId)) {
+        return
+      }
+      component.dataset.fields = res.data
+    })
+    .catch(e => console.error(e))
 }
 
 const handleSortChange = () => {
@@ -2396,10 +2515,13 @@ const addOperation = (cmd, condition, index) => {
     case 'rename':
       clearTimeout(fastDbClickId)
       renameInput.value = []
-      Object.assign(activeConditionForRename, condition)
+      // 只拷贝展示所需字段，避免 Object.assign 整对象浅拷贝造成引用污染
+      activeConditionForRename.id = condition.id
+      activeConditionForRename.name = condition.name || ''
+      activeConditionForRename.visible = !!condition.visible
       fastDbClickId = setTimeout(() => {
         nextTick(() => {
-          renameInput.value[0].focus()
+          renameInput.value[0]?.focus()
         })
       }, 400)
       break
@@ -2425,9 +2547,10 @@ const dfs = arr => {
 }
 
 const renameInputBlur = () => {
+  // 名称为空时取消重命名并退出编辑，避免输入框一直盖住列表项
   if (activeConditionForRename.name.trim() === '') {
     ElMessage.error(t('v_query.cannot_be_empty_name'))
-    renameInput.value[0]?.focus()
+    activeConditionForRename.id = ''
     return
   }
   conditions.value.some(ele => {
@@ -2442,7 +2565,11 @@ const renameInputBlur = () => {
 
 const addQueryCriteria = () => {
   relationshipChartIndex.value = 0
-  conditions.value.push(parameterCompletion(addQueryCriteriaConfig()))
+  const index = conditions.value.length
+  const ele = parameterCompletion(addQueryCriteriaConfig(), index)
+  // 新建条件统一带序号，避免多个「未命名」无法区分
+  ele.name = buildUnnamedConditionName(t('v_query.unnamed'), index)
+  conditions.value.push(ele)
 }
 
 const addQueryCriteriaAndSelect = () => {

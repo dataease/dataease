@@ -2657,7 +2657,6 @@ export default {
     clear_filter: 'Clear conditions',
     language: 'Language',
     help_center: 'Help Center',
-    assistant: 'Assistant',
     test_connect: 'Test connection',
     consanguinity: 'Blood relationship',
     collapse_navigation: 'Collapse navigation',
@@ -4196,6 +4195,10 @@ export default {
     running_one: 'Execute once',
     trigger_last_time: 'Last execution time',
     trigger_next_time: 'Next execution time',
+    cron_next_run: 'Next execution time: {time}',
+    cron_no_schedule:
+      'No runs scheduled in this time range. Adjust the frequency or start and end times.',
+    cron_preview_failed: 'Unable to preview the next run. Try again later.',
     status_success: 'Success',
     status_running: 'Synchronizing',
     status_failed: 'Failed',
@@ -4287,6 +4290,8 @@ export default {
     field_index: 'Index',
     field_comment: 'Comment',
     confirm_delete_field: 'Are you sure you want to delete the {0} field? ',
+    doris_field_name_backtick:
+      'Doris target column names cannot contain backticks (`). Rename the target column.',
     msg_field_list_empty_tip:
       'Field list cannot be empty, and data with empty name or field type of UNKNOWN cannot exist, please check',
     next_week: 'Next week',

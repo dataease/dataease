@@ -15,6 +15,7 @@ import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.util.CollectionUtils;
 
+import java.math.BigDecimal;
 import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -42,6 +43,11 @@ public class Utils {
                             Pattern.CASE_INSENSITIVE),
                     Pattern.compile("\\b\\d+\\s*=\\s*\\d+\\b", Pattern.CASE_INSENSITIVE),
                     Pattern.compile("\\b1'\\s*=\\s*'1\\b", Pattern.CASE_INSENSITIVE));
+
+    // 分组字段数值边界只允许数值字面量，避免黑名单绕过导致的 SQL 注入。
+    private static final Pattern NUMERIC_GROUP_BOUND = Pattern.compile("^-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?$");
+    // 分组字段时间边界统一为 yyyy-MM-dd HH:mm:ss。
+    private static final Pattern DATE_GROUP_BOUND = Pattern.compile("^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$");
 
     public static boolean joinSort(String sort) {
         return (StringUtils.equalsIgnoreCase(sort, "asc") || StringUtils.equalsIgnoreCase(sort, "desc"));
@@ -98,11 +104,18 @@ public class Utils {
             if (CollectionUtils.isEmpty(ids)) {
                 return originField;
             }
-            // 替换参数
+            // 参数必须来自已声明的参数，且不能覆盖字段引用。
             if (ObjectUtils.isNotEmpty(paramMap)) {
-                Set<Map.Entry<String, String>> entries = paramMap.entrySet();
-                for (Map.Entry<String, String> ele : entries) {
-                    originField = originField.replaceAll("\\[" + ele.getKey() + "]", ele.getValue());
+                Set<String> fieldIds = originFields.stream()
+                        .map(field -> String.valueOf(field.getId())).collect(Collectors.toSet());
+                for (Map.Entry<String, String> ele : paramMap.entrySet()) {
+                    if (fieldIds.contains(ele.getKey())) {
+                        DEException.throwException("Illegal calc param id");
+                    }
+                    String value = validateCalcParamValue(ele.getValue());
+                    // 负值不能与公式中的减号组成 SQL 注释。
+                    originField = originField.replace("[" + ele.getKey() + "]",
+                            value.startsWith("-") ? "(" + value + ")" : value);
                 }
             }
             // 替换字段引用
@@ -122,6 +135,8 @@ public class Utils {
                 }
             }
             return originField;
+        } catch (DEException e) {
+            throw e;
         } catch (Exception e) {
             DEException.throwException(Translator.get("i18n_field_circular_error"));
         }
@@ -503,15 +518,36 @@ public class Utils {
         Map<String, String> map = new HashMap<>();
         if (ObjectUtils.isNotEmpty(fieldParam)) {
             for (CalParam param : fieldParam) {
-                map.put(param.getId(), param.getValue());
+                if (param == null || StringUtils.isBlank(param.getId())
+                        || !param.getId().matches("(?:params_)?-?[0-9]{1,20}")) {
+                    DEException.throwException("Illegal calc param id");
+                }
+                map.put(param.getId(), validateCalcParamValue(param.getValue()));
             }
         }
         if (ObjectUtils.isNotEmpty(chartParam)) {
             for (CalParam param : chartParam) {
-                map.put(param.getId(), param.getValue());
+                if (param != null && map.containsKey(param.getId())) {
+                    map.put(param.getId(), validateCalcParamValue(param.getValue()));
+                }
             }
         }
         return map;
+    }
+
+    private static String validateCalcParamValue(String value) {
+        if (value == null || !value.matches("^-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?$|^\\d{4}-\\d{2}-\\d{2}([ T]\\d{2}:\\d{2}(:\\d{2})?)?$")) {
+            DEException.throwException("Illegal calc param value");
+        }
+        // Keep dates unchanged and canonicalize numeric literals without expanding large exponents.
+        if (value.matches("-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?")) {
+            try {
+                return new BigDecimal(value).toString();
+            } catch (NumberFormatException e) {
+                DEException.throwException("Illegal calc param value");
+            }
+        }
+        return value;
     }
 
     private static DsTypeDTO getDs(PluginManageApi pluginManage, String type) {
@@ -598,8 +634,8 @@ public class Utils {
             }
         } else if (originField.getDeType() == 1) {
             for (FieldGroupDTO fieldGroupDTO : dto.getGroupList()) {
-                Utils.validateSqlInjectionRisk(fieldGroupDTO.getStartTime());
-                Utils.validateSqlInjectionRisk(fieldGroupDTO.getEndTime());
+                validateDateGroupBound(fieldGroupDTO.getStartTime());
+                validateDateGroupBound(fieldGroupDTO.getEndTime());
 
                 exp.append(" WHEN ");
                 if (StringUtils.equalsIgnoreCase(datasourceType.getType(), "oracle")) {
@@ -617,8 +653,8 @@ public class Utils {
             }
         } else if (originField.getDeType() == 2 || originField.getDeType() == 3 || originField.getDeType() == 4) {
             for (FieldGroupDTO fieldGroupDTO : dto.getGroupList()) {
-                validateSqlInjectionRisk(fieldGroupDTO.getMin());
-                validateSqlInjectionRisk(fieldGroupDTO.getMax());
+                validateNumericGroupBound(fieldGroupDTO.getMin());
+                validateNumericGroupBound(fieldGroupDTO.getMax());
 
                 exp.append(" WHEN ");
                 exp.append(fieldName).append(StringUtils.equalsIgnoreCase(fieldGroupDTO.getMinTerm(), "le") ? " >= " : " > ").append(fieldGroupDTO.getMin());
@@ -640,6 +676,27 @@ public class Utils {
             return value.replace("\\", "\\\\").replace("'", "''").replace("\n", "\\n");
         }
         return value.replace("'", "''");
+    }
+
+    /**
+     * 分组字段数值边界必须是数值字面量，直接拒绝任何非数值内容，
+     * 避免黑名单校验被 CASE 表达式注入绕过。
+     */
+    private static void validateNumericGroupBound(String value) {
+        String normalized = StringUtils.defaultString(value);
+        if (StringUtils.isBlank(normalized) || !NUMERIC_GROUP_BOUND.matcher(normalized).matches()) {
+            DEException.throwException("Illegal group bound value");
+        }
+    }
+
+    /**
+     * 分组字段时间边界必须是 yyyy-MM-dd HH:mm:ss，避免时间字符串中夹带 SQL 片段。
+     */
+    private static void validateDateGroupBound(String value) {
+        String normalized = StringUtils.defaultString(value);
+        if (StringUtils.isBlank(normalized) || !DATE_GROUP_BOUND.matcher(normalized).matches()) {
+            DEException.throwException("Illegal group date bound value");
+        }
     }
 
     /**
