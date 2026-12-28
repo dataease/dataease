@@ -57,6 +57,15 @@ quartz:
 dataease:
   version: '@project.version@'
   login_timeout: 2880
+  # 计算服务升级后可切换为 auto，预检不支持的工作簿仍走浏览器导出。
+  spreadsheet-export:
+    engine: playwright
+    java:
+      concurrency: 2
+      timeout-ms: 600000
+      max-pivot-cells: 50000000
+    calc:
+      timeout-ms: 150000
   xpack-front-distributed: true
   origin-list: http://localhost:8080
   apisix-api:
