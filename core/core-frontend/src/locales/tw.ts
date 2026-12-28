@@ -4154,6 +4154,7 @@ export default {
     field_index: '索引',
     field_comment: '註釋',
     confirm_delete_field: '確定刪除{0} 欄位？ ',
+    doris_field_name_backtick: 'Doris 目標欄位名稱不能包含反引號（`），請修改目標欄位名稱',
     msg_field_list_empty_tip: '欄位清單不能為空，不能存在名稱為空或欄位類型為UNKNOWN的資料,請檢查',
     next_week: '未來一週',
     next_month: '未來一個月',
