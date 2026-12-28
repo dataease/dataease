@@ -438,7 +438,6 @@ defineExpose({ commit, selectNode, hasPendingChanges })
       </el-input>
       <div class="node-items">
         <div v-if="!filteredNodes.length" class="node-empty">
-          <img :src="search.trim() ? emptyStateIcons['no-results'] : emptyStateIcons['no-data']" />
           <span>{{
             search.trim() ? t('data_set.relevant_content_found') : t('data_set.no_data')
           }}</span>
@@ -741,11 +740,6 @@ defineExpose({ commit, selectNode, hasPendingChanges })
     flex-direction: column;
     align-items: center;
     margin-top: 40px;
-    img {
-      width: 100px;
-      height: 100px;
-      margin-bottom: 8px;
-    }
     span {
       font-size: 14px;
       line-height: 22px;
