@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import ResourceMoveDialog from '@/views/common/ResourceMoveDialog.vue'
 import aiCreate from '@/assets/svg/ai-authoring-create.svg'
-import dvAi from '@/assets/svg/dv-ai.svg'
 import { getAiAvailability } from '@/api/aiConversation'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import { canOfferMove, type MoveKind } from '@/views/common/resourceMove'
@@ -72,7 +71,6 @@ import { getHighlightSegments, isFreeFolder } from '@/utils/utils'
 const OpenHandler = defineAsyncComponent(
   () => import('@/views/component/embedded-iframe/OpenHandler.vue')
 )
-const AiCreateWizard = defineAsyncComponent(() => import('./ai-visualization/AiCreateWizard.vue'))
 const { wsCache } = useCache()
 
 const dvMainStore = dvMainStoreWithOut()
@@ -172,9 +170,7 @@ const dvSvgType = computed(() =>
 
 const isEmbedded = computed(() => appStore.getIsDataEaseBi || appStore.getIsIframe)
 const aiAvailable = ref(false)
-const aiDestination = ref<{ pid?: string }>()
 const aiUser = useUserStoreWithOut()
-const aiCreateLabel = computed(() => t('ai_authoring.chat.create'))
 let aiAvailabilityRead: AbortController | undefined
 async function refreshAiAvailability() {
   aiAvailabilityRead?.abort()
@@ -198,7 +194,6 @@ watch(
   ],
   () => {
     aiAvailable.value = false
-    aiDestination.value = undefined
     void refreshAiAvailability()
   }
 )
@@ -211,14 +206,8 @@ const createOptions = computed(() => {
     command: 'newFromTemplate'
   }
   if (!aiAvailable.value) return [blank, template]
-  const dashboard = curCanvasType.value === 'dashboard'
-  const ai = { label: aiCreateLabel.value, svgName: aiCreate, command: 'newAi' }
-  const wizard = {
-    label: t('ai_authoring.chat.screenWizard'),
-    svgName: dvAi,
-    command: 'newAiWizard'
-  }
-  return dashboard ? [blank, ai, template] : [blank, ai, template, wizard]
+  const ai = { label: t('ai_authoring.chat.create'), svgName: aiCreate, command: 'newAi' }
+  return [blank, ai, template]
 })
 const resourceTypeList = computed(() => [
   ...createOptions.value,
@@ -518,18 +507,13 @@ const addOperation = (
   parentSelect?: boolean
 ) => {
   // 新建子节点的操作流程为先进行创建 后面选择所在目录
-  if (cmd === 'newAi' || cmd === 'newAiWizard') {
-    if (
-      !aiAvailable.value ||
+  if (
+    cmd === 'newAi' &&
+    (!aiAvailable.value ||
       isEmbedded.value ||
-      !(data ? !data.leaf && data.weight >= 7 : rootManage.value)
-    )
-      return
-    if (cmd === 'newAiWizard' && curCanvasType.value === 'dataV') {
-      aiDestination.value = { pid: data ? String(data.id) : undefined }
-      return
-    }
-  }
+      !(data ? !data.leaf && data.weight >= 7 : rootManage.value))
+  )
+    return
   if (cmd === 'newLeaf' || cmd === 'newAi') {
     const baseUrl =
       (curCanvasType.value === 'dataV' ? '#/dvCanvas?opt=create' : '#/dashboard?opt=create') +
@@ -591,15 +575,6 @@ const resourceEdit = resourceId => {
 
 const resourceOptFinish = () => {
   getTree(true)
-}
-
-function openAiDraft(id: string) {
-  aiDestination.value = undefined
-  const screen = curCanvasType.value === 'dataV'
-  void router.push({
-    path: screen ? '/dvCanvas' : '/dashboard',
-    query: { [screen ? 'dvId' : 'resourceId']: id, aiDraft: id }
-  })
 }
 
 const resourceCreateFinish = templateData => {
@@ -979,13 +954,6 @@ defineExpose({
     </el-scrollbar>
   </div>
   <OpenHandler v-if="appStore.getXpackValid" ref="openHandler" />
-  <AiCreateWizard
-    v-if="aiDestination"
-    :canvas-type="curCanvasType === 'dataV' ? 'dataV' : 'dashboard'"
-    :parent-id="aiDestination.pid"
-    @close="aiDestination = undefined"
-    @created="openAiDraft"
-  />
   <ResourceMoveDialog ref="moveDialog" @moved="getTree(true)" @refresh="getTree(true)" />
 </template>
 <style lang="less" scoped>

@@ -1,6 +1,7 @@
 package io.dataease.ai.scene.visualization;
 
 import io.dataease.ai.support.AiErrors;
+import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
 
 import java.time.*;
@@ -64,8 +65,9 @@ final class VisualizationPlanValidator {
     }
 
     /** Keep independent, valid charts when the model proposes an unbindable chart or query. */
-    Plan review(Plan proposed) {
+    Plan review(Plan proposed, boolean repairBindings) {
         check(proposed != null);
+        var invalid = new ArrayList<String>();
         var reviewed = new ArrayList<Chart>();
         var blocked = new HashSet<String>();
         var warnings = new ArrayList<>(strings(proposed.advice(), 64, 1000));
@@ -76,6 +78,10 @@ final class VisualizationPlanValidator {
                 if (!chart.questions().isEmpty()) blocked.add(key);
                 reviewed.add(chart);
             } catch (AiErrors.Failure invalidBinding) {
+                if (repairBindings && items(item.questions(), 12).isEmpty()) {
+                    if (invalid.size() < 6) invalid.add(key + " " + bindingIssue(item));
+                    continue;
+                }
                 String type = TYPES.contains(Objects.toString(item.type(), "")) ? item.type() : "table";
                 String dataset = datasets.containsKey(item.datasetId()) ? item.datasetId() : "";
                 String note = io.dataease.i18n.Translator.get("i18n_ai_visualization_review_chart");
@@ -83,6 +89,13 @@ final class VisualizationPlanValidator {
                         List.of(), List.of(), List.of(), null, List.of(note), item.slot()));
                 blocked.add(key);
             }
+        }
+        // A lost chart also removes its query targets. Repair the cause before inspecting
+        // the resulting scope, without disclosing resolved field or data source identifiers.
+        if (!invalid.isEmpty()) {
+            throw new InvalidAnswer("图表绑定未通过校验，按 key 修正：" + String.join("；", invalid)
+                    + "。保留其他已确定的图表、查询范围和作者指定的口径，修正后返回完整方案。"
+                    + "可选图表应使用可核实的字段，只有确实需要作者决定的业务定义才放入 questions。");
         }
         if ("create".equals(opening.action()) && reviewed.stream().allMatch(c -> c.slot() != null)) {
             reviewed.sort(Comparator.comparingInt(c -> c.slot().row()));
@@ -98,6 +111,33 @@ final class VisualizationPlanValidator {
         }
         return validate(new Plan(proposed.name(), proposed.layout(), proposed.theme(), reviewed,
                 queries, proposed.questions(), warnings, proposed.fontSize()), false);
+    }
+
+    private String bindingIssue(Chart chart) {
+        if (!standardChart(chart.type())) return "图型不在当前协议中，请核对 type";
+        var directory = fields.get(chart.datasetId());
+        if (directory == null) return "datasetId 不在当前目录";
+        for (var dimension : items(chart.dimensions(), 16)) {
+            var field = directory.get(dimension.fieldId());
+            if (field == null || field.agg() || "-1".equals(field.id())) return "dimensions 需要同源的非聚合字段";
+            if (newChart() && !"detail".equals(chart.type()) && "q".equals(field.groupType()))
+                return "dimensions 中包含度量，请用维度字段分组，汇总项只放在 metrics 中。逐行原值使用 detail";
+            if (dimension.dateStyle() != null && (field.deType() != 1 || !DATES.contains(dimension.dateStyle())))
+                return "dateStyle 只用于时间维度，按协议指定粒度";
+        }
+        for (var metric : items(chart.metrics(), 16)) {
+            var field = directory.get(metric.fieldId());
+            if (field == null) return "metrics 的字段不在同一数据集";
+            if (newChart() && "d".equals(field.groupType())
+                    && !"count".equals(metric.aggregation()) && !"count_distinct".equals(metric.aggregation()))
+                return "维度作为指标只支持 count 和 count_distinct，汇总请选度量字段";
+            if ("-1".equals(field.id()) && !"count".equals(metric.aggregation()))
+                return "recordCount 只能用 count，对象去重须对标识字段用 count_distinct";
+            if (!field.agg() && field.deType() != 2 && field.deType() != 3
+                    && !"count".equals(metric.aggregation()) && !"count_distinct".equals(metric.aggregation()))
+                return "非数值字段作指标只可用 count 或 count_distinct";
+        }
+        return "核对图型的维度和指标数量、重复绑定、聚合、单位、排序及固定条件";
     }
 
     // A saved aggregate has no row-level value. The model may repeat it among the raw columns
@@ -130,12 +170,26 @@ final class VisualizationPlanValidator {
                 item.metrics(), item.filters(), item.basis(), item.questions(), item.slot(), item.limit());
     }
 
+    // A dashboard anchor denotes two disjoint columns in a single analysis band.
+    // Full-width tables, controls and author-pinned rows remain boundaries.
+    private static boolean validDashboardColumns(Chart primary, List<Chart> charts) {
+        if (!Set.of("left", "right").contains(primary.slot().anchor())) return false;
+        var band = charts.stream().filter(c -> c.slot() != null && c.slot().row() == primary.slot().row()).toList();
+        return band.size() > 1 && band.stream().filter(c -> c.slot().anchor() != null).count() == 1
+                && band.stream().noneMatch(c -> Boolean.TRUE.equals(c.slot().fixedRow())
+                        || c.type() == null || Set.of("indicator", "table", "detail").contains(c.type()));
+    }
+
     static boolean validOverlays(String target, List<Chart> charts) {
         var hosts = new HashSet<String>();
         for (var chart : items(charts, 64)) {
-            if (chart.slot() != null && chart.slot().anchor() != null
-                    && (!"dataV".equals(target) || "indicator".equals(chart.type()) || !Boolean.TRUE.equals(chart.slot().focus())
-                    || !Set.of("left", "center", "right").contains(chart.slot().anchor()))) return false;
+            if (chart.slot() != null && chart.slot().anchor() != null) {
+                if ("indicator".equals(chart.type()) || !Boolean.TRUE.equals(chart.slot().focus())) return false;
+                if ("dashboard".equals(target)) {
+                    if (!validDashboardColumns(chart, charts)) return false;
+                } else if (!"dataV".equals(target) || !Set.of("left", "center", "right").contains(chart.slot().anchor()))
+                    return false;
+            }
             var layer = chart.slot() == null ? null : chart.slot().overlay();
             if (layer == null) continue;
             if (!"dataV".equals(target) || !"indicator".equals(chart.type()) || layer.host() == null
@@ -275,9 +329,18 @@ final class VisualizationPlanValidator {
         for (var d : items(c.dimensions(), 16)) {
             Field f = field(ds, d.fieldId());
             check(!"-1".equals(f.id()) && !f.agg());
+            if (!nativeType && newChart() && !"detail".equals(type) && "q".equals(f.groupType())) {
+                // A redundant measure on the split axis creates an invalid native series.
+                // Only drop it from a model draft with a real grouping and the same
+                // measure already bound. Never alter an application receipt or raw detail.
+                if (modelResponse && c.dimensions().size() == 2 && !dimensions.isEmpty()
+                        && d.dateStyle() == null && d.sort() == null && items(c.metrics(), 16).stream()
+                        .anyMatch(metric -> f.id().equals(metric.fieldId()))) continue;
+                check(false);
+            }
             String dateStyle = optional(d.dateStyle(), 32);
             if (dateStyle != null) check(f.deType() == 1 && DATES.contains(dateStyle));
-            dimensions.add(new Dimension(f.id(), dateStyle, creationSort(d.sort())));
+            dimensions.add(new Dimension(f.id(), dateStyle, creationSort(d.sort(), nativeType)));
         }
         // Connecting points in order of their values produces a fictitious trend. A time series
         // defaults to its time axis. Explicitly opting that axis out allows a measure ranking.
@@ -291,6 +354,11 @@ final class VisualizationPlanValidator {
             // A saved aggregate has exactly one legal binding. Canonicalize model drafts
             // only; never accept a changed aggregation in an application receipt.
             if (modelResponse && f.agg()) agg = "none";
+            // SUM of the synthetic one-per-row measure is exactly COUNT(*). Keep
+            // distinct counts, ordinary fields and application receipts strictly separate.
+            if (modelResponse && "-1".equals(f.id()) && "sum".equals(agg)) agg = "count";
+            if (!nativeType && newChart() && "d".equals(f.groupType()))
+                check("count".equals(agg) || "count_distinct".equals(agg));
             if (f.agg()) check("none".equals(agg));
             else if ("-1".equals(f.id())) check("count".equals(agg));
             else if (f.deType() != 2 && f.deType() != 3) check("count".equals(agg) || "count_distinct".equals(agg));
@@ -299,7 +367,7 @@ final class VisualizationPlanValidator {
             Boolean scale = m.percentPoints();
             if (modelResponse && !"%".equals(unit) && Boolean.FALSE.equals(scale)) scale = null;
             if (scale != null) check("%".equals(unit) && (f.percentPoints() == null || scale.equals(f.percentPoints())));
-            String sort = creationSort(m.sort());
+            String sort = creationSort(m.sort(), nativeType);
             metrics.add(new Metric(f.id(), agg, unit, scale, chronological ? null : sort));
         }
         unique(dimensions, Dimension::fieldId);
@@ -337,7 +405,7 @@ final class VisualizationPlanValidator {
             filters.add(new Filter(bound.id(), op, values));
         }
         if (c.limit() != null) {
-            check(newChart() && !nativeType && !"indicator".equals(type)
+            check((newChart() || nativeType) && !"indicator".equals(type)
                     && c.limit() >= 1 && c.limit() <= 1_000_000);
         }
         return new Chart(key, title, type, ds, List.copyOf(dimensions), List.copyOf(metrics), List.copyOf(filters),
@@ -386,9 +454,10 @@ final class VisualizationPlanValidator {
         return "create".equals(opening.action()) || "add".equals(opening.action());
     }
 
-    private String creationSort(String value) {
+    private String creationSort(String value, boolean nativeType) {
         if (value == null) return null;
-        check(newChart() && SORTS.contains(value));
+        // A native addition within a multi-step composition has the outer action "layout".
+        check((newChart() || nativeType) && SORTS.contains(value));
         return value;
     }
 

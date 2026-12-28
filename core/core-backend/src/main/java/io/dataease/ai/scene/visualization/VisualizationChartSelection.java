@@ -39,7 +39,7 @@ final class VisualizationChartSelection {
                     List.of(), List.of(), List.of(), null), true);
             check(original.fontSize() == null || original.fontSize() >= 10 && original.fontSize() <= 72);
             return new Plan(checked.name(), checked.layout(), checked.theme(), checked.charts(), List.of(),
-                    List.of(), List.of(), original.fontSize());
+                    List.of(), List.of(), original.fontSize()).withDesign(original.design());
         }
         check(legacy.isEmpty() && original.fontSize() == null && original.changes() != null && original.changes().size() == 1);
         var op = original.changes().getFirst();
@@ -53,8 +53,11 @@ final class VisualizationChartSelection {
         var next = new LinkedHashMap<>(values);
         next.put("/innerType", binding.type());
         next.put(NativeComponentAdditions.BINDINGS, binding.values());
+        if (next.get("/material") instanceof Map<?, ?> picture)
+            next.put("/material", Map.of("materialName", picture.get("materialName")));
         var change = additions.fromModel(new NativeChange(op.op(), op.scope(), op.id(), next, op.relativeTo(), op.place()),
                 id -> id, id -> id);
+        check(Objects.equals(change.values().get("/material"), values.get("/material")));
         return new Plan(original.name(), original.layout(), original.theme(), List.of(), List.of(), List.of(),
                 List.of(), null, null, List.of(change), null);
     }
@@ -107,6 +110,8 @@ final class VisualizationChartSelection {
         binding.put("dimensions", options(spec.dimensions(), prior.get("dimensions"), retained));
         binding.put("metrics", options(spec.metrics(), prior.get("metrics"), retained));
         if (sameSource && prior.containsKey("filters")) binding.put("filters", prior.get("filters"));
+        if (sameSource && prior.containsKey("limit") && !"indicator".equals(actual)
+                && (!"metric-board".equals(actual) || !dims.isEmpty())) binding.put("limit", prior.get("limit"));
         return new Binding(actual, binding);
     }
 

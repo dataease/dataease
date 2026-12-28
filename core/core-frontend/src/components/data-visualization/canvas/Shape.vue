@@ -68,6 +68,7 @@
       ></component-edit-bar>
       <div
         class="shape-inner"
+        :class="imageBackgroundClass(element.commonBackground, element.innerType)"
         ref="componentInnerRef"
         :id="viewDemoInnerId"
         :style="componentBackgroundStyle"
@@ -84,11 +85,12 @@
           <slot></slot>
         </div>
         <!--边框背景-->
-        <Board
+        <component
           v-if="svgInnerEnable"
+          :is="commonBackgroundSvgInner?.startsWith('page_') ? LegacyCardPicture : Board"
           :style="{ color: element.commonBackground.innerImageColor, pointerEvents: 'none' }"
           :name="commonBackgroundSvgInner"
-        ></Board>
+        />
       </div>
       <div
         v-for="item in isActive() ? getPointList() : []"
@@ -163,11 +165,13 @@ import {
   itemCanvasPathCheck
 } from '@/utils/canvasUtils'
 import Board from '@/components/de-board/Board.vue'
+import LegacyCardPicture from '@/components/material/LegacyCardPicture.vue'
 import { activeWatermarkCheckUser, removeActiveWatermark } from '@/components/watermark/watermark'
 import { useI18n } from '@/hooks/web/useI18n'
 import {
   isBlurBgEnabled,
   getBlurBgStyle,
+  imageBackgroundClass,
   getComponentBackgroundStyle
 } from '@/utils/backgroundStyleUtils'
 
@@ -1269,10 +1273,16 @@ onMounted(() => {
   width: 100%;
   height: 100%;
   position: relative;
-  background-size: 100% 100% !important;
+  &:not(.illustration-background) {
+    background-size: 100% 100% !important;
+  }
+  &.page-header-background {
+    background-size: cover !important;
+    background-position: center !important;
+  }
 }
 
-.blur-bg {
+:not(.illustration-background) > .blur-bg {
   width: 100%;
   height: 100%;
   background-size: 100% 100% !important;

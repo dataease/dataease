@@ -61,29 +61,92 @@ final class NativeFilterSuggestions {
                 && (Boolean.TRUE.equals(c.filterTarget()) || c.fieldIds() != null && !c.fieldIds().isEmpty());
     }
 
-    // Expand only explicit all-target requests. Do this before the normal field,
-    // component and receipt checks, using the layer after additions and deletions.
-    void expandAllTargets(JsonNode changes, Function<String,String> datasetAlias, Function<String,String> chartAlias) {
+    // Check new bindings after native expansion. Retained controls, confirmed
+    // field picks and previously approved defaults are never widened here.
+    boolean restrictedNewQuery(Plan plan) {
+        if (opening.filterChoice() != null || opening.chartChoice() != null || opening.plan() != null
+                || !plan.questions().isEmpty()) return false;
+        if ("create".equals(opening.action()) && plan.queries() != null) {
+            for (var query : plan.queries()) {
+                if (query.defaults() != null && !query.defaults().isEmpty()) return true;
+                if (query.targets() != null && plan.charts().stream().anyMatch(chart ->
+                        Objects.equals(chart.datasetId(), query.datasetId()) && !query.targets().contains(chart.key())))
+                    return true;
+            }
+        }
+        var changes = plan.changes();
+        if (changes == null || changes.isEmpty()) return false;
+        boolean append = VisualizationTaskPlanner.requested(opening, "appendFilters")
+                || VisualizationTaskPlanner.requested(opening, "add") && VisualizationTaskPlanner.requested(opening, "filters");
+        var charts = currentCharts(changes);
+        for (var change : changes) {
+            if (!(ADD_QUERY.equals(change.op()) || append && "set".equals(change.op()))
+                    || change.values() == null || !(change.values().get(CONDITIONS) instanceof List<?> rows)) continue;
+            for (var value : rows) {
+                if (!(value instanceof Map<?, ?> row) || row.containsKey("index") || row.containsKey("retainIndex")) continue;
+                if (row.get("relativeRange") != null || row.get("defaults") instanceof List<?> defaults && !defaults.isEmpty()) return true;
+                if (row.get("targets") instanceof Map<?, ?> targets && charts.stream().anyMatch(chart ->
+                        Objects.equals(chart.datasetId(), row.get("datasetId")) && !targets.containsKey(chart.id())))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    // Resolve aliases against the post-edit layer. A list is an explicit scope, never
+    // permission to substitute all charts when one of its mappings is invalid.
+    void expandTargets(JsonNode changes, Function<String,String> datasetAlias, Function<String,String> chartAlias) {
         var charts = currentCharts(List.of());
+        var available = new LinkedHashMap<String, Component>();
+        for (var chart : charts) available.put(chartAlias.apply(chart.id()), chart);
+        Set<String> added = opening.nativeEdit() == null || opening.nativeEdit().items() == null
+                ? Set.of() : opening.nativeEdit().items().stream()
+                .filter(NativeQueryReuse::added).map(NativeItem::id).collect(Collectors.toSet());
         for (var change : changes) {
             var conditions = change.path("values").path(CONDITIONS);
             if (!conditions.isArray()) continue;
             for (var row : conditions) {
-                if (!(row instanceof ObjectNode condition) || !"all".equals(row.path("targets").textValue())) continue;
-                var field = row.path("fieldId").textValue();
-                var dataset = row.path("datasetId").textValue();
-                if (field == null || dataset == null || charts.isEmpty() || row.has("index"))
-                    throw new InvalidAnswer("全页筛选须指定新条件的 datasetId、fieldId 和可用目标。");
+                if (!(row instanceof ObjectNode condition) || !row.has("targets")) continue;
+                var requested = row.path("targets");
+                if (requested.isObject()) continue;
+                String field = row.path("fieldId").textValue();
+                String dataset = row.path("datasetId").textValue();
+                if (field == null || dataset == null || row.has("index")) throw targetError();
                 var targets = condition.objectNode();
-                for (var chart : charts) {
-                    var alias = chartAlias.apply(chart.id());
-                    if (alias == null || !dataset.equals(datasetAlias.apply(chart.datasetId())))
-                        throw new InvalidAnswer("跨数据集时须逐图提供字段映射，不能用 targets 为 all。");
-                    targets.put(alias, field);
+                if (requested.isArray()) {
+                    if (requested.isEmpty() || requested.size() > 128) throw targetError();
+                    for (var item : requested) {
+                        String alias = item.isTextual() ? item.textValue() : item.path("id").textValue();
+                        var chart = available.get(alias);
+                        if (alias == null || chart == null || targets.has(alias)) throw targetError();
+                        if (item.isTextual()) {
+                            if (!dataset.equals(datasetAlias.apply(chart.datasetId()))) throw targetError();
+                            targets.put(alias, field);
+                        } else {
+                            if (item.size() != 2 || !item.path("fieldId").isTextual()) throw targetError();
+                            targets.put(alias, item.get("fieldId").textValue());
+                        }
+                    }
+                } else {
+                    boolean newOnly = "new".equals(requested.textValue());
+                    if (!newOnly && !"all".equals(requested.textValue())) throw targetError();
+                    for (var entry : available.entrySet()) {
+                        var chart = entry.getValue();
+                        if (newOnly && !added.contains(chart.id())) continue;
+                        if (entry.getKey() == null || !dataset.equals(datasetAlias.apply(chart.datasetId())))
+                            throw new InvalidAnswer("跨数据集时须逐图提供字段映射，保留要求的范围，不能用 targets 为 all 或 new。");
+                        targets.put(entry.getKey(), field);
+                    }
                 }
+                if (targets.isEmpty()) throw targetError();
                 condition.set("targets", targets);
             }
         }
+    }
+
+    private static InvalidAnswer targetError() {
+        return new InvalidAnswer("请将 /conditions 的 targets 写成图表别名到字段别名的映射，例如 {\"c8\":\"f5\"}。"
+                + "只用 filterTarget=true 的图表，保留指定的目标和默认值。仅控制本轮新图可用 new，不能改成 all。");
     }
 
     private List<Candidate> candidates(List<NativeChange> changes, boolean includeMeasures, QueryIntent intent) {
@@ -150,12 +213,53 @@ final class NativeFilterSuggestions {
                 options.add(new Candidate(choice, field, uses.getOrDefault(field.id(), 0), groupings.getOrDefault(field.id(), 0)));
             }
         }
-        // Legacy canvases without axis metadata retain their original ranking.
-        options.sort(Comparator.comparingInt(Candidate::groupings).reversed()
+        // Rank only authorized candidates. Existing query fields are a preference, never
+        // an extra source of bindings. Explicitly selected fields remain available.
+        var bound = boundFields();
+        options.sort(Comparator.comparing((Candidate c) -> bound.contains(key(c.choice())))
+                .thenComparing(Comparator.comparingInt(Candidate::groupings).reversed())
                 .thenComparing(Comparator.comparingInt(Candidate::uses).reversed())
                 .thenComparing(Comparator.comparingInt((Candidate c) -> c.choice().targetIds().size()).reversed())
                 .thenComparing(c -> c.choice().datasetId()).thenComparing(c -> c.choice().fieldId()));
         return options;
+    }
+
+    private Set<FilterField> boundFields() {
+        var bound = new HashSet<FilterField>();
+        if (opening.components() != null) for (var item : opening.components()) {
+            if ("VQuery".equals(item.type()) && !denied.contains(item.id()) && item.queryFields() != null)
+                bound.addAll(item.queryFields());
+        }
+        // Some drafts only carry the native condition directory. Use the field references
+        // to exclude duplicates, never to expand the list of authorized candidates.
+        var edit = opening.nativeEdit();
+        if (edit != null && edit.items() != null) for (var item : edit.items()) {
+            var values = item.values();
+            if (!"VQuery".equals(item.kind()) || denied.contains(item.id()) || values == null
+                    || !(values.get(CONDITIONS) instanceof List<?> rows)) continue;
+            for (int i = 0; i < rows.size(); i++) {
+                String prefix = "/propValue/" + i + "/";
+                if (!Boolean.FALSE.equals(values.get(prefix + "visible"))
+                        && values.get(prefix + "dataset/id") instanceof String dataset
+                        && values.get(prefix + "field/id") instanceof String field)
+                    bound.add(new FilterField(dataset, field));
+            }
+        }
+        return bound;
+    }
+
+    // These are model-facing suggestions, not commands. Offer "all" only where it
+    // can be expanded to the same authorized field on every current chart.
+    List<Map<String, Object>> appendCandidates(java.util.function.Function<String, String> dataset,
+                                               java.util.function.Function<String, String> field) {
+        int total = currentCharts(List.of()).size();
+        if (total == 0) return List.of();
+        var bound = boundFields();
+        return candidates(List.of(), false, QueryIntent.DEFAULT).stream()
+                .filter(c -> c.choice().targetIds().size() == total && !bound.contains(key(c.choice())))
+                .limit(4).map(c -> Map.<String, Object>of("datasetId", dataset.apply(c.choice().datasetId()),
+                        "fieldId", field.apply(c.field().id()), "name", c.field().name(),
+                        "displayType", condition(c, null).get("displayType"), "targets", "all")).toList();
     }
 
     List<Map<String, Object>> modelDirectory(java.util.function.Function<String, String> dataset,
@@ -180,11 +284,12 @@ final class NativeFilterSuggestions {
             if (values.has(NativeChartBindings.INCLUDE_NEW))
                 throw new InvalidAnswer("Use /targetScope to select filter targets. /includeNewCharts is assigned by the editor.");
             String mode = option(values.remove("/bindingMode"), Set.of("auto", "blank", "choose"), "auto");
-            String scope = option(values.remove("/targetScope"), Set.of("compatible", "existing", "new", "listed"), "compatible");
+            var targets = values.remove("/targetCharts");
+            String scope = option(values.remove("/targetScope"), Set.of("compatible", "existing", "new", "listed"),
+                    targets == null ? "compatible" : "listed");
             var source = values.remove("/sourceDataset");
             String dataset = source == null ? null : reference(source, datasetId);
-            var targets = values.remove("/targetCharts");
-            if ("listed".equals(scope) != (targets != null) || targets != null && (!targets.isArray() || targets.isEmpty() || targets.size() > 128))
+            if (targets == null ? "listed".equals(scope) : !targets.isArray() || targets.isEmpty() || targets.size() > 128)
                 throw new InvalidAnswer("Use /targetScope listed with a nonempty array of current chart references in /targetCharts.");
             var charts = new LinkedHashSet<String>();
             if (targets != null) {
@@ -192,6 +297,11 @@ final class NativeFilterSuggestions {
                 var eligible = Objects.requireNonNullElse(opening.components(), List.<Component>of()).stream().filter(this::eligible)
                         .map(Component::id).collect(Collectors.toSet());
                 if (!eligible.containsAll(charts)) throw new InvalidAnswer("Choose only available filter target charts on the current layer.");
+                // "existing" plus an exact enumeration is redundant. Never drop a subset
+                // or expand a list to future charts while normalizing a model answer.
+                if ("existing".equals(scope) && eligible.equals(charts)) scope = "listed";
+                if (!"listed".equals(scope))
+                    throw new InvalidAnswer("仅指定部分现有图表时用 /targetScope=listed 并提供 /targetCharts。其他范围省略 /targetCharts。");
             }
             if (dataset != null && datasets.stream().noneMatch(ds -> dataset.equals(ds.id())))
                 throw new InvalidAnswer("Choose an authorized dataset reference from the field directory.");
@@ -271,8 +381,9 @@ final class NativeFilterSuggestions {
                     .toList();
             String requested = names.isEmpty() ? null : String.join("、", names);
             if ("blank".equals(selection.mode())) continue;
-            boolean choosing = "choose".equals(selection.mode()) || opening.route() != null
-                    && "chooseFields".equals(opening.route().delivery());
+            // A routed request has already resolved whether the author asked to choose.
+            boolean choosing = opening.route() == null ? "choose".equals(selection.mode())
+                    : "chooseFields".equals(opening.route().delivery());
             if (choosing) {
                 if (queryCount != 1) throw new InvalidAnswer("Offer a field choice for one filter at a time.");
                 questions = List.of(Translator.get("i18n_ai_filter_select_fields"));
@@ -282,7 +393,7 @@ final class NativeFilterSuggestions {
                 changes.set(i, withRows(change, rows));
             }
             for (var row : rows) {
-                if (!(row instanceof Map<?, ?> fields) || !(fields.get("targets") instanceof Map<?, ?> targets)
+                if (!(row instanceof Map<?, ?> fields) || fields.containsKey("retainIndex") || !(fields.get("targets") instanceof Map<?, ?> targets)
                         || !eligible.containsAll(targets.keySet()) || "listed".equals(selection.scope()) && !selection.charts().containsAll(targets.keySet())
                         || "new".equals(selection.scope()) && !targets.isEmpty() || selection.datasetId() != null && !selection.datasetId().equals(fields.get("datasetId")))
                     throw new InvalidAnswer("Use only authorized fields and visible charts in the declared filter source and target scope.");

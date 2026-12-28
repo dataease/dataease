@@ -1,6 +1,8 @@
 import type { Chart as G2Chart } from '@antv/g2'
 import type { AuthoringRenderBox } from '@/api/visualization/authoringTypes'
 import { measuredContrast } from './renderContrast'
+import type { NativePreviewScene } from './nativePreviewScene'
+import { measureAesthetics } from './renderAesthetics'
 
 type Metrics = AuthoringRenderBox['metrics']
 type Bounds = { left: number; top: number; right: number; bottom: number }
@@ -172,7 +174,11 @@ function measureContents(el: HTMLElement, chart?: G2Chart) {
   return metrics
 }
 
-export async function measurePreview(root: HTMLElement, charts: WeakMap<Element, G2Chart>) {
+export async function measurePreview(
+  root: HTMLElement,
+  charts: WeakMap<Element, G2Chart>,
+  canvas?: NativePreviewScene['canvas']
+) {
   // Wait for the native layout and webfonts, but don't block creation in a background tab.
   await Promise.race([
     document.fonts.ready.then(
@@ -185,7 +191,7 @@ export async function measurePreview(root: HTMLElement, charts: WeakMap<Element,
   ])
   if (!root.isConnected) return []
   const origin = root.getBoundingClientRect()
-  return Array.from(root.children, (item): AuthoringRenderBox => {
+  const boxes = Array.from(root.children, (item): AuthoringRenderBox => {
     const rect = item.getBoundingClientRect()
     return {
       id: item.getAttribute('data-component-id') || '',
@@ -196,4 +202,6 @@ export async function measurePreview(root: HTMLElement, charts: WeakMap<Element,
       metrics: measureContents(item as HTMLElement, charts.get(item))
     }
   })
+  if (canvas) await measureAesthetics(root, canvas, boxes)
+  return boxes
 }

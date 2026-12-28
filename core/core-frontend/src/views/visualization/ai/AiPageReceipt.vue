@@ -10,6 +10,7 @@ import type {
 import { useI18n } from '@/hooks/web/useI18n'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
 import { leadingPoint } from './dashboardHighlights'
+import { CHART_TYPE_CONFIGS } from '@/views/chart/components/editor/util/chart'
 
 const props = defineProps<{
   canvasType: AuthoringCanvasType
@@ -41,7 +42,9 @@ const findings = computed(() => {
   for (const chart of props.plan.charts) {
     const id = props.componentIds[chart.key]
     const view = store.canvasViewInfo[id] as ChartObj | undefined
-    if (!view || view.type !== chart.type || String(view.tableId) !== chart.datasetId) continue
+    if (!view || String(view.tableId) !== chart.datasetId) continue
+    const rendered = props.canvas.canvasViewInfo[id]
+    if (!rendered || view.type !== rendered.type) continue
     const point = leadingPoint(view, store.canvasViewDataInfo[id]?.data)
     if (!point) continue
     const format = view.yAxis[0].formatterCfg
@@ -60,10 +63,18 @@ const findings = computed(() => {
   return facts
 })
 
-type Entry = { type?: AuthoringChart['type']; title: string; value?: string }
+type Entry = { type?: string; title: string; value?: string }
+function typeLabel(chart: AuthoringChart) {
+  const native = props.canvas.canvasViewInfo[props.componentIds[chart.key]]?.type
+  const variant =
+    native && native !== chart.type
+      ? CHART_TYPE_CONFIGS.flatMap(group => group.details).find(entry => entry.value === native)
+      : undefined
+  return variant?.title || t(chart.type)
+}
 const rows = computed(() => {
   const { plan, canvas, componentIds } = props
-  const types = new Map(plan.charts.map(chart => [componentIds[chart.key], chart.type]))
+  const types = new Map(plan.charts.map(chart => [componentIds[chart.key], typeLabel(chart)]))
   const layers = new Map<number, Entry[]>()
   const screen = props.canvasType === 'dataV'
   const sorted = [...canvas.componentData].sort((a, b) =>
@@ -75,6 +86,8 @@ const rows = computed(() => {
     if (item.component === 'VQuery') {
       row.push({ title: plan.queries.map(q => q.title).join(t('editor.list_separator')) })
     } else {
+      // Decoration, pictures and the page heading are not filters.
+      if (!types.has(item.id)) continue
       row.push({
         type: types.get(item.id),
         value: indicatorValue(item.id),
@@ -86,14 +99,14 @@ const rows = computed(() => {
   return [...layers.values()].map(items => {
     const common = items[0].type
     const mixed = items.some(item => item.type !== common)
-    const label = mixed ? t('chat.analysis') : common ? t(common) : t('chat.filters')
+    const label = mixed ? t('chat.analysis') : common || t('chat.filters')
     return {
       label,
       items: items.map(item => ({
         ...item,
         title:
           mixed && item.type
-            ? t('chat.chartType', { name: item.title, type: t(item.type) })
+            ? t('chat.chartType', { name: item.title, type: item.type })
             : item.title
       }))
     }

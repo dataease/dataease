@@ -908,12 +908,9 @@ public class CalciteProvider extends Provider {
                     resultSet = preparedStatement.executeQuery();
                 }
 
-                Map<String, Integer> tableTypeMap = getTableTypeMap(datasourceRequest, datasourceConfiguration, table, physicalCatalog);
-
                 while (resultSet.next()) {
                     TableField tableFieldDesc = getTableFieldDesc(datasourceRequest, resultSet, 3);
                     String name = tableFieldDesc.getOriginName();
-                    tableFieldDesc.setTypeNumber(tableTypeMap.get(physicalCatalog ? name : StringUtils.lowerCase(name)));
                     if (physicalCatalog || datasetTableFields.stream().noneMatch(f -> StringUtils.equalsIgnoreCase(f.getOriginName(), name))) {
                         datasetTableFields.add(tableFieldDesc);
                     }
@@ -935,6 +932,15 @@ public class CalciteProvider extends Provider {
                         LogUtil.error(e);
                     }
                 }
+            }
+
+            // Both dialect resolution and the JDBC type lookup borrow from this
+            // pool. Release the field reader first so concurrent chart loads
+            // cannot each hold a connection while waiting for another one.
+            var types = getTableTypeMap(datasourceRequest, datasourceConfiguration, table, physicalCatalog);
+            for (var field : datasetTableFields) {
+                String name = field.getOriginName();
+                field.setTypeNumber(types.get(physicalCatalog ? name : StringUtils.lowerCase(name)));
             }
         }
 

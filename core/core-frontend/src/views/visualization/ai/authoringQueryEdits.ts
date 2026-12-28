@@ -12,6 +12,7 @@ import {
   getSourceBindingError
 } from '@/custom-component/v-query/config-bindings'
 import { forEachCanvasComponent } from '@/utils/canvasComponentTree'
+import { useFilter } from '@/hooks/web/useFilter'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
 import { infoFormat } from '@/custom-component/v-query/options'
 import { getCustomRange } from '@/custom-component/v-query/time-format-dayjs'
@@ -116,6 +117,58 @@ const relativeRanges = [
   'yearBeginning'
 ]
 
+// A dataset-backed select queries by mapValue, even when the displayed field
+// is the key itself. Prepare both the live and reset values before the control
+// mounts. A separately mapped label must still be resolved by the native picker.
+function selectMapping(type: string, value: unknown) {
+  if (!['0', '2', '5'].includes(type)) return {}
+  const keys = value == null || value === '' ? [] : Array.isArray(value) ? value : [value]
+  return { mapValue: [...keys], defaultMapValue: [...keys] }
+}
+
+type QueryCanvas = NonNullable<Parameters<typeof useFilter>[3]> & {
+  componentData: Parameters<typeof forEachCanvasComponent>[0]
+}
+
+function queryBindings(canvas: QueryCanvas) {
+  const bindings = new Map<string, unknown[]>()
+  forEachCanvasComponent(canvas.componentData, item => {
+    if (item.component !== 'VQuery' || !Array.isArray(item.propValue)) return
+    for (const row of item.propValue) {
+      const targets = new Set<string>()
+      const collect = (ids: unknown) => {
+        if (Array.isArray(ids)) for (const id of ids) targets.add(String(id))
+      }
+      collect(row?.checkedFields)
+      if (Array.isArray(row?.treeCheckedList))
+        for (const level of row.treeCheckedList) collect(level?.checkedFields)
+      for (const id of targets) {
+        const list = bindings.get(id) ?? []
+        list.push([item.id, (item as Item).category, row])
+        bindings.set(id, list)
+      }
+    }
+  })
+  return bindings
+}
+
+// Compare native effective filters only where bindings changed. Moving a query
+// bar or adding an empty selector must not invalidate existing chart data.
+export function changedQueryFilters(before: QueryCanvas, after: QueryCanvas, type: string) {
+  const position = type === 'dataV' ? 'canvasDataV' : 'canvas'
+  const changed = new Map<string, ReturnType<typeof useFilter>['filter']>()
+  const prior = queryBindings(before)
+  const updated = queryBindings(after)
+  const samePopup = before.canvasStyleData.popupAvailable === after.canvasStyleData.popupAvailable
+  for (const id of new Set([...prior.keys(), ...updated.keys()])) {
+    if (samePopup && isEqual(prior.get(id), updated.get(id))) continue
+    const current = useFilter(id, false, position, before).filter
+    const next = useFilter(id, false, position, after).filter
+    if (!isEqual(current, next)) changed.set(id, next)
+  }
+  return changed
+}
+
 // Match the native control's editable defaults and current selection, including the reset path.
 export function queryDefaults(row: AuthoringFilterCondition, invalid: () => never) {
   const type = row.displayType
@@ -198,7 +251,12 @@ export function queryDefaults(row: AuthoringFilterCondition, invalid: () => neve
   }
   if (['2', '5'].includes(type) && defaults.some(v => !Number.isFinite(Number(v)))) return invalid()
   const value = multiple ? defaults : defaults[0]
-  return { ...settings, defaultValue: cloneDeep(value), selectValue: cloneDeep(value) }
+  return {
+    ...settings,
+    defaultValue: cloneDeep(value),
+    selectValue: cloneDeep(value),
+    ...selectMapping(type, value)
+  }
 }
 
 export function replaceQueryConditions(
@@ -240,6 +298,31 @@ export function replaceQueryConditions(
           !([2, 3, 4].includes(field.deType) && [2, 3, 4].includes(targetField.deType)))
       )
         return invalid()
+    }
+    if (row.retainIndex != null) {
+      const index = row.retainIndex
+      const existing = old[index]
+      if (!Number.isSafeInteger(index) || index < 0 || kept.has(index) || !existing)
+        return invalid()
+      const prior = filterConditionReceipt(existing)
+      if (
+        prior.fieldId !== row.fieldId ||
+        prior.datasetId !== row.datasetId ||
+        prior.displayType !== row.displayType ||
+        prior.name !== row.name ||
+        (row.multiple != null && row.multiple !== existing.multiple) ||
+        row.defaults != null ||
+        row.relativeRange != null ||
+        Object.entries(prior.targets).some(([id, field]) => row.targets[id] !== field)
+      )
+        return invalid()
+      kept.add(index)
+      // Preserve the control id, selections, defaults, formatting and cascade chains.
+      return {
+        ...existing,
+        checkedFields: Object.keys(row.targets),
+        checkedFieldsMap: { ...row.targets }
+      }
     }
     if (preserveRows) {
       const previous = old.findIndex(
@@ -484,6 +567,11 @@ export function finishQueryCondition(
       return invalid()
     condition.defaultValue = cloneDeep(value)
     condition.selectValue = cloneDeep(value)
+    if (
+      condition.optionValueSource === 1 &&
+      (!condition.displayId || String(condition.displayId) === String(condition.field.id))
+    )
+      Object.assign(condition, selectMapping(condition.displayType, value))
   }
   if (
     hasWrite(values, ['optionValueSource', 'valueSource', 'field/id']) &&

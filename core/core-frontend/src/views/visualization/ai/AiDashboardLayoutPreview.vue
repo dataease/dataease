@@ -22,6 +22,7 @@ import {
   type NativeCanvasSnapshot
 } from './nativeCanvas'
 import Board from '@/components/de-board/Board.vue'
+import LegacyCardPicture from '@/components/material/LegacyCardPicture.vue'
 import DeCustomTab from '@/custom-component/de-tabs/DeCustomTab.vue'
 import AiChartPreview from './AiChartPreview.vue'
 import AiQueryPreview from './AiQueryPreview.vue'
@@ -240,8 +241,9 @@ function fixedLabel(c: Item) {
             <span v-else class="fixed-label">{{
               t('editor.position_only', { name: fixedLabel(c) })
             }}</span>
-            <Board
+            <component
               v-if="innerBoard(c)"
+              :is="innerBoard(c)?.startsWith('page_') ? LegacyCardPicture : Board"
               :name="innerBoard(c)"
               :style="{ color: c.commonBackground.innerImageColor, pointerEvents: 'none' }"
             />

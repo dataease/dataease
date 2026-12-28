@@ -121,7 +121,21 @@ public final class AiConfigDtos {
             TaskScheduling taskScheduling, Recovery recovery, Retention retention, int maxModelRequests,
             int modelIdleTimeoutSeconds, int interactiveTimeoutSeconds, int backgroundTimeoutSeconds, int interactiveMaxWaitSeconds,
             String maxInputCharsText, String maxOutputTokensText, int interactiveMaxRunning, CallLimitDefaults defaults,
-            boolean allowReviewImages) {
+            boolean allowReviewImages, boolean allowOnlineMaterials) {
+        public Settings(boolean enabled, Long defaultModelId, boolean allowSamples, int requestTimeoutSeconds, int
+                maxInputChars, int maxOutputTokens, int interactiveConcurrency, int backgroundConcurrency, long revision, long
+                rowVersion, long persistedRevision, long appliedRevision, String runtimeState, boolean
+                organizationPolicyAvailable, TaskScheduling taskScheduling, Recovery recovery, Retention retention, int
+                maxModelRequests, int modelIdleTimeoutSeconds, int interactiveTimeoutSeconds, int backgroundTimeoutSeconds,
+                int interactiveMaxWaitSeconds, String maxInputCharsText, String maxOutputTokensText, int
+                interactiveMaxRunning, CallLimitDefaults defaults, boolean allowReviewImages) {
+            this(enabled, defaultModelId, allowSamples, requestTimeoutSeconds, maxInputChars, maxOutputTokens,
+                    interactiveConcurrency, backgroundConcurrency, revision, rowVersion, persistedRevision, appliedRevision,
+                    runtimeState, organizationPolicyAvailable, taskScheduling, recovery, retention, maxModelRequests,
+                    modelIdleTimeoutSeconds, interactiveTimeoutSeconds, backgroundTimeoutSeconds, interactiveMaxWaitSeconds,
+                    maxInputCharsText, maxOutputTokensText, interactiveMaxRunning, defaults, allowReviewImages, false);
+        }
+
         public Settings(boolean enabled, Long defaultModelId, boolean allowSamples, int requestTimeoutSeconds, int maxInputChars,
                 int maxOutputTokens, int interactiveConcurrency, int backgroundConcurrency, long revision, long rowVersion,
                 long persistedRevision, long appliedRevision, String runtimeState, boolean organizationPolicyAvailable,
@@ -187,7 +201,20 @@ public final class AiConfigDtos {
             @ExactInteger @Min(5) @Max(3600) Integer modelIdleTimeoutSeconds, @ExactInteger @Min(10) @Max(7200) Integer interactiveTimeoutSeconds,
             @ExactInteger @Min(10) @Max(86400) Integer backgroundTimeoutSeconds, @ExactInteger @Min(0) @Max(600) Integer interactiveMaxWaitSeconds,
             String maxInputCharsText, String maxOutputTokensText,
-            @ExactInteger @Min(1) @Max(MAX_RUNNING_PER_CATEGORY) Integer interactiveMaxRunning, Boolean allowReviewImages) {
+            @ExactInteger @Min(1) @Max(MAX_RUNNING_PER_CATEGORY) Integer interactiveMaxRunning, Boolean allowReviewImages, Boolean allowOnlineMaterials) {
+        public SettingsChange(Long expectedVersion, Boolean enabled, Long defaultModelId, Boolean allowSamples, Integer
+                legacyTimeout, Integer inputChars, Integer outputTokens, Integer legacyInteractiveConcurrency, Integer
+                legacyBackgroundConcurrency, String impactToken, TaskScheduling taskScheduling, Recovery recovery, Retention
+                retention, BigDecimal maxModelRequests, Integer modelIdleTimeoutSeconds, Integer interactiveTimeoutSeconds,
+                Integer backgroundTimeoutSeconds, Integer interactiveMaxWaitSeconds, String maxInputCharsText, String
+                maxOutputTokensText, Integer interactiveMaxRunning, Boolean allowReviewImages) {
+            this(expectedVersion, enabled, defaultModelId, allowSamples, legacyTimeout, inputChars, outputTokens,
+                    legacyInteractiveConcurrency, legacyBackgroundConcurrency, impactToken, taskScheduling, recovery,
+                    retention, maxModelRequests, modelIdleTimeoutSeconds, interactiveTimeoutSeconds, backgroundTimeoutSeconds,
+                    interactiveMaxWaitSeconds, maxInputCharsText, maxOutputTokensText, interactiveMaxRunning,
+                    allowReviewImages, null);
+        }
+
         public SettingsChange(Long expectedVersion, Boolean enabled, Long defaultModelId, Boolean allowSamples,
                 Integer legacyTimeout, Integer inputChars, Integer outputTokens, Integer legacyInteractiveConcurrency,
                 Integer legacyBackgroundConcurrency, String impactToken, TaskScheduling taskScheduling, Recovery recovery,

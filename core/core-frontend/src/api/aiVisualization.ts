@@ -6,6 +6,9 @@ import { admissionReasonKey, rejectedAdmission } from '@/api/aiService'
 import type { AiAnswerMetering } from '@/api/aiConversation'
 import type {
   AuthoringAction,
+  ArtPreference,
+  ArtRegion,
+  Illustration,
   AuthoringCheckFinding,
   AuthoringCheckLayout,
   AuthoringRoute,
@@ -26,24 +29,35 @@ import type {
 } from '@/api/visualization/authoringTypes'
 
 export interface VisualizationScope {
-  action: AuthoringAction | 'route' | 'arrange'
+  action: AuthoringAction | 'route' | 'arrange' | 'illustrate'
   canvasType: AuthoringCanvasType
   resourceId: string
 }
 
 export interface VisualizationDialogueTurn {
+  illustrationChoice?: number
+  illustrationBackdrop?: boolean
   proof: AuthoringProof
   state: 'pending' | 'applied' | 'previous'
   targetIds?: string[]
 }
 
 export interface VisualizationOpen {
+  illustration?: {
+    regenerate: boolean
+    placement?: Illustration['placement']
+    preference?: ArtPreference
+    referenceColors?: string[]
+    canvasColors?: string[]
+    region?: ArtRegion
+    scene?: string
+  }
   creationFrame?: { widthPx: number; heightPx: number; gridColumns?: number }
   checkLayout?: AuthoringCheckLayout
   checkFindings?: AuthoringCheckFinding[]
   routeContext?: AuthoringRouteContext
   route?: AuthoringRoute
-  action: AuthoringAction | 'route' | 'arrange'
+  action: AuthoringAction | 'route' | 'arrange' | 'illustrate'
   canvasType: AuthoringCanvasType
   purpose?: string
   datasetIds?: string[]
@@ -77,6 +91,7 @@ export interface VisualizationOpen {
     datasetId?: string
     locked?: boolean
     fieldIds?: string[]
+    queryFields?: AuthoringFilterField[]
     axes?: Record<string, NativeSourceAxisField[]>
     hasFixedFilters?: boolean
     titleEditable?: boolean
@@ -140,13 +155,15 @@ export async function requestVisualizationReview(
 export async function checkVisualizationApplication(
   proof: AuthoringProof,
   scope: VisualizationScope,
-  plan: AuthoringPlan
+  plan: AuthoringPlan,
+  signal?: AbortSignal
 ): Promise<AuthoringPlan> {
   const { sessionId, executionId, contextVersion, draftVersion } = proof
   const { action, canvasType, resourceId } = scope
   const response = await request.post({
     url: `/ai/conversations/${sessionId}/executions/${executionId}/visualization-application`,
     data: { contextVersion, draftVersion, action, canvasType, resourceId, plan },
+    signal,
     handleErrorLocally: true
   })
   return response.data

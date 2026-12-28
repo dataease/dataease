@@ -51,8 +51,53 @@ public class VisualizationCatalog {
     private static final Pattern UNSAVED_CANVAS = Pattern.compile(AiVisualizationDtos.UNSAVED_CANVAS);
     @Resource
     private ObjectProvider<io.dataease.api.material.MaterialApi> materialSelector;
+    @Resource
+    private IllustrationArchive artwork;
+
     String namedMaterial(String resourceId, String type, String name) {
         return NativeMaterialSelection.find(materialSelector.getIfAvailable(), resourceId, type, name);
+    }
+
+    String pageMaterial(String resourceId, Open open, String name) {
+        return NativeMaterialSelection.find(materialSelector == null ? null : materialSelector.getIfAvailable(), resourceId, open.canvasType(), name,
+                "create".equals(open.action()) && !CreationPlanRevision.inEditor(open));
+    }
+
+    Map<Long, AiVisualizationDtos.DesignAsset> cardPictures(String resourceId, Open open) {
+        return CreationCardImages.select(materialSelector == null ? null : materialSelector.getIfAvailable(),
+                resourceId, open.canvasType(), "create".equals(open.action()) && !CreationPlanRevision.inEditor(open));
+    }
+
+    Map<String, Object> editorPictures(String resourceId, Open open, boolean dark) {
+        var choices = new LinkedHashMap<String, Object>();
+        var cards = new CreationCardImages(cardPictures(resourceId, open), dark).names();
+        if (!cards.isEmpty()) choices.put("cardPictures", cards);
+        var backgrounds = CreationDesignAgent.editorBackgrounds(
+                materialSelector == null ? null : materialSelector.getIfAvailable(), resourceId, open.canvasType());
+        if (!backgrounds.isEmpty()) choices.put("backgroundPictures", backgrounds);
+        return choices;
+    }
+
+    IllustrationAgent illustrator(String resource, Open open, List<Dataset> sources) {
+        IllustrationLibrary library = null;
+        try {
+            library = IllustrationLibrary.open(materialSelector == null ? null : materialSelector.getIfAvailable(), resource,
+                    open.canvasType(), "create".equals(open.action()) && !CreationPlanRevision.inEditor(open));
+        } catch (RuntimeException unavailable) {
+            org.slf4j.LoggerFactory.getLogger(VisualizationCatalog.class)
+                    .debug("Illustration library unavailable ({})", unavailable.getClass().getSimpleName());
+        }
+        return new IllustrationAgent(open, library == null ? null : library.withArchive(artwork), sources);
+    }
+
+    CreationDesignAgent pageDesigner(String resourceId, Open open, String request, String named,
+                                     AiVisualizationDtos.PageDesign previous) {
+        return CreationDesignAgent.forPage(materialSelector == null ? null : materialSelector.getIfAvailable(),
+                resourceId, open.canvasType(), !CreationPlanRevision.inEditor(open), request, named, previous);
+    }
+
+    Map<String, Object> templateReference(String type, String name) {
+        return CreationTemplateReference.lookup(metadata, type, name);
     }
 
     @Resource
@@ -213,7 +258,7 @@ public class VisualizationCatalog {
     }
 
     Destination destination(String action, String type, String resource) {
-        if (!Set.of("create", "add", "modify", "layout", "check", "route", "arrange").contains(Objects.toString(action, "")))
+        if (!Set.of("create", "add", "modify", "layout", "check", "route", "arrange", "illustrate").contains(Objects.toString(action, "")))
             throw AiErrors.error("invalid");
         return destination(type, resource, "create".equals(action));
     }

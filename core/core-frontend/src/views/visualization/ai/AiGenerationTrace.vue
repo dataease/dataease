@@ -8,6 +8,7 @@ import type { AuthoringProgress } from './authoringProgress'
 const props = defineProps<{
   progress: AuthoringProgress
   failed?: boolean
+  waiting?: boolean
   stopped?: boolean
   sources: string[]
 }>()
@@ -45,6 +46,7 @@ watch(
 const status = computed(() => {
   if (props.stopped) return t('chat.cancelled')
   if (props.failed) return t('chat.failed')
+  if (!running.value && props.waiting) return t('needs_input')
   if (!running.value) return t('chat.finished')
   return t('chat.running')
 })

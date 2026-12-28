@@ -259,6 +259,11 @@ public class AiTransport {
         synchronized void start(Connection c, CoreAiSetting s, Prompt prompt, long deadline, Runnable recheck, Runnable progress,
                                 java.util.function.Consumer<String> delta, Runnable completed,
                                 java.util.function.Consumer<Throwable> failed, AiRecovery recovery, AiReviewImages.Image image) {
+            start(c, s, prompt, deadline, recheck, progress, delta, completed, failed, recovery, image, false);
+        }
+        synchronized void start(Connection c, CoreAiSetting s, Prompt prompt, long deadline, Runnable recheck, Runnable progress,
+                                java.util.function.Consumer<String> delta, Runnable completed,
+                                java.util.function.Consumer<Throwable> failed, AiRecovery recovery, AiReviewImages.Image image, boolean plan) {
             if (started || closed) throw AiErrors.error("cancelled");
             started = true;
             Runnable guard = () -> {
@@ -292,7 +297,14 @@ public class AiTransport {
                                     .post().uri(outbound.completionPath(c.url())).contentType(MediaType.APPLICATION_JSON).body(payload)
                                     .exchange((request, response) -> {
                                         return readStream(response, clock, input -> {
-                                            readEvents(input, options.getMaxTokens() != null ? options.getMaxTokens() : options.getMaxCompletionTokens() != null ? options.getMaxCompletionTokens() : 0, guard, text -> { delivered.set(true); delta.accept(text); }, budget, usage, clock);
+                                            // A broken connection must never concatenate two partial plans.
+                                            // Keep the normal stream semantics for visible text and image reviews.
+                                            var pending = plan ? new StringBuilder() : null;
+                                            java.util.function.Consumer<String> emit = text -> { delivered.set(true); delta.accept(text); };
+                                            int max = options.getMaxTokens() != null ? options.getMaxTokens()
+                                                    : options.getMaxCompletionTokens() != null ? options.getMaxCompletionTokens() : 0;
+                                            readEvents(input, max, guard, pending == null ? emit : pending::append, budget, usage, clock);
+                                            if (pending != null) emit.accept(pending.toString());
                                             return Boolean.TRUE;
                                         });
                                     });

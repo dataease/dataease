@@ -402,6 +402,14 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         public synchronized void start(Runnable progress, java.util.function.Consumer<String> delta, Runnable completed, java.util.function.Consumer<Throwable> failed) {
             start(null, context.deadline(), progress, delta, completed, failed);
         }
+        public int inputLimit() { return settings.getMaxInputChars(); }
+
+        // A visualization plan is consumed only after the complete JSON has arrived.
+        public synchronized void startPlan(Runnable progress, java.util.function.Consumer<String> delta, Runnable completed,
+                                           java.util.function.Consumer<Throwable> failed) {
+            start(null, context.deadline(), progress, delta, completed, failed, true);
+        }
+
         public synchronized void startReview(String resource, AiVisualizationDtos.Open open, Runnable progress,
                                              java.util.function.Consumer<String> delta, Runnable completed,
                                              java.util.function.Consumer<Throwable> failed) {
@@ -415,6 +423,11 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         }
         synchronized void start(AiReviewImages.Image image, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
                                 Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            start(image, deadline, progress, delta, completed, failed, false);
+        }
+
+        private void start(AiReviewImages.Image image, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
+                           Runnable completed, java.util.function.Consumer<Throwable> failed, boolean plan) {
             if (connection == null) throw AiErrors.error("cancelled");
             try {
                 var text = new ConversationText(connection.key(), delta);
@@ -424,7 +437,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                     if (!permitsImage(context, model)) throw AiErrors.error("scope_changed");
                 };
                 stream.start(connection, settings, prompt, deadline, guard, progress,
-                        context.background() ? delta : text::append, () -> { text.finish(); completed.run(); }, failed, recovery, image);
+                        context.background() ? delta : text::append, () -> { text.finish(); completed.run(); }, failed, recovery, image, plan);
             } finally { connection = null; prompt = null; verify = null; }
         }
         /** A bounded read-only review may precede the existing layout stage of a multi-source draft. */
@@ -462,7 +475,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             var childConnection = new AiConfigurationManage.Connection(accepted.getId(), accepted.getConfigRevision(), accepted.getProvider(),
                     accepted.getBaseUrl(), secrets.decrypt(accepted.getKeyEnvelope(), accepted.getId()), accepted.getModelIdentifier());
             stream = transport.stream(true);
-            stream.start(childConnection, settings, child, stageDeadline, recheck, progress, delta, completed, failed, recovery);
+            stream.start(childConnection, settings, child, stageDeadline, recheck, progress, delta, completed, failed, recovery, null, true);
         }
         @Override public synchronized void close() {
             closed = true;

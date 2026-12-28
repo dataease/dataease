@@ -15,7 +15,7 @@ final class VisualizationDialogue {
             if (unresolved.contains(component.id()) || edit != null && edit.dialogueId(component.id()) == null) continue;
             // Routing projects every authorized item in its layer directory, including static items
             // and query controls that carry no chart binding. Its denied list comes from that directory.
-            if (edit == null && !Set.of("route", "check").contains(opening.action()) && !NativeStructureEdits.canDelete(component) && (component.datasetId() == null || component.datasetId().isBlank()
+            if (edit == null && !Set.of("route", "check", "illustrate").contains(opening.action()) && !NativeStructureEdits.canDelete(component) && (component.datasetId() == null || component.datasetId().isBlank()
                     || component.fieldIds() == null || component.fieldIds().isEmpty())) continue;
             result.put(component.id(), component);
         }
@@ -35,6 +35,31 @@ final class VisualizationDialogue {
             summary.put("state", "clarify");
             summary.put("request", text(request, Map.of(), 768));
             addText(summary, "questions", answer.questions(), Map.of(), 1000);
+            return summary;
+        }
+        if ("illustrate".equals(current.action()) || "illustrate".equals(previous.action()) && "route".equals(current.action())) {
+            var art = answer.illustrationFor(reference.illustrationBackdrop());
+            if (art == null) return Map.of();
+            var visible = visible(current, denied, edit);
+            if (art.targetId() != null && (!visible.containsKey(art.targetId())
+                    || !visible(previous, oldDenied, oldEdit).containsKey(art.targetId()))) return Map.of();
+            var summary = new LinkedHashMap<String, Object>();
+            summary.put("action", "illustrate");
+            summary.put("scene", art.scene());
+            summary.put("dark", art.dark());
+            summary.put("state", reference.state());
+            if ("illustrate".equals(previous.action())) summary.put("request", text(request, Map.of(), 512));
+            if (reference.illustrationChoice() != null && (reference.targetIds() == null || reference.targetIds().isEmpty())) {
+                summary.put("selectedImage", reference.illustrationChoice());
+                summary.put("choiceCount", art.choices().size());
+                summary.put("appliedTo", "canvas");
+            } else if (reference.illustrationChoice() != null && reference.targetIds() != null && reference.targetIds().size() == 1) {
+                var component = visible.get(reference.targetIds().getFirst());
+                if (component == null) return Map.of();
+                summary.put("selectedImage", reference.illustrationChoice());
+                summary.put("choiceCount", art.choices().size());
+                summary.put("appliedTo", text(Objects.toString(component.title(), ""), Map.of(), 100));
+            }
             return summary;
         }
         if ("arrange".equals(previous.action()) && "route".equals(current.action())) {

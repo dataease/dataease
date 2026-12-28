@@ -33,6 +33,7 @@ export function requestThumbnail(
 export interface NativePreviewScene {
   reviewKey?: number
   waitForChartData?: boolean
+  waitForArtwork?: boolean
   canvas: Pick<NativeCanvasSnapshot, 'componentData' | 'canvasViewInfo' | 'canvasStyleData'>
   canvasId: string
   type: AuthoringCanvasType

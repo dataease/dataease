@@ -106,6 +106,7 @@ const carouselShow = computed(() => {
 const backgroundCustomShow = computed(() => {
   return (
     dashboardActive.value ||
+    element.value.innerType === 'DePageHeader' ||
     (!dashboardActive.value &&
       ![
         'CanvasBoard',

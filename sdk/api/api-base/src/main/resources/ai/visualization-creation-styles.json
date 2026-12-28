@@ -1,5 +1,46 @@
 {
+  "patterns": {
+    "landscape": { "light": "jade", "dark": "pine" },
+    "city": { "light": "business", "dark": "harbor" },
+    "flow": { "light": "iris", "dark": "nightfall" },
+    "geometry": { "light": "business", "dark": "dark" }
+  },
   "palettes": {
+    "jade": {
+      "page": "#EAF2EF", "primarySurface": "#F6FCFA", "surface": "#FFFFFF",
+      "ink": "#113E3B", "secondary": "#4C6A67", "grid": "#DDEBE7",
+      "piePosition": "outer", "pieLabelColor": "#365955", "metric": "#006D60", "button": "#00796D",
+      "colors": ["#008979", "#E6A253", "#599DD0", "#856ABC", "#4FB99D", "#C55C5B", "#3E73B1", "#9BAA58", "#8C5772"],
+      "subColors": ["#C97538", "#377CBC", "#8B629F", "#BD514B", "#307C79", "#5C8F6D", "#A66547", "#897B39", "#9B507A"]
+    },
+    "pine": {
+      "page": "#051E23", "primarySurface": "#0B393D", "surface": "#0C2C32",
+      "ink": "#F0FBF9", "secondary": "#ADCAC7", "grid": "#265054",
+      "piePosition": "inner", "pieLabelColor": "#082B31", "metric": "#6AF3C0", "button": "#109279",
+      "colors": ["#4DD1BA", "#FFC679", "#7AB9EB", "#C0AEFA", "#A6DC8B", "#F29D9D", "#77BDDB", "#C6C079", "#F4ADCE"],
+      "subColors": ["#FFC679", "#7AB9EB", "#C0AEFA", "#F29D9D", "#A6DC8B", "#C6C079", "#F4ADCE", "#77BDDB", "#4DD1BA"]
+    },
+    "harbor": {
+      "page": "#061629", "primarySurface": "#0D2C4A", "surface": "#0C233E",
+      "ink": "#F0F8FF", "secondary": "#B8D3E9", "grid": "#234561",
+      "piePosition": "inner", "pieLabelColor": "#07213C", "metric": "#5AEBDE", "button": "#347EE6",
+      "colors": ["#4BB8FF", "#51E3CD", "#FFC26C", "#A29AFF", "#F48491", "#6CE3FA", "#AAD67E", "#FEB37F", "#E791DC"],
+      "subColors": ["#FFC26C", "#51E3CD", "#A29AFF", "#F48491", "#6CE3FA", "#AAD67E", "#FEB37F", "#E791DC", "#4BB8FF"]
+    },
+    "iris": {
+      "page": "#EEF1FA", "primarySurface": "#F6F8FF", "surface": "#FFFFFF",
+      "ink": "#262F53", "secondary": "#515D81", "grid": "#DFE5F3",
+      "piePosition": "outer", "pieLabelColor": "#515D81", "metric": "#4A52BB", "button": "#5653C2",
+      "colors": ["#625BE2", "#1BA39A", "#EA9959", "#498DD7", "#DA647F", "#A476CC", "#408793", "#8AB54A", "#E68E8A"],
+      "subColors": ["#B76C28", "#397CB9", "#AF568D", "#348277", "#7859A3", "#36729F", "#6C8A49", "#99612C", "#925789"]
+    },
+    "nightfall": {
+      "page": "#10152D", "primarySurface": "#232952", "surface": "#1B2040",
+      "ink": "#F4F3FF", "secondary": "#C3C6E7", "grid": "#3A4269",
+      "piePosition": "inner", "pieLabelColor": "#141937", "metric": "#B6ADFF", "button": "#816FDE",
+      "colors": ["#A5A2FF", "#54D6DF", "#FBAE77", "#65B8FF", "#EB87AC", "#C487F1", "#6DE1BC", "#A9D970", "#F39C8F"],
+      "subColors": ["#FBAE77", "#54D6DF", "#EB87AC", "#C487F1", "#65B8FF", "#6DE1BC", "#A9D970", "#F39C8F", "#A5A2FF"]
+    },
     "business": {
       "page": "#EDF2F8",
       "primarySurface": "#F6FAFF",
@@ -44,6 +85,27 @@
     }
   },
   "style": {
+    "header": {
+      "component": "DeDecoration", "innerType": "DePageHeader", "icon": "dv_decoration",
+      "state": "ready", "canvasId": "canvas-main", "isShow": true, "isLock": false,
+      "style": {
+        "color0": "$metric", "color1": "$ink", "borderWidth": 0, "borderActive": false,
+        "rotate": 0, "opacity": 1, "backdropFilter": "blur(0px)", "adaptation": "adaptation"
+      },
+      "commonBackground": {
+        "backgroundColorSelect": true, "backgroundColor": "$primarySurface", "backgroundImageEnable": false,
+        "innerPadding": { "mode": "uniform", "top": 0, "left": 0, "right": 0, "bottom": 0 },
+        "borderRadius": { "mode": "uniform", "topLeft": 12 }
+      }
+    },
+    "cardArt": { "backgroundImageEnable": true, "backgroundType": "outerImage" },
+    "donut": {
+      "customAttr": {
+        "basicStyle": { "innerRadius": 49, "radius": 82 },
+        "label": { "position": "outer", "color": "$secondary" }
+      }
+    },
+    "horizontal": { "customAttr": { "basicStyle": { "radiusColumnBar": "roundAngle", "columnBarRightAngleRadius": 5 } } },
     "canvas": {
       "backgroundColor": "$page",
       "color": "$ink",
@@ -64,7 +126,17 @@
       "customStyle": { "text": { "fontSize": 20 }, "legend": { "fontSize": 16 } }
     },
     "screenAxis": { "axisLabel": { "fontSize": 16 } },
+    "narrowChart": {
+      "customAttr": { "label": { "fontSize": 12 } },
+      "customStyle": { "text": { "fontSize": 15 }, "legend": { "fontSize": 12 } }
+    },
+    "narrowAxis": { "axisLabel": { "fontSize": 11 } },
+    "narrowDonut": {
+      "customAttr": { "basicStyle": { "innerRadius": 36, "radius": 64 }, "label": { "fontSize": 10 } }
+    },
+    "trendAxis": { "axisLabel": { "showTick": true }, "axisLine": { "show": true, "lineStyle": { "color": "$grid" } } },
     "screenIndicator": { "customAttr": { "indicator": { "fontSize": 42 } } },
+    "softMetric": { "backgroundColorSelect": true, "backgroundColor": "$primarySurface" },
     "primaryCard": { "backgroundColor": "$primarySurface" },
     "primaryChart": { "customStyle": { "text": { "color": "$metric", "fontSize": 24 } } },
     "primaryLine": { "customAttr": { "basicStyle": { "lineWidth": 4, "lineSymbolSize": 7 } } },

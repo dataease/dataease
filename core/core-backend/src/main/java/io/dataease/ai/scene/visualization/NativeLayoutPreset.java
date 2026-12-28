@@ -13,6 +13,7 @@ final class NativeLayoutPreset {
     record Candidate(String outcome, String reason, List<String> focus, Map<String, Rect> positions) { }
 
     private final boolean dashboard;
+    private final double width;
     private final double height;
     private final List<Slot> layer;
     private final List<Slot> charts;
@@ -20,9 +21,17 @@ final class NativeLayoutPreset {
     private final List<Slot> analysis;
     private final double left;
     private final double availableWidth;
+    private final Map<String, Double> queryHeights;
 
     NativeLayoutPreset(Collection<Slot> slots, boolean dashboard, double width, double height) {
+        this(slots, dashboard, width, height, Map.of());
+    }
+
+    NativeLayoutPreset(Collection<Slot> slots, boolean dashboard, double width, double height,
+                       Map<String, Double> queryHeights) {
+        this.queryHeights = queryHeights;
         this.dashboard = dashboard;
+        this.width = width;
         this.height = height;
         layer = List.copyOf(slots);
         charts = layer.stream().filter(s -> s.movable() && "UserView".equals(s.kind())
@@ -32,9 +41,77 @@ final class NativeLayoutPreset {
         metrics = charts.stream().filter(s -> METRICS.contains(s.type())).toList();
         analysis = charts.stream().filter(s -> !METRICS.contains(s.type())).toList();
         // Screens keep their existing outer gutter; dashboards use the native column span.
-        left = dashboard ? 1 : Math.max(0, Math.min(width / 8, charts.stream()
-                .mapToDouble(s -> s.original().x()).min().orElse(0)));
+        left = dashboard ? 1 : Math.max(0, Math.min(width / 8, charts.stream().filter(s -> !s.addedInBatch())
+                .mapToDouble(s -> s.original().x()).min().orElseGet(() ->
+                        new CreationSurface(false, (int) width, (int) height, 0).margin())));
         availableWidth = dashboard ? width : width - left * 2;
+    }
+
+    // Only fill a full peer cell next to a submitted analysis chart. A diagonal
+    // neighbour supplies both the grid edge and the gutter, even beside a tall hero.
+    void fillAnalysisRows(Map<String, Rect> positions, Set<String> proposed) {
+        double gutter = dashboard ? 0 : new CreationSurface(false, (int) width, (int) height, 0).gap() * 2;
+        fitPeerBands(positions, proposed, gutter);
+        for (var chart : analysis) {
+            if (!proposed.contains(chart.alias())) continue;
+            var current = positions.get(chart.alias());
+            for (var other : analysis) {
+                var peer = positions.get(other.alias());
+                double vertical = Math.max(peer.y() - current.y() - current.height(), current.y() - peer.y() - peer.height());
+                double horizontal = Math.max(peer.x() - current.x() - current.width(), current.x() - peer.x() - peer.width());
+                if (vertical < 0 || vertical > gutter || horizontal < 0 || horizontal > gutter) continue;
+                var extended = new Rect(Math.min(current.x(), peer.x()), current.y(),
+                        current.width() + horizontal + peer.width(), current.height());
+                if (layer.stream().anyMatch(s -> s != chart && extended.overlaps(positions.get(s.alias())))) continue;
+                positions.put(chart.alias(), extended);
+                current = extended;
+            }
+        }
+    }
+
+    // A short, equally divided band should stay equally divided after filling the
+    // missing column. Only use real edges of an adjacent band, never the outer canvas.
+    private void fitPeerBands(Map<String, Rect> positions, Set<String> proposed, double gutter) {
+        record Band(double top, double height) { }
+        var bands = new LinkedHashMap<Band, List<Slot>>();
+        for (var chart : analysis) {
+            var r = positions.get(chart.alias());
+            bands.computeIfAbsent(new Band(r.y(), r.height()), unused -> new ArrayList<>()).add(chart);
+        }
+        for (var row : bands.values()) {
+            if (row.size() < 2 || row.stream().anyMatch(s -> !proposed.contains(s.alias()))) continue;
+            row.sort(Comparator.comparingDouble(s -> positions.get(s.alias()).x()));
+            var first = positions.get(row.getFirst().alias());
+            var last = positions.get(row.getLast().alias());
+            double gap = positions.get(row.get(1).alias()).x() - first.x() - first.width();
+            if (gap < 0 || gap > gutter || first.width() <= 0) continue;
+            var peers = row.stream().map(s -> positions.get(s.alias())).toList();
+            boolean regular = true;
+            for (int i = 1; i < peers.size(); i++) {
+                var before = peers.get(i - 1);
+                var current = peers.get(i);
+                if (Math.abs(current.width() - first.width()) > 1
+                        || current.x() - before.x() - before.width() != gap) regular = false;
+            }
+            if (!regular) continue;
+            double start = first.x(), end = last.x() + last.width();
+            for (var slot : analysis) {
+                var other = positions.get(slot.alias());
+                double distance = Math.max(first.y() - other.y() - other.height(), other.y() - first.y() - first.height());
+                if (distance < 0 || distance > gutter) continue;
+                start = Math.min(start, other.x());
+                end = Math.max(end, other.x() + other.width());
+            }
+            if (end - start - (last.x() + last.width() - first.x()) < first.width() / 2) continue;
+            var expanded = new Rect(start, first.y(), end - start, first.height());
+            if (layer.stream().anyMatch(s -> !row.contains(s) && expanded.overlaps(positions.get(s.alias())))) continue;
+            double usable = expanded.width() - gap * (row.size() - 1);
+            for (int i = 0; i < row.size(); i++) {
+                double from = Math.round(usable * i / row.size());
+                double to = i + 1 == row.size() ? usable : Math.round(usable * (i + 1) / row.size());
+                positions.put(row.get(i).alias(), new Rect(start + from + gap * i, first.y(), to - from, first.height()));
+            }
+        }
     }
 
     Candidate resolve(String preset, Map<String, Rect> original) {
@@ -120,12 +197,15 @@ final class NativeLayoutPreset {
         if (next.type().startsWith("table")) return null;
         var bands = new TreeMap<Double, List<Slot>>();
         for (var item : layer) {
-            if (item.addedInBatch() || NativeScreenLayers.decoration(item.kind())) continue;
+            if (item.addedInBatch() || item.decorative()) continue;
             bands.computeIfAbsent(original.get(item.alias()).y(), ignored -> new ArrayList<>()).add(item);
         }
         var peers = metric ? metrics : analysis;
-        int minimumWidth = metric ? CreationLayoutAgent.INDICATOR_WIDTH : CreationLayoutAgent.CHART_WIDTH;
-        int minimumHeight = metric ? CreationLayoutAgent.INDICATOR_HEIGHT : CreationLayoutAgent.CHART_HEIGHT;
+        // A generated indicator band may be shorter than the generic editor preset.
+        // Admit a new peer using the same resolution-dependent limits as page creation.
+        var surface = new CreationSurface(false, (int) Math.round(width), (int) Math.round(height), 0);
+        int minimumWidth = metric ? surface.indicatorWidth() : CreationLayoutAgent.CHART_WIDTH;
+        int minimumHeight = metric ? surface.indicatorHeight() : CreationLayoutAgent.CHART_HEIGHT;
         for (var row : bands.values()) {
             if (!row.stream().allMatch(peers::contains) || row.stream().anyMatch(s -> s.type().startsWith("table"))
                     || !metric && row.stream().noneMatch(s -> s.type().equals(next.type()))) continue;
@@ -134,12 +214,12 @@ final class NativeLayoutPreset {
             var last = original.get(row.getLast().alias());
             if (first.height() < minimumHeight || row.stream().anyMatch(s -> original.get(s.alias()).height() != first.height())) continue;
             double right = last.x() + last.width();
-            double gap = 16;
+            double gap = metric ? surface.gap() : 16;
             double content = right - first.x() - gap * row.size();
             if (content < (row.size() + 1) * minimumWidth) continue;
             var band = new Rect(first.x(), first.y(), right - first.x(), first.height());
             if (layer.stream().anyMatch(s -> !s.addedInBatch() && !row.contains(s)
-                    && !NativeScreenLayers.decoration(s.kind()) && original.get(s.alias()).overlaps(band))) continue;
+                    && !s.decorative() && original.get(s.alias()).overlaps(band))) continue;
             var result = new LinkedHashMap<>(original);
             row.add(next);
             for (int i = 0; i < row.size(); i++) {
@@ -172,7 +252,7 @@ final class NativeLayoutPreset {
             boolean available = true;
             for (var item : layer) {
                 var r = original.get(item.alias());
-                if (item.addedInBatch() || NativeScreenLayers.decoration(item.kind()) || !column.overlaps(r)) continue;
+                if (item.addedInBatch() || item.decorative() || !column.overlaps(r)) continue;
                 if (!existing.contains(item) || item.type().startsWith("table") || r.x() != column.x()
                         || r.width() != column.width() || r.y() < column.y() || r.y() + r.height() > column.y() + column.height()) {
                     available = false;
@@ -204,13 +284,161 @@ final class NativeLayoutPreset {
 
     /** Keep the existing rows, giving filters a compact band and delegating surplus height to charts. */
     Map<String, Rect> batchCandidate(Map<String, Rect> original, Map<String, Double> queryWidths) {
+        return batchCandidate(original, queryWidths, Map.of());
+    }
+
+    Map<String, Rect> batchCandidate(Map<String, Rect> original, Map<String, Double> queryWidths,
+                                     Map<String, List<ScreenQueryBand>> queryBreaks) {
+        if (dashboard && layer.stream().noneMatch(Slot::addedInBatch)
+                && queryHeights.entrySet().stream().anyMatch(e -> e.getValue() > original.get(e.getKey()).height()))
+            return expandQueryRows(original);
+        var rows = existingRows(original, queryWidths);
+        if (rows != null && queryHeights.entrySet().stream().allMatch(e -> {
+            var bounds = rows.get(e.getKey());
+            return bounds.height() >= (dashboard ? e.getValue() : ScreenQueryBand.minimum(bounds.width(),
+                    queryWidths.getOrDefault(e.getKey(), 0d), e.getValue(), queryBreaks.get(e.getKey())));
+        })) return rows;
+        if (!dashboard)
+            return new ScreenContentFit(width, height, left, original)
+                    .fit(layer, metrics, analysis, queryWidths, queryHeights, queryBreaks);
+        // Irregular dashboards can extend downwards. Retain headers, non-chart components and
+        // locked rectangles as obstacles. Equalize cards and distribute the last row without holes.
+        var added = layer.stream().filter(Slot::addedInBatch).toList();
+        if (added.isEmpty() || added.stream().anyMatch(s -> !s.movable() || !query(s) && !charts.contains(s) && !s.pageHeader()))
+            return null;
+        var headers = added.stream().filter(Slot::pageHeader).toList();
+        if (headers.size() > 1) return null;
+        var next = new ArrayList<List<Slot>>();
+        if (!headers.isEmpty()) next.add(headers);
+        appendBalanced(next, metrics, 6);
+        for (var item : layer) if (query(item) && item.movable()) next.add(List.of(item));
+        var groups = new ArrayList<Slot>();
+        for (var item : analysis) {
+            if (item.type().startsWith("table") || (trend(item) && item.original().width() >= width * .75)) {
+                appendBalanced(next, groups, 3);
+                groups = new ArrayList<>();
+                next.add(List.of(item));
+            } else groups.add(item);
+        }
+        appendBalanced(next, groups, 3);
+        return next.isEmpty() ? null : fitDashboardBatch(next, original);
+    }
+
+    private double minimumAnalysisHeight(Slot item) {
+        return Math.ceil(width * (item.type().startsWith("table") ? 9 : 8) / 72);
+    }
+
+    // Preserve a one-screen dashboard when a new row would otherwise push just
+    // the bottoms of the analysis charts below the fold. Only compact a candidate
+    // generated here, never a preset, a user-specified rectangle or a long page.
+    private Map<String, Rect> fitDashboardBatch(List<List<Slot>> rows, Map<String, Rect> original) {
+        var positions = fit(rows, original, 1);
+        double end = 1 + Math.floor(width / 2);
+        if (positions == null || layer.stream().noneMatch(Slot::addedInBatch)
+                || layer.stream().filter(s -> !s.addedInBatch()).map(s -> original.get(s.alias()))
+                        .anyMatch(r -> r.y() + r.height() > end)) return positions;
+        double excess = positions.values().stream().mapToDouble(r -> r.y() + r.height()).max().orElse(0) - end;
+        if (excess <= 0) return positions;
+
+        // A fixed component can split the grid. Leave all rows above the last
+        // obstacle alone, so no upward displacement can cross a locked rectangle.
+        var participants = rows.stream().flatMap(List::stream).collect(java.util.stream.Collectors.toSet());
+        double boundary = layer.stream().filter(s -> !participants.contains(s)).map(s -> positions.get(s.alias()))
+                .mapToDouble(r -> r.y() + r.height()).max().orElse(1);
+        var capacity = new double[rows.size()];
+        double available = 0;
+        for (int i = 0; i < rows.size(); i++) {
+            var row = rows.get(i);
+            var rect = positions.get(row.getFirst().alias());
+            if (rect.y() < boundary || !analysis.containsAll(row)) continue;
+            double minimum = row.stream().mapToDouble(this::minimumAnalysisHeight).max().orElseThrow();
+            capacity[i] = Math.max(0, rect.height() - minimum);
+            available += capacity[i];
+        }
+        if (available < excess) return positions;
+
+        // Round cumulative shares, keeping peers aligned and the total exact.
+        double moved = 0, used = 0;
+        for (int i = 0; i < rows.size(); i++) {
+            used += capacity[i];
+            double shift = Math.round(excess * used / available);
+            for (var slot : rows.get(i)) {
+                var r = positions.get(slot.alias());
+                positions.put(slot.alias(), new Rect(r.x(), r.y() - moved, r.width(), r.height() - (shift - moved)));
+            }
+            moved = shift;
+        }
+        return positions;
+    }
+
+    private static void appendBalanced(List<List<Slot>> rows, List<Slot> group, int columns) {
+        int count = group.size();
+        int n = Math.ceilDiv(count, columns);
+        for (int i = 0; i < n; i++) rows.add(group.subList(count * i / n, count * (i + 1) / n));
+    }
+
+    // Adding controls alone should not repartition the charts. Grow the query and
+    // displace only the movable rectangles it reaches, with locked items as obstacles.
+    private Map<String, Rect> expandQueryRows(Map<String, Rect> original) {
+        var result = new LinkedHashMap<>(original);
+        var occupied = new ArrayList<Rect>();
+        var order = Comparator.comparingDouble((Slot s) -> original.get(s.alias()).y())
+                .thenComparingDouble(s -> original.get(s.alias()).x());
+        for (var slot : layer) if (!slot.movable()) occupied.add(original.get(slot.alias()));
+        for (var slot : layer.stream().filter(Slot::movable).sorted(order).toList()) {
+            var r = original.get(slot.alias());
+            var next = new Rect(r.x(), r.y(), r.width(), Math.max(r.height(), queryHeights.getOrDefault(slot.alias(), 0d)));
+            while (true) {
+                var y = next.y();
+                for (var obstacle : occupied) if (next.overlaps(obstacle))
+                    y = Math.max(y, obstacle.y() + obstacle.height());
+                if (y == next.y()) break;
+                if (y + next.height() - 1 > Integer.MAX_VALUE) return null;
+                next = new Rect(r.x(), y, r.width(), next.height());
+            }
+            occupied.add(next);
+            result.put(slot.alias(), next);
+        }
+        fitExpandedQuery(result);
+        return result;
+    }
+
+    // A one-screen dashboard uses half as many rows as columns. Do not push the
+    // action buttons below it just because one more line of controls is needed.
+    // Borrow only the excess, from the immediately adjoining, aligned chart band.
+    void fitExpandedQuery(Map<String, Rect> positions) {
+        if (!dashboard || queryHeights.isEmpty() || layer.stream().anyMatch(Slot::addedInBatch)) return;
+        double end = 1 + Math.floor(width / 2);
+        for (var slot : layer) {
+            var before = slot.original();
+            if (!slot.movable() || !query(slot) || before.width() != width || before.y() + before.height() > end
+                    || queryHeights.getOrDefault(slot.alias(), 0d) <= before.height()) continue;
+            var row = positions.get(slot.alias());
+            double excess = row.y() + row.height() - end;
+            if (row.width() != width || row.y() != before.y() || row.y() - excess < 1 || excess <= 0) continue;
+            var strip = new Rect(row.x(), row.y() - excess, width, excess);
+            var above = layer.stream().filter(other -> strip.overlaps(positions.get(other.alias()))).toList();
+            for (var neighbor : above) {
+                var bounds = positions.get(neighbor.alias());
+                if (!analysis.contains(neighbor) || bounds.y() + bounds.height() != row.y()) return;
+                if (bounds.height() - excess < minimumAnalysisHeight(neighbor)) return;
+            }
+            for (var neighbor : above) {
+                var bounds = positions.get(neighbor.alias());
+                positions.put(neighbor.alias(), new Rect(bounds.x(), bounds.y(), bounds.width(), bounds.height() - excess));
+            }
+            positions.put(slot.alias(), new Rect(row.x(), strip.y(), row.width(), row.height()));
+        }
+    }
+
+    private Map<String, Rect> existingRows(Map<String, Rect> original, Map<String, Double> queryWidths) {
         if (!dashboard) {
             var shared = shareQueryRow(original, queryWidths);
             if (shared == null) shared = shareSideColumn(original);
             if (shared == null) shared = shareChartRow(original);
             if (shared != null) return shared;
         }
-        var content = layer.stream().filter(s -> dashboard || !NativeScreenLayers.decoration(s.kind()))
+        var content = layer.stream().filter(s -> dashboard || !s.decorative())
                 .sorted(Comparator.comparingDouble((Slot s) -> original.get(s.alias()).y())
                         .thenComparingDouble(s -> original.get(s.alias()).x())).toList();
         if (content.stream().anyMatch(s -> !charts.contains(s) && !(query(s) && s.movable()))) return null;
@@ -246,7 +474,7 @@ final class NativeLayoutPreset {
             else rows.add(new ArrayList<>(List.of(slot)));
         }
         if (rows.stream().anyMatch(row -> !readable(row, row.size()))) return null;
-        return dashboard ? fit(rows, original, 1)
+        return dashboard ? fitDashboardBatch(rows, original)
                 : fit(rows, original, Math.max(0, original.get(existing.getFirst().alias()).y()), true);
     }
 
@@ -319,7 +547,8 @@ final class NativeLayoutPreset {
     private Map<String, Rect> fit(List<List<Slot>> rows, Map<String, Rect> original, double startY, boolean fillScreen) {
         double gap = dashboard ? 0 : Math.min(fillScreen ? 16 : 12, availableWidth / 40);
         double y = Math.max(dashboard ? 1 : 0, startY);
-        var heights = rows.stream().map(row -> row.stream().mapToDouble(s -> s.original().height()).max().orElseThrow()).toList();
+        var heights = rows.stream().map(row -> row.stream().mapToDouble(s ->
+                Math.max(s.original().height(), queryHeights.getOrDefault(s.alias(), 0d))).max().orElseThrow()).toList();
         // Prefer original heights. Move the batch around fixed items; shrink only when a bounded screen needs it.
         double ratio = dashboard ? 1 : Math.min(1, (height - y - gap * (rows.size() - 1))
                 / heights.stream().mapToDouble(Double::doubleValue).sum());
@@ -351,7 +580,7 @@ final class NativeLayoutPreset {
                     var item = row.get(col);
                     var r = new Rect(left + start + gap * col, y, end - start, h);
                     for (var obstacle : fixed) {
-                        if (!dashboard && NativeScreenLayers.decoration(obstacle.kind())) continue;
+                        if (!dashboard && obstacle.decorative()) continue;
                         if (r.overlaps(obstacle.original()) && (dashboard || item.addedInBatch() || obstacle.addedInBatch()
                                 || !NativeScreenLayers.safe(item.original(), obstacle.original(), r, obstacle.original())))
                             nextY = Math.max(nextY, obstacle.original().y() + obstacle.original().height() + gap);

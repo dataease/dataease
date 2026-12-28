@@ -58,6 +58,7 @@ export interface AiSettings extends AiCallLimits {
   defaultModelId: string | null
   allowSamples: boolean
   allowReviewImages?: boolean
+  allowOnlineMaterials?: boolean
   revision: number
   rowVersion: number
   persistedRevision: number
@@ -131,6 +132,7 @@ export const saveAiSettings = (value: AiSettings, impactToken?: string, limits?:
         defaultModelId: value.defaultModelId,
         allowSamples: value.allowSamples,
         allowReviewImages: value.allowReviewImages,
+        allowOnlineMaterials: value.allowOnlineMaterials,
         expectedVersion: value.rowVersion,
         impactToken
       }

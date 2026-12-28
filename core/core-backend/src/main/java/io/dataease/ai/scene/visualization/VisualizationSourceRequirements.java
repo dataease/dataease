@@ -1,6 +1,7 @@
 package io.dataease.ai.scene.visualization;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
 import io.dataease.i18n.Translator;
@@ -8,7 +9,32 @@ import io.dataease.i18n.Translator;
 import java.util.*;
 
 /** Verify literal data-source requirements supplied by the model against the visible catalog and the actual proposal. */
-record VisualizationSourceRequirements(List<Map<String, Set<String>>> requirements, String question) {
+record VisualizationSourceRequirements(List<Map<String, Set<String>>> requirements, String question,
+                                       Map<String, VisualizationSourceRequirements> byChart) {
+
+    VisualizationSourceRequirements(List<Map<String, Set<String>>> requirements, String question) {
+        this(requirements, question, Map.of());
+    }
+
+    // Some providers repeat the named source inside each chart. Keep that stronger
+    // scope: a different chart using the named field cannot satisfy this one.
+    static VisualizationSourceRequirements extract(ObjectNode answer, List<Dataset> datasets, boolean creating) {
+        var page = read(answer.remove("sourceRequirements"), datasets);
+        if (!creating || page.question() != null || !answer.path("charts").isArray()) return page;
+        var charts = new LinkedHashMap<String, VisualizationSourceRequirements>();
+        int count = page.requirements().size();
+        for (var node : answer.path("charts")) {
+            if (!(node instanceof ObjectNode chart) || !chart.has("sourceRequirements")) continue;
+            String key = chart.path("key").textValue();
+            if (key == null || key.isBlank() || charts.containsKey(key)) throw invalid();
+            var local = read(chart.remove("sourceRequirements"), datasets);
+            if (local.question() != null) return local;
+            count += local.requirements().size();
+            if (count > 32) throw new InvalidAnswer("数据来源要求合计最多 32 条，共用的要求仅在页面顶层写一次。");
+            if (!local.requirements().isEmpty()) charts.put(key, local);
+        }
+        return charts.isEmpty() ? page : new VisualizationSourceRequirements(page.requirements(), null, Map.copyOf(charts));
+    }
 
     static VisualizationSourceRequirements read(JsonNode node, List<Dataset> datasets) {
         if (node == null) return new VisualizationSourceRequirements(List.of(), null);
@@ -60,7 +86,7 @@ record VisualizationSourceRequirements(List<Map<String, Set<String>>> requiremen
     }
 
     private static InvalidAnswer invalid() {
-        return new InvalidAnswer("sourceRequirements must contain exact datasetName and/or a nonempty fieldNames array.");
+        return new InvalidAnswer("在页面顶层用 sourceRequirements 数组列出点名的数据来源。每项包含准确的 datasetName 或非空的 fieldNames 数组。");
     }
 
     private static VisualizationSourceRequirements missing(String kind, String label) {
@@ -74,16 +100,21 @@ record VisualizationSourceRequirements(List<Map<String, Set<String>>> requiremen
     }
 
     Plan verify(Plan plan, boolean wholePage) {
-        if (requirements.isEmpty() || !plan.questions().isEmpty() || plan.contextReads() != null
+        if (requirements.isEmpty() && byChart.isEmpty() || !plan.questions().isEmpty() || plan.contextReads() != null
                 || plan.charts().stream().anyMatch(chart -> !chart.questions().isEmpty())) return plan;
         var bindings = new ArrayList<Binding>();
+        var remaining = new HashMap<>(byChart);
         for (var chart : plan.charts()) {
             var fields = new HashSet<String>();
-            bindings.add(new Binding(chart.datasetId(), fields));
+            var binding = new Binding(chart.datasetId(), fields);
+            bindings.add(binding);
             chart.dimensions().forEach(d -> fields.add(d.fieldId()));
             chart.metrics().forEach(m -> fields.add(m.fieldId()));
             chart.filters().forEach(f -> fields.add(f.fieldId()));
+            var local = remaining.remove(chart.key());
+            if (local != null) local.checkBindings(List.of(binding));
         }
+        if (!remaining.isEmpty()) throw new InvalidAnswer("逐图指定的来源须对应实际图表的 key，不能删去指定的图表。");
         for (var query : plan.queries()) {
             bindings.add(new Binding(query.datasetId(), Set.of(query.fieldId())));
         }
@@ -122,11 +153,15 @@ record VisualizationSourceRequirements(List<Map<String, Set<String>>> requiremen
             bindings.clear();
             pageFields.forEach((source, fields) -> bindings.add(new Binding(source, fields)));
         }
+        checkBindings(bindings);
+        return plan;
+    }
+
+    private void checkBindings(List<Binding> bindings) {
         for (var requirement : requirements) {
             boolean used = bindings.stream().anyMatch(b -> requirement.containsKey(b.source())
                     && b.fields().containsAll(requirement.get(b.source())));
-            if (!used) throw new InvalidAnswer("Bind the explicitly named dataset and fields using their authorized catalog aliases, or ask for clarification.");
+            if (!used) throw new InvalidAnswer("请用授权目录别名绑定点名的数据集和字段。逐图给出的来源须由该图自身满足，确实缺少信息再询问。");
         }
-        return plan;
     }
 }

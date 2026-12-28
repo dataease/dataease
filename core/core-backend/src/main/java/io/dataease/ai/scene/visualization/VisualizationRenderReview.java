@@ -14,14 +14,16 @@ final class VisualizationRenderReview {
     private static final Set<String> METRICS = Set.of("titlePx", "titleOverflow", "numberPx", "numberWidth", "titleContrast", "numberContrast",
             "numberHeight", "numberOverflow", "labelPx", "plotWidth", "plotHeight", "tickCollisions",
             "labelCollisions", "visibleLabels", "brokenLabels", "legendWidth", "legendHeight", "clipped",
-            "controlHeight", "controlOverflow", "controlOffset", "empty");
+            "controlHeight", "controlOverflow", "controlOffset", "empty",
+            "headingPx", "headingOverflow", "headingRatio", "artContrast", "artEdges", "artHues", "imageLoss", "wrappedPercent");
     private static final Set<String> ACTIONS = Set.of("readableText", "fitTitle", "fitNumber", "emphasizeNumber", "restoreContrast",
-            "rotateTicks", "dockLegend", "balanceRow", "splitSide", "fitControls", "fitPieLabels");
+            "rotateTicks", "dockLegend", "balanceRow", "splitSide", "fitControls", "fitPieLabels", "protectText", "fitArtwork", "balanceHeading");
     private final Map<String, Object> context;
     private final Set<String> choices = new LinkedHashSet<>();
     private static final Set<String> IMAGE_ISSUES = Set.of("contrast", "background", "hierarchy", "palette");
     private static final Set<String> IMAGE_SIGNALS = Set.of("titleContrast", "numberContrast", "titleOverflow", "numberOverflow",
-            "tickCollisions", "labelCollisions", "clipped", "controlOverflow", "empty");
+            "tickCollisions", "labelCollisions", "clipped", "controlOverflow", "empty", "headingOverflow", "headingRatio",
+            "artContrast", "artEdges", "artHues", "imageLoss");
     private final Map<String, String> imageTargets = new HashMap<>();
     private final Set<String> readableIndicators = new HashSet<>();
     private final boolean hasImage;
@@ -40,9 +42,14 @@ final class VisualizationRenderReview {
         var seen = new HashSet<String>();
         var lowContrast = new HashSet<String>();
         var brokenPies = new HashSet<String>();
-        for (var box : items(review.boxes(), 65)) {
+        var weakArtwork = new HashSet<String>();
+        var cropped = new HashSet<String>();
+        var headings = new HashSet<String>();
+        for (var box : items(review.boxes(), 66)) {
             String alias = aliases.get(box.id());
             check(alias != null && seen.add(box.id()));
+            String kind = components.get(alias).type();
+            check(kind != null && kind.matches("[a-zA-Z0-9_-]{1,64}"));
             if (hasImage) imageTargets.put(alias, box.id());
             check(box.x() >= 0 && box.y() >= 0 && box.width() > 0 && box.height() > 0
                     && box.x() + (long) box.width() <= 1_000_000 && box.y() + (long) box.height() <= 1_000_000);
@@ -50,13 +57,35 @@ final class VisualizationRenderReview {
             check(metrics != null && metrics.size() <= METRICS.size());
             metrics.forEach((key, value) -> check(METRICS.contains(key) && value != null && value >= 0 && value <= 1_000_000));
             check(!metrics.containsKey("empty") || metrics.get("empty") == 1);
+            if (metrics.containsKey("wrappedPercent")) {
+                check(!hasImage && metrics.get("wrappedPercent") == 1 && ("pie".equals(kind) || "pie-donut".equals(kind))
+                        && Integer.valueOf(0).equals(metrics.get("labelCollisions")));
+                brokenPies.add(box.id());
+            }
             if (metrics.containsKey("visibleLabels") || metrics.containsKey("brokenLabels")) {
                 int visible = metrics.getOrDefault("visibleLabels", 0);
                 int broken = metrics.getOrDefault("brokenLabels", 0);
                 check(hasImage && visible > 0 && visible <= 256 && broken <= visible);
-                if ("pie".equals(components.get(alias).type()) && broken > 0 && Integer.valueOf(0).equals(metrics.get("labelCollisions")))
+                if (("pie".equals(kind) || "pie-donut".equals(kind)) && broken > 0 && Integer.valueOf(0).equals(metrics.get("labelCollisions")))
                     brokenPies.add(box.id());
             }
+            // Local measurements can be supplied without image permission. Only integer ratios
+            // leave the native renderer. A candidate must be backed by evidence on every target.
+            int contrast = metrics.getOrDefault("artContrast", 0);
+            int edges = metrics.getOrDefault("artEdges", 0);
+            int hues = metrics.getOrDefault("artHues", 0);
+            int loss = metrics.getOrDefault("imageLoss", 0);
+            int ratio = metrics.getOrDefault("headingRatio", 0);
+            boolean heading = "DePageHeader".equals(kind);
+            check(!metrics.containsKey("artContrast") || contrast >= 100 && contrast <= 2100);
+            check(edges <= 100 && hues <= 8 && loss <= 100 && ratio <= 10000);
+            check(contrast != 0 || edges == 0 && hues == 0);
+            if (contrast > 0 && (contrast < (heading ? 300 : 450) || edges >= 16 || hues >= 4))
+                weakArtwork.add(box.id());
+            if (loss >= 35 && (heading || "Picture".equals(kind))) cropped.add(box.id());
+            if (heading && metrics.getOrDefault("headingPx", 0) > 0
+                    && (metrics.getOrDefault("headingOverflow", 0) > 0 || ratio > 0 && ratio < 120))
+                headings.add(box.id());
             // Shrinking a single digit to a few pixels can make a readable card look faint.
             // Trust the measured foreground and background in the full-size render.
             if (hasImage && metrics.getOrDefault("numberContrast", 0) >= 450
@@ -65,6 +94,8 @@ final class VisualizationRenderReview {
             }
             var readings = new TreeMap<String, Integer>();
             metrics.forEach((key, value) -> {
+                if ("artContrast".equals(key) && value >= 450 && !weakArtwork.contains(box.id())) return;
+                if ("headingRatio".equals(key) && value >= 120 || "headingPx".equals(key) && !headings.contains(box.id())) return;
                 if ("titleContrast".equals(key) || "numberContrast".equals(key)) {
                     check(hasImage && value >= 100 && value <= 2100);
                     if (value < 300) lowContrast.add(box.id());
@@ -72,8 +103,6 @@ final class VisualizationRenderReview {
                 }
                 if (value > 0 && (!observationsOnly || IMAGE_SIGNALS.contains(key))) readings.put(key, value);
             });
-            String kind = components.get(alias).type();
-            check(kind != null && kind.matches("[a-zA-Z0-9_-]{1,64}"));
             var rect = List.of(box.x(), box.y(), box.width(), box.height());
             boxes.add(observationsOnly && readings.isEmpty() ? Map.of("id", alias, "type", kind, "rect", rect)
                     : Map.of("id", alias, "type", kind, "rect", rect, "measure", readings));
@@ -87,7 +116,10 @@ final class VisualizationRenderReview {
             check(!"splitSide".equals(option.action()) || targets.size() == 3);
             check(!"balanceRow".equals(option.action()) || targets.size() == 2);
             check(!"restoreContrast".equals(option.action()) || hasImage && lowContrast.containsAll(targets));
-            check(!"fitPieLabels".equals(option.action()) || hasImage && brokenPies.containsAll(targets));
+            check(!"fitPieLabels".equals(option.action()) || brokenPies.containsAll(targets));
+            check(!"protectText".equals(option.action()) || weakArtwork.containsAll(targets));
+            check(!"fitArtwork".equals(option.action()) || cropped.containsAll(targets));
+            check(!"balanceHeading".equals(option.action()) || headings.containsAll(targets));
             var refs = targets.stream().map(aliases::get).toList();
             for (String ref : refs) check(!Boolean.TRUE.equals(components.get(ref).locked()));
             String key = "v" + (options.size() + 1);

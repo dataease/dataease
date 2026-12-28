@@ -67,7 +67,7 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 new AiLengthLimit(s.getMaxInputChars(), s.getMaxInputUnit()).display(),
                 new AiLengthLimit(s.getMaxOutputTokens(), s.getMaxOutputUnit()).display(),
                 s.getInteractiveConcurrency(), CALL_LIMIT_DEFAULTS,
-                Boolean.TRUE.equals(s.getAllowReviewImages()));
+                Boolean.TRUE.equals(s.getAllowReviewImages()), Boolean.TRUE.equals(s.getAllowOnlineMaterials()));
         access.verify(identity, true);
         return result;
     }
@@ -110,6 +110,7 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 if (Boolean.TRUE.equals(s.getEnabled()) && !c.enabled()) s.setUsageEpoch(Math.addExact(s.getUsageEpoch(), 1L));
                 s.setEnabled(c.enabled()); s.setDefaultModelId(c.defaultModelId()); s.setAllowSamples(c.allowSamples());
                 if (c.allowReviewImages() != null) s.setAllowReviewImages(c.allowReviewImages());
+                if (c.allowOnlineMaterials() != null) s.setAllowOnlineMaterials(c.allowOnlineMaterials());
                 if (c.maxModelRequests() != null) s.setMaxModelRequests(c.maxModelRequests().intValueExact());
                 var input = resolveLength(c.maxInputCharsText(), c.inputChars(), s.getMaxInputChars(), s.getMaxInputUnit());
                 var output = resolveLength(c.maxOutputTokensText(), c.outputTokens(), s.getMaxOutputTokens(), s.getMaxOutputUnit());

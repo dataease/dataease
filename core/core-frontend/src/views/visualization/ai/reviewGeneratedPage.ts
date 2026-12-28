@@ -121,6 +121,13 @@ async function selectRepairs<T extends NativeCanvasSnapshot>(
           ? boxes
           : boxes.map(box => {
               const metrics = { ...box.metrics }
+              // Only a presentation flag is needed. Do not disclose label counts in text mode.
+              if (
+                options.some(
+                  option => option.action === 'fitPieLabels' && option.targets.includes(box.id)
+                )
+              )
+                metrics.wrappedPercent = 1
               delete metrics.titleContrast
               delete metrics.numberContrast
               delete metrics.visibleLabels
@@ -225,7 +232,7 @@ export async function reviewGeneratedPage<T extends NativeCanvasSnapshot>(task: 
     progress.outcome = 'improved'
     const recolored = new Set(
       repair.accepted
-        .filter(choice => choice.action === 'restoreContrast')
+        .filter(choice => choice.action === 'restoreContrast' || choice.action === 'protectText')
         .flatMap(choice => choice.targets)
     )
     progress.imageFindings = progress.imageFindings?.filter(

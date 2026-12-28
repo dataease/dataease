@@ -77,8 +77,16 @@ final class NativeChartBindings {
 
     List<?> directory() {
         return sources.stream().map(source -> Map.of("id", datasets.get(source.id()), "name", source.name(),
-                "fields", source.fields().stream().map(field -> Map.of("id", fields.get(field.id()), "name", field.name(),
-                        "role", Objects.toString(field.groupType(), ""), "type", field.deType())).toList())).toList();
+                "fields", source.fields().stream().map(field -> {
+                    var hint = new LinkedHashMap<String, Object>();
+                    hint.put("id", fields.get(field.id()));
+                    hint.put("name", field.name());
+                    hint.put("role", Objects.toString(field.groupType(), ""));
+                    hint.put("type", field.deType());
+                    if ("-1".equals(field.id())) hint.put("recordCount", true);
+                    if (field.agg()) hint.put("aggregate", true);
+                    return hint;
+                }).toList())).toList();
     }
 
     private static String key(String scope, String path) {
@@ -188,7 +196,7 @@ final class NativeChartBindings {
             if (item.keySet().equals(Set.of("index")) && item.get("index") instanceof Integer) {
                 result.add(item);
             } else {
-                if (!Set.of("name", "displayType", "datasetId", "fieldId", "targets", "multiple", "defaults", "relativeRange").containsAll(item.keySet())
+                if (!Set.of("name", "displayType", "datasetId", "fieldId", "targets", "multiple", "defaults", "relativeRange", "retainIndex").containsAll(item.keySet())
                         || !(item.get("name") instanceof String name) || name.isBlank() || name.length() > 128
                         || !(item.get("displayType") instanceof String type) || type.length() > 3) throw invalid();
                 var row = new LinkedHashMap<String,Object>();
@@ -198,6 +206,10 @@ final class NativeChartBindings {
                 row.put("fieldId", required(field.apply(item.get("fieldId"))));
                 row.put("targets", references(item.get("targets"), chart, field));
                 NativeQueryDefaults.copy(item, type, row);
+                if (item.containsKey("retainIndex")) {
+                    if (!(item.get("retainIndex") instanceof Integer index) || index < 0) throw NativeQueryReuse.invalid();
+                    row.put("retainIndex", index);
+                }
                 result.add(row);
             }
         }
@@ -336,6 +348,10 @@ final class NativeChartBindings {
                             if (index < 0 || index >= old.size() || !kept.add(index)) throw invalid();
                         } else {
                             verifyField(item.get("datasetId"), item.get("fieldId"));
+                            if (item.containsKey("retainIndex") && (added || !(item.get("retainIndex") instanceof Integer index)
+                                    || index < 0 || index >= old.size() || !kept.add(index)
+                                    || !NativeQueryReuse.matches(conditionValues.get(change.id()), index, item)))
+                                throw NativeQueryReuse.invalid();
                             if (!(item.get("targets") instanceof Map<?,?> targets)) throw invalid();
                             targets.forEach((chart,field) -> verifyField(targetSources.get(chart), field));
                             verifyNewCondition(item, targets, added && Boolean.TRUE.equals(change.values().get(INCLUDE_NEW))

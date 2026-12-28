@@ -16,6 +16,11 @@ final class NativeScreenLayers {
     private record Pair(String front, String back) { }
     private final Set<Pair> pairs = new LinkedHashSet<>();
 
+    // The page header is an editable title. Only its illustration is decorative.
+    static boolean decoration(String kind, String type) {
+        return !"DePageHeader".equals(type) && decoration(kind);
+    }
+
     static boolean decoration(String kind) {
         return kind != null && DECORATIONS.contains(kind);
     }

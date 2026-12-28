@@ -32,20 +32,29 @@ final class NativeAuthoringChart {
     }
 
     static String type(Chart c) {
+        return type(c, null);
+    }
+
+    static String type(Chart c, String mark) {
         boolean grouped = c.dimensions().size() == 2;
         return switch (c.type()) {
-            case "bar" -> grouped ? "bar-group" : "bar";
+            case "bar" -> grouped ? "bar-group" : "horizontal".equals(mark) && c.metrics().size() == 1 ? "bar-horizontal" : "bar";
             case "line" -> "line";
             case "dual" -> "chart-mix-group";
             case "table" -> "table-normal";
             case "detail" -> "table-info";
-            case "pie", "indicator" -> c.type();
+            case "pie" -> "donut".equals(mark) ? "pie-donut" : "pie";
+            case "indicator" -> c.type();
             default -> throw invalid();
         };
     }
 
     static ChartViewDTO bind(Chart chart, ChartViewDTO input, long id, Map<String, ChartViewFieldDTO> fields) {
-        String type = type(chart);
+        return bind(chart, input, id, fields, null);
+    }
+
+    static ChartViewDTO bind(Chart chart, ChartViewDTO input, long id, Map<String, ChartViewFieldDTO> fields, String mark) {
+        String type = type(chart, mark);
         check(type.equals(input.getType()) && render(type).equals(input.getRender())
                 && chart.title().equals(input.getTitle()) && chart.datasetId().equals(Objects.toString(input.getTableId())));
         emptyBindings(input, false);
@@ -127,6 +136,9 @@ final class NativeAuthoringChart {
         field.setSort(Objects.requireNonNullElse(sort, defaultOrder && Objects.equals(source.getDeType(), 1) ? "asc" : "none"));
         field.setDateStyle(Objects.requireNonNullElse(dateStyle, "y_M_d"));
         field.setDatePattern("date_sub");
+        // Counting a dimension produces a measure on this chart only.
+        if (metric != null && ("count".equals(metric.aggregation()) || "count_distinct".equals(metric.aggregation())))
+            field.setGroupType("q");
         field.setSummary(metric == null ? null : "none".equals(metric.aggregation()) ? "" : metric.aggregation());
         field.setFormatterCfg(format(metric, source));
         field.setCustomSort(List.of());
@@ -261,7 +273,8 @@ final class NativeAuthoringChart {
         for (String axis : List.of("yAxis", "yAxisExt")) {
             var fields = "yAxis".equals(axis) ? view.getYAxis() : view.getYAxisExt();
             if (!fields.isEmpty() && fields.stream().map(ChartViewFieldDTO::getFormatterCfg).distinct().count() == 1) {
-                visual.withObject("/customStyle/" + axis).set("axisLabelFormatter", mapper.valueToTree(fields.getFirst().getFormatterCfg()));
+                String display = "bar-horizontal".equals(view.getType()) && "yAxis".equals(axis) ? "xAxis" : axis;
+                visual.withObject("/customStyle/" + display).set("axisLabelFormatter", mapper.valueToTree(fields.getFirst().getFormatterCfg()));
             }
         }
         var tips = visual.withObject("/customAttr/tooltip").putArray("seriesTooltipFormatter");

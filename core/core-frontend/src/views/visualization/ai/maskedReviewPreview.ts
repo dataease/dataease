@@ -123,7 +123,14 @@ export async function maskedReviewPreview(
     components.length !== root.children.length ||
     components.some(
       (item, i) =>
-        !['VQuery', 'UserView'].includes(item.component) ||
+        // Header text follows the same mask as labels. Its SVG artwork and
+        // material backgrounds are excluded by the capture rules below.
+        (!['VQuery', 'UserView'].includes(item.component) &&
+          !(
+            item.component === 'DeDecoration' &&
+            item.innerType === 'DePageHeader' &&
+            root.children[i].querySelector('.page-header-art')
+          )) ||
         root.children[i].getAttribute('data-component-id') !== String(item.id) ||
         (item.component === 'UserView' &&
           !root.children[i].querySelector('canvas,.indicator-value'))

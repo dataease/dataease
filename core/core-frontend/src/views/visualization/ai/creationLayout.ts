@@ -54,7 +54,7 @@ export function creationLayout(
       slot.weight > 12 ||
       slot.row > 64 ||
       (slot.anchor &&
-        (grid ||
+        ((grid && slot.anchor === 'center') ||
           chart.type === 'indicator' ||
           !slot.focus ||
           !['left', 'center', 'right'].includes(slot.anchor)))
@@ -87,7 +87,10 @@ export function creationLayout(
     })
     rows.set(slot.row, tiles)
   }
+  const design = plan.design?.version === 1 ? plan.design : undefined
   const bands: CreationBands = {
+    header: !!design && design.pattern !== 'plain',
+    composition: design?.composition,
     rows: [...rows.entries()].sort(([a], [b]) => a - b).map(([, tiles]) => tiles),
     queryWidths: plan.queries.map(q => queryFieldWidth(q.title, q.control === 'date-range')),
     floating

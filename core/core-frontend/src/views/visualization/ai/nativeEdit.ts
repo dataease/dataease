@@ -1,4 +1,5 @@
 import { configureChartBinding } from './nativeInsertions'
+import { headerInk } from '@/custom-component/de-decoration/page-header/headerInk'
 import {
   bindEditedTooltipSeries,
   projectedTooltipRows
@@ -269,6 +270,7 @@ export async function hydrateNativeEditFields(
 
 export function nativeComponentType(item: Item, chart?: ChartObj) {
   if (chart?.type) return chart.type
+  if (item.component === 'DeDecoration' && item.innerType === 'DePageHeader') return item.innerType
   if (item.component === 'UserView' && ['rich-text', 'picture-group'].includes(item.innerType))
     return item.innerType
   return item.component
@@ -814,7 +816,26 @@ export function applyNativeFields(
             ))
         )
           calc.add(id!)
-        if (item && ((view && path === '/title') || (component && path === '/name'))) {
+        const pageHeader = item?.innerType === 'DePageHeader' && component
+        if (
+          pageHeader &&
+          path === '/propValue/night' &&
+          !changes.some(
+            c =>
+              c.op === 'set' &&
+              c.id === id &&
+              c.scope === 'componentData' &&
+              '/style/color1' in c.values
+          )
+        )
+          set(item, 'style.color1', headerInk(value === true))
+        if (pageHeader && path === '/name') item.propValue.title = value
+        if (
+          item &&
+          ((view && path === '/title') ||
+            (component && path === '/name') ||
+            (pageHeader && path === '/propValue/title' && value))
+        ) {
           item.name = value
           item.label = value
           if (chart) chart.title = String(value)

@@ -33,6 +33,11 @@ const request = async (option: any): Promise<any> => {
   const result = service({
     url: url,
     timeout: option.timeout,
+    // The normal authentication, routing and signing interceptors also apply to the
+    // final small, bodyless release requests when an editor page goes away.
+    ...(option.keepalive && method === 'delete' && !requestData
+      ? { adapter: 'fetch', fetchOptions: { keepalive: true } }
+      : {}),
     method,
     loading,
     signal,

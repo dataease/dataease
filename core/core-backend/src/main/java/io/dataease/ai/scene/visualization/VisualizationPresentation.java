@@ -23,19 +23,44 @@ final class VisualizationPresentation {
 
     static boolean style(NativeVisualEdit.FieldDef field) {
         String path = field.path();
+        // Header copy and artwork are presentation fields on this subtype only.
+        if ("decoration".equals(field.group()) && field.chartTypes() != null
+                && field.chartTypes().contains("DePageHeader")) return true;
         return STYLE_GROUPS.contains(field.group()) && !path.contains("*") &&
                 (STYLE_KINDS.contains(field.kind()) || STYLE_PROPS.contains(path.substring(path.lastIndexOf('/') + 1)));
     }
 
+    // Only expanded, permitted style sets reach this step. Leave unknown, ambiguous or
+    // conflicting values in place so the normal catalog check asks for a targeted repair.
+    static void correctStyleOptions(ObjectNode values, List<NativeVisualEdit.FieldDef> allowed) {
+        var options = allowed.stream().filter(field -> "enum".equals(field.kind()) && style(field)
+                && !field.path().contains("*")).toList();
+        for (var field : options) {
+            var value = values.path(field.path());
+            if (!value.isTextual() || field.accepts(value.textValue())) continue;
+            String parent = field.path().substring(0, field.path().lastIndexOf('/'));
+            var matches = options.stream().filter(other -> field.scope().equals(other.scope())
+                    && field.group().equals(other.group())
+                    && parent.equals(other.path().substring(0, other.path().lastIndexOf('/')))
+                    && other.accepts(value.textValue())).limit(2).toList();
+            if (matches.size() != 1) continue;
+            String destination = matches.getFirst().path();
+            if (values.has(destination) && !value.equals(values.get(destination))) continue;
+            values.remove(field.path());
+            values.set(destination, value);
+        }
+    }
+
     static ArrayNode styleChanges(JsonNode groups, Predicate<JsonNode> permitted, List<String> chartTitles) {
         require(groups != null && groups.isArray() && !groups.isEmpty() && groups.size() <= 384, "请返回非空的 changes。");
-        var result = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
-        for (var raw : groups) {
+        var result = new ArrayList<StyleRow>();
+        for (int index = 0; index < groups.size(); index++) {
+            var raw = groups.get(index);
             require(raw instanceof ObjectNode, "每条修改需要指定操作和原生路径。");
             var group = normalizeScope((ObjectNode) raw);
             if (!group.has("ids")) {
                 require(permitted.test(group), "仅能修改 styles 列出的当前目标路径或使用 formatMetric。");
-                result.add(group);
+                result.add(new StyleRow(index, false, group));
                 continue;
             }
             var ids = group.path("ids");
@@ -51,13 +76,86 @@ final class VisualizationPresentation {
                 ids = aliases;
             }
             require(!group.has("id") && ids.isArray() && !ids.isEmpty() && ids.size() <= 128, "按同类组件分组，提供 ids。");
+            // Mixed groups can share a palette even when only some charts have axes.
+            // Do not discard a target or a property that no target can accept.
+            var keys = new LinkedHashSet<String>();
+            var values = group.path("values");
+            boolean split = ids.size() > 1 && "set".equals(group.path("op").asText())
+                    && "canvasViewInfo".equals(group.path("scope").asText()) && values.isObject()
+                    && !values.isEmpty() && values.size() <= 128;
+            if (split) values.fieldNames().forEachRemaining(keys::add);
+            var used = new HashSet<String>();
+            var seen = new HashSet<String>();
             for (var id : ids) {
-                require(id.isTextual() && result.size() < 384, "组件编号或分组数量无效。");
+                require(id.isTextual() && seen.add(id.textValue()) && result.size() < 384,
+                        "changes[" + index + "] 的组件编号重复或分组数量无效。");
                 ObjectNode change = group.deepCopy();
                 change.remove("ids");
                 change.put("id", id.textValue());
-                require(permitted.test(change), "该组内部分组件不支持所选样式，请按 styles 分组。");
+                if (split) {
+                    var accepted = change.objectNode();
+                    if (permitted.test(change)) {
+                        used.addAll(keys);
+                    } else {
+                        var one = change.putObject("values");
+                        for (String key : keys) {
+                            one.removeAll();
+                            one.set(key, values.get(key));
+                            if (permitted.test(change)) {
+                                accepted.set(key, values.get(key));
+                                used.add(key);
+                            }
+                        }
+                        require(!accepted.isEmpty(), "组件 " + id.asText() + " 不支持这组属性，请按该组件的 canvasViewInfo 重新分组。");
+                        change.set("values", accepted);
+                    }
+                }
+                require(permitted.test(change), "请核对组件 " + id.asText() + " 的可写样式，按当前组件支持的路径分组。");
+                result.add(new StyleRow(index, split || group.path("ids").isTextual(), change));
+            }
+            require(used.containsAll(keys), "组内没有图表支持部分样式，请核对路径和目标并保留其余有效改动。");
+        }
+        return chartOverrides(result);
+    }
+
+    private record StyleRow(int index, boolean shared, ObjectNode change) { }
+    private record ChartPath(String id, String path) { }
+
+    // An explicit per-chart style is more specific than a shared default, regardless of order.
+    // Only combine authorized view styles. Units, bindings, material lookups and other operations
+    // retain their own validation. Conflicting peers require a decision from the model.
+    private static ArrayNode chartOverrides(List<StyleRow> rows) {
+        require(rows.size() <= 384, "样式操作展开后过多。");
+        var defaults = new HashMap<ChartPath, StyleRow>();
+        var overrides = new HashMap<ChartPath, StyleRow>();
+        var result = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
+        var charts = new LinkedHashMap<String, ObjectNode>();
+        int count = 0;
+        for (var row : rows) {
+            var change = row.change();
+            if (!"set".equals(change.path("op").asText()) || !"canvasViewInfo".equals(change.path("scope").asText())) {
                 result.add(change);
+                continue;
+            }
+            var values = change.path("values");
+            require(change.size() == 4 && change.path("id").isTextual() && values.isObject() && !values.isEmpty(),
+                    "changes[" + row.index() + "] 需要图表编号和非空样式。");
+            String id = change.get("id").textValue();
+            var merged = charts.computeIfAbsent(id, ignored -> {
+                var target = change.deepCopy();
+                result.add(target);
+                return target.putObject("values");
+            });
+            var paths = values.fieldNames();
+            while (paths.hasNext()) {
+                require(++count <= 2048, "图表样式字段过多。");
+                String path = paths.next();
+                var key = new ChartPath(id, path);
+                var prior = (row.shared() ? defaults : overrides).putIfAbsent(key, row);
+                if (prior != null && !values.get(path).equals(prior.change().get("values").get(path)))
+                    throw new InvalidAnswer("changes[" + prior.index() + "] 和 changes[" + row.index() + "] 对 "
+                            + id + " 的 " + path + " 设置冲突。只保留一个符合要求的值，其他属性保持不变。");
+                if (!row.shared() || !overrides.containsKey(key)) merged.set(path, values.get(path));
             }
         }
         return result;

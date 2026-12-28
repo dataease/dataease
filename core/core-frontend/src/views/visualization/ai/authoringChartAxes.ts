@@ -1,7 +1,11 @@
 import { cloneDeep, merge } from 'lodash-es'
 import { getFieldByDQ, type Field } from '@/api/chart'
 import { newMetric } from '@/custom-component/metric-board/model'
-import { authoringAxisNames, type NativeEditChange } from '@/api/visualization/authoringTypes'
+import {
+  authoringAxisNames,
+  type NativeAxisRule,
+  type NativeEditChange
+} from '@/api/visualization/authoringTypes'
 import { chartSortPriority } from '@/views/chart/components/editor/util/sortPriority'
 import chartViewManager from '@/views/chart/components/js/panel'
 import {
@@ -11,7 +15,7 @@ import {
 
 export { authoringAxisNames } from '@/api/visualization/authoringTypes'
 type BindingAxis = (typeof authoringAxisNames)[number]
-type Source = { datasetId: string; fields: Field[] }
+type Source = { datasetId: string; fields: Field[]; counts?: Set<string> }
 export type AuthoringChartFields = Record<string, Source>
 
 export function isAuthoringAxisPath(path: string) {
@@ -27,6 +31,44 @@ export function editableAuthoringAxes(
     if (axis === 'extBubble') return axes.includes('extBubble') || axes.includes('xAxisExtRight')
     return axes.includes(axis)
   })
+}
+
+// Mirror acceptsField() and the native empty-chart check. Rules are only hints for generation
+// and validation. The renderer rechecks the live field directory when applying the result.
+export function authoringAxisRules(chart: Pick<Chart, 'render' | 'type'>) {
+  const definition = chartViewManager.getChartView(chart.render, chart.type)
+  const rules: Record<string, NativeAxisRule> = {}
+  for (const axis of editableAuthoringAxes(chart)) {
+    const spec = definition?.axisConfig[axis]
+    const rule: NativeAxisRule = {}
+    if (axis === 'drillFields') rule.type = 'd'
+    else if (axis === 'extLabel' || axis === 'extTooltip') rule.type = 'q'
+    else if (spec?.type) rule.type = spec.type
+    if (spec) {
+      if (!spec.allowEmpty) rule.required = true
+      if (spec.duplicate) rule.duplicate = true
+      if (spec.limit) rule.limit = spec.limit
+      if (spec.limitWhen) {
+        rule.limitAxis = '/' + spec.limitWhen.axis
+        rule.limitWhen = spec.limitWhen.limit
+      }
+      if (spec.sameTypeAs) rule.sameTypeAs = '/' + spec.sameTypeAs
+      const filter = spec.fieldFilter
+      if (filter?.deTypes) rule.deTypes = [...filter.deTypes]
+      if (filter?.excludeCount) rule.excludeCount = true
+      if (filter?.excludeIds) rule.excludeIds = filter.excludeIds.map(String)
+      if (filter?.alternatives) {
+        rule.alternatives = filter.alternatives.map(({ type, deTypes }) => ({
+          type,
+          ...(deTypes && { deTypes: [...deTypes] })
+        }))
+      }
+      if (definition.summary !== false && Array.isArray(spec.summary) && spec.summary.length)
+        rule.summaries = [...spec.summary]
+    }
+    if (Object.keys(rule).length) rules['/' + axis] = rule
+  }
+  return rules
 }
 
 // Load metadata for changed bindings and for the two sides of each linkage shown in the preview.
@@ -168,11 +210,20 @@ export function applyAuthoringAxis(
   const existing: Axis[] = [...(chart[axis] || [])]
   const fields: Axis[] = []
   for (const id of ids) {
-    const field = available.get(id)
-    if (!field || !acceptsField(chart, axis, field, spec)) return false
+    const original = available.get(id)
+    if (!original) return false
+    const counted =
+      (axis === 'yAxis' || axis === 'yAxisExt') &&
+      chart.type !== 'metric-board' &&
+      spec?.type === 'q' &&
+      !original.agg &&
+      source.counts?.has(id)
+    const field = counted ? { ...original, groupType: 'q' } : original
+    if (!acceptsField(chart, axis, field, spec)) return false
     const index = existing.findIndex(bound => String(bound.id) === id)
     if (index >= 0) {
-      fields.push(existing.splice(index, 1)[0])
+      const retained = existing.splice(index, 1)[0]
+      fields.push(counted ? { ...retained, groupType: 'q' } : retained)
     } else {
       // 与原生拖入保持一致。仅新绑定的看板指标需要生成 uid，已有指标保留主副关系。
       const item =

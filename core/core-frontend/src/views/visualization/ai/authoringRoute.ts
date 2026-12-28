@@ -1,4 +1,5 @@
 import type {
+  AuthoringRoute,
   AuthoringRouteContext,
   AuthoringCanvasType,
   AuthoringPlan
@@ -97,6 +98,42 @@ export function authoringRouteDirectory(
     routeContext,
     components,
     ids: new Map(layers.map((layer, index) => [layer.key, layerIds[index]]))
+  }
+}
+
+// A router can choose ordinary insertion before the actual component is known.
+// Once the draft resolves to a single query, consult the native filters specialist
+// on the original canvas. It can extend a bar or verify an explicit second one.
+export function queryReviewRoute(
+  ctx: VisualizationOpen,
+  plan: AuthoringPlan
+): AuthoringRoute | undefined {
+  const route = ctx.route
+  if (
+    ctx.action !== 'add' ||
+    route?.action !== 'add' ||
+    route.specialist ||
+    route.taskPlan ||
+    route.rearrange ||
+    route.review ||
+    route.delivery === 'chooseFields' ||
+    ctx.filterChoice ||
+    ctx.chartChoice ||
+    ctx.plan ||
+    ctx.dialogue?.some(entry => entry.state === 'pending') ||
+    plan.questions.length ||
+    plan.charts.length ||
+    plan.changes?.length !== 1 ||
+    plan.changes[0].op !== 'addQuery' ||
+    !ctx.components?.some(component => component.type === 'VQuery' && !component.locked)
+  )
+    return
+  return {
+    action: 'layout',
+    specialist: 'filters',
+    layer: route.layer,
+    layerName: route.layerName,
+    delivery: 'preview'
   }
 }
 

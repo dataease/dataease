@@ -80,7 +80,7 @@ function rectangle(
 
 function role(canvas: NativeCanvasSnapshot, { item }: InspectionLocation) {
   if (
-    (item.component !== 'Picture' && isScreenDecoration(item.component)) ||
+    (item.component !== 'Picture' && isScreenDecoration(item)) ||
     ['Group', 'DeTabs', 'DeScreen'].includes(item.component) ||
     Number(item.style?.rotate)
   )
@@ -278,8 +278,8 @@ function safeMove(
     if (!overlaps(next, other)) return true
     return (
       type === 'dataV' &&
-      (isScreenDecoration(member.location.item.component) ||
-        isScreenDecoration(target.location.item.component) ||
+      (isScreenDecoration(member.location.item) ||
+        isScreenDecoration(target.location.item) ||
         overlapArea(next, other) <= overlapArea(target.rect, member.rect) + 1e-6)
     )
   })

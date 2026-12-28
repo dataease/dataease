@@ -11,6 +11,7 @@ import {
 import { normalizeCanvasWatermark } from '@/utils/canvasWatermark'
 import { confirmCanvasLinkages, pendingCanvasLinkages } from '@/utils/canvasLinkageDraft'
 import { registerMaterialPreviews, clearMaterialPreviews } from '@/utils/resourceImages'
+import { resolvePreviousCardPictures } from '@/components/material/cardPictures'
 import { cloneDeep } from 'lodash-es'
 import componentList, {
   ACTION_SELECTION,
@@ -701,6 +702,18 @@ export async function initCanvasData(dvId, params, callBack) {
     params,
     async function ({ canvasDataResult, canvasStyleResult, dvInfo, canvasViewInfoPreview }) {
       if (!params.onlyPreview) {
+        if (params.source === 'main-edit' && params.resourceTable === 'snapshot' && dvId) {
+          const updating = resolvePreviousCardPictures(
+            canvasDataResult,
+            canvasStyleResult.dashboard?.themeColor === 'dark',
+            { resourceId: dvId, resourceType: dvInfo.type, resourceTable: 'snapshot' }
+          )
+          if (updating) {
+            await updating
+            if (params.queryRequest && !params.queryRequest.isCurrent()) return
+            if (params.isCurrent && !params.isCurrent()) return
+          }
+        }
         dvMainStore.setComponentData(canvasDataResult)
         dvMainStore.setCanvasStyle(canvasStyleResult)
         dvMainStore.updateCurDvInfo(dvInfo)

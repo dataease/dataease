@@ -1,4 +1,7 @@
-import type { AuthoringChart } from '@/api/visualization/authoringTypes'
+import type { AuthoringChart, PageDesign } from '@/api/visualization/authoringTypes'
+
+// Chart and filter keys must start with an alphanumeric character.
+export const pageHeaderKey = '__page_header'
 
 export type Tile = Pick<AuthoringChart, 'key'> &
   Pick<NonNullable<AuthoringChart['slot']>, 'focus' | 'anchor' | 'weight' | 'fixedRow'> & {
@@ -18,6 +21,8 @@ export interface Position {
 }
 
 export interface CreationBands {
+  header?: boolean
+  composition?: PageDesign['composition']
   rows: Tile[][]
   queryWidths: number[]
   floating: Map<string, { key: string; corner: string }>

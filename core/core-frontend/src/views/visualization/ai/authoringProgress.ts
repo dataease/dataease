@@ -1,4 +1,5 @@
 import { reactive } from 'vue'
+import type { VisualizationRecovery } from '@/views/common/ai-visualization/visualizationRecovery'
 import type {
   AuthoringImageFinding,
   AuthoringRenderOption
@@ -11,7 +12,8 @@ type SpecialistAction = 'compose' | 'filters' | 'interactions' | 'style'
 const delegateStages = {
   VISUALIZATION_DATA_REVIEW: 'dataReview',
   VISUALIZATION_LAYOUT: 'design',
-  VISUALIZATION_DEFAULT_LAYOUT: 'fallback'
+  VISUALIZATION_DEFAULT_LAYOUT: 'fallback',
+  VISUALIZATION_VERIFIED_LAYOUT: 'verifiedLayout'
 } as const
 
 type Stage =
@@ -30,7 +32,7 @@ type Stage =
   | 'verify'
   | 'rules'
   | 'queue'
-  | 'retry'
+  | VisualizationRecovery
 
 export interface AuthoringProgress {
   started: number
@@ -79,21 +81,21 @@ export function resumeProgress(progress: AuthoringProgress) {
 export function recordProgress(
   progress: AuthoringProgress,
   action: ModelAction | SpecialistAction | 'visualReview',
-  page?: AiConversationEvents
+  page?: AiConversationEvents,
+  recovery?: VisualizationRecovery
 ) {
   if (progress.ended) return
   if (!page) {
-    advance(progress, action)
+    advance(progress, recovery || action)
     return
   }
   const previous = progress.usage.get(page.executionId)
   if (!previous || page.metering)
     progress.usage.set(page.executionId, page.metering || previous || null)
   if (page.status === 'QUEUED') advance(progress, 'queue')
-  else if (progress.steps.at(-1)?.stage === 'queue') advance(progress, action)
-  if (!previous && (page.attemptNumber ?? 1) > 1 && progress.steps.at(-1)?.stage === action) {
-    advance(progress, 'retry')
-  }
+  else if (['queue', 'reconnect'].includes(progress.steps.at(-1)?.stage ?? ''))
+    advance(progress, action)
+  if (page.recovery?.technicalRetries && page.recovery.reason) advance(progress, 'serviceRetry')
   for (const event of page.events) {
     if (Object.hasOwn(delegateStages, event.type))
       advance(progress, delegateStages[event.type as keyof typeof delegateStages])

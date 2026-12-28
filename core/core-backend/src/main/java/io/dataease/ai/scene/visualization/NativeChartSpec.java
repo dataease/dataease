@@ -2,6 +2,7 @@ package io.dataease.ai.scene.visualization;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
@@ -13,11 +14,68 @@ import java.util.function.Function;
 final class NativeChartSpec {
     private static final ObjectMapper JSON = new ObjectMapper().setSerializationInclusion(JsonInclude.Include.NON_NULL);
     private static final Map<String,Set<String>> OPTIONS = Map.of(
-            "dimensions", Set.of("fieldId","dateStyle"),
-            "metrics", Set.of("fieldId","aggregation","unit","percentPoints"),
+            "dimensions", Set.of("fieldId","dateStyle","sort"),
+            "metrics", Set.of("fieldId","aggregation","unit","percentPoints","sort"),
             "filters", Set.of("fieldId","operator","values"));
     private static final Set<String> SUMMARIES = Set.of("sum","avg","min","max","count","count_distinct","none");
     private static final Set<String> PERIODS = Set.of("y","y_Q","y_M","y_W","y_M_d","H_m_s","y_M_d_H","y_M_d_H_m","y_M_d_H_m_s");
+
+    // Some models return the single chart example at the root. Only re-envelope the
+    // one unambiguous shape; the same validators still apply to every property.
+    static void wrapSingleChart(ObjectNode reply) {
+        if (reply.has("charts") || reply.has("changes") || reply.has("op") || reply.has("queries")
+                || !reply.hasNonNull("type") || !reply.hasNonNull("datasetId") || !reply.hasNonNull("title")
+                || !reply.path("dimensions").isArray() || !reply.path("metrics").isArray()) return;
+        var chart = reply.putArray("charts").addObject();
+        for (var key : List.of("key", "title", "type", "datasetId", "dimensions", "metrics", "filters", "basis", "limit", "sort", "/material")) {
+            if (reply.has(key)) chart.set(key, reply.remove(key));
+        }
+        reply.putArray("queries");
+    }
+
+    // A chart proposal can carry the native insertion's /material next to its bindings.
+    // Extract names before alias decoding. Neither representation can supply a reference.
+    static ObjectNode chartPictures(ObjectNode reply) {
+        var raw = reply.remove("cardMaterials");
+        if (raw != null && !raw.isObject()) throw NativeMaterialSelection.invalid();
+        var names = raw == null ? JSON.createObjectNode() : (ObjectNode) raw;
+        var keys = new HashSet<String>();
+        for (var chart : reply.path("charts")) {
+            if (!(chart instanceof ObjectNode node)) continue;
+            String key = node.path("key").textValue();
+            if (key != null) keys.add(key);
+            var image = node.remove("/material");
+            if (image == null) continue;
+            if (key == null || !image.isObject() || image.size() != 1 || !image.path("materialName").isTextual()
+                    || names.has(key) && !names.get(key).equals(image.get("materialName"))) {
+                throw NativeMaterialSelection.invalid();
+            }
+            names.set(key, image.get("materialName"));
+        }
+        names.fieldNames().forEachRemaining(key -> {
+            if (!keys.contains(key) || !names.path(key).isTextual()) throw NativeMaterialSelection.invalid();
+        });
+        return names;
+    }
+
+    // A mistyped alias in a single addition leaves nothing usable to preview. Let the
+    // existing bounded retry correct it, without guessing fields or changing batch review.
+    static void checkSingleChartAliases(ObjectNode reply, Map<String, String> aliases) {
+        var charts = reply.path("charts");
+        if (!charts.isArray() || charts.size() != 1 || !reply.path("questions").isEmpty()) return;
+        var chart = charts.get(0);
+        var dataset = chart.path("datasetId").textValue();
+        if (dataset == null || !aliases.containsKey(dataset) || !chart.path("questions").isEmpty()) return;
+        for (String axis : OPTIONS.keySet()) {
+            for (var item : chart.path(axis)) {
+                String id = item.path("fieldId").textValue();
+                if (id != null && (!id.startsWith(dataset + "F") || !aliases.containsKey(id))) {
+                    throw new InvalidAnswer("请从所选数据集的字段目录逐字复制 " + axis
+                            + " 的完整 fieldId（包含数据集前缀与 F）。保留已确认的图表、筛选值和素材名称，返回完整方案。");
+                }
+            }
+        }
+    }
 
     static Map<String,Object> sourceAxes(Component c, Dataset ds, Function<String,String> alias) {
         var result = new LinkedHashMap<String,Object>();
@@ -51,6 +109,7 @@ final class NativeChartSpec {
                 "/yAxis",List.of(chart.metrics().getFirst().fieldId())));
         binding.put("dimensions",maps(chart.dimensions()));
         binding.put("metrics",maps(chart.metrics()));
+        if (chart.limit() != null) binding.put("limit", chart.limit());
         if (!chart.filters().isEmpty()) binding.put("filters",maps(chart.filters()));
         return new NativeChange(NativeComponentAdditions.OP,"componentData",null,
                 Map.of("/component","UserView","/innerType",chart.type(),"/name",chart.title(),NativeComponentAdditions.BINDINGS,binding),null,null);
@@ -84,6 +143,11 @@ final class NativeChartSpec {
 
     static void options(Map<?,?> input, Map<String,Object> binding, Function<String,String> field, String type,
                         VisualizationPlanValidator validator, boolean modelResponse) {
+        if (input.containsKey("limit")) {
+            if (!(input.get("limit") instanceof Integer limit) || limit < 1 || limit > 1_000_000 || "indicator".equals(type))
+                throw new InvalidAnswer("/bindings.limit 是 1 到 1000000 的整数行数，指标卡不要设置。");
+            binding.put("limit", limit);
+        }
         if (OPTIONS.keySet().stream().noneMatch(input::containsKey)) return;
         var axisIds = new HashSet<>();
         if (binding.get("axes") instanceof Map<?,?> axes)
@@ -97,18 +161,25 @@ final class NativeChartSpec {
             for (var row : rows) {
                 if (!(row instanceof Map<?,?> entry) || !(entry.get("fieldId") instanceof String ref)) throw invalid();
                 String id = field.apply(ref);
-                if (id == null || !"filters".equals(key) && (!axisIds.contains(id) || !seen.add(id))) throw invalid();
+                if (id == null)
+                    throw new InvalidAnswer("/bindings." + key + " 包含未知字段，请使用所属数据集的 fieldId 别名。");
+                if (!"filters".equals(key) && !axisIds.contains(id))
+                    throw new InvalidAnswer("/bindings." + key + " 中第 " + (converted.size() + 1)
+                            + " 个字段未放入 axes。先在对应轴上绑定字段，再为同一个 fieldId 配置选项。"
+                            + "若该轴放不下多个指标，核对 chartAxisGroups 后选用能容纳它们的图型。");
+                if (!"filters".equals(key) && !seen.add(id))
+                    throw new InvalidAnswer("/bindings." + key + " 对同一 fieldId 重复配置，请合并为一项。");
                 var keys = new HashSet<>(entry.keySet());
                 // Source axis descriptions include a display name. A model may echo that label next
                 // to its authorized field alias; the receipt stores the field identity alone.
                 if (modelResponse && !"filters".equals(key) && keys.remove("name")) {
                     var authorized = validator.field((String)binding.get("datasetId"), id);
                     if (!(entry.get("name") instanceof String name) || !name.equals(authorized.name())) {
-                        throw new InvalidAnswer("The display name does not match the authorized fieldId. Use only the field alias.");
+                        throw new InvalidAnswer("显示名与授权的 fieldId 不匹配，只需使用字段别名。");
                     }
                 }
                 if (!setting.getValue().containsAll(keys)) {
-                    throw new InvalidAnswer("Use only " + new TreeSet<>(setting.getValue()) + " in /bindings." + key + " rows.");
+                    throw new InvalidAnswer("/bindings." + key + " 每项只支持 " + new TreeSet<>(setting.getValue()) + "。");
                 }
                 var mapped = new LinkedHashMap<String,Object>();
                 mapped.put("fieldId",id);
@@ -116,11 +187,15 @@ final class NativeChartSpec {
                     if ("fieldId".equals(property) || !entry.containsKey(property)) continue;
                     Object val = entry.get(property);
                     boolean valid = switch (property) {
+                        case "sort" -> val instanceof String sort && VisualizationPlanValidator.SORTS.contains(sort);
                         case "percentPoints" -> val instanceof Boolean;
                         case "values" -> val instanceof List<?> values && values.size() <= 100 && values.stream().allMatch(String.class::isInstance);
                         default -> val instanceof String;
                     };
-                    if (!valid) throw invalid();
+                    if (!valid && "sort".equals(property))
+                        throw new InvalidAnswer("/bindings." + key + " 的 sort 只能用 asc、desc 或 none。");
+                    if (!valid) throw new InvalidAnswer("/bindings." + key + " 中的 " + property
+                            + " 格式不正确。percentPoints 用布尔值，values 用字符串数组，其余选项用字符串。");
                     mapped.put(property,val);
                 }
                 converted.add(mapped);
@@ -143,6 +218,7 @@ final class NativeChartSpec {
     }
 
     static InvalidAnswer invalid() {
-        return new InvalidAnswer("Use addComponent with the selected native chart's explicit /bindings.axes. Keep dimension dateStyle, metric aggregation/unit/percentPoints and fixed filters in dimensions, metrics and filters. Use only authorized field aliases.");
+        return new InvalidAnswer("用 addComponent 和 /bindings.axes 绑定原生图表。维度时间粒度放在 dimensions，"
+                + "指标聚合、单位与 percentPoints 放在 metrics，固定条件放在 filters。字段只能用授权别名。");
     }
 }

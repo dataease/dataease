@@ -29,6 +29,13 @@ final class NativeVisualEdit {
     private static final Pattern ARRAY_INDEX = Pattern.compile("/(?:0|[1-9][0-9]{0,3})(?=/|$)");
     private static final Pattern SERIES_COLOR = Pattern.compile("(/customAttr/basicStyle/(?:seriesColor|subSeriesColor))/([0-9]{1,4})/color");
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z][A-Za-z0-9_-]{0,63}");
+    private static final String CARD_PICTURE = "/commonBackground/outerImage";
+    private static final String CARD_BORDER = "/commonBackground/innerImage";
+    private static final String CARD_MODE = "/commonBackground/backgroundType";
+    private static final String CARD_ENABLE = "/commonBackground/backgroundImageEnable";
+    private static final Set<String> CARD_PATHS = Set.of(CARD_PICTURE, CARD_BORDER, CARD_MODE, CARD_ENABLE);
+    private static final Set<String> NATIVE_BORDERS = java.util.stream.IntStream.rangeClosed(1, 9)
+            .mapToObj(number -> "board/board_" + number + ".svg").collect(Collectors.toUnmodifiableSet());
     private static final Pattern HEX = Pattern.compile("#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})");
     private static final Pattern RGB = Pattern.compile("rgba?\\(\\s*([0-9]{1,3})\\s*,\\s*([0-9]{1,3})\\s*,\\s*([0-9]{1,3})(?:\\s*,\\s*(0(?:\\.\\d+)?|1(?:\\.0+)?|\\.\\d+))?\\s*\\)");
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -45,7 +52,18 @@ final class NativeVisualEdit {
         boolean rowList() {
             return "rows".equals(kind) || "groupRows".equals(kind);
         }
+        String requirement() {
+            if ("enum".equals(kind) && options != null && !options.isEmpty()) {
+                int limit = Math.min(16, options.size());
+                return "可选值" + (options.size() > limit ? "包括 " : "为 ") + options.subList(0, limit);
+            }
+            if ("number".equals(kind) || "integer".equals(kind))
+                return kind + (min == null ? "" : "，最小值 " + min) + (max == null ? "" : "，最大值 " + max);
+            return kind + ("string".equals(kind) && max != null ? "，长度不超过 " + max.intValue() : "");
+        }
         boolean accepts(Object value) {
+            if (path.endsWith("/innerImage")) return value instanceof String name
+                    && (name.isEmpty() || NATIVE_BORDERS.contains(name));
             return switch (kind) {
                 case "boolean" -> value instanceof Boolean;
                 case "integer", "number" -> value instanceof Number n && Double.isFinite(n.doubleValue())
@@ -55,7 +73,7 @@ final class NativeVisualEdit {
                 case "color" -> color(value);
                 case "colors" -> value instanceof List<?> list && !list.isEmpty() && list.size() <= 64
                         && list.stream().allMatch(NativeVisualEdit::color);
-                case "string" -> plain(value);
+                case "string" -> plain(value) && (max == null || ((String) value).length() <= max);
                 case "richTextSelection" -> NativeRichText.accepts(value);
                 case "areaMappings" -> value instanceof List<?> rows && rows.size() <= 128 && !rows.isEmpty()
                         && rows.stream().allMatch(row -> row instanceof Map<?,?> m && m.keySet().equals(Set.of("name","value"))
@@ -172,6 +190,7 @@ final class NativeVisualEdit {
     private final Map<String, GridItem> grid;
     private final Set<String> denied;
     Function<String,String> materialSelector = name -> { throw NativeMaterialSelection.invalid(); };
+    Map<String, Object> pictureChoices = Map.of();
     final NativeSubjectTemplates subjects;
     private final Map<String,Object> outerParams;
     final NativeCanvasTargets targets;
@@ -369,10 +388,92 @@ final class NativeVisualEdit {
         return open.route() != null && "filters".equals(open.route().specialist());
     }
 
+    private List<Component> batchFilterTargets(NativeFilterSuggestions suggestions) {
+        if (!filterSpecialist() || !VisualizationTaskPlanner.requested(open, "add")) return List.of();
+        return components.values().stream().filter(suggestions::eligible).toList();
+    }
+
+    // Standalone filter edits and append requests share a directory. Candidates are
+    // suggestions only. A replacement is still a complete, validated native set.
+    private boolean standaloneQuery() {
+        if (!filterSpecialist() || open.route().taskPlan() != null || open.plan() != null) return false;
+        return items.values().stream().filter(i -> "VQuery".equals(i.kind()) && writable(i.id())
+                && !denied.contains(i.id()) && i.values() != null).count() == 1;
+    }
+
+    private Set<String> stagedRestrictions(String id) {
+        if (!NativeQueryReuse.added(items.get(id)) || !Boolean.TRUE.equals(components.get(id).hasFixedFilters()))
+            return Set.of();
+        var cell = catalog.getOrDefault(new Target(VIEW, id), Map.of()).get("/customFilter");
+        return cell == null ? Set.of() : NativeFilterTree.fixedFields(cell.current());
+    }
+
+    void checkFilterScope(List<NativeChange> changes, boolean quotedScope, boolean firstProposal) {
+        if (!filterSpecialist()) return;
+        // Never silently remove old fields while adding a new one, including after a
+        // correction to an unrelated part of the reply. Prior plans keep their own scope.
+        if (!quotedScope && open.plan() == null && changes != null) {
+            for (var change : changes) {
+                if (NativeChartBindings.ADD_QUERY.equals(change.op()) && standaloneQuery())
+                    throw new InvalidAnswer("本层已有可编辑查询栏。请核对本轮要求，优先对其 set 并按原顺序保留已有条件，"
+                            + "不要再次添加同一查询栏。确需独立查询栏时请在顶层 filterScopeQuote 逐字引用本轮另建要求。");
+                if ("set".equals(change.op()) && change.values() != null
+                        && change.values().get(NativeChartBindings.CONDITIONS) instanceof List<?> rows
+                        && NativeQueryReuse.replacesFields(items.get(change.id()), rows))
+                    throw new InvalidAnswer("本次设置新增了字段却遗漏了原条件。追加时先按顺序保留各行 {\"index\":原序号}，再添加新行。"
+                            + "确需替换原字段时，在 filterScopeQuote 逐字引用本轮替换要求。");
+            }
+        }
+        // Ask once about missed additions instead of widening a deliberate restriction.
+        if (!firstProposal) return;
+        var suggestions = new NativeFilterSuggestions(open, bindings.sources(), List.copyOf(denied));
+        if (changes == null || changes.isEmpty()) {
+            if (VisualizationTaskPlanner.requested(open, "filters")
+                    && !NativeQueryReuse.pageWideBeforeAdd(items, batchFilterTargets(suggestions)).isEmpty())
+                throw new InvalidAnswer("已有查询仍未覆盖新图。请核对本轮要求，整页可查询时对原查询栏使用 set，"
+                        + "将 pageWideBeforeAdd 中各行扩展为 {\"index\":原序号,\"targets\":\"all\"}，保留其他行。"
+                        + "有明确局部范围时只按授权范围配置，不要重复添加原有条件。");
+            if ((VisualizationTaskPlanner.requested(open, "appendFilters") || changes != null && standaloneQuery())
+                    && !suggestions.appendCandidates(bindings::datasetAlias, bindings::fieldAlias).isEmpty())
+                throw new InvalidAnswer("仍有可用的未选字段。核对本轮请求：若需要查询组件或补充查询条件，未点名字段时请直接从 appendCandidates "
+                        + "选合适的字段，用 set 提出可预览的修改，/conditions 按原序保留每一个 index，再追加新行。"
+                        + "若仅修改某项、点名的条件已经存在或无法绑定，不得擅自添加其他字段，按实际情况说明或澄清。");
+            return;
+        }
+        for (var change : changes) {
+            if (change.values() == null || !(change.values().get(NativeChartBindings.CONDITIONS) instanceof List<?> rows)) continue;
+            for (int i = 0; i < rows.size(); i++) {
+                if (!(rows.get(i) instanceof Map<?, ?> row) || row.containsKey("retainIndex")
+                        || !(row.get("targets") instanceof Map<?, ?> targets) || targets.isEmpty()) continue;
+                if (targets.entrySet().stream().allMatch(e -> e.getKey() instanceof String id
+                        && stagedRestrictions(id).contains(e.getValue())))
+                    throw new InvalidAnswer("/conditions[" + i + "] 的目标图表已将该字段设为固定统计范围。"
+                            + "请核对作者要求的交互字段，移除把固定限制误当成查询项或默认值的行，保留真正要求的条件及作用范围。"
+                            + "只在作者明确要求同时按该字段查询时继续保留。");
+            }
+        }
+        var hints = NativeQueryReuse.pageWideBeforeAdd(items, batchFilterTargets(suggestions));
+        if (hints.isEmpty()) return;
+        for (var change : changes) {
+            if (change.id() == null || !hints.containsKey(change.id()) || change.values() == null
+                    || !(change.values().get(NativeChartBindings.CONDITIONS) instanceof List<?> rows)) continue;
+            for (var row : rows) {
+                if (row instanceof Map<?, ?> kept && kept.get("index") instanceof Integer index
+                        && hints.get(change.id()).contains(index))
+                    throw new InvalidAnswer("原全页条件仍只覆盖旧图。核对本轮范围，如需整页可查询，"
+                            + "将 pageWideBeforeAdd 对应的行改为 {\"index\":原序号,\"targets\":\"all\"}，保留其他改动。"
+                            + "作者明确要求只筛部分图表或不改变绑定时，保持所要求的范围。");
+            }
+        }
+    }
+
     // Send field metadata and native bindings only. No row values, saved defaults or URLs.
     private Map<String,Object> interactionContext(Map<String,Object> data) {
         boolean filters = filterSpecialist();
         var suggestions = new NativeFilterSuggestions(open, bindings.sources(), List.copyOf(denied));
+        var pageWide = NativeQueryReuse.pageWideBeforeAdd(items, batchFilterTargets(suggestions));
+        if (filters && (VisualizationTaskPlanner.requested(open, "appendFilters") || standaloneQuery()))
+            data.put("appendCandidates", suggestions.appendCandidates(bindings::datasetAlias, bindings::fieldAlias));
         var summary = new ArrayList<Map<String,Object>>();
         var sources = new HashSet<String>();
         for (var item : items.values()) {
@@ -385,13 +486,21 @@ final class NativeVisualEdit {
             info.put("kind", item.kind());
             info.put("locked", !writable(item.id()));
             if (component.title() != null) info.put("title", optional(component.title(), 100));
+            if (filters && !query && NativeQueryReuse.added(item)) info.put("addedInBatch", true);
+            if (query && writable(item.id()) && pageWide.containsKey(item.id()))
+                info.put("pageWideBeforeAdd", pageWide.get(item.id()));
             if (!query) {
                 if (bindings.datasetAlias(component.datasetId()) == null) continue;
                 sources.add(component.datasetId());
                 info.put("datasetId", bindings.datasetAlias(component.datasetId()));
                 info.put("chartType", item.chartType());
                 info.put("axes", bindings.sourceAxes(component));
-                if (filters) info.put("filterTarget", suggestions.eligible(component));
+                if (filters) {
+                    info.put("filterTarget", suggestions.eligible(component));
+                    var fixed = stagedRestrictions(item.id()).stream().map(bindings::fieldAlias)
+                            .filter(Objects::nonNull).toList();
+                    if (!fixed.isEmpty()) info.put("fixedFilterFields", fixed);
+                }
             }
             var values = new LinkedHashMap<String,Object>();
             String scope = query ? COMPONENT : VIEW;
@@ -473,13 +582,15 @@ final class NativeVisualEdit {
         }
         if (!filterSpecialist()) return;
         var suggestions = new NativeFilterSuggestions(open, bindings.sources(), List.copyOf(denied));
-        for (var change : proposed) {
+        for (int index = 0; index < proposed.size(); index++) {
+            var change = proposed.get(index);
             boolean addition = NativeChartBindings.ADD_QUERY.equals(change.op());
             response(COMPONENT.equals(change.scope()) && change.values() != null && (addition
                     || "set".equals(change.op()) && change.id() != null && items.containsKey(change.id())
                     && "VQuery".equals(items.get(change.id()).kind()) && change.values().size() == 1)
                     && change.values().get(NativeChartBindings.CONDITIONS) instanceof List<?> rows && !rows.isEmpty(),
-                    "本轮只可新增或设置有完整字段映射的查询组件，请使用 /conditions。");
+                    "changes[" + index + "] 只能用 addQuery 新建查询栏，或 set 已有 VQuery 的 /conditions。"
+                            + "图表只作为条件的 targets，不能再对目标图表写入查询设置。保留有效条件和其他操作。");
             for (var raw : (List<?>) change.values().get(NativeChartBindings.CONDITIONS)) {
                 if (!(raw instanceof Map<?,?> row) || row.containsKey("index")) continue;
                 response(row.get("targets") instanceof Map<?,?> targets && !targets.isEmpty() && targets.keySet().stream()
@@ -549,7 +660,8 @@ final class NativeVisualEdit {
     private Map<String,Object> styleValues(String scope, String id) {
         var values = new LinkedHashMap<String,Object>();
         catalog.getOrDefault(new Target(scope, id), Map.of()).forEach((path, cell) -> {
-            if (VisualizationPresentation.style(cell.field())) values.put(path, cell.current());
+            if (VisualizationPresentation.style(cell.field()) || CARD_PATHS.contains(path))
+                values.put(path, CARD_PICTURE.equals(path) || CARD_BORDER.equals(path) ? null : cell.current());
         });
         return values;
     }
@@ -564,7 +676,12 @@ final class NativeVisualEdit {
         if (!"set".equals(change.path("op").asText()) || !change.path("values").isObject()) return false;
         var permitted = styleValues(scope, id);
         var paths = change.path("values").fieldNames();
-        while (paths.hasNext()) if (!permitted.containsKey(paths.next())) return false;
+        while (paths.hasNext()) {
+            var path = paths.next();
+            if (!permitted.containsKey(path)) return false;
+            if (CARD_PICTURE.equals(path) && !change.path("values").path(path).path("materialName").isTextual())
+                return false;
+        }
         return true;
     }
 
@@ -601,7 +718,13 @@ final class NativeVisualEdit {
                     if (item.values().containsKey(path)) position.put(path, item.values().get(path));
                 info.put("position", position);
             } else if (writable(id)) {
-                info.put(COMPONENT, styleValues(COMPONENT, id));
+                if ("DePageHeader".equals(item.chartType()))
+                    data.put("DePageHeader", "页头用 componentData 的 /propValue/title、caption 修改可见标题、副标题。"
+                            + "pattern 取 landscape 山水、city 城市、flow 流线、geometry 几何，intensity 取 0 到 100，"
+                            + "titleSize 取 40 到 180，night 表示深色。block 为 standard、ribbon 色带、centered 居中，icon 为 bars、trend、compass、none，motion 为 off、glow 柔光、scan 流光，motionPaused 暂停或继续。/style/color0 是强调色，/style/color1 是文字颜色。");
+                var styles = styleValues(COMPONENT, id);
+                if (styles.containsKey(CARD_PICTURE)) data.putAll(pictureChoices);
+                info.put(COMPONENT, styles);
                 info.put(VIEW, styleValues(VIEW, id));
                 if (metricDisplays.containsKey(id)) info.put("metricDisplay", metricDisplays.get(id).description());
                 if (item.colorThreshold() != null) info.put("hasThreshold", item.colorThreshold());
@@ -659,7 +782,7 @@ final class NativeVisualEdit {
             info.put("movable", writable(item.id()) && (!grid.containsKey(item.id()) || grid.get(item.id()).movable()));
             if (accessible) {
                 info.put("kind", item.kind());
-                if ("dataV".equals(open.canvasType()) && NativeScreenLayers.decoration(item.kind())) info.put("decoration", true);
+                if ("dataV".equals(open.canvasType()) && NativeScreenLayers.decoration(item.kind(), item.chartType())) info.put("decoration", true);
                 var display = metricDisplays.get(item.id());
                 if (display != null) info.put("metricDisplay", display.description());
                 var axes = bindings.sourceAxes(component);
@@ -720,6 +843,7 @@ final class NativeVisualEdit {
         }
         data.put("available", available);
         data.put("fields", definitions);
+        if (definitions.stream().anyMatch(field -> CARD_PICTURE.equals(field.path()))) data.putAll(pictureChoices);
         if (!expanded.isEmpty()) data.put("loaded", expanded.stream()
                 .map(r -> new NativeRead(r.scope(), r.id() == null ? null : modelIds.get(r.id()), r.section())).toList());
         if (open.plan() != null && open.plan().changes() != null) {
@@ -860,12 +984,35 @@ final class NativeVisualEdit {
         List<NativeRead> reads = null;
         List<String> questions = List.of(), advice = List.of();
         if (status.equals("propose")) {
-            if ("style".equals(specialist()))
+            if (body.isArray()) body.forEach(NativeVisualEdit::keepInactiveBackground);
+            if ("style".equals(specialist())) {
                 body = VisualizationPresentation.styleChanges(body, this::styleChange, writableChartTitles());
+                for (var change : body) {
+                    if (!COMPONENT.equals(change.path("scope").asText())) continue;
+                    var target = new Target(COMPONENT, nativeId(change.path("id").asText()));
+                    VisualizationPresentation.correctStyleOptions((ObjectNode) change.get("values"),
+                            catalog.get(target).values().stream().map(Cell::field).toList());
+                }
+            }
             response(body.isArray() && !body.isEmpty() && body.size() <= 384, "Provide a nonempty, bounded changes list.");
-            if (filterSpecialist())
-                new NativeFilterSuggestions(open, bindings.sources(), List.copyOf(denied))
-                        .expandAllTargets(body, bindings::datasetAlias, this::dialogueId);
+            var filterOptions = filterSpecialist() ? new NativeFilterSuggestions(open, bindings.sources(), List.copyOf(denied)) : null;
+            if (filterOptions != null) {
+                for (var change : body) {
+                    // In a compound draft the layout specialist owns the final placement.
+                    // Reserving a top row here would move the header before that step even
+                    // sees the original layout. The original instruction is sent to both.
+                    if (NativeChartBindings.ADD_QUERY.equals(change.path("op").asText())
+                            && VisualizationTaskPlanner.requested(open, "arrange")
+                            && change.get("values") instanceof ObjectNode values
+                            && values.path(NativeStructureEdits.PLACEMENT).isTextual())
+                        values.remove(NativeStructureEdits.PLACEMENT);
+                    if (!"set".equals(change.path("op").asText()) || !change.path("id").isTextual()) continue;
+                    var query = items.get(nativeId(change.path("id").asText()));
+                    NativeQueryReuse.normalizeTargetMaps(change.path("values"), query);
+                    NativeQueryReuse.expand(change.path("values").path(NativeChartBindings.CONDITIONS), query, bindings);
+                }
+                filterOptions.expandTargets(body, bindings::datasetAlias, this::dialogueId);
+            }
             var proposed = new ArrayList<NativeChange>();
             String formattedUnit = null;
             // An explicit chart/layer name takes priority regardless of operation order.
@@ -875,7 +1022,8 @@ final class NativeVisualEdit {
                         && (n.path("values").has("/title") || n.path("values").has("/name")))
                     renamed.add(n.path("id").asText());
             }
-            for (JsonNode n : body) {
+            for (int index = 0; index < body.size(); index++) {
+                JsonNode n = body.get(index);
                 if ("formatMetric".equals(n.path("op").asText())) {
                     response(n.size() == (n.has("keepTitle") ? 5 : 4) && VIEW.equals(n.path("scope").asText())
                                     && (!n.has("keepTitle") || n.get("keepTitle").isBoolean()),
@@ -892,7 +1040,20 @@ final class NativeVisualEdit {
                 }
                 if (NativeComponentAdditions.OP.equals(n.path("op").asText())) {
                     response(n.size() == 3, "Use only op, scope and values to add a component.");
-                    proposed.add(translate(JSON.treeToValue(n, NativeChange.class), false));
+                    var addition = JSON.treeToValue(n, NativeChange.class);
+                    try {
+                        proposed.add(translate(addition, false));
+                    } catch (InvalidAnswer invalid) {
+                        String problem = "changes[" + index + "] 新增组件未通过校验。" + invalid.getMessage();
+                        var compatible = additions == null ? List.<String>of() : additions.compatibleCharts(addition, bindings);
+                        if (!compatible.isEmpty()) {
+                            if ("compose".equals(specialist()))
+                                compatible = new VisualizationComposition(additions.directory().get("UserView")).chartLabels(compatible);
+                            problem += " 当前字段、轴和聚合可用的图型包括 " + compatible
+                                    + "。按作者要求的方向与用途优先从中选 /innerType，保留其他正确操作。";
+                        }
+                        throw new InvalidAnswer(problem);
+                    }
                     continue;
                 }
                 if (NativeChartBindings.ADD_QUERY.equals(n.path("op").asText())) {
@@ -910,18 +1071,29 @@ final class NativeVisualEdit {
                 }
                 boolean set = n.path("op").asText().equals("set");
                 response(n.isObject() && n.path("scope").isTextual() && n.path("op").isTextual()
-                        && (pageTarget(n.path("scope").asText()) ? !n.has("id") : n.path("id").isTextual()), "Invalid edit target.");
+                        && (pageTarget(n.path("scope").asText()) ? !n.has("id") : n.path("id").isTextual()),
+                        "changes[" + index + "] 请核对 op、scope 和已有目标 id，页面级操作不带 id。");
                 response(set ? n.path("values").isObject() && n.size() == (n.has("id") ? 4 : 3)
-                        : n.size() == 5 && n.path("relativeTo").isTextual() && n.path("place").isTextual(), "Invalid edit shape.");
+                        : n.size() == 5 && n.path("relativeTo").isTextual() && n.path("place").isTextual(),
+                        "changes[" + index + "] " + (set ? "set 只接受 op、scope、目标 id 和 values 对象，页面级操作省略 id。"
+                                : "重排只接受 op、scope、目标 id、relativeTo 和 place。"));
                 proposed.add(translate(JSON.treeToValue(n, NativeChange.class), false));
             }
-            if (filterSpecialist() && VisualizationTaskPlanner.requested(open, "appendFilters")) {
+            if (filterOptions != null && VisualizationTaskPlanner.requested(open, "appendFilters")) {
                 var queries = items.values().stream().filter(i -> "VQuery".equals(i.kind()) && writable(i.id())
                         && !denied.contains(i.id()) && i.values() != null).toList();
-                proposed.replaceAll(change -> VisualizationTaskPlanner.appendFilters(change, queries));
+                var targets = batchFilterTargets(filterOptions);
+                var pageWide = NativeQueryReuse.pageWideBeforeAdd(items, targets);
+                var chartIds = targets.stream().map(Component::id).collect(Collectors.toSet());
+                proposed.replaceAll(change -> VisualizationTaskPlanner.appendFilters(change, queries, pageWide, chartIds));
+            } else if (filterSpecialist()) {
+                proposed.replaceAll(change -> NativeQueryReuse.merge(change, items.get(change.id())));
             }
             requireInteractionScope(proposed);
             changes = validateChanges(DashboardAdditionGrid.resolveTop(open, proposed), true, layers);
+            if (interactionSpecialist() && VisualizationTaskPlanner.requested(open, "create")
+                    && VisualizationTaskPlanner.requested(open, "link"))
+                changes = VisualizationTaskPlanner.creationLinks(changes, components);
             if (changes.isEmpty() && formattedUnit != null && proposed.size() == 1) {
                 var chart = components.get(proposed.getFirst().id());
                 var message = io.dataease.i18n.Translator.get("i18n_ai_unit_unchanged", chart.title(), formattedUnit);
@@ -1061,10 +1233,15 @@ final class NativeVisualEdit {
                             "Select a different accessible page of the same canvas type for this embedded page.");
                 }
                 Object selectedValue = NativeMaterialSelection.convert(path, entry.getValue(), name -> materials.computeIfAbsent(name,materialSelector), false);
+                if (modelOutput && CARD_BORDER.equals(path)) selectedValue = nativeBorder(selectedValue);
                 if (modelOutput && path.endsWith("/unit") && allowed.containsKey(path + "Language")) {
                     selectedValue = NativeNumberFormat.divisor(selectedValue);
                 }
-                response(cell.field().accepts(selectedValue) || selectedValue != entry.getValue() && NativeMaterialSelection.resolved(selectedValue), "Invalid value for " + path + ". Use its declared type and range.");
+                if (!cell.field().accepts(selectedValue)
+                        && !(selectedValue != entry.getValue() && NativeMaterialSelection.resolved(selectedValue)))
+                    throw new InvalidAnswer(target.scope() + (target.id() == null ? "" : " " + modelIds.get(target.id()))
+                            + " 的 " + path + " 取值无效。该属性要求 " + cell.field().requirement()
+                            + "。请仅修正错误属性，保留其他有效改动。");
                 if (NativeRichText.SELECTION.equals(path))
                     response(NativeRichText.matches(cell.current(), selectedValue),
                             "Select exact editable text. Use its occurrence (starting at 1) when it appears more than once.");
@@ -1085,7 +1262,9 @@ final class NativeVisualEdit {
                         "Grid item " + modelIds.get(change.id()) + " is fixed.");
                 Object value = cell.field().rowList() ? NativeVisualRows.normalize(path, cell.current(), selectedValue)
                         : normalized(selectedValue);
-                response(next.putIfAbsent(path, value) == null, "Set each target field once.");
+                if (next.putIfAbsent(path, value) != null)
+                    throw new InvalidAnswer(change.scope() + (change.id() == null ? "" : " " + modelIds.get(change.id()))
+                            + " 的 " + path + " 写入重复。请合并同一目标的设置，每个属性只保留一个值。");
             }
         }
         var chartSources = new HashMap<String, String>();
@@ -1103,6 +1282,7 @@ final class NativeVisualEdit {
         }
         NativeJumpRules.separate(result);
         bindings.validate(result, chartSources, chartTypes, conditionValues, originalFilters);
+        if (additions != null) additions.validateChangedAxes(result, chartSources, chartTypes);
         NativeMobileLayout.validate(items.values().stream().filter(item -> !removed.contains(item.id())).toList(), result);
         validateGeometry(writes, removed, result, layers, order);
         boolean deferStyle = modelOutput && "compose".equals(specialist()) && VisualizationTaskPlanner.requested(open, "style");
@@ -1110,6 +1290,13 @@ final class NativeVisualEdit {
         // Finish all indexed writes before comparing against the draft and binding the native receipt.
         for (var entry : writes.entrySet()) {
             var cells = catalog.get(entry.getKey());
+            if (modelOutput && COMPONENT.equals(entry.getKey().scope())) {
+                var values = entry.getValue();
+                if (values.containsKey("/propValue/pattern") && !values.containsKey(CARD_PICTURE)
+                        && !values.containsKey(CARD_BORDER) && cells.containsKey(CARD_MODE) && cells.containsKey(CARD_ENABLE)
+                        && "outerImage".equals(cells.get(CARD_MODE).current())) values.putIfAbsent(CARD_ENABLE, false);
+                bindCardBackground(values, cells);
+            }
             normalizeUnitSuffixes(entry.getValue(), cells, modelOutput);
             var paths = entry.getValue().keySet();
             response(!(paths.contains(NativeRichText.SELECTION) && paths.contains(NativeRichText.CONTENT)),
@@ -1132,6 +1319,50 @@ final class NativeVisualEdit {
                     && Objects.equals(normalized(cells.get(field.getKey()).current()), field.getValue()));
         }
         return result.stream().filter(change -> change.values() == null || !change.values().isEmpty()).toList();
+    }
+
+    // A mode switch may contain a redundant null for the other selector. Do not
+    // erase the author's choice or retry the whole edit because of that placeholder.
+    static void keepInactiveBackground(JsonNode change) {
+        if (!"set".equals(change.path("op").asText()) || !COMPONENT.equals(change.path("scope").asText())
+                || !(change.path("values") instanceof ObjectNode values)) return;
+        if (values.path(CARD_PICTURE).path("materialName").isTextual()) {
+            if (values.path(CARD_BORDER).isNull()) values.remove(CARD_BORDER);
+            if (values.path("/commonBackground/innerImageColor").isNull()) values.remove("/commonBackground/innerImageColor");
+        } else if (values.hasNonNull(CARD_BORDER) && values.path(CARD_PICTURE).isNull()) {
+            values.remove(CARD_PICTURE);
+        }
+    }
+
+    // Some models wrap a native border filename like an image selection. Never look it
+    // up as a material. Only an existing board can become a signed border reference.
+    static String nativeBorder(Object value) {
+        if (value instanceof Map<?, ?> item && item.keySet().equals(Set.of("materialName")))
+            value = item.get("materialName");
+        if (value instanceof String name) {
+            if (name.isEmpty() || NATIVE_BORDERS.contains(name)) return name;
+            if (NATIVE_BORDERS.contains("board/" + name)) return "board/" + name;
+        }
+        throw new InvalidAnswer("请用内置边框路径字符串，例如 board/board_3.svg。素材库图片应写在 outerImage。");
+    }
+
+    private static void bindCardBackground(Map<String, Object> values, Map<String, Cell> cells) {
+        boolean picture = NativeMaterialSelection.resolved(values.get(CARD_PICTURE));
+        boolean border = values.get(CARD_BORDER) instanceof String name && !name.isEmpty();
+        if (!picture && !border) return;
+        response(!picture || !border, "背景图片和边框只能同时启用一种。");
+        String mode = picture ? "outerImage" : "innerImage";
+        response(cells.containsKey(CARD_MODE) && cells.containsKey(CARD_ENABLE)
+                && mode.equals(values.getOrDefault(CARD_MODE, mode)), "请检查卡片的背景类型。");
+        // The editor keeps the inactive selection. Switching back must recover the same asset.
+        if (picture) {
+            values.remove(CARD_BORDER);
+            values.remove("/commonBackground/innerImageColor");
+        } else {
+            values.remove(CARD_PICTURE);
+        }
+        values.put(CARD_MODE, mode);
+        values.put(CARD_ENABLE, true);
     }
 
     private static void normalizeUnitSuffixes(Map<String, Object> changes, Map<String, Cell> cells, boolean modelOutput) {
@@ -1241,9 +1472,10 @@ final class NativeVisualEdit {
                         "Screen item " + modelIds.get(id) + " is outside the current design area.");
             }
             if (layers == null || next == null) continue;
-            if (!NativeScreenLayers.decoration(item.kind())) for (var other : after.entrySet()) {
+            if (!NativeScreenLayers.decoration(item.kind(), item.chartType())) for (var other : after.entrySet()) {
                 String sibling = other.getKey();
-                if (NativeScreenLayers.decoration(items.get(sibling).kind()) || layers.allows(id, sibling)) continue;
+                var peer = items.get(sibling);
+                if (NativeScreenLayers.decoration(peer.kind(), peer.chartType()) || layers.allows(id, sibling)) continue;
                 response(NativeScreenLayers.safe(original, before.get(sibling), next, other.getValue()),
                         "大屏组件 " + modelIds.get(id) + " 与 " + modelIds.get(sibling)
                                 + " 会新增内容遮挡。请分开摆放，只有作者明确要求叠放时才提供 overlayPairs。");

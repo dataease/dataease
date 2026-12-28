@@ -30,7 +30,7 @@ record CreationSurface(boolean dashboard, int width, int height, int columns) {
     int gap() { return dashboard ? 0 : screenSize(16, 8); }
     int margin() { return dashboard ? 0 : screenSize(24, 12); }
     int indicatorWidth() { return dashboard ? 168 : screenSize(240, 168); }
-    int chartWidth() { return dashboard ? 260 : screenSize(400, 260); }
+    int chartWidth() { return dashboard ? 260 : screenSize(400, height <= 640 && width <= 840 ? 220 : 260); }
     int indicatorHeight() { return dashboard ? 96 : screenSize(128, 96); }
     int chartHeight() { return dashboard ? 224 : screenSize(260, 180); }
 

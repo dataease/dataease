@@ -392,8 +392,8 @@ function styleSamples(
   return samples
 }
 
-function majority(samples: Sample[], key: (sample: Sample) => string, total = samples.length) {
-  const buckets = new Map<string, Sample[]>()
+function majority<T>(samples: T[], key: (sample: T) => string, total = samples.length) {
+  const buckets = new Map<string, T[]>()
   for (const sample of samples) {
     const value = key(sample)
     const group = buckets.get(value)
@@ -401,6 +401,35 @@ function majority(samples: Sample[], key: (sample: Sample) => string, total = sa
     else buckets.set(value, [sample])
   }
   return [...buckets.values()].find(group => group.length > total / 2)
+}
+
+// A picture belongs to one metric. Only the surrounding typography is shared with its peers.
+export function matchCardTypography(view: ChartObj, siblings: ChartObj[]) {
+  if (view.type !== 'indicator') return
+  const peers = siblings.filter(
+    item => item?.type === 'indicator' && !item.senior?.threshold?.enable
+  )
+  if (peers.length < 2) return
+  const typography = ['color', 'fontSize', 'isBolder', 'isItalic', 'fontFamily']
+  const groups = {
+    'customStyle.text': [...typography, 'hPosition'],
+    'customAttr.indicator': [...typography, 'hPosition', 'suffixColor', 'suffixFontSize'],
+    'customAttr.indicatorName': [...typography, 'show']
+  }
+  for (const [group, fields] of Object.entries(groups)) {
+    for (const field of fields) {
+      const path = group + '.' + field
+      const current: unknown = get(view, path)
+      if (!['boolean', 'string', 'number'].includes(typeof current)) continue
+      const values = peers
+        .map(source => get(source, path))
+        .filter(value => typeof value === typeof current)
+      const [common] = majority(values, String, peers.length) ?? []
+      if (common === undefined || (field === 'show' && !common && !view.customStyle.text?.show))
+        continue
+      set(view, path, common)
+    }
+  }
 }
 
 /** Only properties with the same native visual role vote together within one container. */
@@ -553,15 +582,16 @@ export function inheritAddedChartStyles(
     const view = canvas.canvasViewInfo[target.item.id]
     for (const peer of differences) {
       const [scope, group, control] = peer.path
-      if (peer.scope !== 'view' || scope !== 'customStyle' || peer.manual || peer.comparisonOnly)
-        continue
+      if (peer.scope !== 'view' || peer.manual || peer.comparisonOnly) continue
+      const palette = scope === 'customAttr' && group === 'basicStyle' && control === 'colors'
+      if (!palette && scope !== 'customStyle') continue
       const typography =
         (group === 'text' || group === 'legend') &&
         (peer.fontSize || control === 'color' || control === 'fontWeight')
       const axis =
         ['xAxis', 'yAxis', 'yAxisExt'].includes(group) &&
         ['axisLine', 'axisLabel', 'splitLine'].includes(control)
-      if (!typography && !axis) continue
+      if (!typography && !axis && !palette) continue
       for (const { path, value } of inspectionWrites(peer)) {
         if (typeof get(view, path) === typeof value) set(view, path, value)
       }

@@ -6,6 +6,7 @@ import { useElementSize } from '@vueuse/core'
 import { useI18n } from '@/hooks/web/useI18n'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { useFilter } from '@/hooks/web/useFilter'
+import { changedQueryFilters } from './authoringQueryEdits'
 import { DynamicTimeError } from '@/custom-component/v-query/dynamic-default-time'
 import { FixedTimeError } from '@/custom-component/v-query/fixed-time-value'
 import { pick } from 'lodash-es'
@@ -41,6 +42,7 @@ const props = defineProps<{
   fullPage?: boolean
   requireRendered?: boolean
   waitForChartData?: boolean
+  waitForArtwork?: boolean
   firstRender?: boolean
 }>()
 const emit = defineEmits<{
@@ -104,7 +106,7 @@ function send() {
   active = undefined
   if (props.requireRendered) {
     emit('unavailable', props.canvas)
-    if (props.waitForChartData) hasRendered.value = false
+    if (props.waitForChartData || props.waitForArtwork) hasRendered.value = false
     if (failed.value) {
       retry()
       return
@@ -126,17 +128,18 @@ function sendScene(target: Window, requestId?: number) {
   const chartFilters: NativePreviewScene['chartFilters'] = {}
   const cachedData: NativePreviewScene['cachedData'] = {}
   filterError.value = ''
-  for (const [id, view] of Object.entries(canvasViewInfo)) {
-    // A previous query belongs to a specific existing view and dataset. Newly bound views use their own request.
-    const source = store.canvasViewInfo[id]
-    if (!source?.tableId || String(source.tableId) !== String(view.tableId)) continue
-    const cached = store.canvasViewDataInfo[id]
-    if (cached != null && !props.liveIds?.includes(id)) {
-      cachedData[id] = cached
-      continue
-    }
-    const lastRequest = store.getLastViewRequestInfo(id)
-    try {
+  try {
+    const changedFilters = changedQueryFilters(store, props.canvas, props.canvasType)
+    for (const [id, view] of Object.entries(canvasViewInfo)) {
+      // A previous query belongs to a specific existing view and dataset. Newly bound views use their own request.
+      const source = store.canvasViewInfo[id]
+      if (!source?.tableId || String(source.tableId) !== String(view.tableId)) continue
+      const cached = store.canvasViewDataInfo[id]
+      if (cached != null && !props.liveIds?.includes(id) && !changedFilters.has(id)) {
+        cachedData[id] = cached
+        continue
+      }
+      const lastRequest = store.getLastViewRequestInfo(id)
       const request = pick(lastRequest || {}, [
         'filter',
         'linkageFilters',
@@ -144,23 +147,27 @@ function sendScene(target: Window, requestId?: number) {
         'webParamsFilters',
         'drill'
       ])
+      // A newly selected or cleared query supersedes only this view's query
+      // filter. Keep the editor's linkages, drill and external parameters.
+      if (changedFilters.has(id)) request.filter = changedFilters.get(id)
       request.filter ??= useFilter(
         id,
         false,
         props.canvasType === 'dataV' ? 'canvasDataV' : 'canvas'
       ).filter
       chartFilters[id] = request
-    } catch (error) {
-      if (!(error instanceof FixedTimeError || error instanceof DynamicTimeError)) throw error
-      filterError.value = translate(error.key)
-      emit('failed', props.canvas)
-      active = undefined
-      return
     }
+  } catch (error) {
+    if (!(error instanceof FixedTimeError || error instanceof DynamicTimeError)) throw error
+    filterError.value = translate(error.key)
+    emit('failed', props.canvas)
+    active = undefined
+    return
   }
   const scene: NativePreviewScene = {
     reviewKey: props.reviewKey,
-    waitForChartData: props.waitForChartData,
+    waitForChartData: props.waitForChartData || props.waitForArtwork,
+    waitForArtwork: props.waitForArtwork,
     canvas: { componentData, canvasViewInfo, canvasStyleData },
     canvasId: props.canvasId,
     chartFilters,
@@ -250,6 +257,7 @@ watch(
     () => props.canvasType,
     () => props.requireRendered,
     () => props.waitForChartData,
+    () => props.waitForArtwork,
     () => props.grid?.columns,
     () => props.cell?.width,
     () => props.cell?.height,
