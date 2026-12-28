@@ -504,13 +504,14 @@ public class DatasetDataManage {
         // parser sql params and replace default value
 
         String s = new String(Base64.getDecoder().decode(dto.getSql()));
-        s = provider.replaceComment(s);
+        boolean postgres = !dto.getIsCross() && "pg".equalsIgnoreCase(datasourceSchemaDTO.getType());
+        s = postgres ? provider.replaceComment(s) : SqlUtil.removeSqlComments(s, false);
         var parser = new SqlparserUtils(deadline != null);
         SqlVariableHandleResult sqlResult = parser.handleVariableDefaultValueWithPreparedParams(datasetSQLManage.subPrefixSuffixChar(s), dto.getSqlVariableDetails(), true, true, null, dto.getIsCross(), dsMap, pluginManage, getUserEntity());
         String originSql = sqlResult.getSql();
-        if (deadline != null && !SqlUtil.isSingleReadQuery(originSql)) throw new UnsafePreviewQuery();
+        if (deadline != null && !SqlUtil.isSingleReadQuery(originSql, postgres)) throw new UnsafePreviewQuery();
         try {
-            SqlUtil.checkSql(originSql);
+            SqlUtil.checkSql(originSql, postgres);
         } catch (Exception e) {
             if (deadline != null) throw new UnsafePreviewQuery();
             LogUtil.error(e);
@@ -601,9 +602,17 @@ public class DatasetDataManage {
 
     private <T> T previewQuery(DatasourceRequest request, Function<DatasourceRequest, T> query) {
         // The editor may need a field probe before the final SELECT. Guard both after dialect translation and WITH handling.
+        boolean postgres = !Boolean.TRUE.equals(request.getIsCross()) && request.getDsList().size() == 1
+                && "pg".equalsIgnoreCase(request.getDsList().values().iterator().next().getType());
         if (request.getExecutionDeadline() != null) {
-            if (!SqlUtil.isSingleReadQuery(request.getQuery())) throw new UnsafePreviewQuery();
+            if (!SqlUtil.isSingleReadQuery(request.getQuery(), postgres)) throw new UnsafePreviewQuery();
             checkPreviewDeadline(request.getExecutionDeadline());
+        }
+        try {
+            SqlUtil.checkSql(request.getQuery(), postgres);
+        } catch (Exception invalid) {
+            if (request.getExecutionDeadline() != null) throw new UnsafePreviewQuery();
+            DEException.throwException(Translator.get("i18n_sql_invalid"));
         }
         try {
             return query.apply(request);
