@@ -1,12 +1,9 @@
 package io.dataease.datasource.request;
 
-import java.util.Locale;
-
 import io.dataease.datasource.dao.auto.entity.CoreDeEngine;
+import io.dataease.extensions.datasource.dto.WithSqlFragment;
 import lombok.Data;
-import org.springframework.util.StringUtils;
 
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @Data
@@ -36,22 +33,12 @@ public class EngineRequest {
     }
 
     private String rebuildSqlWithFragment(String sql) {
-        if (!sql.toLowerCase(Locale.ROOT).startsWith("with")) {
-            Matcher matcher = this.WITH_SQL_FRAGMENT.matcher(sql);
-            if (matcher.find()) {
-                String withFragment = matcher.group();
-                if (!StringUtils.isEmpty(withFragment)) {
-                    if (withFragment.length() > 6) {
-                        int lastSelectIndex = withFragment.length() - 6;
-                        sql = sql.replace(withFragment, withFragment.substring(lastSelectIndex));
-                        withFragment = withFragment.substring(0, lastSelectIndex);
-                    }
-
-                    sql = withFragment + " " + sql;
-                    sql = sql.replaceAll(" {2,}", " ");
-                }
-            }
+        String fragment = WithSqlFragment.find(sql);
+        if (fragment != null) {
+            sql = fragment + " " + sql.replace(fragment, "");
+            sql = sql.replaceAll(" {2,}", " ");
         }
+
 
         return sql;
     }

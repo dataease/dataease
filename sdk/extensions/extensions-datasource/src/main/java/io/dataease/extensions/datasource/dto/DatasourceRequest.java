@@ -1,14 +1,10 @@
 package io.dataease.extensions.datasource.dto;
 
-import java.util.Locale;
-
 import lombok.Data;
-import org.springframework.util.StringUtils;
 
 import java.io.Serializable;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @Data
@@ -51,21 +47,10 @@ public class DatasourceRequest implements Serializable {
     }
 
     private String rebuildSqlWithFragment(String sql) {
-        if (!sql.toLowerCase(Locale.ROOT).startsWith("with")) {
-            Matcher matcher = this.WITH_SQL_FRAGMENT.matcher(sql);
-            if (matcher.find()) {
-                String withFragment = matcher.group();
-                if (!StringUtils.isEmpty(withFragment)) {
-                    if (withFragment.length() > 6) {
-                        int lastSelectIndex = withFragment.length() - 6;
-                        sql = sql.replace(withFragment, withFragment.substring(lastSelectIndex));
-                        withFragment = withFragment.substring(0, lastSelectIndex);
-                    }
-
-                    // Consecutive spaces inside quoted names and literals are significant.
-                    sql = withFragment.stripTrailing() + " " + sql;
-                }
-            }
+        String fragment = WithSqlFragment.find(sql);
+        if (fragment != null) {
+            // Consecutive spaces inside quoted names and literals are significant.
+            sql = fragment.stripTrailing() + " " + sql.replace(fragment, "");
         }
 
         return sql;
