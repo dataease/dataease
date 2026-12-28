@@ -4286,6 +4286,8 @@ export default {
     field_index: 'Index',
     field_comment: 'Comment',
     confirm_delete_field: 'Are you sure you want to delete the {0} field? ',
+    doris_field_name_backtick:
+      'Doris target column names cannot contain backticks (`). Rename the target column.',
     msg_field_list_empty_tip:
       'Field list cannot be empty, and data with empty name or field type of UNKNOWN cannot exist, please check',
     next_week: 'Next week',
