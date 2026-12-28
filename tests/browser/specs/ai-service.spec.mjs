@@ -2088,6 +2088,32 @@ test('社区能力隐藏整块组织配置，不请求组织接口，保留两�
   expect(requests.filter((r) => r.path.startsWith('/ai/org-policies'))).toHaveLength(0)
 })
 
+test('社区版默认模型变更与停用确认不显示组织相关文案', async ({ page }) => {
+  state.settings.organizationPolicyAvailable = false
+  await page.reload()
+  const trigger = page.locator('.ai-default-model-select')
+  await trigger.click()
+  await page.getByRole('option', { name: '财务内网模型', exact: true }).click()
+  const dialog = page.locator('.ai-model-default-confirm')
+  await expect(dialog).toContainText('变更系统默认模型？')
+  await expect(dialog).toContainText('影响范围：后续调用与系统任务。')
+  await expect(dialog).toContainText('仅影响后续调用。')
+  await expect(dialog).not.toContainText('组织')
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await trigger.click()
+  await page.getByRole('option', { name: '不设置默认模型', exact: true }).click()
+  await expect(dialog).toContainText('影响范围：后续调用与系统任务。')
+  await expect(dialog).toContainText('不会自动换用其他模型。')
+  await expect(dialog).not.toContainText('组织')
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  const first = page.getByRole('row').filter({ hasText: '通用模型' })
+  await first.locator('.ed-switch').click()
+  const disableDialog = page.locator('.ai-model-disable-confirm')
+  await expect(disableDialog.getByRole('listitem').last()).toHaveText('后续调用与系统任务')
+  await expect(disableDialog).not.toContainText('组织')
+  await disableDialog.getByRole('button', { name: '取消', exact: true }).click()
+})
+
 test('社区历史组织引用不显示为当前使用范围，删除仍明确阻止', async ({ page }) => {
   state.settings.organizationPolicyAvailable = false
   Object.assign(state.models[1], {
