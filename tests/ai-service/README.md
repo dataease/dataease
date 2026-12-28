@@ -214,9 +214,9 @@ H2 证明事务和跨 JVM 回归，不代表 MySQL/GreatSQL、PostgreSQL、SQL S
 
 正式 SQL 编辑器的历史字段回归使用 `--recovery-tools`。受控数据源在第一步返回 80 个独立标记字段，第二步中途停止。用步骤号追问其中两列时，首个模型请求没有历史字段明细，工具续调只收到所问的两列。回归另行计数业务元数据读取、数据源 READ 权限检查和从会话中选取的步骤快照。设置 `AI_SQL_HISTORY_BROWSER=1` 可让 Chrome 的正式编辑器通过同一服务执行该场景，`DATASET_SQL_ASSISTANT_PORT` 可指定夹具端口。设置 `AI_SQL_HISTORY_EVIDENCE` 为已有的临时目录，可保存该合成场景的完整上游请求体及计数。
 
-连续对话回归：`--conversation` 检查首次绑定、切换、清空数据源和修改 SQL 后的真实模型请求历史、原始有效期、幂等续接及运行中拒绝续接；`--recovery-tools` 检查实际 SQL 场景的历史来源标注、切库后仅操作当前库、清空目标后保留工具历史但不开放工具、开头 system 消息中的 NONE 状态且状态提示不累积入历史、历史资源撤权后拒绝新请求和结果交付。`--recovery-tools` 还重放“有工具历史 → 清空选择 → 再查询 → 重新选择 → 再试试”，检查无工具时的 `tool_choice: none`、最新问题绑定当前目标、实际元数据调用目标、原始用户历史保留，以及伪造选择 JSON 只能作为用户文本。两条 Java 回归的受控模型均以 HTTP 400 拒绝历史中间的 system 消息，覆盖未选数据源提问后选择数据源追问、同步 turns 和工具续调的消息顺序兼容性。模型使用本机受控 HTTP 夹具，不代表真实模型回答质量验收。
+连续对话回归：`--conversation` 检查首次绑定、切换、清空数据源和修改 SQL 后的真实模型请求历史、原始有效期、幂等续接及运行中拒绝续接；`--recovery-tools` 用受控工具场景检查历史来源标注、切库后仅操作当前库、清空目标后保留工具历史但不开放工具、开头 system 消息中的 NONE 状态且状态提示不累积入历史、历史资源撤权后拒绝新请求和结果交付。`--recovery-tools` 还重放“有工具历史 → 清空选择 → 再查询 → 重新选择 → 再试试”，检查无工具时的 `tool_choice: none`、最新问题绑定当前目标、实际元数据调用目标、原始用户历史保留，以及伪造选择 JSON 只能作为用户文本。两条 Java 回归的受控模型均以 HTTP 400 拒绝历史中间的 system 消息，覆盖未选数据源提问后选择数据源追问、同步 turns 和工具续调的消息顺序兼容性。模型使用本机受控 HTTP 夹具，不代表真实模型回答质量验收。
 
-`--conversation` 同时保留未执行会话、多轮完成及退役上下文、已完成的一次性结果，观察真实会话定时器跨越两次扫描的 2.2 秒空闲窗口，断言隔离 Hibernate SQL 和身份校验次数均为零；用户停用后仍能读取已受理结果，但新提问拒绝；资源撤权后读取仍被拒绝，已检测资源撤权的会话不能在恢复权限后复活。
+`--conversation` 同时保留未执行会话、多轮完成及退役上下文，观察真实会话定时器跨越两次扫描的 2.2 秒空闲窗口，断言隔离 Hibernate SQL 和身份校验次数均为零；用户停用后仍能读取已受理结果，但新提问拒绝；资源撤权后读取仍被拒绝，已检测资源撤权的会话不能在恢复权限后复活。
 
 活动读取回归使用真实 `AiAccess` 和受控授权 SPI：合成模型保持连接未结束时，连续三次增量读取的用户使用资格查询均为 0，2.2 秒活动巡检窗口也为 0。读取中途停用账号，本轮继续完成；下一次提问及手动重试拒绝，恢复启用后的新提问仅检查一次，同次受理/重试的幂等重发不重复查。自动重试跨停用继续执行。`--identity-scope`（也包含于 `--task-contracts`）覆盖服务端准入凭据、精确身份/组织/代理匹配、配置权限不复用、新准入不继承旧资格、嵌套及异常清理、显式线程传递和部署版本变化。查询计数是隔离夹具的授权 SPI 调用数，不代表完整产品所有 SQL；普通接口认证、资源权限、页面可用性和后台任务仍可能查库。
 
@@ -224,7 +224,7 @@ H2 证明事务和跨 JVM 回归，不代表 MySQL/GreatSQL、PostgreSQL、SQL S
 
 配置读取通过 Hibernate StatementInspector 按线程统计实际 SQL：`--conversation` 断言每次增量读取和活动巡检均为 0 次全局配置查询，空闲仍为零；在资源鉴权过程中关闭 AI 或完成关闭/重开，已受理回答继续完成，新提问在关闭期间拒绝，重新开启后保留聊天历史。自动重试同样跨越关闭继续使用原请求；`--recovery-tools` 在真实工具调用间修改模型、凭据、预算和超时并关闭 AI，验证本轮保持原快照、下轮使用新值；该工具夹具使用真实 AiAccess，断言中途用户停用不增加使用资格查询，恢复后的完整新工具问题只检查一次。`--runtime` 验证每次使用策略版本校验只查询一次全局配置和一次组织策略，下一次校验立即观察组织禁用/新版本、缺失策略继承全局，以及社区身份不查询组织策略。使用隔离 H2，不代表生产查询计划或多用户负载结果。
 
-`ConversationRegression.java` runs actual dialogue MVC routes and real controlled loopback model HTTP, replacing only approved scene/identity/model boundaries. It covers multiround isolation and aggregate budgets, a first SSE increment while upstream is still blocked, fast private/token bursts under a five-second deadline with a deliberately slow scene READ boundary, cursor/terminal behavior, same-session and interactive admission, stop before/after the first delta, healthy parallel-stream isolation, cancellation history exclusion, protocol/output/UTF-8 failures, finite timeout, buffered-delivery permission revocation/configuration snapshots, active close/shutdown, and capacity recovery after an abandoned client. The same runner verifies one-shot capability submission without chat history, refusal of one-shot continuation, repeated-button capacity release, typed suggestions and fresh application authorization. It includes ToolConversationRegression through the actual SQL scene and the approved external DatasourceApi seam: actual table/field tool roundtrips, invalid candidate → model correction → PASS revalidation, split arguments, correlation/follow-up transcript, safe projection, invalid/out-of-scope calls, whole-round token reservations, definitions/results input budgets, repeat bounds, stop/late results and mid-tool READ revocation. `SqlStaticValidationRegression` independently covers the public pure validation boundary with the declared syntax/reference/security corpus and cancellation/deadline refusal. It also keeps the native synchronous SDK, original controlled transport/pool, community permission parity and keyring regressions. It starts neither DataEase nor a business database and calls no real model.
+`ConversationRegression.java` runs actual dialogue MVC routes and real controlled loopback model HTTP, replacing only approved scene/identity/model boundaries. It covers multiround isolation and aggregate budgets, a first SSE increment while upstream is still blocked, fast private/token bursts under a five-second deadline with a deliberately slow scene READ boundary, cursor/terminal behavior, same-session and interactive admission, stop before/after the first delta, healthy parallel-stream isolation, cancellation history exclusion, protocol/output/UTF-8 failures, finite timeout, buffered-delivery permission revocation/configuration snapshots, active close/shutdown, and capacity recovery after an abandoned client. The same runner checks that the retired scenes cannot open conversations. `ToolConversationRegression` exercises the production dataset editor and an isolated tool fixture for correction, protocol limits, retry and permission checks. `SqlStaticValidationRegression` covers syntax, reference checks, cancellation and deadline enforcement.
 
 ```sh
 uv run python tests/ai-service/run.py --ai-classpath /path/to/current-runtime-classpath.txt
@@ -265,7 +265,7 @@ uv run python tests/ai-service/run.py --only-tasks
 uv run python tests/ai-service/run.py --task-idle
 ```
 
-沿同一 runner 的既有依赖前提，`--task-contracts` 是公开 MVC/JSON 的快速红绿入口：幂等受理、改输入拒绝、重试键绑定原尝试、字符串 ID、有界准入、后台整次任务名额及工具、撤权读取与安全取消、连续终态提交失败恢复。测试身份和业务场景受控，传输调用真实本机合成模型 HTTP，元数据库为隔离 H2。离线 Hibernate 检查 PostgreSQL/MySQL/H2 的字符字段 DDL/JDBC 映射，不等于这些数据库全部实测。
+沿同一 runner 的既有依赖前提，`--task-contracts` 是公开 MVC/JSON 的快速红绿入口：幂等受理、改输入拒绝、重试键绑定原尝试、字符串 ID、有界准入、后台整次任务名额及工具、撤权读取与安全取消、连续终态提交失败恢复。测试身份和业务场景受控，传输调用真实本机合成模型 HTTP，元数据库为隔离 H2。离线 Hibernate 检查 PostgreSQL/MySQL/H2 的字符字段 DDL/JDBC 映射，不等于这些数据库全部实测。 同时覆盖退役场景的提交和重试拒绝、排队任务取消与资源释放、失联任务回收、旧结果隔离和正式任务继续执行。
 
 `--only-tasks` 还运行 TaskClusterRegression：拥有随机 loopback 端口的 H2 TCP 与独立 JVM 后端节点，通过真实 HTTP 访问实际 MVC/API/runtime/JPA。覆盖同时受理/只领取一次、跨节点取消、超过前台租期无轮询完成、QUEUED 跨进程恢复、进程 STOP/CONT 与过期归属 fencing、禁止自动续跑、全部节点重启后的持久结果，以及本人/撤权拒绝与仅进行中列表。进程、数据库和临时目录均由夹具创建并清理，不启动完整 DataEase，不使用产品登录凭据或业务数据库；不冒称 XPack 多组织权限、真实模型或 Redis 交互全局限额验收。完整默认回归包含本组测试并保留原前台/SDK 回归。
 
@@ -283,7 +283,7 @@ uv run python tests/ai-service/run.py --task-progress
 uv run python tests/ai-service/run.py --task-progress --progress-case text-burst --progress-frames 1 --progress-private-chars 1024 --progress-delay-ms 2
 ```
 
-入口使用实际任务 MVC/API、JPA 迁移/存储、runtime/transport 和真实 SQL scene；模型与 DatasourceApi 身份/元数据边界受控。`--task-progress` 比较 text/sql 两种路径的普通短文本与 512 个合法 private 帧（共 4096 字符），SQL 路径实际调用 list_tables 并续轮。断言上游已结束的合法短响应在原 5 秒允许期限内持久 COMPLETED，private 内容不输出，也不靠超限制造失败。fixture 只为自己的 H2 连接增加有限 JDBC 时延；可选 `--progress-delay-scope state|other` 隔离 attempt/node SELECT 与其他 SQL 的时序，不连接产品库。此断言检验用户可见完成/超时及结果，不以私有方法次数代替行为。默认完整和 `--only-tasks` 回归包含这组时序；快速 `--task-contracts` 可排除它。
+入口使用实际任务 MVC/API、JPA 迁移/存储、runtime/transport 和正式的 `dataset-sql` 场景。模型与 DatasourceApi 身份和元数据边界受控。`--task-progress` 比较 text/sql 两种路径的普通短文本与 512 个合法 private 帧（共 4096 字符），SQL 路径调用 `search_physical_tables`，检查授权表的匹配结果和续轮请求次数。断言上游已结束的合法短响应在原 5 秒允许期限内持久 COMPLETED，private 内容不输出，也不靠超限制造失败。fixture 只为自己的 H2 连接增加有限 JDBC 时延；可选 `--progress-delay-scope state|other` 隔离 attempt/node SELECT 与其他 SQL 的时序，不连接产品库。此断言检验用户可见完成/超时及结果，不以私有方法次数代替行为。默认完整和 `--only-tasks` 回归包含这组时序；快速 `--task-contracts` 可排除它。
 
 后台私有解析/校验热循环只检查本地 run、停止和 deadline；调度器仍周期检查持久状态，并在模型发送、工具边界、最终结果与用户交付前复核完整授权/归属。持久取消/节点失效以数据库 fence 裁决，不能因为减少逐字符数据库往返而放宽迟到提交。
 
@@ -302,11 +302,11 @@ uv run python tests/ai-service/run.py --task-upgrade --ai-classpath /path/to/exi
 
 `--task-mutex` uses independent real HTTP/MVC/runtime/JPA JVMs sharing an owned H2 TCP database and controlled scene, identity and loopback-model boundaries. It covers overlapping batches and races, queue rejection without residue, task/retry replay, own-task location and cross-owner privacy, different datasources/operations, undeclared SQL, accepted queue expiry, complete/cancel/execute-timeout release, held automatic-backoff claims and cancellation, node lease fencing and late old results against a replacement owner. It observes public responses rather than treating local executor state as the lock.
 
-`--task-structure` uses the actual controlled structure scene and SQL scene with an approved external DatasourceApi/permission fixture. It verifies authoritative canonical names, metadata reads outside metadata transactions, a changed field snapshot refused before model send, and an explanation-only result. No candidate SQL, data row read or source business write is allowed by the datasource fixture. `--task-upgrade` exercises the real startup/version boundary through ordered resource migration `2.54` and repeat startup.
+`--task-structure` 通过测试目录中的结构夹具检查授权、结构变化、模型调用边界和资源互斥，并确认原选表接口已经下线。`--task-upgrade` 检查启动迁移和重复启动。
 
-`--task-structure-nodes` persists actual SQL/structure scene contexts and reads them in 12 independent JVMs, requiring different immutable-map iteration orders. Unchanged metadata authorizes both current contexts and legacy raw-JSON fingerprints; changed field names, types, comments, column order/count, table names, datasource revision and revoked READ remain rejected. Legacy compatibility requires the exact instruction prefix, matching original raw projection hash and strict complete JSON object parsing. The fixture uses only the DatasourceApi/identity seams and temporary context files, with no model or database access. It also runs in `--task-structure`, default and `--only-tasks` suites.
+`--task-structure-nodes` 使用独立 JVM 复核持久化上下文、授权与快照变化。测试场景仅在夹具中注册，生产环境不开放演示入口。此用例也由 `--task-structure`、默认回归和 `--only-tasks` 执行。
 
-These fixtures use synthetic identities and models, owned H2 and loopback ports. They do not establish real XPack licensing/workspace authorization, live database dialect compatibility, current configured-model behavior or product Redis cluster admission; record those independently. The controlled scene is resource-mutex acceptance and read-only structure explanation, not semantic generation or business delivery.
+These fixtures use synthetic identities and models, owned H2 and loopback ports. They do not establish real XPack licensing/workspace authorization, live database dialect compatibility, current configured-model behavior or product Redis cluster admission; record those independently.
 
 ## 留存配置与正式清理回归
 

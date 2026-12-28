@@ -1,11 +1,8 @@
 package io.dataease.ai.tool.datasource;
 
-import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.ai.support.AiPromptResources;
-import io.dataease.ai.tool.AiTool;
-
 import io.dataease.api.ds.DatasourceApi;
 import io.dataease.datasource.provider.DatasourceExecutionVersion;
 import io.dataease.ai.dialect.AiQueryDialect.Execution;
@@ -34,7 +31,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
-/** Shared authorized metadata operations and explicit model tools. No candidate SQL or data rows. */
+/** Shared authorized metadata operations. No candidate SQL or data rows. */
 @Component
 public class AiDatasourceTools {
     public record Resource(String id, String name) { }
@@ -124,23 +121,8 @@ public class AiDatasourceTools {
             }
         }
     }
-    public record Table(String name, String comment) { }
     public record Field(String name, String type, String comment) { }
-    public record TableFields(String table, List<Field> fields) {
-        /** Preserve the canonical projection used by persisted structure snapshots. */
-        public Map<String, Object> projection() {
-            var result = new TreeMap<String, Object>();
-            result.put("table", table);
-            result.put("fields", fields.stream().map(field -> new TreeMap<>(Map.of(
-                    "name", field.name(), "type", field.type(), "comment", field.comment()))).toList());
-            return result;
-        }
-    }
-    public record Selection(Scope datasource, List<String> tables) {
-        public Selection { tables = List.copyOf(tables); }
-    }
-    @org.springframework.beans.factory.annotation.Autowired
-    private io.dataease.datasource.manage.DatasourceSemanticManage semantics;
+    public record TableFields(String table, List<Field> fields) { }
     @org.springframework.beans.factory.annotation.Autowired
     private DatasourceMetadataSource physical;
     protected PhysicalTableCatalog openCatalog(long id) { return physical.openCatalog(id); }
@@ -272,36 +254,10 @@ public class AiDatasourceTools {
         authorize(scope);
         return result;
     }
-    public List<Table> tables(Scope scope) {
-        if (scope.turnCatalog != null)
-            return editorTableLabels(scope).entrySet().stream().map(e -> new Table(e.getKey(), e.getValue())).toList();
-        return authorizedTables(scope).stream().map(table -> new Table(safe(table.getTableName(), 256), safe(table.getName(), 512))).toList();
-    }
     Map<String, String> editorTableLabels(Scope scope) {
         var catalog = directory(scope);
         return catalog.systemNamespace() ? Map.of() : catalog.labels();
     }
-    /** Preserve validator semantics: absent exact table is null; ambiguous case is an empty list. */
-    public List<String> validationFields(Scope scope, String table, Runnable active) {
-        active.run();
-        var tables = authorizedTables(scope);
-        active.run();
-        if (tables.stream().noneMatch(value -> Objects.equals(table, value.getTableName()))) {
-            if (tables.stream().anyMatch(value -> table.equalsIgnoreCase(value.getTableName()))) return List.of();
-            return null;
-        }
-        // authorizedTables already rechecked authority after metadata IO.
-        var fields = datasources.getTableField(new DatasetTableFieldRequest(Long.valueOf(scope.resourceId()), table));
-        active.run();
-        authorize(scope);
-        if (fields == null) throw AiErrors.error("upstream_failed");
-        if (fields.size() > 256) throw AiErrors.error("tool_result_limit");
-        return fields.stream().map(field -> safe(field.getOriginName() == null ? field.getName() : field.getOriginName(), 256)).toList();
-    }
-    public TableFields fields(Scope scope, String table) {
-        return fields(scope, table, false);
-    }
-
     public TableFields editorFields(Scope scope, String reference) {
         var catalog = directory(scope);
         if (catalog.systemNamespace()) return null;
@@ -369,42 +325,6 @@ public class AiDatasourceTools {
         return new TableFields(table, fields.stream().map(field -> new Field(
                 safe(field.getOriginName() == null ? field.getName() : field.getOriginName(), 256),
                 safe(nativeType && field.getFieldType() != null && !field.getFieldType().isBlank() ? field.getFieldType() : field.getType(), 128), safe(field.getName(), 512))).toList());
-    }
-    public String structures(Selection selection, Runnable active) {
-        if (selection.tables().isEmpty() || selection.tables().size() > 32) throw AiErrors.error("invalid");
-        var result = new TreeMap<String, String>();
-        for (String name : selection.tables()) {
-            active.run();
-            result.put(name, AiToolProtocol.result(fields(selection.datasource(), name).projection()));
-            active.run();
-        }
-        return AiToolProtocol.result(result);
-    }
-    public AiTool<Scope> listTables() {
-        return new AiTool<>(AiTool.readOnly("tools/datasource.md", "list_tables"),
-                (scope, arguments, active, deadline) -> AiToolProtocol.result(Map.of("tables", tables(scope))));
-    }
-    private Object semanticFields(Scope scope, String table) {
-        var physical = fields(scope, table);
-        if (semantics == null) return physical;
-        var selected = semantics.list(Long.valueOf(scope.resourceId())).tables().stream()
-                .filter(value -> value.active() && value.available() && table.equals(value.tableName()))
-                .findFirst();
-        if (selected.isEmpty()) return physical;
-        var names = physical.fields().stream().map(Field::name).collect(java.util.stream.Collectors.toSet());
-        var meanings = semantics.detail(Long.valueOf(scope.resourceId()), selected.get().id()).fields().stream()
-                .filter(value -> names.contains(value.fieldName())).toList();
-        authorize(scope);
-        return Map.of("structure", physical, "fieldSemantics", meanings);
-    }
-
-    public AiTool<Scope> getTableFields() {
-        return new AiTool<>(AiTool.readOnly("tools/datasource.md", "get_table_fields", "table"),
-                (scope, arguments, active, deadline) -> AiToolProtocol.result(semanticFields(scope, arguments.get("table"))));
-    }
-    public AiTool<Selection> inspectStructure() {
-        return new AiTool<>(AiTool.readOnly("tools/datasource.md", "inspect_structure"),
-                (selection, arguments, active, deadline) -> structures(selection, active));
     }
     private String safe(String value, int limit) {
         if (value == null) return "";

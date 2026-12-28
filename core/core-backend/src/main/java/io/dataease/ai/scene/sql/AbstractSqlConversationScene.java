@@ -3,7 +3,6 @@ package io.dataease.ai.scene.sql;
 import io.dataease.ai.engine.conversation.AiConversationScene;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
 import io.dataease.ai.support.AiErrors;
-import io.dataease.ai.support.AiPromptResources;
 import io.dataease.ai.tool.AiTool;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.api.ai.conversation.AiConversationDtos;
@@ -61,9 +60,7 @@ abstract class AbstractSqlConversationScene implements AiConversationScene {
         if (resourceId.isBlank()) return new Context("", "", "unbound", unboundInstruction(sql));
         return boundContext(metadata.resolve(resourceId), sql, isCross);
     }
-    protected String unboundInstruction(String sql) {
-        return AiPromptResources.section("sql-demo.md", "unselected").formatted(sql);
-    }
+    protected abstract String unboundInstruction(String sql);
     protected abstract Context boundContext(AiDatasourceTools.Datasource resource, String sql, boolean isCross);
     protected abstract String proposalStatus();
 

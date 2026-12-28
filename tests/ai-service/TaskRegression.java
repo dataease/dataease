@@ -2,7 +2,10 @@ package io.dataease.ai;
 
 import io.dataease.ai.audit.AiAuditManage;
 import io.dataease.ai.configuration.AiConfigurationManage;
+import io.dataease.ai.dao.entity.CoreAiTask;
+import io.dataease.ai.dao.entity.CoreAiTaskAttempt;
 import io.dataease.ai.dao.entity.CoreAiTaskNode;
+import io.dataease.ai.dao.entity.CoreAiTaskResource;
 import io.dataease.ai.engine.conversation.AiConversationManage;
 import io.dataease.ai.engine.conversation.AiConversationScene;
 import io.dataease.ai.engine.runtime.AiRuntimeManage;
@@ -54,6 +57,65 @@ public final class TaskRegression {
         var input = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(template);
         input.put("submissionKey", key).put("sql", "budget fixture").put("text", key);
         return json.readTree(mvc.perform(post("/ai/tasks").contentType("application/json").content(json.writeValueAsBytes(input))).andReturn().getResponse().getContentAsString());
+    }
+
+    private static String seedRetiredTask(EntityManager em, PlatformTransactionManager manager, org.springframework.test.web.servlet.MockMvc mvc,
+                                          ObjectMapper json, String request, String scene, String state) throws Exception {
+        String key = "retired-" + state;
+        String current = request.replace("same-submit", key);
+        String legacy = current.replace("dataset-sql", scene);
+        try {
+            mvc.perform(post("/ai/tasks").contentType("application/json").content(legacy));
+            throw new AssertionError("retired scene accepted: " + scene);
+        } catch (jakarta.servlet.ServletException expected) {
+            if (!(expected.getCause() instanceof io.dataease.ai.support.AiErrors.Failure failure)
+                    || !"i18n_ai_operation_unavailable".equals(failure.getMessageKey())) throw expected;
+        }
+        // Seed pre-upgrade inputs before the scheduler starts, keeping the real owner and task/attempt bindings.
+        var accepted = json.readTree(mvc.perform(post("/ai/tasks").contentType("application/json").content(current)).andReturn().getResponse().getContentAsString());
+        long id = accepted.path("taskId").asLong();
+        new org.springframework.transaction.support.TransactionTemplate(manager).executeWithoutResult(status -> {
+            var task = em.find(CoreAiTask.class, id);
+            task.setInputJson(task.getInputJson().replace("dataset-sql", scene));
+            var attempt = em.find(CoreAiTaskAttempt.class, task.getCurrentAttemptId());
+            attempt.setStatus(state);
+            if ("COMPLETED".equals(state)) {
+                attempt.setFinishedAt(System.currentTimeMillis());
+                attempt.setDeliveryExpiresAt(attempt.getFinishedAt() + AiTaskManage.DELIVERY_MILLIS);
+                attempt.setResultJson("{\"text\":\"private historic result\"}");
+                return;
+            }
+            if ("RUNNING".equals(state)) {
+                var node = new CoreAiTaskNode();
+                node.setId(key); node.setHeartbeatAt(System.currentTimeMillis() - 60000); em.persist(node);
+                attempt.setNodeId(key); attempt.setFence(key); attempt.setStartedAt(node.getHeartbeatAt());
+            }
+            var claim = new CoreAiTaskResource();
+            claim.setResourceKey(key); claim.setTaskId(id); claim.setAttemptId(attempt.getId()); em.persist(claim);
+        });
+        return "/ai/tasks/" + id;
+    }
+
+    private static void verifyRetiredTask(EntityManager em, org.springframework.test.web.servlet.MockMvc mvc,
+                                          ObjectMapper json, String path, String state) throws Exception {
+        var status = await(mvc, json, path, state);
+        if (!status.path("resourceName").isNull() || !status.path("resourceId").isNull()
+                || !status.path("result").isNull() || status.path("retryEligible").asBoolean(true))
+            throw new AssertionError("only the owner's safe status may be returned: " + status);
+        long attemptId = status.path("attemptId").asLong();
+        var attempt = em.find(CoreAiTaskAttempt.class, attemptId);
+        if (attempt.getFence() != null || !em.createQuery("select r.resourceKey from CoreAiTaskResource r where r.attemptId=:attempt")
+                .setParameter("attempt", attemptId).getResultList().isEmpty()) throw new AssertionError("retired task retained a claim");
+        if ("COMPLETED".equals(state) && !attempt.getResultJson().contains("private historic result"))
+            throw new AssertionError("retiring a scene must preserve existing delivery records");
+        try {
+            mvc.perform(post(path + "/retry").contentType("application/json").content(json.writeValueAsBytes(
+                    Map.of("retryKey", "retired-retry", "expectedAttemptId", attemptId))));
+            throw new AssertionError("retired task allowed retry");
+        } catch (jakarta.servlet.ServletException expected) {
+            if (!(expected.getCause() instanceof io.dataease.ai.support.AiErrors.Failure failure)
+                    || !"i18n_ai_retry_unavailable".equals(failure.getMessageKey())) throw expected;
+        }
     }
 
     @RestController
@@ -118,7 +180,7 @@ public final class TaskRegression {
         beans.addBean("fixture-relation", businessScene("fixture-relation"));
         beans.addBean("fixture-semantic", businessScene("fixture-semantic"));
         beans.addBean("scene", new AiConversationScene() {
-            public String code() { return "sql"; }
+            public String code() { return "dataset-sql"; }
             public List<Resource> resources() { return List.of(); }
             public Context resolve(String id, String input) { return new Context(id, "fixture", "v1", input); }
             public void authorize(Context context) {
@@ -205,7 +267,7 @@ public final class TaskRegression {
         var mvc = MockMvcBuilders.standaloneSetup(new AiTaskServer(tasks), new io.dataease.ai.server.AiAuditServer(audit)).build();
         var businessMvc = MockMvcBuilders.standaloneSetup(new BusinessTasks(tasks))
                 .addFilters(new io.dataease.filter.RequestIdFilter(), new io.dataease.ai.audit.AiDiagnosticRequest()).build();
-        String request = "{\"submissionKey\":\"same-submit\",\"scene\":\"sql\",\"capability\":\"sql.assist\",\"resourceId\":\"11\",\"editorId\":\"editor\",\"sql\":\"select 1\",\"text\":\"explain\"}";
+        String request = "{\"submissionKey\":\"same-submit\",\"scene\":\"dataset-sql\",\"capability\":\"dataset-sql.assist\",\"resourceId\":\"11\",\"editorId\":\"editor\",\"sql\":\"select 1\",\"text\":\"explain\"}";
         var first = mvc.perform(post("/ai/tasks").contentType("application/json").content(request)).andReturn().getResponse();
         if (first.getStatus() != 200) throw new AssertionError("task accepted");
         var a = json.readTree(first.getContentAsString());
@@ -367,6 +429,12 @@ public final class TaskRegression {
             if (json.readTree(mvc.perform(get("/ai/tasks")).andReturn().getResponse().getContentAsString()).size() != 2) {
                 throw new AssertionError("business tasks do not enter the conversation task list");
             }
+            var queuedDemo = seedRetiredTask(em, manager, mvc, json, request, "structure-mutex", "QUEUED");
+            var runningDemo = seedRetiredTask(em, manager, mvc, json, request, "sql", "RUNNING");
+            var completedDemo = seedRetiredTask(em, manager, mvc, json, request, "sql", "COMPLETED");
+            if (json.readTree(mvc.perform(get("/ai/tasks")).andReturn().getResponse().getContentAsString()).size() != 4)
+                throw new AssertionError("retired tasks must not block listing the owner's active tasks");
+            verifyRetiredTask(em, mvc, json, completedDemo, "COMPLETED");
             budget(configMvc, json, 2);
             var held = submitBudgetTask(mvc, json, request, "budget-accepted");
             var legacy = submitBudgetTask(mvc, json, request, "budget-legacy");
@@ -383,6 +451,8 @@ public final class TaskRegression {
             budget(configMvc, json, 1);
             var small = submitBudgetTask(mvc, json, request, "budget-new");
             tasks.start();
+            verifyRetiredTask(em, mvc, json, queuedDemo, "CANCELLED");
+            verifyRetiredTask(em, mvc, json, runningDemo, "INTERRUPTED");
             await(mvc, json, "/ai/tasks/" + held.path("taskId").asText(), "COMPLETED");
             await(mvc, json, "/ai/tasks/" + legacy.path("taskId").asText(), "COMPLETED");
             String smallPath = "/ai/tasks/" + small.path("taskId").asText();
@@ -451,7 +521,7 @@ public final class TaskRegression {
                 if (!"COMPLETED".equals(done.path("status").asText()) || !"durable answer".equals(done.path("result").path("text").asText())
                         || !"task-model-v1".equals(done.path("modelIdentifier").asText())) throw new AssertionError("detached durable completion with a pinned model and a background slot: " + done);
             }
-            var origin = json.readTree(chatMvc.perform(post("/ai/conversations").contentType("application/json").content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"editor\",\"sql\":\"select 1\"}")).andReturn().getResponse().getContentAsString());
+            var origin = json.readTree(chatMvc.perform(post("/ai/conversations").contentType("application/json").content("{\"scene\":\"dataset-sql\",\"resourceId\":\"11\",\"editorId\":\"editor\",\"sql\":\"select 1\"}")).andReturn().getResponse().getContentAsString());
             String originRequest = request.replace("same-submit", "origin-task").replace("\"text\":\"explain\"", "\"text\":\"background-question\",\"origin\":{\"sessionId\":\"" + origin.path("sessionId").asText() + "\",\"contextVersion\":\"" + origin.path("contextVersion").asText() + "\"}");
             var linked = json.readTree(mvc.perform(post("/ai/tasks").contentType("application/json").content(originRequest)).andReturn().getResponse().getContentAsString());
             String linkedPath = "/ai/tasks/" + linked.path("taskId").asText();

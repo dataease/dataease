@@ -53,7 +53,7 @@
 
 数据集 SQL 和计算字段助手共用回答面板。阅读最新回答时，面板随正文和工具结果的增量展示自动滚动。向上翻阅、定位到原问题或展开步骤详情时，面板保留阅读位置。滚回最新回答末尾，或发起新一轮提问或重答时，面板恢复跟随。
 
-SQL 和计算字段编辑器按事件序号展示模型正文与实际工具步骤。模型可以直接解释、追问，也可以在工具前后说明依据。正文按现有安全 Markdown 规则渲染，代码示例即使与建议相同也可单独复制。示例可能未经校验。复制正文只写剪贴板，正式建议的编号、状态和应用操作由工具结果决定。工具详情沿用各场景的可见字段，SQL 步骤省略上游调用标识和原始参数。推理字段留在用户回答之外。前台会话遮盖正文中原样回显的模型连接密钥。连续正文跨增量片段或模型请求时仍需遮盖。通用 SQL 会话会拼接工具前后的正文，遮盖范围也跨越这些工具步骤。工具参数解码后含该密钥时，在执行和展示前拒绝。
+SQL 和计算字段编辑器按事件序号展示模型正文与实际工具步骤。模型可以直接解释、追问，也可以在工具前后说明依据。正文按现有安全 Markdown 规则渲染，代码示例即使与建议相同也可单独复制。示例可能未经校验。复制正文只写剪贴板，正式建议的编号、状态和应用操作由工具结果决定。工具详情沿用各场景的可见字段，SQL 步骤省略上游调用标识和原始参数。推理字段留在用户回答之外。前台会话遮盖正文中原样回显的模型连接密钥。连续正文跨增量片段或模型请求时仍需遮盖。工具参数解码后含该密钥时，在执行和展示前拒绝。
 
 模型用 `propose_sql` 或 `propose_calc_field` 交付正式建议。需求明确时直接提交，正文解释卡片实际采用的写法和工具返回的校验状态。若另一种处理方式会改变业务结果，先说明差异，作者选定后再提交相应版本。
 
@@ -122,11 +122,11 @@ SQL 追问选取相关字段。计算字段追问返回原步骤提交的公式�
 
 ## 前台提问的受理与排队
 
-受理新问题、一次性辅助请求、同步 `POST /turns` 或手动重试时，服务端重新检查当前用户启用状态、AI 使用资格、全局开关及适用的组织策略，固定模型、凭据、输入输出限额、超时、恢复及审计配置。本轮模型请求、自动重试和工具续调使用同一快照。模型编辑、AI 停用或重新启用都不影响已受理的执行。幂等重发只核对原执行。
+受理新问题、同步 `POST /turns` 或手动重试时，服务端重新检查当前用户启用状态、AI 使用资格、全局开关及适用的组织策略，固定模型、凭据、输入输出限额、超时、恢复及审计配置。本轮模型请求、自动重试和工具续调使用同一快照。模型编辑、AI 停用或重新启用都不影响已受理的执行。幂等重发只核对原执行。
 
 前台增量读取、结果应用和活动巡检不再查询用户启用状态、AI 设置、组织策略或模型配置。打开新上下文、查看资源列表以及在原会话中继续提问时，仍需检查当前使用资格。
 
-服务端每秒按内存中的有效期清理过期会话。只有存在活动执行的会话才继续检查执行期限、读取租约、当前身份和资源权限。空闲会话、已退役上下文和已完成的一次性结果在扫描中无需查库。
+服务端每秒按内存中的有效期清理过期会话。只有存在活动执行的会话才继续检查执行期限、读取租约、当前身份和资源权限。空闲会话和已退役上下文在扫描中无需查库。
 
 HTTP 请求的身份或组织不匹配、部署模式变化或资源撤权时，服务端拒绝访问或清理会话。空闲期间的变化在下一次受保护操作时检查。账号中途停用时，已受理的前台回答继续执行，下一次提问或手动重试会被拒绝。登录认证、停止、关闭、超时和客户端租约丢失的处理规则保持不变。
 
@@ -385,7 +385,7 @@ SQL 建议、手动运行追问和计算字段共用[预览异常分类](../../c
 
 若单源 SQL 省略了已配置的限定名，且在确认目标表之前发生数据源连接失败或超时，工具返回 `INVALID / namespace` 和 `expectedTableReference`，并在 `reason` 中保留 `CONNECTION` 或 `TIMEOUT`。这表示核对未完成，不能据此判定表名错误或越权。该建议不可应用。[预览与错误分类](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlValidation.java)
 
-通用 `sql` 场景注册了另一个同名工具，使用静态校验器的 `PASS` 作为可应用条件。[建议核对](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlProposal.java) · [依据提取](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlEvidence.java) · [通用 SQL 工具定义](../../core/core-backend/src/main/java/io/dataease/ai/tool/sql/AiSqlTools.java)
+[建议核对](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlProposal.java) · [依据提取](../../core/core-backend/src/main/java/io/dataease/ai/scene/sql/DatasetSqlEvidence.java)
 
 只读工具返回 `INVALID` 且无需保留失败候选时，模型可补充依据，用新调用编号重提。例如先检索超出本轮范围的表，再按相同参数申请读取。限定名有误或省略后无法确认目标表时，工具提供按当前方言逐段引用的 `expectedTableReference`。服务端按新证据重新校验。
 
@@ -496,10 +496,10 @@ ai/
 │   ├── calc/          # 计算字段引用绑定、访问范围与数据集预览
 │   ├── datasource/    # 数据源表关联发现与语义补全
 │   ├── sql/           # SQL 上下文、工具选择与建议结果
-│   └── structure/     # 受控结构说明、结构快照与资源互斥验收
+│   └── visualization/ # 可视化制作与解读
 ├── tool/
-│   ├── datasource/    # 授权元数据读取、表/字段及选中结构工具
-│   └── sql/           # SQL 静态校验与建议工具、校验器生命周期
+│   ├── datasource/    # 授权数据源目录、物理表与字段读取
+│   └── sql/           # 计算字段画布使用的 SQL 列投影校验
 ├── configuration/    # AI 设置、模型配置、发现与连接测试
 ├── security/
 │   ├── identity/      # 身份、部署许可与后台身份作用域
@@ -631,14 +631,11 @@ SDK 的 `AiOwnerContext` 统一位于 `sdk/common/src/main/java/io/dataease/ai/s
 
 `AiTool<C>` 将工具定义、参数名、重试安全声明和执行实现绑定在一起，`C` 是服务端准备的类型化资源范围，不来自模型参数。工具执行统一检查参数形状、取消与截止时间；模型协议、累计预算、恢复、事件和审计仍由共享引擎负责。工具模块不依赖 `AiConversationScene` 或会话历史，也不从客户端接收身份和模型配置。
 
-- `AiDatasourceTools` 提供经过既有 DE 权限链校验的资源列表、数据源版本、表和字段投影，并提供 `list_tables`、`get_table_fields`、`inspect_structure` 工具。SQL 与结构场景共用同一模块；内部直接使用类型化数据，不通过调用另一个场景并解析工具 JSON 复用能力。
-- `AiSqlTools` 提供 `validate_sql` 和 `propose_sql`，共用 `tool/sql/AiSqlStaticValidator`。解析线程池由该 Spring Bean 管理并在销毁时关闭，不再由 SQL 场景持有。
-- SQL 场景明确选择表、字段、校验及建议工具；未绑定数据源时不开放工具。结构场景只开放 `inspect_structure`，传入服务端绑定的选中表范围，保留结构指纹、历史快照兼容和资源互斥规则。
-- `propose_sql` 负责返回静态校验结论；只有 PASS 才形成可应用建议、原编辑器及草稿版本绑定、确认应用等规则继续由 SQL 场景和既有应用入口负责。
+- `AiDatasourceTools` 负责授权数据源、版本、物理表目录与字段投影。各场景按需组合读取工具。
+- `AiDatasetSqlScene` 组织检索、方言参考和建议工具。核对表与字段引用后按编辑器规则校验并交付建议。
+- `AiCalcFieldScene` 负责计算字段的公式建议和画布校验。两个编辑器的工具定义、输入和结果按场景分别处理。
 
-工具存在或可注入不表示模型有权调用。引擎仍以 `scene.tools(context)` 的允许集合验证模型请求；scene 的执行分派只能选择该场景组合的工具，工具中的资源操作继续复核真实权限和版本。新增场景可复用现有工具，但必须准备自己的可信范围及授权，不能直接开放全部 Spring Bean 或绕过共享执行生命周期。
-
-工具提取保留了原有工具名称、参数和持久任务上下文格式。`inspect_structure` 仍使用原有物理结构投影计算指纹，旧任务可继续校验。后端运行前重新构建当前源码以加载新的工具 Bean；SQL 校验器旧路径的内部 Java 使用方需要更新 import。
+引擎以 `scene.tools(context)` 的允许集合验证模型请求。工具中的资源操作继续复核真实权限和版本。新增场景须准备自己的可信范围及授权。
 
 ## 数据源表关联与语义后台任务
 
@@ -685,19 +682,19 @@ execution, the UI drains missing events before showing it as complete. Timeout,
 unsupported capability, malformed response and permission failures use the
 existing safe error translations.
 
-通用 SQL 会话通过服务端上下文支持连续对话：普通追问复用当前会话；选择、切换或清空数据源，以及修改 SQL 草稿时，通过 `POST /ai/conversations` 的可选 `previousSessionId` 由后端续接已完成的文本/工具历史，并更新执行上下文快照。历史消息按范围记录原数据源，系统提示区分历史来源与当前目标；在开头唯一的 system 消息中提供本轮权威选择状态（NONE/SELECTED），明确对应本次请求的最新用户问题，短追问以此解释。普通流式、同步 turns 与工具调用均不在历史消息中间追加 system 消息，兼容要求 system 只能位于开头的模型接口。续接后的最新 user 消息使用服务端生成的 JSON 将 `currentTarget` 与原始 `userMessage` 绑定；模型按该状态解释短追问，重新读取请求需调用当前允许的工具，不能用旧回答声称已重新查询。用户输入始终作为字符串转义，不能覆盖服务端选择；完成历史仍保存用户原文，手动重试保留原任务请求快照。工具协议没有当前可用工具时显式发送 `tool_choice: none`，避免模型从历史工具消息推断仍可调用；后端继续拒绝任何未授权工具。该提示仅属于当前请求，不写入完成历史或改变历史范围索引；旧表信息不能被当成当前库的元数据或访问授权。工具定义、实际执行和新结果仅绑定当前目标；清空数据源后不提供资源工具，但保留工具调用及结果历史用于纯对话。旧结果仍绑定原目标，客户端不上传或拼装历史。续接必须同身份、同编辑器、同场景，来源未关闭、未过期、未退役且没有正在执行的请求。当前范围和历史涉及的资源范围在模型、工具及交付边界重新鉴权，重复资源范围合并检查，退役快照的旧结果及重试也保留历史资源鉴权信息；历史资源撤权或版本失效时拒绝继续使用并清理会话，不能通过切库绕过。身份/组织变化和显式结束仍清理会话，单次辅助按钮不参与聊天历史。续接保留原过期时间和累计轮次，不借更新目标延长会话或绕过轮次限制。需要独立会话的业务入口显式不传 `previousSessionId`；数据源变化本身不自动定义会话边界。旧客户端不传该字段时沿用原 Open 行为，新前端须配套新 SDK/后端；未改动 XPack 契约或实现。
+`POST /ai/conversations` 接受 `dataset-sql`、`dataset-calc-field`、`visualization-design` 和 `visualization-read`。资源列表沿用 SQL 编辑器的数据源可见范围。编辑器发起执行前须绑定[编辑器会话](#编辑器会话)。续接请求使用 `previousSessionId`，服务端校验身份、编辑器、场景、原会话和资源范围，已受理的任务保留各自的输入快照。
 
-## 共享 SQL 辅助能力与结果应用
+## SQL 建议与应用
 
-`AiConversationScene` is the registered business boundary: `capability`, `resolve`, `authorize`, `tools(context)`, `execute` and `result` select reusable tools and retain authorized SQL context and typed result semantics. Metadata and validation implementations live in `tool/datasource` and `tool/sql`. These business operations do not require chat history or a polling lease; execution owners must perform their own identity/configuration checks and supply cancellation/deadline guards. The conversation HTTP execution lifecycle remains foreground and process-local. The persistent task owner supplies its own durable identity and lifecycle rather than extending this foreground lease.
+未选择数据源时可以解释草稿。读取实际结构和生成正式建议需要先绑定数据源。正式 SQL 建议由 `dataset-sql` 场景的 `propose_sql` 工具交付，执行事件通过 `result` 和 `suggestions` 携带建议及校验状态。正文中的 SQL 示例没有应用资格。详情见 [SQL 建议的交付条件](#sql-建议的交付条件)。
 
-Clients can request one-shot SQL assistance through `POST /ai/conversations/capabilities/sql.assist` with `scene`, `resourceId`, `editorId`, `sql` and `text`. No conversation ID or client identity is accepted. Its returned execution includes the bound `context`; the same JSON event/stop endpoints deliver actual model and tool increments. A one-shot activity never commits chat history and refuses follow-up turns. Finished one-shot activities release interactive capacity. At most ten terminal one-shot results per identity are retained, within the shared 200-activity/30-minute envelope; new admissions may evict the oldest terminal one-shot results. Running one-shot activities still count toward the existing four foreground activities per identity. These temporary results are not a background task/history service.
+生成建议不会自动修改或保存草稿。应用前通过 `POST /ai/conversations/{id}/executions/{execution}/check-application` 复核归属、权限、资源版本、上下文和草稿指纹。
 
-An empty datasource selection permits ordinary SQL explanations, with no resource tools registered. Requests requiring actual structure or SQL generation first require the user to select a datasource. Model tools cannot select or enlarge the target: extra datasource/identity arguments and unregistered capabilities are rejected. Selecting another datasource only affects the next request.
+## 旧演示场景退役
 
-Completed event reads carry a typed `result`: `EXPLANATION`, or `SQL_SUGGESTION` with the exact candidate, explanation, original resource ID/name/revision, editor ID and source draft fingerprint. Both entry points use the same result projection. `propose_sql` runs the existing static validator; only a PASS proposal becomes applicable. Prose and fenced SQL remain explanation, and INVALID/UNSUPPORTED cannot become an applicable suggestion. The existing static-validation limits and no-execution/no-sample boundary still apply.
+旧的 `sql` 与 `structure-mutex` 场景已停止受理。单次 SQL 辅助接口和结构演示专用的选表接口已移除。更新时需要同步更新主仓 SDK 和核心应用，确保部署产物不含旧场景类。
 
-Generation never applies or saves SQL. An explicit `POST /{id}/executions/{execution}/check-application` checks ownership, current authority, resource revision, original context and draft fingerprint before returning the original completed suggestion.
+建议升级前排空旧任务。新版本调度器取消尚在排队的演示任务并释放占用。其他健康节点已在执行的任务沿用原租约，失联任务按节点恢复规则中断。原场景已无法复核交付权限，发起人在留存期内只能查询安全状态或取消任务，不能重新执行、领取结果或回填会话。历史调用记录在原权限和留存规则下可查。
 
 ## 身份与授权边界
 
@@ -715,7 +712,7 @@ Streaming is an explicit feature opt-in and uses a runtime-owned detached handle
 停止、关闭会话或关闭应用会中止本次工作及上游 HTTP；每轮在终态或故障回收时释放名额。
 每秒的扫描也会处理阻塞读取期间的执行到期和会话过期。
 
-通用 SQL 场景的读取租约为 15 秒，由鉴权的进度读取续约。
+非编辑器会话的读取租约为 15 秒，由鉴权的进度读取续约。
 租约过期会取消执行、移除会话历史并释放名额。
 两个编辑器的[单轮回答](#单轮回答)断联宽限为 30 秒，[编辑器会话](#编辑器会话)的失联回收期限为 5 分钟。
 宽限到期后，在原会话有效且仍有权限时，作者可以查看已有内容并主动重新回答。
@@ -724,25 +721,15 @@ Streaming is an explicit feature opt-in and uses a runtime-owned detached handle
 
 内存用量还取决于保留的轮次。正式编辑器共享最多 50 次回答的步骤记录（含停止和重试），在活动期间保留可用建议及对应执行快照。200 个编辑活动都用满时可保留至多 10000 次回答，另有少量未执行快照。首个上下文用于核对开场请求，当前绑定用于重连。继续打开上下文时会清理更早已退役、未执行且未绑定的中间快照。追问的打开键和提交键随对应快照保留，清理后原请求依赖的上下文已退役或失效，不能重建该轮。可独立创建会话的请求仍使用原有有界幂等记录。
 
-通用 SQL 场景保留成功轮次完整的工具调用与结果。兼容同步入口可根据草稿解释 SQL。读取当前表列、报告静态校验结论或提交可应用的 SQL 需要本轮提供相应工具，常规增量入口具备这些工具。同步接口拒绝包含 TOOL 历史的会话。数据集编辑器把工具记录保存在对应执行上，追问时按需读取历史依据。
+数据集编辑器把工具记录保存在对应执行上，追问时按需读取历史依据。兼容同步接口拒绝包含完整工具调用历史的会话。
 
 ## 工具注册与元数据读取
 
-The core-only typed conversation capability is opt-in; no Spring AI automatic tool callbacks, native WebClient or arbitrary provider extensions are enabled. A scene registers strict string business arguments and executes only within the server-owned context. The two editor proposal tools also accept the optional boolean `followUp` for delivery. `list_tables` takes `{}`; `get_table_fields` takes only `{ "table": "exact returned table name" }`. These metadata tools accept neither identity, workspace, datasource, SQL, URL nor credentials. The shared datasource tool module freshly checks the original current datasource tree and READ operation, invokes `DatasourceApi.getTables` using only trusted datasourceId, and invokes constrained `getTableField(DatasetTableFieldRequest)` only after exact table membership.
+模型调用只能使用场景声明的工具和参数。服务端绑定身份、组织、数据源和执行方言，读取表和字段前复核数据源可见性与 READ 权限。两个编辑器的建议工具接受可选布尔值 `followUp`，控制交付建议后是否继续回答。
 
-通用 `sql` 场景的 `list_tables` 返回表名和备注。目标表已登记且可用时，`get_table_fields` 返回物理结构 `structure` 和按当前字段名匹配的说明 `fieldSemantics`。每条说明保留人工保存标记 `confirmed` 和取值参考 `valueReferences`。历史结果中的集合名为 `confirmedFieldSemantics`，不能据此判定整组说明都经过人工确认。未登记或不可用时只返回物理结构。正式 SQL 编辑器的同名工具按上文的实时字段匹配规则返回建议依据。
+SQL 编辑器通过受控检索定位物理表，再按需获取字段和已登记的说明。元数据读取可能建立数据源连接。候选 SQL 的校验和执行边界见[单行预览](#单行预览)。
 
-Existing metadata operations may open a datasource connection and perform their existing zero-row metadata statements; model candidate SQL, preview/sample paths and direct Providers are never called. Current metadata is capped at 256 tables/fields, names 256 characters, comments 512 and field types 128; oversized structures fail explicitly rather than silently truncate.
-
-## SQL 静态校验
-
-本节仅描述通用 `sql` 场景。数据集编辑器的 SQL 助手和计算字段助手采用[受控查询预览](#两个助手和手写公式的校验边界)。
-
-`validate_sql` and `propose_sql` take exactly `{ "sql": "whole candidate SQL" }`. It parses the whole input using existing JSqlParser 4.9 and reads current authorized metadata for the exact referenced table through the same `getTables` / `getTableField` path. It never calls candidate SQL execution, preview, EXPLAIN or Provider paths. Results contain `status`, safe `code` / `message`, and an explicit `scope`; invalid/unsupported candidates are normal tool results returned to the model for correction. The tool summary shows the program verdict independently of tool execution success and model prose. PASS only means supported syntax, statement type and authorized references were checked; database execution, type coercion, SQL mode, case-folding and data values are not validated.
-
-The deliberately narrow subset is MySQL, one SELECT from one exact-case table, explicit real column projections with optional simple aliases, optional WHERE comparisons (`=`, `<>`, `!=`, `>`, `>=`, `<`, `<=`) joined with AND/OR/NOT and parentheses, and ORDER BY real columns ASC/DESC. Simple unquoted names or MySQL backticks are accepted; string literals use single quotes and doubled apostrophes. Output aliases are declarations, not metadata columns. Known unknown references return INVALID; ambiguous case, unsupported syntax or parser failure return UNSUPPORTED. Comments (including executable/version/hint comments), other quoting/escapes, schema/catalog/dblink qualifiers, multiple statements, writes/locks/INTO, star, functions, subqueries, CTEs, joins, aggregates, windows, variables, parameters, LIMIT and unknown AST nodes/properties cannot pass. Literal text containing semicolons/comment markers remains a literal. Other datasource dialects return UNSUPPORTED before metadata reads.
-
-Static parsing is bounded to 8192 UTF-16 units, 4096 lexical units, 24 parenthesis levels, 128 projections and 512 expression nodes / depth 24. At most two parser workers exist per scene, with no queued tasks; a saturated parser refuses work. Each parse has at most 750 ms, capped by the shared round deadline, with no complex-parser fallback. Stop/deadline are checked before, throughout lexical/reference traversal, after parsing/metadata and before result delivery. The parser interrupted flag is always set on exit; interruption/timeout are execution failures, not successful SQL verdicts. Parser cancellation is cooperative and does not promise forced thread termination; bounded workers and input/depth limits contain residual work. Workers expire when idle and shut down with the scene.
+计算字段画布仍使用 [AiSqlStaticValidator](../../core/core-backend/src/main/java/io/dataease/ai/tool/sql/AiSqlStaticValidator.java) 从受支持的直接投影中核对输出列。解析时使用的校验说明保存在 [tools/sql-validation.md](../../core/core-backend/src/main/resources/ai/prompts/tools/sql-validation.md)。
 
 ## 预算与资源边界
 
@@ -752,11 +739,11 @@ Exact repeated registered-name/normalized-arguments requests and reused call IDs
 
 The configuration page accepts positive integers and K/M suffixes (case-insensitive; K=1024, M=1048576), as well as the explicit follow-model option. Input is counted in characters, not model context tokens. Setting an output limit of 64K sends 65536 for each model call. Following the model does not remove the transport/memory, timeout, concurrency or step bounds below.
 
-Every typed model request conservatively counts the entire serialized JSON in Unicode code points against a positive maxInputChars (including JSON structure/escaping, definitions, complete history, IDs, arguments and results), plus the existing 4 MiB request bound. This is deliberately stricter than text-only counting. Across all model steps, raw response bytes are capped at 4 MiB, SSE data frames at 20,000 and generated text/private/arguments at 256 Ki UTF-16 units; when B is positive, per-step generation is additionally capped by B ×16. Arguments are at most 8192 characters and shallow, exact JSON objects (parser nesting bound 12); each serialized tool result is at most 32 KiB UTF-8 and 32 Ki UTF-16 units. The generic SQL conversation and background tasks also cap cumulative results at 32 KiB UTF-8. The same run deadline and consumer lease cover every step, queue wait and metadata read. Its transport completion schedules the next step directly and never blocks a parent waiting on a child in the fixed HTTP pool. Cancel propagates to the current request/task; existing DE driver metadata I/O retains its own finite resource timeouts, and results arriving after cancel/deadline/permission loss cannot reach events, another model step or history. At most 50 execution terminal records are retained per session; starting another execution discards prior terminal text/event payloads, while the UI retains its displayed bubbles. Only the latest execution retains at most 20,000 text/tool events and 256 Ki UTF-16 text units; the raw upstream response is capped at 4 MiB and a frame/line at 64 Ki characters. A positive configured token parameter is sent to the provider, and reported completion usage exceeding it fails. The local character envelope bounds a noncompliant provider but is not an authoritative tokenizer for arbitrary compatible models. No persistence or cross-refresh recovery is provided. Idle sessions whose close notification was lost expire at the fixed session TTL. Multiple instances need routing to the owning process.
+Every typed model request conservatively counts the entire serialized JSON in Unicode code points against a positive maxInputChars (including JSON structure/escaping, definitions, complete history, IDs, arguments and results), plus the existing 4 MiB request bound. This is deliberately stricter than text-only counting. Across all model steps, raw response bytes are capped at 4 MiB, SSE data frames at 20,000 and generated text/private/arguments at 256 Ki UTF-16 units; when B is positive, per-step generation is additionally capped by B ×16. Arguments are at most 8192 characters and shallow, exact JSON objects (parser nesting bound 12); each serialized tool result is at most 32 KiB UTF-8 and 32 Ki UTF-16 units. Background tasks also cap cumulative results at 32 KiB UTF-8. The same run deadline and consumer lease cover every step, queue wait and metadata read. Its transport completion schedules the next step directly and never blocks a parent waiting on a child in the fixed HTTP pool. Cancel propagates to the current request/task; existing DE driver metadata I/O retains its own finite resource timeouts, and results arriving after cancel/deadline/permission loss cannot reach events, another model step or history. At most 50 execution terminal records are retained per session; starting another execution discards prior terminal text/event payloads, while the UI retains its displayed bubbles. Only the latest execution retains at most 20,000 text/tool events and 256 Ki UTF-16 text units; the raw upstream response is capped at 4 MiB and a frame/line at 64 Ki characters. A positive configured token parameter is sent to the provider, and reported completion usage exceeding it fails. The local character envelope bounds a noncompliant provider but is not an authoritative tokenizer for arbitrary compatible models. No persistence or cross-refresh recovery is provided. Idle sessions whose close notification was lost expire at the fixed session TTL. Multiple instances need routing to the owning process.
 
 ## 独立持久后台任务
 
-共享后台任务通过 `/ai/tasks` 提交。调用方离开页面后，已受理任务继续运行。结果和待投递消息默认保留 7 天，后端在读取时核对身份、资源权限和有效期。
+数据源表关联和语义补全通过[业务接口](#数据源表关联与语义后台任务)提交并读取进度。任务引擎还保留通用 `/ai/tasks` 契约，按注册场景验证可用操作。离开页面后已受理任务继续运行。结果和待投递消息默认保留 7 天，后端在读取时核对身份、资源权限和有效期。
 
 `POST /ai/tasks` 接收 `submissionKey`、`capability`、`scene`、`resourceId`、`editorId`、`sql`、`text`，可选 `origin={sessionId,contextVersion}`。服务端验证原会话身份、场景、编辑器、资源及版本，客户端不能指定任意结果接收会话；无 origin 的旧七字段幂等指纹保持兼容。同一身份下，同次提交重发返回同一个持久任务；同键不同输入拒绝，修改输入应使用新键创建新任务。`GET /ai/tasks` 只列本人进行中任务，`GET /ai/tasks/{id}` 返回当前尝试的状态、固定模型版本及经当前资源权限复核的结果。所有 Long 任务/尝试 ID 以字符串传输。`POST /{id}/cancel` 先持久撤销执行归属，再停止本地模型工作；它只返回不含资源、模型或结果的安全状态投影。完成先胜出时仍返回已完成状态，受保护结果须单独经过 GET 的权限复核。`POST /{id}/retry` 接收 `retryKey` 和 `expectedAttemptId`，仅对 FAILED/CANCELLED/INTERRUPTED 创建下一尝试；重复相同操作只创建一次，复用键却改变原尝试拒绝。重试不会修改原任务输入。
 
@@ -768,7 +755,7 @@ Every typed model request conservatively counts the entire serialized JSON in Un
 
 等待期限在受理时固定，旧任务不随后续设置延长；等待超时转为 FAILED/queue_timeout，不能再启动。领取 CAS 同时检查等待期限，并按领取时间固定执行 deadline；初始授权读取、模型、工具与自动恢复共享该执行期限。等待期限和执行期限分别计时。取消、超时和其他终态先持久撤销执行归属，再释放完整任务槽和接收资源；场景资源互斥接入同一受理/终态事务。
 
-后台从持久身份恢复可信 task 上下文，复用同一个 scene 的 resolve/authorize/tools/execute/result 与 runtime 的模型、工具协议和预算。每次模型发送、工具执行、结果提交和用户读取重新检查授权，实际选定模型及配置/凭据版本在首次发送前固定并保存。后台身份作用域仅安装服务端保存的身份，前后复核并清理 ThreadLocal，不传播 Servlet、事务或受管实体。模型/数据源 I/O 不占元数据库事务。私有流解析及静态校验热循环只检查本地运行状态和期限，不逐字符往返元数据库；调度器仍周期复核持久归属，模型/工具/结果边界继续实时鉴权和 fence 检查。
+后台从持久身份恢复可信 task 上下文，复用同一个 scene 的 resolve/authorize/tools/execute/result 与 runtime 的模型、工具协议和预算。每次模型发送、工具执行、结果提交和用户读取重新检查授权，实际选定模型及配置/凭据版本在首次发送前固定并保存。后台身份作用域仅安装服务端保存的身份，前后复核并清理 ThreadLocal，不传播 Servlet、事务或受管实体。模型/数据源 I/O 不占元数据库事务。私有流解析只检查本地运行状态和期限，不逐字符往返元数据库；调度器仍周期复核持久归属，模型/工具/结果边界继续实时鉴权和 fence 检查。
 
 数据库原子领取、当前尝试、节点归属和随机 fence 共同裁决提交；取消或中断先使旧执行不可提交，再释放归属。仅有本地运行或待持久化终态任务时，节点每秒续约，15 秒无有效心跳即失效；失效节点的 RUNNING 尝试标为 INTERRUPTED，不自动续跑。旧进程不能复活过期心跳或提交迟到结果，未开始的 QUEUED 尝试可由其他节点领取。已完成结果在节点重启后仍可经授权读取。状态/结果提交失败不能显示成功；本地保留有界终结工作，在数据库恢复后只重试保存失败状态，不重新调用模型。升级迁移仍应先由单节点完成，再启动其他节点。
 
@@ -780,13 +767,13 @@ Every typed model request conservatively counts the entire serialized JSON in Un
 
 每次尝试用 `delivery_expires_at` 记录结果交付的到期时间，用 `notice_ack_at` 记录通知确认时间。终态、业务结果、交付期限和待确认事实在同一短事务写入，失败不能宣告成功。升级前已结束的尝试只回填原 finishedAt+7 天，标为已确认，避免升级制造旧通知；不会重跑模型。`GET /ai/tasks/notices` 只返回当前本人身份/适用组织下仍有资源权限、未确认且未过期的安全终态投影，不含输入、正文或审计。`POST /ai/tasks/notices/{attemptId}/ack` 幂等确认；客户端在提示前按 attempt 去重，确认失败保留待投递，跨节点确认共享。
 
-原会话仍打开时，原页面保留本次 task 关联并调用 `POST /ai/tasks/{id}/conversation`，按持久任务 origin、当前身份和资源版本重新验证，再幂等追加原问题与合法结果（含候选 SQL）到真实模型历史，后续追问实际携带该成果。该关联独立于通知确认，其他标签页先确认不会丢失原对话结果。只追加到仍打开的原进程会话，不创建或恢复会话；关闭、刷新、离线结束编辑活动或服务重启后不恢复旧聊天。页面不把结果写入新的资源选择或草稿，应用 SQL 仍经当前任务重新鉴权和原草稿版本检查。
+有原会话关联的通用任务可通过 `POST /ai/tasks/{id}/conversation` 申请回填。服务端按持久任务 origin、当前身份和资源版本重新验证，只允许向仍打开的原会话幂等追加。回填不会重建已关闭的会话，也不会自动应用建议。数据源业务任务通过各自的状态接口交付结果。
 
 ## Bounded recovery and foreground tasks
 
-Clients can send an `openKey` for one context-opening operation and a `submissionKey` for each accepted chat/button task. Reconcile an unknown HTTP acceptance response with those original keys. A duplicate key with changed input is a conflict; a normal new user submission uses a new key. The legacy synchronous `/turns` contract and Java DTO constructors remain compatible; clients omitting keys do not gain submission idempotency.
+Clients can send an `openKey` for one context-opening operation and a `submissionKey` for each accepted conversation turn. Reconcile an unknown HTTP acceptance response with those original keys. A duplicate key with changed input is a conflict; a normal new user submission uses a new key. The legacy synchronous `/turns` contract and Java DTO constructors remain compatible; clients omitting keys do not gain submission idempotency.
 
-Foreground tasks remain bounded in memory and expire with their temporary session. Unknown submissions keep their original immutable keys in a bounded ten-operation page cache; explicitly changed input may create a different task without discarding earlier unknown operations. The cache rejects new unknown operations at capacity. A closed-key tombstone retains only owner/key/fingerprint/expiry through the original 30-minute window, rejects replay after closing and does not retain prompt/history/result data. The global operation-key bound rejects new keys rather than discarding live idempotency facts. The page does not resubmit an expired reconciliation key. Each task freezes its original context, complete server-built prompt or tool input, and history version. `POST /ai/conversations/{id}/executions/{execution}/retry` accepts only `retryKey` and `expectedAttemptId`: it creates a new attempt of the same task, with a new execution and current model/recovery settings. Replaying the retry key returns that attempt. A single-use button still rejects follow-up, but can retry its own safe failed/cancelled task. An older failed branch can return an independent result without overwriting a later successful conversation. Closing or refreshing the editor clears its in-memory history. An identity change ends the old server-side conversation. If DataEase keeps the editor mounted, its displayed history remains read-only until the author starts a new conversation. Background notifications cannot restore cleared history.
+Foreground tasks remain bounded in memory and expire with their temporary session. Unknown submissions keep their original immutable keys in a bounded ten-operation page cache; explicitly changed input may create a different task without discarding earlier unknown operations. The cache rejects new unknown operations at capacity. A closed-key tombstone retains only owner/key/fingerprint/expiry through the original 30-minute window, rejects replay after closing and does not retain prompt/history/result data. The global operation-key bound rejects new keys rather than discarding live idempotency facts. The page does not resubmit an expired reconciliation key. Each task freezes its original context, complete server-built prompt or tool input, and history version. `POST /ai/conversations/{id}/executions/{execution}/retry` uses `retryKey` and `expectedAttemptId` with the editor subscription when required. It creates a new attempt of the same task, with a new execution and current model/recovery settings. Replaying the retry key returns that attempt. An older failed branch can return an independent result without overwriting a later successful conversation. Closing or refreshing the editor clears its in-memory history. An identity change ends the old server-side conversation. If DataEase keeps the editor mounted, its displayed history remains read-only until the author starts a new conversation. Background notifications cannot restore cleared history.
 
 Replacing an idle chat for the same editor retires its interaction/history and releases its chat quota, retaining only bounded task/result records for application or safe retry. Completed SQL suggestions remain applicable through same-context follow-up, subject to the existing permission, resource revision and editor draft checks. Retired contexts cannot receive a background conversation import.
 
@@ -802,13 +789,11 @@ Recovery policy is captured when a new background attempt is accepted as `QUEUED
 
 ## Declared background resource exclusion
 
-Ordinary SQL assistance and foreground conversations declare no table lock. The controlled structure scene is server-declared `backgroundOnly`; foreground open/invoke/execution routes cannot select it or substitute its capability. A trusted `AiConversationScene.resourceClaims` declaration identifies an operation class, DE datasource ID and exact canonical physical table name. It is prepared with current resource authorization outside metadata transactions. Different DE datasource IDs remain independent, even when their connections point at the same database. Canonical names come from DE metadata; quoted/case-sensitive names are never blindly lowercased.
-
-The background capability `structure-mutex.assist` accepts up to 32 authorized physical tables through `POST /ai/tasks`. It shares the datasource READ authorization and metadata projection with the SQL scene. Its result describes the selected structure.
+前台对话不占用后台资源。数据源表关联和语义补全由服务端声明为 `backgroundOnly`，通过 `AiBusinessTaskScene.resourceClaim` 根据操作类型和数据源 ID 声明互斥范围。不同类型的任务各自占用资源。
 
 Each resource can have only one current owner across all nodes. Under the existing scheduling coordinator, duplicate submission/retry keys return their original task/attempt before checking conflicts or capacity. New overlapping requests are rejected immediately as `i18n_ai_task_resource_busy`, without a queue row. A batch either claims all resources and creates its attempt in the same short transaction, or claims nothing. Queue-capacity failures cannot leave partial claims. Same-owner conflicts may contain only a string `data.taskId` for locating the current task; other actors, workspaces or proxy contexts receive no task identifier or content. The conflict response only retains this locator after checking the original task snapshot outside the acceptance transaction; stale or inaccessible snapshots receive no locator. Every subsequent task read still requires current authorization.
 
-Occupancy begins at acceptance and lasts through QUEUED, RUNNING, tool work and automatic retry waits. Cancellation, wait/execute timeout, completion, failure and node interruption first flush the attempt's revoked execution fence, then release claims matching that exact task and attempt in the same terminal transaction. Late old results cannot overwrite terminal state or release a newer owner's claims. Completed results and pending application do not retain occupancy. The structure scene rechecks datasource and selected field snapshots at dispatch, model/tool, result and delivery boundaries; a newer resource version requires a new request. All nodes must run the matching code and ordered migrations; migration does not invent declarations for historical tasks.
+Occupancy begins at acceptance and lasts through QUEUED, RUNNING, tool work and automatic retry waits. Cancellation, wait/execute timeout, completion, failure and node interruption first flush the attempt's revoked execution fence, then release claims matching that exact task and attempt in the same terminal transaction. Late old results cannot overwrite terminal state or release a newer owner's claims. Completed results and pending application do not retain occupancy. All nodes must run the matching code and ordered migrations; migration does not invent declarations for historical tasks.
 
 ## Execution audit
 
