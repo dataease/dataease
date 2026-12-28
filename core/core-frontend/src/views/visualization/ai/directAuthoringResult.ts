@@ -70,7 +70,7 @@ export function canApplyCreation(
 export function describeCreatedComponents(
   items: Item[],
   canvas: NativeCanvasSnapshot,
-  datasets: AuthoringDataset[]
+  datasets: Pick<AuthoringDataset, 'id' | 'name'>[]
 ) {
   const source = (id: string) => datasets.find(d => d.id === id)?.name
   return items.map(item => {

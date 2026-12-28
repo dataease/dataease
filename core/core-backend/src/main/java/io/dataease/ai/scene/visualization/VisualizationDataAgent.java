@@ -55,6 +55,7 @@ final class VisualizationDataAgent {
         for (var dataset : datasets) sources.put(dataset.id(), dataset);
         var result = new ArrayList<Map<String,Object>>();
         var used = new HashSet<String>();
+        var selection = items(request.datasetIds(), 128).stream().distinct().toList();
         for (var chart : items(plan.charts(), 64)) {
             if (chart.questions() != null && !chart.questions().isEmpty()) return List.of();
             var binding = new LinkedHashMap<String,Object>();
@@ -65,7 +66,7 @@ final class VisualizationDataAgent {
             for (var metric : chart.metrics())
                 binding.put("metric" + ++index, Map.of("fieldId", metric.fieldId(), "aggregation", Objects.toString(metric.aggregation(), ""),
                         "unit", Objects.toString(metric.unit(), "")));
-            add(result, used, sources.get(chart.datasetId()), chart.title(), binding);
+            add(result, used, selection, sources.get(chart.datasetId()), chart.title(), binding);
         }
         for (var change : items(plan.changes(), 384)) {
             if (!NativeComponentAdditions.OP.equals(change.op()) || change.values() == null
@@ -73,19 +74,26 @@ final class VisualizationDataAgent {
             var selected = new LinkedHashMap<String,Object>();
             for (var key : List.of("axes","dimensions","metrics"))
                 if (binding.containsKey(key)) selected.put(key, binding.get(key));
-            add(result, used, sources.get(binding.get("datasetId")), change.values().get("/name"), selected);
+            add(result, used, selection, sources.get(binding.get("datasetId")), change.values().get("/name"), selected);
         }
         if (used.size() < 2 && (request.route() == null || !"data".equals(request.route().specialist()))) return List.of();
         return result;
     }
 
-    private static void add(List<Map<String,Object>> result, Set<String> used, Dataset ds, Object name, Map<?,?> binding) {
+    private static void add(List<Map<String,Object>> result, Set<String> used, List<String> selection,
+                            Dataset ds, Object name, Map<?,?> binding) {
         if (ds == null) throw new InvalidAnswer("Unknown dataset.");
         used.add(ds.id());
         var fields = new HashMap<String,Field>();
         for (var field : ds.fields()) fields.put(field.id(), field);
-        result.add(Map.of("ref","b" + (result.size() + 1), "title", Objects.toString(name, ""),
-                "dataset", ds.name(), "fields", describe(fields, binding)));
+        var row = new LinkedHashMap<String, Object>();
+        row.put("ref", "b" + (result.size() + 1));
+        row.put("title", Objects.toString(name, ""));
+        row.put("dataset", ds.name());
+        int index = selection.indexOf(ds.id());
+        if (selection.size() > 1 && index >= 0) row.put("selectionIndex", index + 1);
+        row.put("fields", describe(fields, binding));
+        result.add(row);
     }
 
     private static Object describe(Map<String,Field> fields, Object value) {
@@ -129,7 +137,8 @@ final class VisualizationDataAgent {
         return new Plan(plan.name(), plan.layout(), plan.theme(), List.copyOf(charts), plan.queries(), plan.questions(),
                 List.copyOf(advice), plan.fontSize(), plan.placements(), plan.changes(), plan.contextReads(), plan.filterChoices(),
                 plan.deletionMovableIds(), plan.route(), plan.readingSuggestions(), plan.checkFocus(), plan.layoutSuggestions(),
-                plan.verifiedGridCandidateIds(), plan.verifiedLayoutComponentIds(), plan.stylePeerGroups(), plan.dataPreparation());
+                plan.verifiedGridCandidateIds(), plan.verifiedLayoutComponentIds(), plan.stylePeerGroups(), plan.dataPreparation(),
+                plan.visualRepairs(), plan.imageFindings(), plan.design(), plan.illustration());
     }
 
     private static String text(JsonNode value, int limit) {

@@ -10,13 +10,19 @@ const props = defineProps<{
   failed?: boolean
   waiting?: boolean
   stopped?: boolean
-  sources: string[]
+  sources: { name: string; charts: string[]; unused: boolean }[]
 }>()
 const { t } = useI18n('ai_authoring')
 const now = ref(Date.now())
 const expanded = ref(true)
 const selected = ref(-1)
 const running = computed(() => !props.progress.ended)
+const sourceNames = computed(() =>
+  props.sources
+    .filter(source => !source.unused)
+    .map(source => source.name)
+    .join(t('editor.list_separator'))
+)
 const current = computed(() => (running.value ? props.progress.steps.at(-1) : undefined))
 const showingRepairs = computed(
   () =>
@@ -109,7 +115,7 @@ const status = computed(() => {
           }}</span>
           <span
             v-else-if="['catalog', 'create', 'dataReview'].includes(step.stage) && sources.length"
-            >{{ sources.join(t('editor.list_separator')) }}</span
+            >{{ sourceNames }}</span
           >
           <span v-else-if="step === current">{{ status }}</span>
         </div>
@@ -132,9 +138,24 @@ const status = computed(() => {
     <div v-if="progress.empty && !failed && !stopped" class="trace-result">
       {{ t('chat.emptyCharts', { count: progress.empty }) }}
     </div>
-    <p v-if="sources.length && !running" class="trace-sources">
+    <details
+      v-if="!running && sources.length > 1 && sources.some(s => s.charts.length)"
+      class="trace-sources"
+    >
+      <summary>
+        <span>{{ t('chat.sources') }}</span
+        >{{ sourceNames }}
+      </summary>
+      <div v-for="(source, index) in sources" :key="index" class="source-charts">
+        <strong>{{ source.name }}</strong>
+        <div>
+          {{ source.unused ? t('chat.notUsed') : source.charts.join(t('editor.list_separator')) }}
+        </div>
+      </div>
+    </details>
+    <p v-else-if="sources.length && !running" class="trace-sources">
       <span>{{ t('chat.sources') }}</span
-      >{{ sources.join(t('editor.list_separator')) }}
+      >{{ sourceNames }}
     </p>
   </div>
 </template>
@@ -239,6 +260,20 @@ const status = computed(() => {
 }
 
 .trace-sources {
+  summary {
+    cursor: pointer;
+  }
+
+  .source-charts {
+    margin-top: 6px;
+    padding-left: 10px;
+    border-left: 2px solid var(--line);
+
+    div {
+      color: var(--muted);
+    }
+  }
+
   padding-bottom: 12px;
   color: var(--text);
   border-bottom: 1px solid var(--line);

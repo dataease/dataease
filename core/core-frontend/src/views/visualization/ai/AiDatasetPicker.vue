@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
-import type { AuthoringDataset } from '@/api/visualization/authoringTypes'
-import type { Tree } from '@/views/visualized/data/dataset/form/CreatDsGroup.vue'
+import type { DatasetOption } from './authoringDatasets'
 import DatasetIcon from '@/assets/svg/icon_dataset_outlined.svg'
 import DatasetMark from '@/assets/svg/ai-authoring-dataset.svg'
 import FolderIcon from '@/assets/svg/icon_folder_filled.svg'
@@ -11,56 +10,41 @@ import SearchIcon from '@/assets/svg/icon_search-outline_outlined.svg'
 
 const props = defineProps<{
   popperClass?: string
-  catalog: AuthoringDataset[]
-  tree?: Tree[]
-  selected: string
+  options: DatasetOption[]
+  selected: string[]
   disabled: boolean
   loading: boolean
   failed: boolean
 }>()
-const emit = defineEmits<{ select: [id: string]; refresh: [] }>()
+const emit = defineEmits<{ select: [ids: string[]]; refresh: []; done: [] }>()
 const { t } = useI18n('ai_authoring')
 const { t: tr } = useI18n()
 const search = ref('')
 const popover = ref<{ hide: () => void }>()
 const trigger = ref<HTMLButtonElement>()
 const searchField = ref<{ focus: () => void }>()
-const treeView = ref<{ filter: (query: string) => void }>()
+const treeView = ref<{
+  filter: (query: string) => void
+  setCheckedKeys: (keys: string[]) => void
+  getNode: (key: string) => { data: DatasetOption; expanded: boolean } | undefined
+}>()
 
-interface Option {
-  id: string
-  name: string
-  children?: Option[]
-}
-
-// Preserve the native folder order but expose only leaves authorized for this AI session.
-// A just-created dataset can reach the catalog before the editor refreshes its tree.
-const options = computed(() => {
-  const available = new Map(props.catalog.map(item => [item.id, item.name]))
-  function visit(nodes: Tree[]): Option[] {
-    const choices: Option[] = []
-    for (const node of nodes) {
-      const id = String(node.id)
-      if (available.has(id)) {
-        choices.push({ id, name: available.get(id)! })
-        available.delete(id)
-      } else if (node.children?.length) {
-        const children = visit(node.children)
-        if (id === '0') choices.push(...children)
-        else if (children.length) choices.push({ id: 'folder-' + id, name: node.name, children })
-      }
-    }
-    return choices
-  }
-  const items = visit(props.tree || [])
-  for (const [id, name] of available) items.push({ id, name })
-  return items
-})
-const match = (query: string, data: Option) =>
+// Match the server's explicit dataset scope. Never truncate an author's selection.
+const limit = 128
+const checked = computed(() => new Set(props.selected))
+const full = computed(() => checked.value.size >= limit)
+const unavailable = (item: DatasetOption) =>
+  !checked.value.has(item.id) && (item.disabled || full.value)
+const match = (query: string, data: DatasetOption) =>
   !query || data.name.toLocaleLowerCase().includes(query.toLocaleLowerCase())
-watch([search, options, treeView], () => treeView.value?.filter(search.value.trim()), {
+watch([search, () => props.options, treeView], () => treeView.value?.filter(search.value.trim()), {
   flush: 'post'
 })
+watch(
+  [treeView, () => props.options, () => props.selected],
+  () => treeView.value?.setCheckedKeys(props.selected),
+  { flush: 'post' }
+)
 watch(
   () => props.disabled,
   disabled => {
@@ -68,17 +52,36 @@ watch(
   }
 )
 function opened() {
+  search.value = ''
   nextTick(() => searchField.value?.focus())
 }
 function dismiss() {
   popover.value?.hide()
   trigger.value?.focus()
 }
-function choose(data: Option) {
-  if (!data.children && !props.disabled) {
-    popover.value?.hide()
-    emit('select', data.id)
-  }
+function choose(item: DatasetOption) {
+  if (item.children || props.disabled || unavailable(item)) return
+  const ids = new Set(props.selected)
+  if (!ids.delete(item.id)) ids.add(item.id)
+  emit('select', [...ids])
+}
+// The built-in tree shortcut clicks the first descendant checkbox even on folder rows.
+// Keep keyboard navigation separate from selecting a dataset.
+function onTreeKey(event: KeyboardEvent) {
+  const row = event.target
+  if (!(row instanceof HTMLElement) || row.getAttribute('role') !== 'treeitem') return
+  const node = treeView.value?.getNode(row.dataset.key || '')
+  if (!node || !['Enter', ' ', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return
+  event.stopPropagation()
+  event.preventDefault()
+  const activate = event.key === 'Enter' || event.key === ' '
+  if (node.data.children) {
+    if (activate || node.expanded !== (event.key === 'ArrowRight')) row.click()
+  } else if (activate) choose(node.data)
+}
+function done() {
+  popover.value?.hide()
+  emit('done')
 }
 </script>
 
@@ -94,17 +97,16 @@ function choose(data: Option) {
     :offset="6"
     :popper-style="{ padding: '4px', maxWidth: 'calc(100vw - 24px)', borderRadius: '10px' }"
     placement="top-start"
-    @before-enter="search = ''"
-    @show="opened"
+    @before-enter="opened"
   >
     <template #reference>
       <button ref="trigger" type="button" class="dataset-picker" :disabled="disabled">
         <DatasetIcon aria-hidden="true" />{{ t('chat.choose') }}
       </button>
     </template>
-    <div class="dataset-menu" @keydown.stop @keydown.esc.prevent="dismiss">
+    <div class="dataset-menu" @keydown.stop @keyup.space.stop @keydown.esc.prevent="dismiss">
       <header>
-        <span>{{ t('dataset') }}</span>
+        <span>{{ t('chat.chooseMultiple') }}</span>
         <button type="button" :aria-label="tr('commons.close')" @click="dismiss">
           <CloseIcon aria-hidden="true" />
         </button>
@@ -125,26 +127,49 @@ function choose(data: Option) {
       </p>
       <p v-else-if="loading" role="status">{{ t('chat.steps.catalog') }}</p>
       <el-tree
-        v-else
+        v-if="options.length"
         ref="treeView"
         :data="options"
         :props="{ label: 'name', children: 'children' }"
         :filter-node-method="match"
         node-key="id"
         class="dataset-tree"
-        :current-node-key="selected"
-        :default-expanded-keys="selected ? [selected] : []"
-        highlight-current
+        :default-expanded-keys="selected"
+        check-strictly
+        @keydown.capture="onTreeKey"
         @node-click="choose"
       >
         <template #default="{ data }">
-          <span class="dataset-row" :title="data.name">
+          <span
+            class="dataset-row"
+            :class="{ unavailable: !data.children && unavailable(data) }"
+            :title="data.disabled ? t('chat.noFields') : data.name"
+          >
             <FolderIcon v-if="data.children" class="folder" aria-hidden="true" />
-            <DatasetMark v-else aria-hidden="true" />
+            <template v-else>
+              <input
+                type="checkbox"
+                :aria-label="data.name"
+                :checked="checked.has(data.id)"
+                :disabled="disabled || unavailable(data)"
+                @click.stop
+                @change="choose(data)"
+              />
+              <DatasetMark aria-hidden="true" />
+            </template>
             <span>{{ data.name }}</span>
           </span>
         </template>
       </el-tree>
+      <footer>
+        <span role="status">{{
+          t(full ? 'chat.datasetLimit' : 'chat.selectedCount', { count: selected.length })
+        }}</span>
+        <button v-if="selected.length" type="button" @click="emit('select', [])">
+          {{ t('chat.clearSelection') }}
+        </button>
+        <button type="button" class="done" @click="done">{{ t('chat.done') }}</button>
+      </footer>
     </div>
   </el-popover>
 </template>
@@ -210,6 +235,26 @@ button {
     }
   }
 
+  footer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+    padding: 8px 8px 4px;
+    border-top: 1px solid var(--line, #e4e6eb);
+
+    span {
+      margin-right: auto;
+      font-size: 12px;
+      color: var(--muted, #646a73);
+    }
+
+    .done {
+      color: var(--accent, #3370ff);
+      font-weight: 500;
+    }
+  }
+
   .dataset-tree {
     max-height: min(240px, 40vh);
     overflow: auto;
@@ -227,6 +272,20 @@ button {
     flex: none;
     width: 16px;
     height: 16px;
+  }
+
+  input {
+    flex: none;
+    margin: 0;
+    width: 14px;
+    height: 14px;
+    cursor: pointer;
+    accent-color: #3370ff;
+  }
+
+  &.unavailable {
+    color: var(--placeholder, #8f959e);
+    cursor: not-allowed;
   }
 
   .folder {

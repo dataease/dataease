@@ -27,6 +27,14 @@ public class AiVisualizationServer implements AiVisualizationApi {
         return catalog.catalog(action, canvasType, resourceId, afterId);
     }
 
+    @Override public DatasetPage directory(String action, String canvasType, String resourceId, String afterId) {
+        return catalog.directory(action, canvasType, resourceId, afterId);
+    }
+
+    @Override public List<Dataset> datasetFields(DatasetFieldsRequest request) {
+        return catalog.datasetFields(request);
+    }
+
     @Override public ReviewAccess review(String id, String execution, ReviewRequest request) {
         return conversations.prepareVisualizationReview(id, execution, request);
     }

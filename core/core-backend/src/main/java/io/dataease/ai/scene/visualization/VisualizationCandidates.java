@@ -8,7 +8,7 @@ import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.item
 
 /** Exact catalog label retrieval. This orders authorized metadata without interpreting the request. */
 final class VisualizationCandidates {
-    private static final int LIMIT = 8;
+    static final int LIMIT = 8;
 
     static Set<String> references(Open request) {
         Set<String> included = new HashSet<>();
@@ -80,8 +80,12 @@ final class VisualizationCandidates {
     static VisualizationCatalog.Snapshot choose(VisualizationCatalog.Snapshot all, Open request, Collection<Long> required) {
         String text = Objects.toString(request.purpose(), "");
         var included = new HashSet<String>();
-        required.stream().map(String::valueOf).forEach(included::add);
-        for (var ds : all.datasets()) if (mentions(text, ds.name())) included.add(ds.id());
+        // Unavailable historical bindings must not occupy the slots for usable candidates.
+        var existing = new HashSet<String>();
+        required.stream().map(String::valueOf).forEach(existing::add);
+        for (var ds : all.datasets()) {
+            if (existing.contains(ds.id()) || mentions(text, ds.name())) included.add(ds.id());
+        }
         // Keep ID order for equal scores and the final revision vector. Never let a large
         // existing canvas prevent discovery of a newly requested dataset.
         var scores = new HashMap<String, Integer>();

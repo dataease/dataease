@@ -104,23 +104,43 @@ export interface VisualizationOpen {
   plan?: AuthoringPlan
 }
 
-export async function getVisualizationCatalog(
-  context: VisualizationScope
+export type DatasetEntry = Pick<AuthoringDataset, 'id' | 'name'>
+interface DatasetPage {
+  items: DatasetEntry[]
+  nextAfterId?: string | null
+}
+
+export async function getVisualizationDirectory(
+  context: VisualizationScope,
+  afterId: string
+): Promise<DatasetPage> {
+  const { action, canvasType, resourceId } = context
+  const response = await request.get({
+    url: '/ai/conversations/visualization-directory',
+    params: { action, canvasType, resourceId, afterId },
+    handleErrorLocally: true
+  })
+  return response.data
+}
+
+export async function getVisualizationFields(
+  context: VisualizationScope,
+  ids: Iterable<string>
 ): Promise<AuthoringDataset[]> {
   const { action, canvasType, resourceId } = context
+  const requested = [...new Set(ids)]
   const datasets: AuthoringDataset[] = []
-  let afterId = '0'
-  for (;;) {
-    const response = await request.get({
-      url: '/ai/conversations/visualization-catalog',
-      params: { action, canvasType, resourceId, afterId },
+  // Keep the original per-request field budget, including for very large drafts.
+  for (let start = 0; start < requested.length; start += 32) {
+    const datasetIds = requested.slice(start, start + 32)
+    const response = await request.post({
+      url: '/ai/conversations/visualization-dataset-fields',
+      data: { action, canvasType, resourceId, datasetIds },
       handleErrorLocally: true
     })
-    const page: AuthoringDataset[] = response.data
-    datasets.push(...page)
-    if (page.length < 32) return datasets
-    afterId = page[page.length - 1].id
+    datasets.push(...response.data)
   }
+  return datasets
 }
 
 export interface ReviewPixels {

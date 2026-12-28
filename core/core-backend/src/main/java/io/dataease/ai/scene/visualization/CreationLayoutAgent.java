@@ -80,14 +80,22 @@ final class CreationLayoutAgent {
     }
 
     static Map<String, Object> context(CreationSurface surface, Plan plan) {
+        return context(surface, plan, List.of());
+    }
+
+    static Map<String, Object> context(CreationSurface surface, Plan plan, List<String> selection) {
         var directory = new LinkedHashMap<String, Object>();
         directory.put("canvas", surface.describe(plan.queries()));
         directory.put("pageTitle", plan.name());
         directory.put("layoutPreference", plan.layout());
+        var groups = new LinkedHashMap<String, Integer>();
+        for (var id : selection) groups.putIfAbsent(id, groups.size() + 1);
+        for (var chart : plan.charts()) groups.putIfAbsent(chart.datasetId(), groups.size() + 1);
         directory.put("charts", plan.charts().stream().map(chart -> {
             var tile = new LinkedHashMap<String, Object>();
             tile.put("key", chart.key());
             tile.put("title", chart.title());
+            if (groups.size() > 1) tile.put("sourceGroup", groups.get(chart.datasetId()));
             tile.put("type", chart.type());
             tile.put("dimensions", chart.dimensions() == null ? 0 : chart.dimensions().size());
             tile.put("metrics", chart.metrics() == null ? 0 : chart.metrics().size());

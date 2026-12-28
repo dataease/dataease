@@ -112,6 +112,17 @@ public class ChartViewQueryManage {
         }
     }
 
+    /** Distinguish an invalid stored calculation from a permissions or database failure. */
+    public static final class InvalidDatasetCalculation extends DEException {
+        private InvalidDatasetCalculation(DEException cause) {
+            super(cause.getCode(), cause.getMsg());
+            setCategory(cause.getCategory());
+            setMessageKey(cause.getMessageKey());
+            setArgs(cause.getArgs());
+            initCause(cause);
+        }
+    }
+
     public Map<String, List<ChartViewFieldDTO>> listByDQ(Long id, Long chartId, ChartViewDTO chartViewDTO) {
         // 历史实例引用的数据集已删除时，不生成孤立的系统记录数字段。
         if (!coreDatasetGroupRepository.existsById(id)) {
@@ -165,9 +176,13 @@ public class ChartViewQueryManage {
                     BeanUtils.copyBean(dto, e);
                     return dto;
                 }).collect(Collectors.toList());
-                if (Utils.isAggregateCalcField(ele, f)) {
-                    ele.setSummary("");
-                    ele.setAgg(true);
+                try {
+                    if (Utils.isAggregateCalcField(ele, f)) {
+                        ele.setSummary("");
+                        ele.setAgg(true);
+                    }
+                } catch (DEException invalidCalculation) {
+                    throw new InvalidDatasetCalculation(invalidCalculation);
                 }
             }
         }

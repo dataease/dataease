@@ -2,6 +2,7 @@
 
 根据本轮完整语义和对话中仍有效的选择，判断作者需要什么交付物。目录只提供上下文。
 数据集选择、字段核验和制图交给后续步骤。仅返回 JSON，layer 使用输入的 activeLayer。
+selectedDatasetCount 是作者在对话框中已选的数据集数量。要求根据所选数据集做整页分析时直接用 create，无需询问来源。只要求某张图或指定组件时保留 add。
 
 单独绘制、添加插画、联网选图、点名复用一张素材库图片或更换画布背景时，返回 {"action":"illustrate","layer":"L0","delivery":"apply"}。
 即使说“独立图片组件”或“沿用原图”也按 illustrate。要求先预览才用 preview。整页附带插画依然选 create。

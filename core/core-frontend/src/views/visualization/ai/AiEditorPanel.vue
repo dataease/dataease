@@ -2,6 +2,7 @@
 import { computed, nextTick, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import type { Tree } from '@/views/visualized/data/dataset/form/CreatDsGroup.vue'
 import AiChatComposer from './AiChatComposer.vue'
+import { authoringDatasets } from './authoringDatasets'
 import AiContextChip from './AiContextChip.vue'
 import AiPageStage from './AiPageStage.vue'
 import AiGenerationTrace from './AiGenerationTrace.vue'
@@ -48,7 +49,8 @@ import { createReboundCopy } from './reboundCopy'
 import { rememberGridBeforeUndo, rememberVerifiedGrid } from '@/utils/dashboardGridPosition'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
-import { getVisualizationCatalog, type VisualizationDialogueTurn } from '@/api/aiVisualization'
+import type { VisualizationDialogueTurn } from '@/api/aiVisualization'
+import { inspectionDatasets, proposalDatasets, useAuthoringCatalog } from './useAuthoringCatalog'
 import type {
   AuthoringCanvasType,
   AuthoringChart,
@@ -246,12 +248,29 @@ watch(
 )
 const layout = ref('keep')
 const arranging = computed(() => explicitAction.value === 'layout' && action.value === 'layout')
-const dataset = ref('')
-const catalog = shallowRef<AuthoringDataset[]>([])
-const loadError = ref(false)
-const catalogReady = ref(false)
+const {
+  datasetIds,
+  catalog,
+  catalogReady,
+  loadError,
+  choices,
+  unavailable,
+  selecting,
+  selectDatasets,
+  refreshCatalog,
+  loadDataset
+} = useAuthoringCatalog({
+  action: 'add',
+  canvasType: props.canvasType,
+  resourceId: props.resourceId
+})
 const panelBody = ref<HTMLElement>()
-const sourceName = computed(() => catalog.value.find(item => item.id === dataset.value)?.name)
+const directory = computed(() =>
+  authoringDatasets(catalog.value, props.datasetTree, unavailable.value)
+)
+function selectedSources() {
+  return datasetIds.value.length ? { datasetIds: [...datasetIds.value] } : {}
+}
 const composer = ref<{ focus: () => void }>()
 const applying = ref(false)
 const pendingTheme = shallowRef<DashboardThemeOption>()
@@ -360,7 +379,7 @@ interface Turn {
   input: string
   progress: AuthoringProgress
   starter?: PageStarter
-  sourceName?: string
+  sourceNames?: string[]
   selectedTitle?: string
   directPage?: boolean
   visualRepairs?: AuthoringRenderOption[]
@@ -495,7 +514,9 @@ const activePage = computed(() => {
       }
     : undefined
 })
-const canSend = computed(() => !!input.value.trim() && !busy.value && !applying.value)
+const canSend = computed(
+  () => !!input.value.trim() && !busy.value && !applying.value && !selecting.value
+)
 function update() {
   turns.value = [...turns.value]
 }
@@ -530,7 +551,7 @@ function sendOnEnter(event: KeyboardEvent) {
 }
 function matchesSelectedSource(turn: Turn) {
   const usesSelection = turn.action === 'add' || turn.route?.taskPlan?.operations.includes('add')
-  return !usesSelection || (turn.ctx.datasetIds?.[0] || '') === dataset.value
+  return !usesSelection || isEqual(turn.ctx.datasetIds ?? [], datasetIds.value)
 }
 function matchesEditor(turn: Turn) {
   return (
@@ -832,7 +853,7 @@ function scope(
     ...(dashboardLayout && {
       dashboardGrid: describeDashboardGrid(items, draft.canvasViewInfo, store.pcMatrixCount.x, true)
     }),
-    ...(task === 'add' && dataset.value && { datasetIds: [dataset.value] }),
+    ...(task === 'add' && selectedSources()),
     ...(task === 'add' && { theme: draft.canvasStyleData.dashboard?.themeColor }),
     ...(target &&
       draft.canvasViewInfo[target.id]?.tableId && {
@@ -987,40 +1008,33 @@ function centerNewScreen() {
   )
 }
 
-let catalogRequest = 0
-async function loadCatalog(ctx: VisualizationContext, valid: () => boolean = () => true) {
-  const ticket = ++catalogRequest
-  const current = () => active && ticket === catalogRequest && valid()
-  try {
-    const items = await getVisualizationCatalog(ctx)
-    if (current()) {
-      catalog.value = items
-      catalogReady.value = true
-      loadError.value = false
-    }
-    return items
-  } catch (error) {
-    if (current()) loadError.value = true
-    throw error
-  }
-}
-refreshCatalog()
 const preparation = shallowRef<{
   task: AuthoringDataPreparation
+  before: AuthoringDataset[]
   ticket: number
   question: string
   turn?: Turn
 }>()
 const preparationError = ref('')
-function prepareDataset(turn?: Turn) {
+async function prepareDataset(turn?: Turn) {
   if (busy.value || applying.value || (turn && !fresh(turn))) return
   const question = turn?.input || input.value.trim()
+  const task: AuthoringDataPreparation = turn?.plan?.dataPreparation || {
+    kind: 'sql',
+    purpose: question
+  }
+  const ticket = run
   preparationError.value = ''
-  preparation.value = {
-    task: turn?.plan?.dataPreparation || { kind: 'sql', purpose: question },
-    ticket: run,
-    question,
-    turn
+  try {
+    const before = task.datasetId ? await loadDataset(task.datasetId) : undefined
+    if (!active || ticket !== run || (turn && !fresh(turn))) return
+    if (task.kind === 'calculation' && !before) {
+      preparationError.value = t('editor.data_missing')
+      return
+    }
+    preparation.value = { task, before: before ? [before] : [], ticket, question, turn }
+  } catch {
+    if (active && ticket === run) preparationError.value = t('editor.retry_access')
   }
 }
 async function resumeDataset(id: string) {
@@ -1029,27 +1043,33 @@ async function resumeDataset(id: string) {
   if (!job) return
   const current = () => active && run === job.ticket && (!job.turn || fresh(job.turn))
   if (!current()) return
-  const previous = catalog.value
   try {
-    const items = await loadCatalog(scope('add'), current)
+    const item = await loadDataset(id)
     if (!current()) return
-    if (!preparedDatasetAvailable(previous, items, id)) {
+    const existing = catalog.value.some(entry => entry.id === id)
+    if (
+      !item ||
+      (job.task.kind === 'sql' && existing) ||
+      !preparedDatasetAvailable(job.before, [item], id)
+    ) {
       preparationError.value = t('editor.data_missing')
       return
     }
+    if (!existing) catalog.value = [...catalog.value, { id, name: item.name }]
+    unavailable.value.delete(id)
     // Receipts for the previous dataset revision cannot be replayed as dialogue.
     if (job.task.kind === 'calculation') {
       conversation.close()
       for (const turn of turns.value) turn.proof = undefined
       update()
     }
-    dataset.value = id
+    datasetIds.value = datasetIds.value.length > 1 ? [...new Set([...datasetIds.value, id])] : [id]
     if (job.question) {
       if (input.value.trim() === job.question) input.value = ''
       await generate(job.question)
     }
   } catch {
-    if (current()) loadError.value = true
+    if (current()) preparationError.value = t('editor.retry_access')
   }
 }
 function selectTask(value: EditorAction) {
@@ -1202,7 +1222,7 @@ function newChat() {
   conversation.close()
   turns.value = []
   input.value = ''
-  dataset.value = ''
+  datasetIds.value = []
   explicitAction.value = undefined
   action.value = 'add'
   layout.value = 'keep'
@@ -1215,14 +1235,10 @@ function newChat() {
   preparation.value = undefined
   preparationError.value = ''
   fixIds.value = []
-  if (loadError.value || !catalogReady.value) refreshCatalog()
+  if (loadError.value || unavailable.value.size) refreshCatalog()
   nextTick(() => composer.value?.focus())
 }
 
-function refreshCatalog() {
-  loadError.value = false
-  void loadCatalog(scope('add')).catch(() => undefined)
-}
 function clearChart() {
   if (busy.value || applying.value) return
   store.setCurComponent({ component: null, index: null })
@@ -1238,21 +1254,28 @@ function pendingQuestions(plan?: AuthoringPlan) {
   return plan ? [...plan.questions, ...plan.charts.flatMap(c => c.questions || [])] : []
 }
 function sourcesFor(turn: Turn) {
-  const names = new Set<string>()
   const plan = turn.plan
-  if (!plan || turn.error || plan.questions.length) return []
+  if (!plan || turn.error || pendingQuestions(plan).length) return []
   const ids = new Set([...plan.charts, ...plan.queries].map(item => item.datasetId))
   for (const id of turn.change?.affectedIds || []) {
     const view = turn.change?.canvasViewInfo[id]
     if (view?.tableId) ids.add(String(view.tableId))
   }
-  for (const id of ids) {
+  // Show the actual bindings of this receipt, even after the composer selection is cleared.
+  const page = turn.ctx.action === 'create'
+  const selected = page ? turn.ctx.datasetIds ?? [] : []
+  const sources = []
+  for (const id of new Set([...selected, ...ids])) {
+    const index = selected.indexOf(id)
     const name =
+      turn.sourceNames?.[index] ||
       turn.catalog.find(item => item.id === id)?.name ||
-      catalog.value.find(item => item.id === id)?.name
-    if (name) names.add(name)
+      directory.value.labels.get(id)
+    if (!name) continue
+    const charts = page ? plan.charts.filter(c => c.datasetId === id).map(c => c.title) : []
+    sources.push({ name, charts, unused: page && !ids.has(id) })
   }
-  return [...names]
+  return sources
 }
 function tokens(turn: Turn) {
   if (!turn.progress.ended) return ''
@@ -1286,7 +1309,7 @@ async function generatePage(turn: Turn, isCurrent: () => boolean, revisePage: bo
     resourceId: props.resourceId,
     draftRevision: turn.ctx.draftRevision,
     components: [],
-    ...(dataset.value && { datasetIds: [dataset.value] }),
+    ...selectedSources(),
     dialogue: history.map(item => ({
       proof: item.proof,
       state: item === previous ? 'pending' : 'previous'
@@ -1297,9 +1320,6 @@ async function generatePage(turn: Turn, isCurrent: () => boolean, revisePage: bo
   turn.scope = t('editor.page')
   update()
   advance(turn.progress, 'catalog')
-  // Catalog lookup uses the current editor resource, including on a new canvas.
-  turn.catalog = await loadCatalog({ ...ctx, action: 'add' }, isCurrent)
-  if (!isCurrent()) return
   const { plan, proof } = await conversation.generate(ctx, turn.input)
   if (!isCurrent()) {
     void conversation.release(proof.sessionId)
@@ -1309,7 +1329,9 @@ async function generatePage(turn: Turn, isCurrent: () => boolean, revisePage: bo
   turn.proof = proof
   if (pendingQuestions(plan).length || !plan.charts.length) return
   advance(turn.progress, 'build')
-  turn.catalog = await hydrateAuthoringCatalog(plan, turn.catalog)
+  const approved = await proposalDatasets(ctx, plan)
+  if (!isCurrent()) return
+  turn.catalog = await hydrateAuthoringCatalog(plan, approved)
   if (!isCurrent()) return
   if (!fresh(turn) || !sameConfig(snapshot(), turn.version, ctx)) throw Error(t('outdated'))
   if (props.canvasType === 'dashboard') {
@@ -1632,7 +1654,7 @@ async function generate(
   if (starter && !emptyRoot.value) return
   const text =
     typeof preset === 'object' ? t('chat.starter.' + preset.key) : preset || input.value.trim()
-  if (!text || busy.value || applying.value) return
+  if (!text || busy.value || applying.value || selecting.value) return
   let arrange = arranging.value && automatic && !answer
   if (arrange) {
     preparedPage.value = undefined
@@ -1679,6 +1701,7 @@ async function generate(
     resourceId: props.resourceId,
     canvasType: props.canvasType,
     action: 'route',
+    ...selectedSources(),
     draftRevision: String(store.dvInfo.contentId ?? '') + '-' + revision.value
   }
   if (latest.value) latest.value.previewContents = undefined
@@ -1686,7 +1709,9 @@ async function generate(
     input: text,
     progress: startProgress(),
     starter,
-    sourceName: sourceName.value,
+    sourceNames: datasetIds.value.map(
+      id => directory.value.labels.get(id) || t('chat.unavailableDataset')
+    ),
     selectedTitle: selectedTitle.value,
     automatic,
     includeGridChecks: automatic || (!preset && layoutCheckPrompt.value === text),
@@ -1803,8 +1828,8 @@ async function generate(
         )
     // A bound chart has the same narrow scope as manual Modify, with no routing envelope.
     if (turn.route && !target) ctx.route = turn.route
-    if (dataset.value && turn.route?.taskPlan?.operations.includes('add'))
-      ctx.datasetIds = [dataset.value]
+    if (datasetIds.value.length && turn.route?.taskPlan?.operations.includes('add'))
+      ctx.datasetIds = [...datasetIds.value]
     attachDialogue(ctx, question, turn.canvasId)
     if (answer) {
       const existing =
@@ -1837,12 +1862,8 @@ async function generate(
       return
     }
     update()
-    const [insertMenu, datasets] = await Promise.all([
-      arrange ? undefined : loadNativeInsertionCatalog(props.canvasType),
-      ctx.nativeEdit && !target ? undefined : loadCatalog(ctx, isCurrent)
-    ])
+    const insertMenu = arrange ? undefined : await loadNativeInsertionCatalog(props.canvasType)
     if (insertMenu) ctx.addableComponents = insertMenu.entries
-    if (datasets) turn.catalog = datasets
     if (seq !== run || latest.value !== turn || turn.error) return
     let result = await conversation.generate({ ...ctx, purpose: text }, text)
     const review = queryReviewRoute(ctx, result.plan)
@@ -2058,7 +2079,7 @@ async function reviewDraft(
   try {
     if (!isCurrent()) return
     onPhase?.('rules')
-    const datasets = await getVisualizationCatalog(ctx).catch(() => undefined)
+    const datasets = await inspectionDatasets(ctx, draft).catch(() => undefined)
     if (!isCurrent()) return
     const issues = pageCheckIssues(ctx, draft, plan, includeGridChecks, datasets)
     delivered = true
@@ -2208,7 +2229,13 @@ async function prepareProposal(
   const task = turn.action
   if (task === 'check') return
   const ctx = turn.ctx
-  turn.catalog = await hydrateAuthoringCatalog(plan, turn.catalog)
+  const target =
+    ctx.action === 'modify' && ctx.targetId
+      ? turn.version.canvasViewInfo[ctx.targetId]?.tableId
+      : undefined
+  const approved = await proposalDatasets(ctx, plan, target ? String(target) : undefined)
+  if (!isCurrent()) return
+  turn.catalog = await hydrateAuthoringCatalog(plan, approved)
   if (!isCurrent()) return
   let editContext = ctx.nativeEdit
   if (!editContext && (refinedQueryId || addsNative(plan) || removedIds(plan).length)) {
@@ -2895,7 +2922,7 @@ async function verifyDraftReview(turn: Turn) {
   const verified = await conversation.verify(review.ctx, review.plan, review.proof)
   if (!isEqual(verified, review.plan)) throw Error(t('outdated'))
   if (!review.selected.length) return
-  const datasets = await getVisualizationCatalog(review.ctx)
+  const datasets = await inspectionDatasets(review.ctx, review.base)
   const selected = new Set(review.selected.map(inspectionKey))
   const checked = pageCheckIssues(review.ctx, review.base, verified, true, datasets).filter(
     issue => issue.fix && !issue.locked && selected.has(inspectionKey(issue))
@@ -2945,7 +2972,7 @@ async function applyInspection() {
   try {
     const wait = history.snapshotDisableTime - Date.now()
     if (wait >= 0) await new Promise(resolve => setTimeout(resolve, wait + 1))
-    const catalog = await getVisualizationCatalog(turn.ctx)
+    const catalog = await inspectionDatasets(turn.ctx, turn.version)
     const verified = await conversation.verify(turn.ctx, turn.plan, turn.proof)
     if (
       !props.visible ||
@@ -3572,7 +3599,7 @@ async function apply(turn: Turn, copy = false) {
     // Keep the native selection for follow-ups, but let the router determine the new scope.
     if (turn.action === explicitAction.value && (turn.action === 'add' || turn.action === 'modify'))
       explicitAction.value = undefined
-    if (turn.ctx.action === 'create' || singleAddedChart(turn)) dataset.value = ''
+    if (turn.ctx.action === 'create' || singleAddedChart(turn)) datasetIds.value = []
     turn.previewContents = undefined
   } catch (error) {
     turn.error = error instanceof Error ? error.message : t('outdated')
@@ -3735,9 +3762,10 @@ function chartDiff(turn: Turn, id: string) {
           <div v-if="!turn.automatic" class="chat-message user">
             <p>
               <AiContextChip
-                v-if="turn.sourceName"
+                v-for="(name, index) in turn.sourceNames"
+                :key="index"
                 kind="dataset"
-                :label="turn.sourceName"
+                :label="name"
               /><AiContextChip
                 v-if="turn.selectedTitle"
                 kind="chart"
@@ -4064,8 +4092,15 @@ function chartDiff(turn: Turn, id: string) {
                 :canvas-type="canvasType"
                 :plan="turn.plan"
                 :scope="turn.scope"
-                :datasets="turn.catalog.length ? turn.catalog : catalog"
-                :dataset-selection="turn.chartDatasetSelection || turn.ctx.datasetIds?.[0]"
+                :datasets="turn.catalog"
+                :directory="choices"
+                :load-dataset="loadDataset"
+                :dataset-selection="
+                  turn.chartDatasetSelection ||
+                  (turn.ctx.datasetIds?.includes(String(previewChart.tableId))
+                    ? String(previewChart.tableId)
+                    : undefined)
+                "
                 :basis="turn.plan.charts[0]?.basis"
                 :existing-source-title="
                   turn.ctx.components?.find(c => c.datasetId === String(previewChart.tableId))
@@ -4678,13 +4713,12 @@ function chartDiff(turn: Turn, id: string) {
       :popper-class="popperClass"
       ref="composer"
       v-model="input"
-      v-model:dataset="dataset"
+      :dataset-ids="datasetIds"
+      @update:dataset-ids="selectDatasets"
       :can-send="canSend"
       :busy="busy"
       :applying="applying"
-      :catalog="catalog"
-      :tree="datasetTree"
-      :dataset-name="sourceName"
+      :directory="directory"
       :chart-name="selectedTitle"
       :loading="!catalogReady"
       :failed="loadError"
