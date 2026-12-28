@@ -10,7 +10,6 @@ import icon_searchOutline_outlined from '@/assets/svg/icon_search-outline_outlin
 import icon_form_outlined from '@/assets/svg/icon_form_outlined.svg'
 import icon_copy_outlined from '@/assets/svg/icon_copy_outlined.svg'
 import icon_info_colorful from '@/assets/svg/icon_info_colorful.svg'
-import icon_playRound_outlined from '@/assets/svg/icon_play-round_outlined.svg'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import { authoringSqlQuestion } from '@/views/common/ai-visualization/datasetHandoff'
 import type { AiSqlPreview } from '@/api/aiConversation'
@@ -1158,9 +1157,7 @@ const mousedownDrag = () => {
               <div class="sql-tips flex-align-center">
                 {{ t('data_set.click_above') }}
                 <el-icon>
-                  <icon name="icon_play-round_outlined"
-                    ><icon_playRound_outlined class="svg-icon"
-                  /></icon>
+                  <Icon name="icon_play_outlined"><icon_play_outlined class="svg-icon" /></Icon>
                 </el-icon>
                 {{ t('data_set.see_the_results') }}
               </div>
@@ -1920,7 +1917,7 @@ const mousedownDrag = () => {
   line-height: 22px;
   margin-top: -35px;
   .ed-icon {
-    margin: 0 4px;
+    margin: 0 8px;
   }
 }
 .tree-select-ds_popper {

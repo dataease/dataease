@@ -3940,7 +3940,6 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
             float: right;
             height: 100%;
             width: calc(100% - 260px);
-            padding-top: 1px;
 
             :deep(.ed-table__header-wrapper) {
               border-top: none;

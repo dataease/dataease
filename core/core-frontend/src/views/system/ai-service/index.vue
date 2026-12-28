@@ -95,9 +95,11 @@ const edit = (model?: AiModel) => {
   editing.value = model
   editor.value = true
 }
+const community = computed(() => settings.value?.organizationPolicyAvailable === false)
+const systemScope = () => tr(community.value ? 'system_scope_community' : 'system_scope')
 const affected = (impact: AiImpact) =>
   [
-    ...(impact.systemDefault ? [tr('default_model'), tr('system_scope')] : []),
+    ...(impact.systemDefault ? [tr('default_model'), systemScope()] : []),
     ...impact.organizations
   ].join('、')
 const confirm = async (
@@ -150,7 +152,9 @@ const changeSettings = async (next: AiSettings, mode: 'default' | 'enabled') => 
                     ]),
                 h(
                   'p',
-                  impact?.organizationCount
+                  community.value
+                    ? tr('default_impact_empty_community')
+                    : impact?.organizationCount
                     ? tr('default_impact', {
                         count: impact.organizationCount,
                         names: impact.organizations.join('、')
@@ -160,7 +164,13 @@ const changeSettings = async (next: AiSettings, mode: 'default' | 'enabled') => 
                 h(
                   'p',
                   { class: 'ai-default-hint' },
-                  tr(clearDefault ? 'no_fallback' : 'change_hint')
+                  tr(
+                    clearDefault
+                      ? 'no_fallback'
+                      : community.value
+                      ? 'change_hint_community'
+                      : 'change_hint'
+                  )
                 )
               ])
             : h('div', { class: 'ai-disable-content' }, [
@@ -228,7 +238,7 @@ const toggleModel = async (model: AiModel, enabled: boolean) => {
       const scopes = [
         ...(impact.systemDefault ? [tr('default_model')] : []),
         ...impact.organizations,
-        ...(impact.systemDefault ? [tr('system_scope')] : [])
+        ...(impact.systemDefault ? [systemScope()] : [])
       ]
       if (
         !(await confirm(
