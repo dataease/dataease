@@ -17,9 +17,10 @@ const setI18nLanguage = (locale: string) => {
 }
 
 export const useLocale = () => {
-  const changeLocale = async (language: string) => {
+  const changeLocale = async (language: string, current = () => true) => {
     const localeStore = useLocaleStoreWithOut()
     const loaded = await loadLocaleMessages(language, await localeStore.getLocaleMap)
+    if (!current()) return
     i18n.global.setLocaleMessage(loaded.locale, loaded.messages)
     setI18nLanguage(loaded.locale)
     return loaded.locale

@@ -9,25 +9,10 @@ export function useUserStoreWithOut() {
     clear() {},
     $reset() {},
     getUid: 101,
+    syncCredentials() {},
     setToken: writes("token"),
     setExp: writes("exp"),
     setTime: writes("time"),
-  };
-}
-const queue = [];
-export function useRequestStoreWithOut() {
-  return {
-    get getRequestList() {
-      return queue;
-    },
-    cleanCacheRequest() {
-      queue.length = 0;
-    },
-    addCacheRequest(item) {
-      if (!sessionStorage.getItem("allow-synthetic-refresh"))
-        throw new Error("Binding must not refresh another path session");
-      queue.push(item);
-    },
   };
 }
 
