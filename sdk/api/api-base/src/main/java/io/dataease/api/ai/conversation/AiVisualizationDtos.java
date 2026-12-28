@@ -36,6 +36,27 @@ public final class AiVisualizationDtos {
         }
     }
     public record Dataset(String id, String name, List<Field> fields) { }
+    /** Server observations at generation time. Never part of the editable plan or a subsequent model transcript. */
+    public record CreationAnalysis(List<SourceAnalysis> sources, int queries, long elapsedMillis, int skipped,
+                                   @JsonInclude(JsonInclude.Include.NON_NULL) Boolean reused) {
+        public CreationAnalysis(List<SourceAnalysis> sources, int queries, long elapsedMillis, int skipped) {
+            this(sources, queries, elapsedMillis, skipped, null);
+        }
+    }
+    public record SourceAnalysis(String dataset, List<ObservedFilter> filters, String rows, List<ProfileField> fields,
+                                 List<ObservedMetric> metrics, String timeField, String earliest, String latest,
+                                 PeriodChange change, List<ObservedGroup> leaders, List<String> limitations) { }
+    public record ObservedFilter(String name, String operator, List<String> values) { }
+    public record ObservedGroup(String dimension, String member, String metric, String value, String unit,
+                                String share, boolean tied) { }
+    public record ProfileField(String name, String missing, String distinctValues) { }
+    /** Numeric strings retain the precision of the native aggregate, including large counts. */
+    public record ObservedMetric(String name, String aggregation, String value, String unit) { }
+    public record PeriodChange(String metric, String unit, String from, String to, String before, String after,
+                               String difference, String percent, List<GroupChange> contributions) { }
+    public record GroupChange(String dimension, String member, String before, String after, String difference,
+                              String share) { }
+
     public record DatasetEntry(String id, String name) { }
     public record DatasetPage(List<DatasetEntry> items, String nextAfterId) { }
     public record DatasetFieldsRequest(@NotBlank String action, @NotBlank String canvasType,
@@ -393,6 +414,13 @@ public final class AiVisualizationDtos {
                     imageFindings, design, value);
         }
 
+        public Plan withCharts(List<Chart> value) {
+            return new Plan(name, layout, theme, value, queries, questions, advice, fontSize, placements, changes, contextReads,
+                    filterChoices, deletionMovableIds, route, readingSuggestions, checkFocus, layoutSuggestions,
+                    verifiedGridCandidateIds, verifiedLayoutComponentIds, stylePeerGroups, dataPreparation, visualRepairs,
+                    imageFindings, design, illustration);
+        }
+
         public Plan withDesign(PageDesign value) {
             return new Plan(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads,
                     filterChoices, deletionMovableIds, route, readingSuggestions, checkFocus, layoutSuggestions,
@@ -566,7 +594,12 @@ public final class AiVisualizationDtos {
     /** Author-visible, completed editor turns. Message contents are resolved from server-owned receipts. */
     public record DialogueTurn(Proof proof, String state, List<String> targetIds,
                                @JsonInclude(JsonInclude.Include.NON_NULL) Integer illustrationChoice,
-                               @JsonInclude(JsonInclude.Include.NON_NULL) Boolean illustrationBackdrop) {
+                               @JsonInclude(JsonInclude.Include.NON_NULL) Boolean illustrationBackdrop,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) Boolean currentSnapshot) {
+        public DialogueTurn(Proof proof, String state, List<String> targetIds, Integer illustrationChoice,
+                            Boolean illustrationBackdrop) {
+            this(proof, state, targetIds, illustrationChoice, illustrationBackdrop, null);
+        }
         public DialogueTurn(Proof proof, String state, List<String> targetIds, Integer illustrationChoice) {
             this(proof, state, targetIds, illustrationChoice, null);
         }

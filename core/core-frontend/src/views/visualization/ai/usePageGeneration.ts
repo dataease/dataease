@@ -1,3 +1,4 @@
+import type { ChartReading } from './creationReading'
 import type { AuthoringRenderBox } from '@/api/visualization/authoringTypes'
 import { initialPageQueries } from './initialPageQueries'
 import { inject, onScopeDispose, shallowRef } from 'vue'
@@ -8,6 +9,7 @@ import { advance, type AuthoringProgress } from './authoringProgress'
 interface MeasuredPage {
   boxes: AuthoringRenderBox[]
   capture?: CapturePreview
+  readings?: ChartReading[]
 }
 
 interface PendingPage {
@@ -29,13 +31,14 @@ export function usePageGeneration() {
     canvas: NativeCanvasSnapshot,
     ready: boolean,
     boxes: AuthoringRenderBox[] = [],
-    capture?: CapturePreview
+    capture?: CapturePreview,
+    readings?: ChartReading[]
   ) {
     const work = pending.value
     if (!work || work.canvas !== canvas) return
     if (!ready) initialQueries?.clear()
     pending.value = undefined
-    work.resolve(ready ? { boxes, capture } : undefined)
+    work.resolve(ready ? { boxes, capture, readings } : undefined)
   }
   function cancel() {
     review?.abort()
@@ -56,7 +59,7 @@ export function usePageGeneration() {
     stage: 'query' | 'recheck' | 'restore' = 'query'
   ) {
     cancel()
-    if (stage === 'query') review = new AbortController()
+    review = new AbortController()
     advance(progress, stage)
     progress.total = canvas.componentData.filter(item => item.component === 'UserView').length
     if (stage === 'query') progress.queried = 0

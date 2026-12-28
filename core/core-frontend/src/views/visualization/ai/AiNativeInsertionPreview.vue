@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ChartReading } from './creationReading'
 import type { AuthoringRenderBox } from '@/api/visualization/authoringTypes'
 import { initialPageQueries } from './initialPageQueries'
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -46,7 +47,12 @@ const props = defineProps<{
   firstRender?: boolean
 }>()
 const emit = defineEmits<{
-  rendered: [canvas: NativeCanvasSnapshot, boxes?: AuthoringRenderBox[], capture?: CapturePreview]
+  rendered: [
+    canvas: NativeCanvasSnapshot,
+    boxes?: AuthoringRenderBox[],
+    capture?: CapturePreview,
+    readings?: ChartReading[]
+  ]
   progress: [canvas: NativeCanvasSnapshot, remaining: number]
   failed: [canvas: NativeCanvasSnapshot]
   unavailable: [canvas: NativeCanvasSnapshot]
@@ -208,7 +214,13 @@ function receive(event: MessageEvent) {
       const image = await requestThumbnail(target, measured.requestId)
       if (active === measured && props.canvas === measured.canvas) return image
     }
-    emit('rendered', active.canvas, event.data.boxes, props.reviewKey != null ? capture : undefined)
+    emit(
+      'rendered',
+      active.canvas,
+      event.data.boxes,
+      props.reviewKey != null ? capture : undefined,
+      props.reviewKey != null ? event.data.readings : undefined
+    )
   } else if (event.data?.type === previewProgress && current && props.waitForChartData) {
     const remaining = event.data.remaining
     if (Number.isInteger(remaining) && remaining >= 0) emit('progress', active.canvas, remaining)

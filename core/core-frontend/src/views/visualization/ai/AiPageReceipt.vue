@@ -18,6 +18,7 @@ const props = defineProps<{
   canvas: NativeCanvasSnapshot
   componentIds: Record<string, string>
   current: boolean
+  hasAnalysis?: boolean
 }>()
 const { t } = useI18n('ai_authoring')
 const store = dvMainStoreWithOut()
@@ -125,7 +126,7 @@ const rows = computed(() => {
       </template>
     </p>
     <p v-if="findings.length" class="findings">
-      <strong>{{ t('chat.findings') }}</strong
+      <strong>{{ t(hasAnalysis ? 'analysis.live' : 'chat.findings') }}</strong
       >{{ findings.join(' ') }}
     </p>
     <details v-if="plan.advice.length" class="notes">

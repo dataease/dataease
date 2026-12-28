@@ -1,6 +1,6 @@
 import request from '@/config/axios'
 import type { VisualizationOpen, VisualizationRead } from '@/api/aiVisualization'
-import type { AuthoringPlan } from '@/api/visualization/authoringTypes'
+import type { AuthoringAnalysis, AuthoringPlan } from '@/api/visualization/authoringTypes'
 import type { SqlOutputEvidence } from '@/api/dataset'
 
 export interface AiConversationResource {
@@ -229,6 +229,7 @@ export interface AiAssistanceResult {
   sqlValidationReason?: 'parameters_skipped' | null
   calcField?: AiCalcFieldSuggestion
   visualization?: AuthoringPlan
+  analysis?: AuthoringAnalysis
   type: 'EXPLANATION' | 'SQL_SUGGESTION' | 'CALC_FIELD_SUGGESTION' | 'VISUALIZATION_PLAN'
   text: string
   sql: string | null
@@ -243,6 +244,15 @@ export interface AiAnswerMetering {
   inputTokens: number | null
   outputTokens: number | null
   usageStatus: 'COMPLETE' | 'PARTIAL' | 'MISSING'
+  exchanges?: {
+    stage: string
+    elapsedMillis: number
+    firstResponseMillis: number | null
+    firstContentMillis: number | null
+    inputTokens: number | null
+    outputTokens: number | null
+    reasoningTokens: number | null
+  }[]
 }
 export interface AiConversationEvents extends AiConversationTiming {
   diagnosticId?: string

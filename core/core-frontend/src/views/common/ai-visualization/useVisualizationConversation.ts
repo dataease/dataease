@@ -383,7 +383,7 @@ export function useVisualizationConversation(
           contextVersion: session.contextVersion,
           draftVersion: terminal.result.draftVersion
         }
-        return { plan: terminal.result.visualization, proof }
+        return { plan: terminal.result.visualization, proof, analysis: terminal.result.analysis }
       }
       const requested = new Set(
         reads.map(item => JSON.stringify([item.scope, item.id ?? null, item.section]))

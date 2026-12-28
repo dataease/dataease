@@ -18,6 +18,7 @@ import io.dataease.api.ai.conversation.AiVisualizationDtos;
 import io.dataease.ai.scene.visualization.AiVisualizationReadScene;
 import io.dataease.ai.scene.visualization.AiVisualizationScene;
 import io.dataease.ai.scene.visualization.VisualizationRepair;
+import io.dataease.ai.scene.visualization.VisualizationOrchestrator;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.api.ResponseFormat;
 import io.dataease.api.ai.runtime.*;
@@ -209,9 +210,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         final Locale editorLocale;
         long historyVersion;
         final Map<String, Run> retries = new HashMap<>();
-        // A transport failure or a malformed envelope is not a reviewed proposal.
-        // Serialized by the conversation state lock, including corrective attempts.
-        int visualizationProposals;
+        final VisualizationOrchestrator visualization = new VisualizationOrchestrator();
         Run first, latest;
         Task(State state, Turn request, Prompt prompt, AiToolProtocol.Input input, long historyVersion,
              boolean synchronousHistory, Map<String, Object> turnFacts, List<String> previousReadTables) {
@@ -647,7 +646,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                 var selection = request.visualization().filterChoice();
                 if (selection != null && selection.componentId() != null && proof.equals(selection.proof())
                         && !run.visualizationApplicationChecked) throw AiErrors.error("scope_changed");
-                answers.add(new AiVisualizationScene.CompletedTurn(source.context, run.task.request.text(), run.result.visualization(), entry));
+                answers.add(new AiVisualizationScene.CompletedTurn(source.context, run.task.request.text(),
+                        run.result.visualization(), entry, run.visualizationApplicationChecked, run.result.analysis()));
             }
         }
         return answers;
@@ -1008,6 +1008,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                     messages.set(messages.size() - 1, new UserMessage(retry));
                     prompt = new Prompt(messages, prompt.getOptions());
                 }
+                if (task.latest != null && task.latest.stream instanceof AiRuntimeManage.Streaming previous)
+                    prompt = task.visualization.content(prompt, previous.inputLimit());
                 var scope = new AiDataScope(id, state.view.contextVersion(), AiPromptFingerprint.of(prompt), false, null);
                 stream = runtime.getObject().stream(code(), scope, prompt);
             }
@@ -1036,6 +1038,11 @@ public class AiConversationManage implements AiToolConversationFeature {
                 // A shortcut echoes the assistant's option label, including any unverified table names.
                 String authorText = task.request.choice() == null ? task.request.text() : "";
                 run.tools = scene.beginTurn(state.context, authorText, task.previousReadTables);
+                if (scene instanceof AiVisualizationScene && state.opening != null) {
+                    stream.recovery().usage().stage(VisualizationOrchestrator.stage(
+                            state.opening.visualization(), run.repair != null));
+                } else if (scene instanceof AiVisualizationReadScene reading)
+                    stream.recovery().usage().stage(reading.plansAnalysis(state.context) ? "selectCharts" : "interpret");
                 if (scene instanceof AiVisualizationScene visual && visual.hasSelectedDraft(state.context))
                     complete(run, AnswerSource.DRAFT_SELECTION, "Confirmed authoring selection.");
                 else if (stream instanceof AiRuntimeManage.ToolStreaming tools) tools.send(acceptedInput, () -> progress(run), text -> append(run, text), step -> toolStep(run, step), failure -> fail(run, failure));
@@ -1043,8 +1050,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                     ((AiRuntimeManage.Streaming) stream).startReview(state.context.resourceId(), state.opening.visualization(),
                             () -> progress(run), text -> append(run, text), () -> complete(run), failure -> fail(run, failure));
                 }
-                else if (scene instanceof AiVisualizationScene)
-                    ((AiRuntimeManage.Streaming) stream).startPlan(() -> progress(run), text -> append(run, text), () -> complete(run), failure -> fail(run, failure));
+                else if (scene instanceof AiVisualizationScene visual)
+                    startVisualization(run, (AiRuntimeManage.Streaming) stream, visual);
                 else ((AiRuntimeManage.Streaming) stream).start(() -> progress(run), text -> append(run, text), () -> complete(run), failure -> fail(run, failure));
             };
             try {
@@ -1061,8 +1068,104 @@ public class AiConversationManage implements AiToolConversationFeature {
     // Called under the same state lock as completion. Publish only the stage, never a partial
     // model answer, dataset metadata or unverified chart bindings.
     private void visualizationStage(Run run, String stage) {
+        run.stream.recovery().usage().stage(stage.substring("VISUALIZATION_".length()).toLowerCase(Locale.ROOT));
         run.checkEventCapacity();
         run.events.add(new Event(++run.sequence, stage, null, null));
+    }
+
+    private void startVisualization(Run run, AiRuntimeManage.Streaming stream, AiVisualizationScene scene) {
+        var probe = run.task.first == run
+                ? scene.exploration(run.state.context, run.task.request.text()) : null;
+        var budget = visualizationBudget(stream);
+        if (!budget.canExplore(probe)) {
+            stream.startPlan(() -> progress(run), text -> append(run, text), () -> complete(run), failure -> fail(run, failure));
+            return;
+        }
+        visualizationStage(run, "VISUALIZATION_ANALYSIS_PLAN");
+        var options = new OpenAiChatOptions();
+        options.setResponseFormat(ResponseFormat.builder().type(ResponseFormat.Type.JSON_OBJECT).build());
+        var prompt = new Prompt(List.of(new SystemMessage(probe.instruction()), new UserMessage(probe.input())), options);
+        var buffer = new StringBuilder();
+        stream.explore(prompt, budget.explorationDeadline(),
+                () -> progress(run), delta -> {
+                    if (buffer.length() + delta.length() > 8192) throw AiErrors.error("response_invalid");
+                    buffer.append(delta);
+                }, () -> resumeVisualization(run, stream, scene, buffer.toString()), failure -> {
+                    if (optionalAnalysisFailure(failure))
+                        resumeVisualization(run, stream, scene, null);
+                    else fail(run, failure);
+                });
+    }
+
+    // Only the short exploration deadline may expire independently. progress() also checks the outer
+    // deadline, cancellation, lease and permissions before any further work can be dispatched.
+    static boolean optionalAnalysisFailure(Throwable failure) {
+        return VisualizationOrchestrator.optionalAnalysisFailure(failure);
+    }
+
+    private static VisualizationOrchestrator.Budget visualizationBudget(AiRuntimeManage.Streaming stream) {
+        var usage = stream.recovery().usage();
+        return new VisualizationOrchestrator.Budget(stream.deadline(),
+                usage.maxModelRequests() - usage.modelRequests(), stream.inputLimit());
+    }
+
+    private AiVisualizationScene.Analysis readVisualizationAnalysis(Run run, AiRuntimeManage.Streaming stream,
+                                                                     AiVisualizationScene scene, String proposal) {
+        synchronized (run.state) { progress(run); }
+        // No native queries under the conversation monitor. Stop, lease renewal and authorization stay responsive.
+        return withEditorContext(run, () -> {
+            stream.verifyDelivery();
+            return scene.analyze(run.state.context, run.task.request.text(), proposal, stream.deadline(),
+                    () -> progress(run), explorationProgress(run));
+        });
+    }
+
+    private AiVisualizationScene.ExplorationProgress explorationProgress(Run run) {
+        return new AiVisualizationScene.ExplorationProgress() {
+            @Override public void profile() { stage("VISUALIZATION_PROFILING"); }
+            @Override public void drill() { stage("VISUALIZATION_CONTRIBUTION"); }
+            @Override public void replan() { stage("VISUALIZATION_REPLAN"); }
+            @Override public void confirm() { stage("VISUALIZATION_CONFIRM_INDICATORS"); }
+            private void stage(String stage) {
+                synchronized (run.state) {
+                    progress(run);
+                    visualizationStage(run, stage);
+                }
+            }
+        };
+    }
+
+    private void resumeVisualization(Run run, AiRuntimeManage.Streaming stream, AiVisualizationScene scene, String proposal) {
+        try {
+            var analysis = readVisualizationAnalysis(run, stream, scene, proposal);
+            synchronized (run.state) {
+                progress(run);
+                authorized(run.state, () -> { stream.verifyDelivery(); return null; });
+                run.task.visualization.observed(analysis);
+                visualizationStage(run, "VISUALIZATION_CONTENT");
+                stream.resumePlan(run.task.visualization.content(run.task.prompt, stream.inputLimit()), () -> progress(run), text -> append(run, text), () -> complete(run),
+                        failure -> fail(run, failure));
+            }
+        } catch (RuntimeException failure) {
+            fail(run, failure);
+        }
+    }
+
+    private void recoverVisualizationAnalysis(Run run, AiRuntimeManage.Streaming stream, AiVisualizationScene scene) {
+        AiVisualizationScene.AnalysisSupplement supplement;
+        synchronized (run.state) {
+            if (run.repair != null || !run.task.visualization.takeSupplement()) return;
+            progress(run);
+            supplement = AiVisualizationScene.takeSupplement(run.text.toString());
+            if (supplement == null) return;
+            run.text = new StringBuilder(supplement.page());
+            if (supplement.proposal() == null) return;
+        }
+        var analysis = readVisualizationAnalysis(run, stream, scene, supplement.proposal());
+        synchronized (run.state) {
+            progress(run);
+            run.task.visualization.observed(analysis);
+        }
     }
 
     private void delegateDataReview(Run run, AiRuntimeManage.Streaming stream, AiVisualizationScene scene,
@@ -1072,7 +1175,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         options.setResponseFormat(ResponseFormat.builder().type(ResponseFormat.Type.JSON_OBJECT).build());
         var prompt = new Prompt(List.of(new SystemMessage(review.instruction()), new UserMessage(review.input())), options);
         var buffer = new StringBuilder();
-        stream.reviewData(prompt, stream.deadline() - 2000, () -> progress(run), delta -> {
+        stream.reviewData(prompt, visualizationBudget(stream).specialistDeadline(), () -> progress(run), delta -> {
             if (buffer.length() + delta.length() > 65536) throw AiErrors.error("response_invalid");
             buffer.append(delta);
         }, () -> {
@@ -1082,9 +1185,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                     authorized(run.state, () -> { run.stream.verifyDelivery(); return null; });
                     progress(run);
                     Result reviewed = review.merge().apply(buffer.toString());
-                    var layout = creationLayout(run, scene, content, reviewed);
-                    if (layout == null) complete(run, AnswerSource.MODEL_TEXT, null, reviewed);
-                    else delegateLayout(run, stream, layout);
+                    if (!advanceVisualization(run, stream, scene, content, reviewed, true))
+                        complete(run, AnswerSource.MODEL_TEXT, null, reviewed);
                 } catch (RuntimeException failure) {
                     fail(run, failure);
                 }
@@ -1092,9 +1194,16 @@ public class AiConversationManage implements AiToolConversationFeature {
         }, failure -> fail(run, failure));
     }
 
-    private AiVisualizationScene.CreationLayout creationLayout(Run run, AiVisualizationScene scene,
-                                                               String content, Result result) {
-        return withEditorContext(run, () -> scene.creationLayout(run.state.context, run.task.request.text(), content, result));
+    private boolean advanceVisualization(Run run, AiRuntimeManage.Streaming stream, AiVisualizationScene scene,
+                                         String content, Result result, boolean reviewed) {
+        var step = withEditorContext(run, () -> run.task.visualization.next(scene, run.state.context,
+                run.task.request.text(), content, result, reviewed));
+        if (step instanceof VisualizationOrchestrator.Review review)
+            delegateDataReview(run, stream, scene, review.audit(), content);
+        else if (step instanceof VisualizationOrchestrator.Layout layout)
+            delegateLayout(run, stream, layout.design());
+        else return false;
+        return true;
     }
 
     // Both preparing the design directory and resolving an image from the design response
@@ -1112,6 +1221,11 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
 
     private void delegateLayout(Run run, AiRuntimeManage.Streaming stream, AiVisualizationScene.CreationLayout layout) {
+        if (layout.compiled() != null) {
+            visualizationStage(run, "VISUALIZATION_VERIFIED_LAYOUT");
+            complete(run, AnswerSource.MODEL_TEXT, null, layout.compiled());
+            return;
+        }
         visualizationStage(run, "VISUALIZATION_LAYOUT");
         var options = new OpenAiChatOptions();
         options.setResponseFormat(ResponseFormat.builder().type(ResponseFormat.Type.JSON_OBJECT).build());
@@ -1130,7 +1244,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         };
         try {
             // Leave time to deliver the already validated content if the optional layout stage times out.
-            stream.delegate(prompt, stream.deadline() - 2000, () -> progress(run), delta -> {
+            stream.delegate(prompt, visualizationBudget(stream).specialistDeadline(), () -> progress(run), delta -> {
                 if (buffer.length() + delta.length() > 65536) throw AiErrors.error("response_invalid");
                 buffer.append(delta);
             }, accept, failure -> finishLayoutFailure(run, layout, failure, null));
@@ -1144,8 +1258,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             if (!"RUNNING".equals(run.status)) return;
             String code = failure instanceof AiConversationScene.InvalidAnswer ? "response_invalid"
                     : failure instanceof AiErrors.Failure known ? known.safeCode() : null;
-            if (code == null || !Set.of("response_invalid", "timeout", "execution_timeout", "input_limit", "output_limit", "step_limit", "concurrency",
-                    "connection_failed", "provider_rate_limit", "provider_unavailable", "upstream_failed", "unsupported").contains(code)) {
+            if (!VisualizationOrchestrator.canUseNativeLayout(code)) {
                 fail(run, failure);
                 return;
             }
@@ -1470,14 +1583,66 @@ public class AiConversationManage implements AiToolConversationFeature {
                 run.events.add(new Event(++run.sequence, "TEXT", text, null));
         }
     }
-    private enum AnswerSource { MODEL_TEXT, TOOL_RESULT, REQUEST_LIMIT, DRAFT_SELECTION, NATIVE_PLACEMENT }
+    private enum AnswerSource { MODEL_TEXT, TOOL_RESULT, REQUEST_LIMIT, DRAFT_SELECTION, NATIVE_PLACEMENT, NATIVE_ANALYSIS }
     private void complete(Run run) {
-        if (scene(run.state.view.scene()) instanceof AiVisualizationReadScene reading
+        var scene = scene(run.state.view.scene());
+        if (scene instanceof AiVisualizationScene visual && run.stream instanceof AiRuntimeManage.Streaming stream) {
+            try {
+                recoverVisualizationAnalysis(run, stream, visual);
+                proposeVisualization(run, stream, visual);
+                return;
+            } catch (RuntimeException failure) {
+                fail(run, failure);
+                return;
+            }
+        }
+        if (scene instanceof AiVisualizationReadScene reading
                 && reading.plansAnalysis(run.state.context) && run.stream instanceof AiRuntimeManage.Streaming stream) {
             delegateAnalysis(run, stream, reading);
             return;
         }
         complete(run, AnswerSource.MODEL_TEXT, null);
+    }
+
+    /** Validate the whole answer before dispatching a specialist. Chart reads, like page exploration,
+     * must be cancellable and cannot run under the state monitor. A final delivery guard runs afterwards. */
+    private void proposeVisualization(Run run, AiRuntimeManage.Streaming stream, AiVisualizationScene scene) {
+        String answer;
+        Result result;
+        AiVisualizationScene.BindingCheck check;
+        synchronized (run.state) {
+            if (!"RUNNING".equals(run.status)) return;
+            progress(run);
+            authorized(run.state, () -> { stream.verifyDelivery(); return null; });
+            if (run.text.toString().isBlank()) throw AiErrors.error("response_invalid");
+            if (run.repair != null) {
+                run.text = new StringBuilder(run.repair.merge(run.text.toString()));
+                run.repair = null;
+            }
+            answer = run.text.toString();
+            var target = run.state.view;
+            result = withEditorContext(run, () -> scene.result(run.state.context, answer, run.resultTools,
+                    target.editorId(), target.draftVersion(), run.attemptNumber <= 2));
+            check = run.task.visualization.validate(scene, run.state.context, result, answer);
+        }
+        if (check != null) {
+            var analysis = withEditorContext(run, () -> {
+                progress(run);
+                stream.verifyDelivery();
+                return check.run(stream.deadline(), () -> progress(run), explorationProgress(run));
+            });
+            synchronized (run.state) {
+                progress(run);
+                run.task.visualization.observed(analysis);
+            }
+        }
+        synchronized (run.state) {
+            if (!"RUNNING".equals(run.status)) return;
+            progress(run);
+            authorized(run.state, () -> { stream.verifyDelivery(); return null; });
+            if (!advanceVisualization(run, stream, scene, answer, result, false))
+                complete(run, AnswerSource.MODEL_TEXT, null, result);
+        }
     }
 
     private void delegateAnalysis(Run run, AiRuntimeManage.Streaming stream, AiVisualizationReadScene reading) {
@@ -1496,21 +1661,37 @@ public class AiConversationManage implements AiToolConversationFeature {
                 stream.verifyDelivery();
                 return task;
             });
+            // A missing period cannot be recovered by a narrative. Return the verified
+            // coverage immediately rather than inviting conclusions about unseen data.
+            if (analysis.missingPeriods()) {
+                complete(run, AnswerSource.NATIVE_ANALYSIS, null, analysis.verified());
+                return;
+            }
             var options = new OpenAiChatOptions();
             options.setResponseFormat(ResponseFormat.builder().type(ResponseFormat.Type.JSON_OBJECT).build());
             var prompt = new Prompt(List.of(new SystemMessage(analysis.instruction()), new UserMessage(analysis.input())), options);
             var body = new StringBuilder();
-            stream.delegate(prompt, stream.deadline(), () -> progress(run), delta -> {
-                if (body.length() + delta.length() > 65536) throw AiErrors.error("response_invalid");
-                body.append(delta);
-            }, () -> {
-                try {
-                    var result = analysis.finish().apply(body.toString());
-                    complete(run, AnswerSource.MODEL_TEXT, null, result);
-                } catch (RuntimeException failure) {
-                    fail(run, failure);
-                }
-            }, failure -> fail(run, failure));
+            stream.recovery().usage().stage("interpret");
+            java.util.function.Consumer<Throwable> unavailable = failure -> {
+                if (analysis.verified() != null && VisualizationOrchestrator.optionalAnalysisFailure(failure))
+                    complete(run, AnswerSource.NATIVE_ANALYSIS, null, analysis.verified());
+                else fail(run, failure);
+            };
+            try {
+                stream.delegate(prompt, stream.deadline(), () -> progress(run), delta -> {
+                    if (body.length() + delta.length() > 65536) throw AiErrors.error("response_invalid");
+                    body.append(delta);
+                }, () -> {
+                    try {
+                        var result = analysis.finish().apply(body.toString());
+                        complete(run, AnswerSource.MODEL_TEXT, null, result);
+                    } catch (RuntimeException failure) {
+                        unavailable.accept(failure);
+                    }
+                }, unavailable);
+            } catch (RuntimeException failure) {
+                unavailable.accept(failure);
+            }
         } catch (RuntimeException failure) {
             fail(run, failure);
         }
@@ -1534,36 +1715,16 @@ public class AiConversationManage implements AiToolConversationFeature {
                 if (source == AnswerSource.MODEL_TEXT && run.text.toString().isBlank()) throw AiErrors.error("response_invalid");
                 var target = run.state.view;
                 var scene = scene(target.scene());
-                if (run.repair != null && source == AnswerSource.MODEL_TEXT && prepared == null) {
-                    var merged = run.repair.merge(run.text.toString());
-                    run.text = new StringBuilder(merged);
-                    run.repair = null;
-                }
                 String modelAnswer = finalText != null && scene.editorConversation() ? finalText : run.text.toString();
-                // Visualization result decoding can resolve permission-scoped native resources (e.g. a named material).
-                // The worker has no Servlet identity. Resolve those inputs under the same owner as delivery and apply.
-                // Give malformed chart bindings the same two correction opportunities as other
-                // structure errors. Preserve the existing partial draft if they remain unresolved.
-                Supplier<Result> decode = () -> scene instanceof AiVisualizationScene visual && source == AnswerSource.MODEL_TEXT
-                        ? visual.result(run.state.context, modelAnswer, run.resultTools, target.editorId(), target.draftVersion(), run.attemptNumber <= 2)
-                        : scene.result(run.state.context, modelAnswer, run.resultTools, target.editorId(), target.draftVersion());
                 Result result = prepared != null ? prepared : run.reusedSuggestion;
                 if (result == null) {
+                    Supplier<Result> decode = () -> scene.result(run.state.context, modelAnswer, run.resultTools,
+                            target.editorId(), target.draftVersion());
                     result = scene instanceof AiVisualizationScene ? withEditorContext(run, decode) : decode.get();
-                    if (source == AnswerSource.MODEL_TEXT && scene instanceof AiVisualizationScene visual
-                            && run.stream instanceof AiRuntimeManage.Streaming streaming) {
-                        visual.checkProposal(run.state.context, result, modelAnswer, ++run.task.visualizationProposals);
-                        var review = visual.dataReview(run.state.context, run.task.request.text(), result);
-                        if (review != null) {
-                            delegateDataReview(run, streaming, visual, review, modelAnswer);
-                            return;
-                        }
-                        var layout = creationLayout(run, visual, modelAnswer, result);
-                        if (layout != null) {
-                            delegateLayout(run, streaming, layout);
-                            return;
-                        }
-                    }
+                }
+                if (result.visualization() != null && scene instanceof AiVisualizationScene visual) {
+                    result = run.task.visualization.deliver(result, run.task.request.text(), run.task.editorLocale);
+                    result = visual.retainAnalysis(run.state.context, modelAnswer, result);
                 }
                 String answer = modelAnswer;
                 var confirmed = run.suggestions.get(result.asCandidate(null, ""));

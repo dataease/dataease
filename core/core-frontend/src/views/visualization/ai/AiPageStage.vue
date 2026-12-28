@@ -8,6 +8,7 @@ import { computed, onMounted, ref } from 'vue'
 import { getShapeItemStyle } from '@/utils/style'
 import { useI18n } from '@/hooks/web/useI18n'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
+import type { ChartReading } from './creationReading'
 import type { CapturePreview } from './nativePreviewScene'
 import AssistantMark from '@/assets/svg/icon_ai_filled.svg'
 import AiNativeInsertionPreview from './AiNativeInsertionPreview.vue'
@@ -22,7 +23,12 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   progress: [canvas: NativeCanvasSnapshot, remaining: number]
-  rendered: [canvas: NativeCanvasSnapshot, boxes?: AuthoringRenderBox[], capture?: CapturePreview]
+  rendered: [
+    canvas: NativeCanvasSnapshot,
+    boxes?: AuthoringRenderBox[],
+    capture?: CapturePreview,
+    readings?: ChartReading[]
+  ]
   failed: [canvas: NativeCanvasSnapshot]
 }>()
 const { t } = useI18n('ai_authoring')
@@ -95,7 +101,9 @@ const tiles = computed(() => {
       :grid="grid"
       :cell="cell"
       @progress="(page, count) => emit('progress', page, count)"
-      @rendered="(page, boxes, capture) => emit('rendered', page, boxes, capture)"
+      @rendered="
+        (page, boxes, capture, readings) => emit('rendered', page, boxes, capture, readings)
+      "
       @failed="page => emit('failed', page)"
     >
       <template #loading="{ scale }">

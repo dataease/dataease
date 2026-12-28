@@ -6,6 +6,7 @@ import { authoringDatasets } from './authoringDatasets'
 import AiContextChip from './AiContextChip.vue'
 import AiPageStage from './AiPageStage.vue'
 import AiGenerationTrace from './AiGenerationTrace.vue'
+import AiCreationAnalysis from './AiCreationAnalysis.vue'
 import AiPageReceipt from './AiPageReceipt.vue'
 import type { ArtRegion } from '@/api/visualization/authoringTypes'
 import AiArtControls from './AiArtControls.vue'
@@ -30,8 +31,14 @@ import {
   resumeProgress,
   type AuthoringProgress
 } from './authoringProgress'
-import { mergeTaskChange, startTasks, type TaskRun } from './authoringTasks'
+import { canStyleReadings, mergeTaskChange, startTasks, type TaskRun } from './authoringTasks'
 import { reviewGeneratedPage } from './reviewGeneratedPage'
+import {
+  applyChartReadings,
+  readableAfter,
+  sameAnalysisBindings,
+  type ChartReading
+} from './creationReading'
 import type { CapturePreview } from './nativePreviewScene'
 import { usePageGeneration } from './usePageGeneration'
 import { DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK } from '@/views/chart/components/editor/util/dataVisualization'
@@ -53,6 +60,7 @@ import type { VisualizationDialogueTurn } from '@/api/aiVisualization'
 import { inspectionDatasets, proposalDatasets, useAuthoringCatalog } from './useAuthoringCatalog'
 import type {
   AuthoringCanvasType,
+  AuthoringAnalysis,
   AuthoringChart,
   AuthoringChartType,
   AuthoringDataset,
@@ -226,7 +234,14 @@ const conversation = useVisualizationConversation(
   }
 )
 const adjustingChart = shallowRef<Turn>()
-const busy = computed(() => !!requesting.value || conversation.busy.value || !!adjustingChart.value)
+const afterFieldCheck = shallowRef<() => void>()
+const busy = computed(
+  () =>
+    !!afterFieldCheck.value ||
+    !!requesting.value ||
+    conversation.busy.value ||
+    !!adjustingChart.value
+)
 let run = 0
 let active = true
 onScopeDispose(() => {
@@ -401,6 +416,7 @@ interface Turn {
   originCanvasId: string
   catalog: AuthoringDataset[]
   plan?: AuthoringPlan
+  analysis?: AuthoringAnalysis
   proof?: AuthoringProof
   jumps?: JumpPreview
   outerParameters?: OuterParamPreview
@@ -514,9 +530,22 @@ const activePage = computed(() => {
       }
     : undefined
 })
-const canSend = computed(
-  () => !!input.value.trim() && !busy.value && !applying.value && !selecting.value
+const canSend = computed(() => !!input.value.trim() && !busy.value && !applying.value)
+// A field check can finish after Enter. Drop the pending intent synchronously if a
+// failed check removes a dataset, so we can never silently send with a wider scope.
+watch(
+  [datasetIds, input, selection, revision, canvasId, () => props.visible, () => props.resourceId],
+  () => {
+    afterFieldCheck.value = undefined
+  },
+  { flush: 'sync' }
 )
+watch(selecting, pending => {
+  if (pending || !afterFieldCheck.value) return
+  const resume = afterFieldCheck.value
+  afterFieldCheck.value = undefined
+  if (active && props.visible) resume()
+})
 function update() {
   turns.value = [...turns.value]
 }
@@ -669,7 +698,8 @@ function attachDialogue(ctx: VisualizationContext, answered?: Turn, targetCanvas
       ...(art && { illustrationChoice: art.index + 1 }),
       ...(art && turn.artBackdrop && { illustrationBackdrop: true }),
       state: turn.applied ? 'applied' : turn === pending ? 'pending' : 'previous',
-      ...(targets?.length && { targetIds: targets })
+      ...(targets?.length && { targetIds: targets }),
+      ...(turn.applied && matchesAnalysisSnapshot(turn) && { currentSnapshot: true })
     }
   })
   if (pending) ctx.plan = pending.plan
@@ -1087,6 +1117,7 @@ function selectTask(value: EditorAction) {
   }
 }
 function stop() {
+  afterFieldCheck.value = undefined
   run++
   generation.cancel()
   const turn = requesting.value
@@ -1130,7 +1161,7 @@ watch([() => props.visible, revision, canvasId], () => {
 })
 
 async function previewGeneratedPage(turn: Turn, current: () => boolean) {
-  const base = turn.change
+  let base = turn.change
   const grid =
     turn.gridCell && turn.previewGrid
       ? { columns: turn.previewGrid.columns, cell: turn.gridCell }
@@ -1143,6 +1174,7 @@ async function previewGeneratedPage(turn: Turn, current: () => boolean) {
   if (!base || (dashboard.value && !grid) || (turn.directPage && !props.pageStage) || !activePage())
     throw Error(t('outdated'))
   let capture: CapturePreview | undefined
+  let readings: ChartReading[] | undefined
   async function render(page: Change, stage: 'query' | 'recheck' | 'restore') {
     if (!current()) return
     if (!activePage()) throw Error(t('outdated'))
@@ -1151,7 +1183,8 @@ async function previewGeneratedPage(turn: Turn, current: () => boolean) {
     update()
     const measured = await generation.render(page, turn.progress, stage)
     const boxes = measured?.boxes
-    if (stage === 'query') capture = measured?.capture
+    capture = measured?.capture
+    if (stage === 'query') readings = measured?.readings
     if (!current()) return
     if (!activePage() || turn.change !== page) throw Error(t('outdated'))
     if (!boxes && stage !== 'recheck') {
@@ -1161,8 +1194,22 @@ async function previewGeneratedPage(turn: Turn, current: () => boolean) {
     if (boxes) turn.batchRendered = page
     return boxes
   }
-  const boxes = await render(base, 'query')
+  let boxes = await render(base, 'query')
   if (!boxes || !current()) return
+  if (turn.analysis?.sources.length && !turn.ctx.plan && canStyleReadings(turn.route)) {
+    const styled = applyChartReadings(base, readings)
+    if (styled) {
+      const checked = await render(styled, 'recheck')
+      if (!current()) return
+      if (checked && readableAfter(boxes, checked)) {
+        base = styled
+        boxes = checked
+      } else {
+        boxes = await render(base, 'restore')
+        if (!boxes || !current()) return
+      }
+    }
+  }
   advance(turn.progress, 'measure')
   turn.visualRepairs = await reviewGeneratedPage({
     base,
@@ -1320,13 +1367,14 @@ async function generatePage(turn: Turn, isCurrent: () => boolean, revisePage: bo
   turn.scope = t('editor.page')
   update()
   advance(turn.progress, 'catalog')
-  const { plan, proof } = await conversation.generate(ctx, turn.input)
+  const { plan, proof, analysis } = await conversation.generate(ctx, turn.input)
   if (!isCurrent()) {
     void conversation.release(proof.sessionId)
     return
   }
   turn.plan = plan
   turn.proof = proof
+  turn.analysis = analysis
   if (pendingQuestions(plan).length || !plan.charts.length) return
   advance(turn.progress, 'build')
   const approved = await proposalDatasets(ctx, plan)
@@ -1459,6 +1507,25 @@ function selectArtSlot(turn: Turn, backdrop: boolean) {
   turn.artError = undefined
   update()
 }
+function historySnapshot() {
+  return history.snapshotData[history.snapshotIndex]
+}
+
+function matchesAnalysisSnapshot(turn: Turn) {
+  const saved = historySnapshot()
+  return (
+    !!saved &&
+    !!turn.proof &&
+    !!turn.change &&
+    appliedPages.get(saved) === turn.proof.executionId &&
+    sameAnalysisBindings(turn.change.affectedIds, saved.canvasViewInfo, store.canvasViewInfo)
+  )
+}
+
+function currentPage(turn: Turn) {
+  return latest.value === turn && !emptyRoot.value && matchesAnalysisSnapshot(turn)
+}
+
 // Undo, redo and manual selection can restore any image from this offer. Resolve
 // the visible asset without modifying the signed proposal or following another target.
 function currentArt(turn: Turn): ArtCard | undefined {
@@ -1654,7 +1721,11 @@ async function generate(
   if (starter && !emptyRoot.value) return
   const text =
     typeof preset === 'object' ? t('chat.starter.' + preset.key) : preset || input.value.trim()
-  if (!text || busy.value || applying.value || selecting.value) return
+  if (!text || busy.value || applying.value) return
+  if (selecting.value) {
+    afterFieldCheck.value = () => void generate(preset, automatic, answer, redraw, region)
+    return
+  }
   let arrange = arranging.value && automatic && !answer
   if (arrange) {
     preparedPage.value = undefined
@@ -1893,6 +1964,7 @@ async function generate(
     }
     turn.plan = plan
     turn.proof = proof
+    turn.analysis = result.analysis
     if (!target && !arrange) turn.scope = routedTargetName(turn.scope, plan, ctx.components)
     if (refinedQueryId) {
       const change = plan.changes?.[0]
@@ -2521,6 +2593,7 @@ async function adjustChart(
       proof,
       ctx,
       change: revised.change,
+      analysis: isEqual({ ...current, type: choice.type }, choice) ? turn.analysis : undefined,
       catalog: revised.catalog,
       insertions: revised.insertions,
       originalChart,
@@ -3172,10 +3245,11 @@ function pageRendered(
   turn: Turn,
   canvas: NativeCanvasSnapshot,
   boxes?: AuthoringRenderBox[],
-  capture?: CapturePreview
+  capture?: CapturePreview,
+  readings?: ChartReading[]
 ) {
   if (turn === requesting.value && turn.ctx.action === 'create' && !turn.route?.review)
-    generation.finish(canvas, true, boxes, capture)
+    generation.finish(canvas, true, boxes, capture, readings)
   else batchPreviewState(turn, canvas, true)
 }
 function batchPreviewState(turn: Turn, canvas: NativeCanvasSnapshot, rendered: boolean) {
@@ -3574,7 +3648,7 @@ async function apply(turn: Turn, copy = false) {
     await nextTick()
     history.recordSnapshot('ai-authoring')
     const committed = history.snapshotData[history.snapshotIndex]
-    if (turn.ctx.action === 'create' && committed)
+    if ((turn.ctx.action === 'create' || turn.analysis) && committed)
       appliedPages.set(committed, turn.proof.executionId)
     if (turn.ctx.illustration?.referenceColors && (turn.ctx.action === 'create' || turn.art))
       clearReference()
@@ -3692,7 +3766,10 @@ function chartDiff(turn: Turn, id: string) {
         :cell="activePage.gridCell"
         :grid="activePage.previewGrid"
         @progress="generation.progress"
-        @rendered="(page, boxes, capture) => generation.finish(page, true, boxes, capture)"
+        @rendered="
+          (page, boxes, capture, readings) =>
+            generation.finish(page, true, boxes, capture, readings)
+        "
         @failed="page => generation.finish(page, false)"
       />
     </Teleport>
@@ -3781,19 +3858,25 @@ function chartDiff(turn: Turn, id: string) {
               :stopped="turn.stopped"
               :sources="sourcesFor(turn)"
             />
+            <AiCreationAnalysis
+              v-if="
+                turn.analysis &&
+                !turn.error &&
+                !turn.stopped &&
+                turn !== requesting &&
+                turn.change &&
+                (turn.applied ? currentPage(turn) : turn === latest)
+              "
+              :analysis="turn.analysis"
+            />
             <AiPageReceipt
               v-if="turn.ctx.action === 'create' && turn.applied && turn.plan && turn.change"
               :canvas-type="canvasType"
               :canvas="turn.change"
               :component-ids="turn.change.componentIds"
               :plan="turn.plan"
-              :current="
-                latest === turn &&
-                !emptyRoot &&
-                !!turn.proof &&
-                appliedPages.get(history.snapshotData[history.snapshotIndex]) ===
-                  turn.proof.executionId
-              "
+              :current="currentPage(turn)"
+              :has-analysis="!!turn.analysis?.sources.length"
             />
             <p v-else-if="turn === latest && previewChart && !turn.error">
               {{ t('chat.output') }}
@@ -4198,7 +4281,10 @@ function chartDiff(turn: Turn, id: string) {
                 "
                 @progress="generation.progress"
                 @failed="canvas => generation.finish(canvas, false)"
-                @rendered="(canvas, boxes, capture) => pageRendered(turn, canvas, boxes, capture)"
+                @rendered="
+                  (canvas, boxes, capture, readings) =>
+                    pageRendered(turn, canvas, boxes, capture, readings)
+                "
                 @unavailable="canvas => batchPreviewState(turn, canvas, false)"
                 :canvas="turn.change"
                 :canvas-id="turn.canvasId"
@@ -4701,6 +4787,11 @@ function chartDiff(turn: Turn, id: string) {
       </div>
       <p v-if="loadError" class="help-row error" role="status">{{ t('editor.retry_access') }}</p>
     </section>
+    <AiThinkingIndicator
+      v-if="afterFieldCheck"
+      class="help-row"
+      :label="t('chat.checkingFields')"
+    />
     <p v-if="preparationError" class="help-row error" role="status">{{ preparationError }}</p>
     <DatasetPreparationDialog
       v-if="preparation"
