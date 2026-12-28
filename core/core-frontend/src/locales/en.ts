@@ -2502,6 +2502,8 @@ export default {
     rightTable: 'Right table',
     leftField: 'Select a left field',
     rightField: 'Select a right field',
+    moreConditions: 'Compared with “{name}”, adding {pairs} may narrow the match.',
+    fewerConditions: 'Compared with “{name}”, omitting {pairs} may broaden the match.',
     addCondition: 'Add join condition',
     cardinality: 'Cardinality',
     joinType: 'Suggested join',

@@ -2,7 +2,6 @@
 import icon_info_colorful from '@/assets/svg/icon_info_colorful.svg'
 import icon_add_outlined from '@/assets/svg/icon_add_outlined.svg'
 import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
-import joinJoin from '@/assets/svg/join-join.svg'
 import { ref, shallowRef } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { ElMessage } from 'element-plus-secondary'
@@ -272,11 +271,7 @@ defineExpose({
                 />
               </el-select>
             </div>
-            <div class="cascade-icon">
-              <el-icon>
-                <Icon name="join-join"><joinJoin class="svg-icon" /></Icon>
-              </el-icon>
-            </div>
+            <div class="cascade-icon">=</div>
             <div class="item-field">
               <el-select
                 :placeholder="ele.placeholder"
@@ -374,7 +369,9 @@ defineExpose({
         align-items: center;
         justify-content: center;
         width: 40px;
-        font-size: 20px;
+        font-size: 16px;
+        line-height: 1;
+        color: var(--deTextSecondary, #646a73);
       }
 
       .item-field {

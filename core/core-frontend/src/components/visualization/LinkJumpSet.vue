@@ -177,11 +177,7 @@
                             </el-select>
                           </el-form-item>
                         </div>
-                        <div class="icon-center">
-                          <Icon name="dv-link-target"
-                            ><dvLinkTarget style="width: 20px; height: 20px" class="svg-icon"
-                          /></Icon>
-                        </div>
+                        <div class="icon-center">=</div>
                         <div style="flex: 1">
                           <el-form-item>
                             <template #label>
@@ -307,13 +303,7 @@
                                     </el-option>
                                   </el-select>
                                 </div>
-                                <div class="icon-center">
-                                  <Icon name="dv-link-target"
-                                    ><dvLinkTarget
-                                      style="width: 20px; height: 20px"
-                                      class="svg-icon"
-                                  /></Icon>
-                                </div>
+                                <div class="icon-center">=</div>
                                 <div style="flex: 1">
                                   <el-select
                                     v-model="targetViewInfo.targetViewId"
@@ -470,13 +460,7 @@
                                       </el-option>
                                     </el-select>
                                   </div>
-                                  <div class="icon-center">
-                                    <Icon name="dv-link-target"
-                                      ><dvLinkTarget
-                                        style="width: 20px; height: 20px"
-                                        class="svg-icon"
-                                    /></Icon>
-                                  </div>
+                                  <div class="icon-center">=</div>
                                   <div style="flex: 1">
                                     <el-select
                                       v-model="targetViewInfo.targetViewId"
@@ -652,7 +636,6 @@ import { iconFieldMap } from '@/components/icon-group/field-list'
 import { presentError } from '@/config/axios/errorPresenter'
 import { iconChartMap } from '@/components/icon-group/chart-list'
 import datasetOutline from '@/assets/svg/dataset-outline.svg'
-import dvLinkTarget from '@/assets/svg/dv-link-target.svg'
 import dvDashboardSpine from '@/assets/svg/dv-dashboard-spine.svg'
 import dvFolder from '@/assets/svg/dv-folder.svg'
 import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
@@ -1764,6 +1747,9 @@ span {
         flex-direction: column;
         align-items: center;
         justify-content: center;
+        font-size: 16px;
+        line-height: 1;
+        color: var(--deTextSecondary, #646a73);
       }
     }
     .internal-jump-form {

@@ -2299,6 +2299,8 @@ export default {
     rightTable: '右表',
     leftField: '選擇左表欄位',
     rightField: '選擇右表欄位',
+    moreConditions: '比「{name}」多出條件 {pairs}，匹配範圍可能縮小。',
+    fewerConditions: '比「{name}」少了條件 {pairs}，匹配範圍可能擴大。',
     addCondition: '新增關聯條件',
     cardinality: '關係基數',
     joinType: '建議連線方式',

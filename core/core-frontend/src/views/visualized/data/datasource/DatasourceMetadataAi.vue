@@ -471,7 +471,6 @@ const submit = async () => {
   overscroll-behavior-y: contain;
 }
 
-.metadata-ai-subtitle,
 .metadata-ai-table-comment,
 .metadata-ai-selection-bar {
   font-size: 12px;
@@ -479,7 +478,11 @@ const submit = async () => {
 }
 
 .metadata-ai-subtitle {
-  margin-top: 8px;
+  margin-top: 4px;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
+  color: #646a73;
 }
 
 .metadata-ai-heading {
@@ -554,9 +557,17 @@ const submit = async () => {
 }
 
 :global(.metadata-ai-drawer-header) {
-  padding-bottom: 16px;
+  position: relative;
+  height: auto;
+  padding: 16px 24px;
   margin-bottom: 0;
   border-bottom: 1px solid var(--ed-border-color);
+}
+
+/* stylelint-disable-next-line selector-class-pattern -- Element Plus drawer close button */
+:global(.metadata-ai-drawer-header .ed-drawer__close-btn) {
+  top: 50%;
+  transform: translateY(-50%);
 }
 
 :global(.metadata-ai-drawer-body) {

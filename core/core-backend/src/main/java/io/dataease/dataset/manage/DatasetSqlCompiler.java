@@ -128,11 +128,12 @@ public class DatasetSqlCompiler {
             } else {
                 // parser sql params and replace default value
                 String s = new String(Base64.getDecoder().decode(tableInfoDTO.getSql()));
-                s = provider.replaceComment(s);
+                boolean postgres = !Boolean.TRUE.equals(datasourceRequest.getIsCross()) && "pg".equalsIgnoreCase(datasourceSchemaDTO.getType());
+                s = postgres ? provider.replaceComment(s) : SqlUtil.removeSqlComments(s, false);
                 SqlVariableHandleResult sqlResult = new SqlparserUtils().handleVariableDefaultValueWithPreparedParams(s, datasetTableDTO.getSqlVariableDetails(), true, false, null, datasourceRequest.getIsCross(), datasourceRequest.getDsList(), pluginManage, getUserEntity());
                 String originSql = sqlResult.getSql();
                 try {
-                    SqlUtil.checkSql(originSql);
+                    SqlUtil.checkSql(originSql, postgres);
                 } catch (Exception e) {
                     LogUtil.error(e);
                     DEException.throwException(Translator.get("i18n_sql_invalid"));
@@ -794,11 +795,13 @@ public class DatasetSqlCompiler {
             Provider provider = ProviderFactory.getProvider(dsMap.entrySet().iterator().next().getValue().getType());
             // parser sql params and replace default value
             String s = new String(Base64.getDecoder().decode(infoDTO.getSql()));
-            s = provider.replaceComment(s);
+            boolean postgres = !isCross && dsMap.size() == 1
+                    && "pg".equalsIgnoreCase(dsMap.values().iterator().next().getType());
+            s = postgres ? provider.replaceComment(s) : SqlUtil.removeSqlComments(s, false);
             SqlVariableHandleResult sqlResult = new SqlparserUtils().handleVariableDefaultValueWithPreparedParams(s, currentDs.getSqlVariableDetails(), false, isFromDataSet, parameters, isCross, dsMap, pluginManage, getUserEntity());
             String sql = sqlResult.getSql();
             try {
-                SqlUtil.checkSql(sql);
+                SqlUtil.checkSql(sql, postgres);
             } catch (Exception e) {
                 DEException.throwException(Translator.get("i18n_sql_invalid"));
             }
