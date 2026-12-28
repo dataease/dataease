@@ -1,6 +1,8 @@
 <template>
   <div class="dynamic-shape">
+    <PageHeader v-if="element.innerType === 'DePageHeader'" :element="element" />
     <component
+      v-else
       :curStyle="curStyleAdaptor"
       :scale="calScale"
       :is="findDecoration(element.innerType)"
@@ -12,6 +14,7 @@
 <script setup lang="ts">
 import { findDecoration } from '@/custom-component/de-decoration/component_details/config'
 import { computed } from 'vue'
+import PageHeader from './page-header/PageHeader.vue'
 const calScale = computed(() => {
   return props.scale
 })

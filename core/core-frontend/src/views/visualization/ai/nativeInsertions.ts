@@ -12,15 +12,23 @@ import { getFieldByDQ, type Field } from '@/api/chart'
 import {
   applyAuthoringAxis,
   applyAuthoringDataset,
+  authoringAxisRules,
   editableAuthoringAxes,
   validAuthoringAxisCombination
 } from './authoringChartAxes'
-import { axisFor, buildFilters, applyMetricFormats } from './authoringChartOptions'
+import {
+  axisFor,
+  buildFilters,
+  applyAuthoringLimit,
+  applyMetricFormats,
+  isCountMetric
+} from './authoringChartOptions'
 import { deepCopyTabItemHelper } from '@/store/modules/data-visualization/copy'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
 import { materialCapabilities, materialContext, materialList } from '@/api/material'
 import { MATERIAL_LIBRARY_ENTRY_ENABLED } from '@/config/material'
 import { isMaterialReference } from '@/components/material/useMaterialLibrary'
+import { chartAccentAvailable } from '@/components/material/cardPictures'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { loadViewCategory } from '@/views/component/plugins-handler/viewCategoryApi'
@@ -36,6 +44,11 @@ import { changeComponentSizeWithScale } from '@/utils/changeComponentsSizeWithSc
 import { forEachCanvasComponent } from '@/utils/canvasComponentTree'
 import { guid } from '@/views/visualized/data/dataset/form/util'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
+import {
+  initializeChartPresentation,
+  creationAppearance,
+  materialBackground
+} from './creationAppearance'
 
 type Item = NativeCanvasSnapshot['componentData'][number]
 interface Definition extends NativeInsertionEntry {
@@ -55,6 +68,7 @@ interface ReuseSource {
   version: string
 }
 export interface NativeInsertionSources {
+  chartAccent?: string
   catalog: NativeInsertionCatalog
   resources: Map<string, ReuseSource>
   fields: Map<string, Field[]>
@@ -83,10 +97,11 @@ export async function loadNativeInsertionCatalog(
     extra?: Partial<Definition>
   ) => {
     const entry = { component, innerType, label, ...extra }
-    if (component === 'UserView' && !['rich-text', 'picture-group'].includes(innerType))
-      entry.axes = editableAuthoringAxes({ type: innerType, render: extra?.render }).map(
-        axis => '/' + axis
-      )
+    if (component === 'UserView' && !['rich-text', 'picture-group'].includes(innerType)) {
+      const chart = { type: innerType, render: extra?.render }
+      entry.axes = editableAuthoringAxes(chart).map(axis => '/' + axis)
+      entry.axisRules = authoringAxisRules(chart)
+    }
     definitions.set(key(component, innerType), entry)
   }
   for (const group of CHART_TYPE_CONFIGS) {
@@ -125,15 +140,16 @@ export async function loadNativeInsertionCatalog(
       }
     }
   }
+  register('DeDecoration', 'DePageHeader', t('ai_authoring.art.header'))
   register('reuse', 'reuse', t('visualization.multiplexing'))
   return {
     type,
     definitions,
-    entries: [...definitions.values()].map(({ component, innerType, label, axes }) => ({
+    entries: [...definitions.values()].map(({ component, innerType, label, axes, axisRules }) => ({
       component,
       innerType,
       label,
-      ...(axes && { axes })
+      ...(axes && { axes, axisRules })
     }))
   }
 }
@@ -177,11 +193,53 @@ async function readableSource(id: string, type: AuthoringCanvasType): Promise<Re
   }
 }
 
+const chartBackground = (values: NativeInsertionValues) =>
+  values['/component'] === 'UserView' &&
+  !['picture-group', 'rich-text'].includes(values['/innerType'] ?? '')
+
+const analysisChart = (kind: string, type?: string) =>
+  kind === 'UserView' &&
+  !!type &&
+  !['indicator', 'metric-board', 'liquid', 'gauge', 'picture-group', 'rich-text'].includes(type)
+
+const canInheritAccent = (values: NativeInsertionValues) =>
+  !values['/material'] &&
+  !!values['/bindings'] &&
+  analysisChart(values['/component'], values['/innerType'])
+
+async function sharedChartAccent(layer: readonly Item[]) {
+  if (!MATERIAL_LIBRARY_ENTRY_ENABLED || !useAppStoreWithOut().getXpackValid) return
+  const charts = layer.filter(item => analysisChart(item.component, item.innerType))
+  if (charts.length < 2) return
+  const counts = new Map<string, number>()
+  for (const item of charts) {
+    const bg = item.commonBackground
+    if (!bg?.backgroundImageEnable || bg.backgroundType !== 'outerImage' || !bg.outerImage) continue
+    const votes = (counts.get(bg.outerImage) || 0) + 1
+    if (votes > charts.length / 2)
+      return (await chartAccentAvailable(bg.outerImage, materialContext()))
+        ? bg.outerImage
+        : undefined
+    counts.set(bg.outerImage, votes)
+  }
+}
+
 async function validateMaterial(values: NativeInsertionValues) {
   const material = values['/material']
   if (!material) return
   if (
-    values['/component'] !== 'Picture' ||
+    values['/component'] !== 'Picture' &&
+    values['/innerType'] !== 'DePageHeader' &&
+    !chartBackground(values)
+  )
+    return invalid()
+  await validateMaterialAsset(material)
+}
+
+export async function validateMaterialAsset(
+  material: NonNullable<NativeInsertionValues['/material']>
+) {
+  if (
     !isMaterialReference(material.reference) ||
     !MATERIAL_LIBRARY_ENTRY_ENABLED ||
     !useAppStoreWithOut().getXpackValid ||
@@ -205,7 +263,8 @@ async function validateMaterial(values: NativeInsertionValues) {
 
 export async function hydrateNativeInsertions(
   catalog: NativeInsertionCatalog,
-  changes: NativeEditChange[]
+  changes: NativeEditChange[],
+  stylePeers?: readonly Item[]
 ): Promise<NativeInsertionSources> {
   const resources = new Map<string, ReuseSource>()
   const insertions = changesToInsert(changes)
@@ -240,7 +299,11 @@ export async function hydrateNativeInsertions(
         return invalid()
     }
   }
-  return { catalog, fields, resources }
+  const chartAccent =
+    stylePeers && insertions.some(canInheritAccent)
+      ? await sharedChartAccent(stylePeers)
+      : undefined
+  return { catalog, fields, resources, chartAccent }
 }
 
 export async function nativeInsertionsStillAvailable(
@@ -259,6 +322,8 @@ export async function nativeInsertionsStillAvailable(
       )
     })
   )
+    return false
+  if (sources.chartAccent && !(await chartAccentAvailable(sources.chartAccent, materialContext())))
     return false
   const check = await hydrateNativeInsertions(actual, changes)
   return isEqual(check.resources, sources.resources) && isEqual(check.fields, sources.fields)
@@ -286,7 +351,7 @@ function initializeMedia(component: Item, values: NativeInsertionValues) {
   const kind = component.component
   const url = values['/url']
   const material = values['/material']
-  if (material) {
+  if (material && !chartBackground(values)) {
     if (kind !== 'Picture' || url !== undefined) return invalid()
     component.propValue.url = material.reference
   }
@@ -326,6 +391,11 @@ function initializeMedia(component: Item, values: NativeInsertionValues) {
   }
 }
 
+function invalidBinding(view: ChartObj): never {
+  const { t } = useI18n('ai_authoring')
+  throw new Error(t('invalid_binding', { chart: view.title || view.type }))
+}
+
 export function configureChartBinding(
   view: ChartObj,
   binding: NativeInsertionBindings,
@@ -337,24 +407,30 @@ export function configureChartBinding(
     name: view.title || '',
     fields: fields.map(field => ({ ...field, id: String(field.id) }))
   }
-  const source = { datasetId: binding.datasetId, fields }
+  const metrics = binding.metrics || []
+  const counts = new Set(metrics.filter(isCountMetric).map(metric => metric.fieldId))
+  const source = { datasetId: binding.datasetId, fields, counts }
   if (!applyAuthoringDataset(view, binding.datasetId, source)) return invalid()
   const axes = Object.entries(binding.axes || {})
   for (const [path, ids] of axes) {
-    if (!applyAuthoringAxis(view, path, ids, source)) return invalid()
+    if (!applyAuthoringAxis(view, path, ids, source)) return invalidBinding(view)
   }
   const dimensions = binding.dimensions || []
-  const metrics = binding.metrics || []
+  const ordered = [...dimensions, ...metrics].some(option => option.sort != null)
+  applyAuthoringLimit(view, binding.limit, view.title || view.type)
   const used = new Set<(typeof dimensions)[number] | (typeof metrics)[number]>()
   for (const axis of editableAuthoringAxes(view)) {
     for (const field of view[axis] || []) {
       const matches = metrics.filter(m => m.fieldId === String(field.id))
+      // Match full-page binding. An explicit measure order supersedes the default date order.
+      if (ordered && !existingChart) field.sort = 'none'
       const dimension = dimensions.find(d => d.fieldId === String(field.id))
       if (dimension && (!matches.length || field.groupType === 'd')) {
         if (dimension.dateStyle) {
           if (field.deType !== 1) return invalid()
           Object.assign(field, { dateStyle: dimension.dateStyle })
         }
+        if (dimension.sort != null) field.sort = dimension.sort
         used.add(dimension)
       } else if (matches.length) {
         const metric = matches.find(item => !used.has(item)) || matches[0]
@@ -362,6 +438,7 @@ export function configureChartBinding(
         if (!spec) return invalid()
         const options = axisFor(spec, undefined, metric)
         field.summary = options.summary
+        if (metric.sort != null) field.sort = metric.sort
         if (!existingChart && metric.unit)
           Object.assign(field, { formatterCfg: options.formatterCfg })
         used.add(metric)
@@ -373,7 +450,7 @@ export function configureChartBinding(
     Object.assign(view, { customFilter: buildFilters(binding.filters, dataset) })
   if (!existingChart && metrics.some(metric => metric.unit)) applyMetricFormats(view)
   const populated = axes.some(([, ids]) => ids.length)
-  if (populated && !validAuthoringAxisCombination(view)) return invalid()
+  if (populated && !validAuthoringAxisCombination(view)) return invalidBinding(view)
   return populated
 }
 
@@ -407,7 +484,8 @@ export function createNativeInsertion(
     else if (kind === 'ScrollText') component.propValue = html
     else return invalid()
   }
-  initializeMedia(component, values)
+  const header = kind === 'DeDecoration' && innerType === 'DePageHeader'
+  if (!header) initializeMedia(component, values)
   if (kind === 'VQuery') {
     component.propValue = []
     canvas.canvasViewInfo[component.id] = createQueryView(
@@ -435,6 +513,33 @@ export function createNativeInsertion(
     })
   if (type === 'dataV') changeComponentSizeWithScale(component, canvas.canvasStyleData.scale)
   adaptComponentTheme(component, canvas.canvasStyleData, canvas.canvasViewInfo, type)
+  if (kind === 'UserView') initializeChartPresentation(canvas.canvasViewInfo[component.id])
+  if (chartBackground(values) && values['/material']) {
+    Object.assign(component.commonBackground, materialBackground(values['/material'].reference))
+  } else if (
+    sources.chartAccent &&
+    canInheritAccent(values) &&
+    component.commonBackground &&
+    !component.commonBackground.backgroundImageEnable
+  ) {
+    Object.assign(component.commonBackground, materialBackground(sources.chartAccent))
+  }
+  if (header) {
+    const art = values['/artwork']
+    const appearance = creationAppearance(type, canvas.canvasStyleData.dashboard.themeColor, {
+      version: 1,
+      pattern: art?.pattern ?? 'flow',
+      composition: 'balanced',
+      intensity: art?.intensity ?? 82,
+      accent: art?.accent,
+      caption: art?.caption,
+      effects: art && { block: art.block, icon: art.icon, motion: art.motion },
+      asset: values['/material'],
+      marks: {}
+    })
+    appearance.header(component, values['/name'] || definition.label)
+    component.canvasId = canvasId
+  }
   return component
 }
 

@@ -4,6 +4,7 @@ import {
   queryBand,
   distribute,
   metrics,
+  pageHeaderKey,
   type CreationBands,
   type Position,
   type Tile
@@ -54,7 +55,8 @@ export function screenCreationLayout(bands: CreationBands, width: number, height
   const inner = width - 2 * margin
   const query = queryBand(inner, bands.queryWidths, false)
   const usable = height - 2 * margin
-  const minWidth = (tile: Tile) => (tile.type === 'indicator' ? px(240, 168) : px(400, 260))
+  const chartMin = height <= 640 && width <= 840 ? 220 : 260
+  const minWidth = (tile: Tile) => (tile.type === 'indicator' ? px(240, 168) : px(400, chartMin))
   const minHeight = (tile: Tile) => {
     if (tile.type === 'query') return query.height
     if (tile.type === 'indicator') return px(128, 96)
@@ -76,10 +78,11 @@ export function screenCreationLayout(bands: CreationBands, width: number, height
   function regular(row: Tile[]) {
     const cards = metrics(row)
     const fixed = row[0].type === 'query' || (cards && !onlyCards)
+    const compare = bands.composition === 'compare' && analysis(row)
     return zone(
       row.map(tile => [tile]),
-      row.map(tile => (cards ? 1 : tile.weight)),
-      fixed ? 0 : row.some(tile => tile.focus) ? 1.4 : 1
+      row.map(tile => (cards || compare ? 1 : tile.weight)),
+      fixed ? 0 : !compare && row.some(tile => tile.focus) ? 1.4 : 1
     )
   }
 
@@ -98,7 +101,9 @@ export function screenCreationLayout(bands: CreationBands, width: number, height
       if (candidate.every((block): block is Zone => !!block)) choices.push(candidate)
     }
     const capacity = Math.max(1, Math.floor((inner + gap) / (minWidth(items[0]) + gap)))
-    if (flexible) {
+    if (flexible && bands.composition === 'compare') {
+      offer(balancedRows(items, capacity).map(regular))
+    } else if (flexible) {
       const focal = focalGroup(items)
       if (focal && height >= width) {
         offer([
@@ -124,14 +129,22 @@ export function screenCreationLayout(bands: CreationBands, width: number, height
     free -= cost(chosen) - minimum
     zones.push(...chosen)
   }
+  // Reserve space only after every data column has a usable minimum. Compress
+  // the illustration first and drop it entirely on crowded fixed resolutions.
+  const available = Math.min(free - gap, px(158, 76))
+  const header = bands.header && available >= px(70, 48) ? available : 0
   const heights = distribute(
-    usable - gap * (zones.length - 1),
+    usable - gap * (zones.length - 1) - (header ? header + gap : 0),
     zones.map(z => z.minHeight),
     zones.map(z => z.weight)
   )
   if (!heights) return
   const positions: Position[] = []
   let top = margin
+  if (header) {
+    positions.push({ key: pageHeaderKey, left: margin, top, width: inner, height: header })
+    top += header + gap
+  }
   for (const [i, { columns, widths }] of zones.entries()) {
     const equal = columns.length > 1 && Math.max(...widths) - Math.min(...widths) <= 1
     const common = Math.min(...widths)

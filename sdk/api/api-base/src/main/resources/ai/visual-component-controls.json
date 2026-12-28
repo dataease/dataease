@@ -1,6 +1,54 @@
 {
   "fields": [
     {
+      "scope": "componentData", "path": "/propValue/title", "kind": "string", "group": "decoration", "max": 100,
+      "componentTypes": ["DeDecoration"], "chartTypes": ["DePageHeader"], "description": "页头的可见标题，纯文本。"
+    },
+    {
+      "scope": "componentData", "path": "/propValue/caption", "kind": "string", "group": "decoration", "max": 64,
+      "componentTypes": ["DeDecoration"], "chartTypes": ["DePageHeader"], "description": "页头副标题，纯文本，空串隐藏。"
+    },
+    {
+      "scope": "componentData", "path": "/propValue/pattern", "kind": "enum", "group": "decoration",
+      "componentTypes": ["DeDecoration"], "chartTypes": ["DePageHeader"],
+      "options": ["landscape", "city", "flow", "geometry"],
+      "description": "原生矢量页头图案，山水、城市、流线或几何。用 style/color0 改强调色，style/color1 改标题颜色。"
+    },
+    {
+      "scope": "componentData", "path": "/propValue/block", "kind": "enum", "group": "decoration",
+      "componentTypes": ["DeDecoration"], "chartTypes": ["DePageHeader"],
+      "options": ["standard", "ribbon", "centered"], "description": "页头构图，标准、色带、居中。"
+    },
+    {
+      "scope": "componentData", "path": "/propValue/icon", "kind": "enum", "group": "decoration",
+      "componentTypes": ["DeDecoration"], "chartTypes": ["DePageHeader"],
+      "options": ["bars", "trend", "compass", "none"], "description": "页头图标，柱形、趋势、罗盘或隐藏。"
+    },
+    {
+      "scope": "componentData", "path": "/propValue/motion", "kind": "enum", "group": "decoration",
+      "componentTypes": ["DeDecoration"], "chartTypes": ["DePageHeader"],
+      "options": ["off", "glow", "scan"], "description": "页头动效，关闭、柔光或流光。"
+    },
+    {
+      "scope": "componentData", "path": "/propValue/motionPaused", "kind": "boolean", "group": "decoration",
+      "componentTypes": ["DeDecoration"], "chartTypes": ["DePageHeader"],
+      "description": "暂停或继续页头动效，保留动画类型。"
+    },
+    {
+      "scope": "componentData", "path": "/propValue/intensity", "kind": "integer", "group": "decoration",
+      "componentTypes": ["DeDecoration"], "chartTypes": ["DePageHeader"], "min": 0, "max": 100,
+      "description": "页头插画强度百分比，0 隐藏插画。"
+    },
+    {
+      "scope": "componentData", "path": "/propValue/titleSize", "kind": "integer", "group": "decoration",
+      "componentTypes": ["DeDecoration"], "chartTypes": ["DePageHeader"], "min": 40, "max": 180,
+      "description": "相对自适应页头标题字号的百分比，默认 100。"
+    },
+    {
+      "scope": "componentData", "path": "/propValue/night", "kind": "boolean", "group": "decoration",
+      "componentTypes": ["DeDecoration"], "chartTypes": ["DePageHeader"], "description": "使用深色页头背景。"
+    },
+    {
       "scope": "canvasViewInfo",
       "path": "/pivotFormulas",
       "kind": "pivotFormulas",
@@ -376,14 +424,14 @@
       "path": "/commonBackground/outerImage",
       "kind": "url",
       "group": "background",
-      "description": "卡片外部图片背景地址。"
+      "description": "卡片背景图片。引用素材库时用 {materialName: 准确名称}，不得写入边框字段。"
     },
     {
       "scope": "componentData",
       "path": "/commonBackground/innerImage",
       "kind": "asset",
       "group": "background",
-      "description": "内置卡片边框素材名，如 board/board_1.svg。"
+      "description": "原生边框仅限 board/board_1.svg 到 board/board_9.svg，不能用于图片或图标。"
     },
     {
       "scope": "componentData",

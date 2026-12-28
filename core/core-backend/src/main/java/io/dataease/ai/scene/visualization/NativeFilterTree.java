@@ -10,6 +10,20 @@ final class NativeFilterTree {
     private static final Set<String> TERMS = Set.of("eq", "not_eq", "lt", "le", "gt", "ge", "like", "not like",
             "null", "not_null", "empty", "not_empty", "in", "not in");
 
+    // Reuse the bounded projection to identify restrictions already present on a staged
+    // chart. No predicate literal is needed by the specialist that builds query controls.
+    static Set<String> fixedFields(Object tree) {
+        var ids = new LinkedHashSet<String>();
+        if (tree != null) convert(tree, value -> {
+            if (value instanceof String id) {
+                ids.add(id);
+                return id;
+            }
+            return null;
+        }, true);
+        return ids;
+    }
+
     static Object convert(Object tree, Function<Object,String> field, boolean project) {
         if (tree == null) return null;
         return node(tree, field, project, 0, new int[]{0});

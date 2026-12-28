@@ -141,10 +141,11 @@ export const cancelConversationOpening = (openKey: string) =>
     url: `/ai/conversations/openings/${encodeURIComponent(openKey)}`,
     handleErrorLocally: true
   })
-export const closeConversation = (id: string, userInitiated = false) =>
+export const closeConversation = (id: string, userInitiated = false, keepalive = false) =>
   request.delete({
     url: `/ai/conversations/${id}`,
     params: userInitiated ? { userInitiated } : undefined,
+    keepalive,
     handleErrorLocally: true
   })
 

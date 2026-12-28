@@ -1,10 +1,10 @@
 import { useI18n } from '@/hooks/web/useI18n'
 import type { AuthoringCanvasType, AuthoringPlan } from '@/api/visualization/authoringTypes'
-import type { createQueryView } from '@/views/chart/components/editor/util/newChartView'
 import { describeArrangement } from './editorAuthoring'
 import { dashboardCreationLayout } from './dashboardCreationLayout'
 import { validDashboardGrid } from './dashboardGridValidation'
-import { queryFieldWidth, type Tile } from './creationGeometry'
+import type { Tile } from './creationGeometry'
+import { controlWidths, querySpace } from './authoringQueryLayout'
 import {
   canvasItems,
   dashboardLayerItems,
@@ -13,27 +13,6 @@ import {
 } from './nativeCanvas'
 
 type EditorChange = ReturnType<typeof prepareEditorChange>
-type QueryStyle = ReturnType<typeof createQueryView>['customStyle']['component']
-type QueryField = {
-  visible?: boolean
-  queryConditionWidth?: number
-  displayType?: string
-  name?: string
-}
-
-function controlWidths(draft: EditorChange, id: string, fields: QueryField[]) {
-  const style = draft.canvasViewInfo[id]?.customStyle as ChartStyle & { component?: QueryStyle }
-  const input = style?.component?.queryConditionWidth || 227
-  return fields
-    .filter(field => field.visible !== false)
-    .map(field =>
-      queryFieldWidth(
-        field.name || '',
-        String(field.displayType) === '7',
-        field.queryConditionWidth || input
-      )
-    )
-}
 
 export function describeBatchArrangement(
   draft: EditorChange,
@@ -48,19 +27,13 @@ export function describeBatchArrangement(
   const items = type === 'dashboard' ? dashboardLayerItems(layer, canvasId) : layer
   const originals = new Map(before.map(item => [String(item.id), item]))
   const added = new Set(items.map(item => String(item.id)).filter(id => !originals.has(id)))
-  const queryWidths = new Map<string, number>()
-  if (type === 'dataV') {
-    for (const item of items) {
-      if (item.component !== 'VQuery' || !Array.isArray(item.propValue)) continue
-      // Reserve both action buttons plus space for the visible labels and native controls.
-      const needed = controlWidths(draft, String(item.id), item.propValue).reduce(
-        (width, span) => width + span,
-        232
-      )
-      queryWidths.set(String(item.id), needed)
-    }
-  }
   const layout = describeArrangement(items, draft, type, canvasId, columns)
+  const queries = new Map<string, ReturnType<typeof querySpace>>()
+  const screenWidth = type === 'dataV' ? layout.nativeEdit.width : undefined
+  for (const item of items) {
+    const space = querySpace(draft, item, columns, screenWidth)
+    if (space) queries.set(String(item.id), space)
+  }
   if (moveOnly) {
     const allowed = new Set([...moveOnly, ...added])
     for (const item of items) {
@@ -88,7 +61,7 @@ export function describeBatchArrangement(
         view: {
           ...item.view,
           ...(added.has(item.id) && { addedInBatch: true }),
-          ...(queryWidths.has(item.id) && { queryWidth: queryWidths.get(item.id) })
+          ...queries.get(item.id)
         }
       }))
     }

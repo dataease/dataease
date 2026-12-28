@@ -12,6 +12,7 @@ import { cloneDeep, isEqual } from 'lodash-es'
 import { getCanvasStyle, getShapeItemStyle } from '@/utils/style'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import ComponentWrapper from '@/components/data-visualization/canvas/ComponentWrapper.vue'
+import { waitForResourceImages } from '@/utils/resourceImageCache'
 import { canvasItems, dashboardLayerItems, isAuthoringDataChart } from './nativeCanvas'
 import {
   previewData,
@@ -90,7 +91,7 @@ function bindingOf(view: ChartObj) {
   }
   if (attr?.label) {
     delete attr.label.fontSize
-    if (view.type === 'pie') delete attr.label.fullDisplay
+    if (view.type === 'pie' || view.type === 'pie-donut') delete attr.label.fullDisplay
   }
   if (attr?.indicator) {
     delete attr.indicator.fontSize
@@ -125,7 +126,7 @@ function notifyReady() {
   wrappersReady = false
   const requested = requestId
   if (root && scene.value?.reviewKey != null) {
-    void measurePreview(root, plots)
+    void measurePreview(root, plots, scene.value.canvas)
       .catch(() => [])
       .then(boxes => {
         if (requestId !== requested || renderFailed || !root.isConnected) return
@@ -303,10 +304,11 @@ async function receive(event: MessageEvent) {
   }
   try {
     if (next.reviewKey == null || next.reviewKey !== scene.value?.reviewKey) samples.clear()
-    // A static rich text or picture group is also a UserView, but its renderer
-    // never starts a query. Only wait for bound charts without a cached result.
+    loadScene(next)
+    // Only the visible layer renders. Hidden charts and other tabs never start
+    // a query here. Existing charts can also reuse the editor's filtered rows.
     if (next.waitForChartData) {
-      for (const item of next.canvas.componentData) {
+      for (const item of items.value) {
         if (
           isAuthoringDataChart(item, next.canvas.canvasViewInfo[item.id]) &&
           !Object.hasOwn(next.cachedData ?? {}, item.id)
@@ -314,7 +316,6 @@ async function receive(event: MessageEvent) {
           awaitingData.add(String(item.id))
       }
     }
-    loadScene(next)
     if (requested === undefined) return
     await nextTick()
     if (requestId !== requested || renderFailed) return
@@ -330,6 +331,12 @@ async function receive(event: MessageEvent) {
     ) {
       notifyFailure()
       return
+    }
+    // The preview has its own authenticated image cache. Loading a material in
+    // the parent editor does not mean the preview has finished decoding it.
+    if (next.waitForArtwork) {
+      await waitForResourceImages(root)
+      if (requestId !== requested || renderFailed || !root.isConnected) return
     }
     wrappersReady = true
     notifyReady()
@@ -423,6 +430,7 @@ onBeforeUnmount(() => {
   width: 100vw;
   height: 100vh;
   overflow: hidden;
+  background-size: 100% 100% !important;
 }
 
 .ai-native-renderer > .wrapper-outer {

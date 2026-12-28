@@ -17,6 +17,7 @@ import io.dataease.api.ai.conversation.AiConversationDtos.*;
 import io.dataease.api.ai.conversation.AiVisualizationDtos;
 import io.dataease.ai.scene.visualization.AiVisualizationReadScene;
 import io.dataease.ai.scene.visualization.AiVisualizationScene;
+import io.dataease.ai.scene.visualization.VisualizationRepair;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.api.ResponseFormat;
 import io.dataease.api.ai.runtime.*;
@@ -208,6 +209,9 @@ public class AiConversationManage implements AiToolConversationFeature {
         final Locale editorLocale;
         long historyVersion;
         final Map<String, Run> retries = new HashMap<>();
+        // A transport failure or a malformed envelope is not a reviewed proposal.
+        // Serialized by the conversation state lock, including corrective attempts.
+        int visualizationProposals;
         Run first, latest;
         Task(State state, Turn request, Prompt prompt, AiToolProtocol.Input input, long historyVersion,
              boolean synchronousHistory, Map<String, Object> turnFacts, List<String> previousReadTables) {
@@ -234,6 +238,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         final Integer retryOf;
         Metering metering;
         boolean replayUnsafe;
+        boolean attemptedNativePlacement;
         String question;
         final AiRuntimeManage.StreamHandle stream;
         AiAdmission.Ticket ticket;
@@ -257,6 +262,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         Result result;
         boolean visualizationApplicationChecked;
         String lastTool, proposedContent, failureCode, correction;
+        VisualizationRepair repair;
         long sequence, cursorBeforeTermination;
         final long leaseMillis;
         volatile long lease;
@@ -601,7 +607,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
     private List<AiVisualizationScene.CompletedTurn> visualizationTurns(AiAccess.Identity owner, Open request) {
         var entries = request.visualization().dialogue();
-        if (entries.size() > 6 || !Set.of("create", "add", "modify", "layout", "check", "route", "arrange").contains(request.visualization().action()))
+        if (entries.size() > 6 || !Set.of("create", "add", "modify", "layout", "check", "route", "arrange", "illustrate").contains(request.visualization().action()))
             throw AiErrors.error("invalid");
         var answers = new ArrayList<AiVisualizationScene.CompletedTurn>();
         var seen = new HashSet<String>();
@@ -629,6 +635,14 @@ public class AiConversationManage implements AiToolConversationFeature {
                 } catch (AiErrors.Failure failure) {
                     if (Set.of("forbidden", "scope_changed", "result_expired", "cancelled").contains(failure.safeCode())) continue;
                     throw failure;
+                }
+                if (entry.illustrationChoice() != null) {
+                    var offer = run.result.visualization().illustrationFor(entry.illustrationBackdrop());
+                    if (!run.visualizationApplicationChecked || !"applied".equals(entry.state()) || offer == null
+                            || entry.illustrationChoice() < 1 || entry.illustrationChoice() > offer.choices().size())
+                        throw AiErrors.error("scope_changed");
+                } else if (Boolean.TRUE.equals(entry.illustrationBackdrop())) {
+                    throw AiErrors.error("scope_changed");
                 }
                 var selection = request.visualization().filterChoice();
                 if (selection != null && selection.componentId() != null && proof.equals(selection.proof())
@@ -676,7 +690,34 @@ public class AiConversationManage implements AiToolConversationFeature {
     private boolean retryEligible(Run run) {
         return !run.replayUnsafe && (Set.of("FAILED", "CANCELLED").contains(run.status) || rejectedFormula(run));
     }
-    private String retryQuestion(Task task) {
+    private record RetryPrompt(String question, VisualizationRepair repair) { }
+
+    private RetryPrompt retryPrompt(Task task) {
+        var source = task.latest;
+        if (source == null) return new RetryPrompt(null, null);
+        if (!(scene(task.state.view.scene()) instanceof AiVisualizationScene)
+                || !(source.stream instanceof AiRuntimeManage.Streaming stream) || imageReview(task.state))
+            return new RetryPrompt(retryQuestion(task, null), null);
+
+        // A repair cannot consume the input reserved for the frozen request. Measure the
+        // serialized diagnostics too (escaping and a long validator message can matter).
+        var messages = task.prompt.getInstructions();
+        String original = messages.getLast().getText();
+        int limit = stream.inputLimit();
+        int available = limit > 0 ? limit - messages.stream().mapToInt(m -> m.getText().length()).sum() : Integer.MAX_VALUE;
+        var repair = "response_invalid".equals(source.failureCode)
+                ? VisualizationRepair.capture(source.text.toString(), available) : null;
+        String retry = retryQuestion(task, repair);
+        if (repair != null && retry.length() - original.length() > available) {
+            repair = null;
+            retry = retryQuestion(task, null);
+        }
+        // At the limit the original, already accepted request can still be retried.
+        if (retry.length() - original.length() > available) return new RetryPrompt(null, null);
+        return new RetryPrompt(retry, repair);
+    }
+
+    private String retryQuestion(Task task, VisualizationRepair repair) {
         Run source = task.latest;
         if (source == null || !scene(task.state.view.scene()).editorConversation()) return null;
         var previous = JSON.createObjectNode();
@@ -685,6 +726,9 @@ public class AiConversationManage implements AiToolConversationFeature {
         previous.put("reason", rejectedFormula(source) ? source.result.calcField().reason() : source.failureCode);
         if (source.correction != null) previous.put("validation", source.correction);
         previous.put("proposal", rejectedFormula(source) ? source.result.calcField().expression() : source.proposedContent);
+        if (repair != null) repair.describe(previous);
+        else if ("response_invalid".equals(source.failureCode) && scene(task.state.view.scene()) instanceof AiVisualizationScene)
+            previous.put("repair", "上次输出未通过校验。核对原任务、字段、枚举和完整结构，回复单个符合协议的 JSON 对象。");
         var question = JSON.createObjectNode();
         String frozen = task.input.messages().getLast().content();
         if (frozen.equals(task.request.text())) {
@@ -945,7 +989,8 @@ public class AiConversationManage implements AiToolConversationFeature {
         try {
             authorized(state, () -> { check(state); return null; });
             String id = state.view.sessionId();
-            String retry = retryQuestion(task);
+            var attempt = retryPrompt(task);
+            String retry = attempt.question();
             var input = task.input;
             AiRuntimeManage.StreamHandle stream;
             if (task.toolConversation) {
@@ -968,6 +1013,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             }
             var scene = scene(state.view.scene());
             var run = new Run(state, task, stream, !state.single && scene.editorConversation());
+            run.repair = attempt.repair();
             run.ticket = stream.admitForeground();
             state.keepUntil = Long.MAX_VALUE;
             run.status = run.ticket.startedAt() == 0 ? "QUEUED" : "RUNNING";
@@ -997,6 +1043,8 @@ public class AiConversationManage implements AiToolConversationFeature {
                     ((AiRuntimeManage.Streaming) stream).startReview(state.context.resourceId(), state.opening.visualization(),
                             () -> progress(run), text -> append(run, text), () -> complete(run), failure -> fail(run, failure));
                 }
+                else if (scene instanceof AiVisualizationScene)
+                    ((AiRuntimeManage.Streaming) stream).startPlan(() -> progress(run), text -> append(run, text), () -> complete(run), failure -> fail(run, failure));
                 else ((AiRuntimeManage.Streaming) stream).start(() -> progress(run), text -> append(run, text), () -> complete(run), failure -> fail(run, failure));
             };
             try {
@@ -1034,7 +1082,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     authorized(run.state, () -> { run.stream.verifyDelivery(); return null; });
                     progress(run);
                     Result reviewed = review.merge().apply(buffer.toString());
-                    var layout = scene.creationLayout(run.state.context, run.task.request.text(), content, reviewed);
+                    var layout = creationLayout(run, scene, content, reviewed);
                     if (layout == null) complete(run, AnswerSource.MODEL_TEXT, null, reviewed);
                     else delegateLayout(run, stream, layout);
                 } catch (RuntimeException failure) {
@@ -1042,6 +1090,25 @@ public class AiConversationManage implements AiToolConversationFeature {
                 }
             }
         }, failure -> fail(run, failure));
+    }
+
+    private AiVisualizationScene.CreationLayout creationLayout(Run run, AiVisualizationScene scene,
+                                                               String content, Result result) {
+        return withEditorContext(run, () -> scene.creationLayout(run.state.context, run.task.request.text(), content, result));
+    }
+
+    // Both preparing the design directory and resolving an image from the design response
+    // use the editor's material permissions and translated names, including on a worker.
+    private <T> T withEditorContext(Run run, Supplier<T> operation) {
+        return authorized(run.state, () -> {
+            var previous = LocaleContextHolder.getLocaleContext();
+            try {
+                LocaleContextHolder.setLocale(run.task.editorLocale);
+                return operation.get();
+            } finally {
+                LocaleContextHolder.setLocaleContext(previous);
+            }
+        });
     }
 
     private void delegateLayout(Run run, AiRuntimeManage.Streaming stream, AiVisualizationScene.CreationLayout layout) {
@@ -1054,10 +1121,10 @@ public class AiConversationManage implements AiToolConversationFeature {
             synchronized (run.state) {
                 if (!"RUNNING".equals(run.status)) return;
                 try {
-                    Result arranged = layout.merge().apply(buffer.toString());
+                    Result arranged = withEditorContext(run, () -> layout.merge().apply(buffer.toString()));
                     complete(run, AnswerSource.MODEL_TEXT, null, arranged);
                 } catch (AiConversationScene.InvalidAnswer invalid) {
-                    finishLayoutFailure(run, layout, invalid);
+                    finishLayoutFailure(run, layout, invalid, buffer.toString());
                 }
             }
         };
@@ -1066,13 +1133,13 @@ public class AiConversationManage implements AiToolConversationFeature {
             stream.delegate(prompt, stream.deadline() - 2000, () -> progress(run), delta -> {
                 if (buffer.length() + delta.length() > 65536) throw AiErrors.error("response_invalid");
                 buffer.append(delta);
-            }, accept, failure -> finishLayoutFailure(run, layout, failure));
+            }, accept, failure -> finishLayoutFailure(run, layout, failure, null));
         } catch (RuntimeException failure) {
-            finishLayoutFailure(run, layout, failure);
+            finishLayoutFailure(run, layout, failure, null);
         }
     }
 
-    private void finishLayoutFailure(Run run, AiVisualizationScene.CreationLayout layout, Throwable failure) {
+    private void finishLayoutFailure(Run run, AiVisualizationScene.CreationLayout layout, Throwable failure, String completeReply) {
         synchronized (run.state) {
             if (!"RUNNING".equals(run.status)) return;
             String code = failure instanceof AiConversationScene.InvalidAnswer ? "response_invalid"
@@ -1085,7 +1152,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             try {
                 progress(run);
                 authorized(run.state, () -> { run.stream.verifyDelivery(); return null; });
-                var fallback = layout.fallback().get();
+                var fallback = withEditorContext(run, () -> layout.fallback().apply(completeReply));
                 var recovery = run.stream.recovery();
                 recovery.execute("TOOL", run.stream.deadline(), () -> progress(run), () -> true, () ->
                         recovery.tool(UUID.randomUUID().toString(), "use_default_creation_layout", Map.of("reason", code),
@@ -1403,7 +1470,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                 run.events.add(new Event(++run.sequence, "TEXT", text, null));
         }
     }
-    private enum AnswerSource { MODEL_TEXT, TOOL_RESULT, REQUEST_LIMIT, DRAFT_SELECTION }
+    private enum AnswerSource { MODEL_TEXT, TOOL_RESULT, REQUEST_LIMIT, DRAFT_SELECTION, NATIVE_PLACEMENT }
     private void complete(Run run) {
         if (scene(run.state.view.scene()) instanceof AiVisualizationReadScene reading
                 && reading.plansAnalysis(run.state.context) && run.stream instanceof AiRuntimeManage.Streaming stream) {
@@ -1467,21 +1534,31 @@ public class AiConversationManage implements AiToolConversationFeature {
                 if (source == AnswerSource.MODEL_TEXT && run.text.toString().isBlank()) throw AiErrors.error("response_invalid");
                 var target = run.state.view;
                 var scene = scene(target.scene());
+                if (run.repair != null && source == AnswerSource.MODEL_TEXT && prepared == null) {
+                    var merged = run.repair.merge(run.text.toString());
+                    run.text = new StringBuilder(merged);
+                    run.repair = null;
+                }
                 String modelAnswer = finalText != null && scene.editorConversation() ? finalText : run.text.toString();
                 // Visualization result decoding can resolve permission-scoped native resources (e.g. a named material).
                 // The worker has no Servlet identity. Resolve those inputs under the same owner as delivery and apply.
-                Supplier<Result> decode = () -> scene.result(run.state.context, modelAnswer, run.resultTools, target.editorId(), target.draftVersion());
+                // Give malformed chart bindings the same two correction opportunities as other
+                // structure errors. Preserve the existing partial draft if they remain unresolved.
+                Supplier<Result> decode = () -> scene instanceof AiVisualizationScene visual && source == AnswerSource.MODEL_TEXT
+                        ? visual.result(run.state.context, modelAnswer, run.resultTools, target.editorId(), target.draftVersion(), run.attemptNumber <= 2)
+                        : scene.result(run.state.context, modelAnswer, run.resultTools, target.editorId(), target.draftVersion());
                 Result result = prepared != null ? prepared : run.reusedSuggestion;
                 if (result == null) {
-                    result = scene instanceof AiVisualizationScene ? authorized(run.state, decode) : decode.get();
+                    result = scene instanceof AiVisualizationScene ? withEditorContext(run, decode) : decode.get();
                     if (source == AnswerSource.MODEL_TEXT && scene instanceof AiVisualizationScene visual
                             && run.stream instanceof AiRuntimeManage.Streaming streaming) {
+                        visual.checkProposal(run.state.context, result, modelAnswer, ++run.task.visualizationProposals);
                         var review = visual.dataReview(run.state.context, run.task.request.text(), result);
                         if (review != null) {
                             delegateDataReview(run, streaming, visual, review, modelAnswer);
                             return;
                         }
-                        var layout = visual.creationLayout(run.state.context, run.task.request.text(), modelAnswer, result);
+                        var layout = creationLayout(run, visual, modelAnswer, result);
                         if (layout != null) {
                             delegateLayout(run, streaming, layout);
                             return;
@@ -1943,6 +2020,29 @@ public class AiConversationManage implements AiToolConversationFeature {
         }
         return finish ? null : modelResult;
     }
+    private boolean recoverPlacement(Run run, String code) {
+        var state = run.state;
+        if (run.attemptedNativePlacement || !"RUNNING".equals(run.status) || state.opening == null
+                || state.opening.visualization() == null || !"arrange".equals(state.opening.visualization().action())
+                || !(scene(state.view.scene()) instanceof AiVisualizationScene visual)) return false;
+        boolean exhaustedCorrection = "response_invalid".equals(code) && run.attemptNumber > 1;
+        if (!exhaustedCorrection && !Set.of("connection_failed", "provider_rate_limit", "provider_unavailable",
+                "model_idle_timeout", "response_empty", "response_incomplete").contains(code)) return false;
+        run.attemptedNativePlacement = true;
+        progress(run);
+        authorized(state, () -> { run.stream.verifyDelivery(); return null; });
+        var candidate = withEditorContext(run, () -> visual.recoverPlacement(state.context,
+                state.view.editorId(), state.view.draftVersion()));
+        if (candidate.isEmpty()) return false;
+        var recovery = run.stream.recovery();
+        recovery.execute("TOOL", run.stream.deadline(), () -> progress(run), () -> true, () ->
+                recovery.tool(UUID.randomUUID().toString(), "use_verified_native_layout", Map.of("reason", code),
+                        () -> AiToolProtocol.result(Map.of("status", "FALLBACK"))));
+        visualizationStage(run, "VISUALIZATION_VERIFIED_LAYOUT");
+        complete(run, AnswerSource.NATIVE_PLACEMENT, "", candidate.get());
+        return true;
+    }
+
     private void fail(Run run, Throwable failure) {
         synchronized (run.state) {
             if (!run.active()) return;
@@ -1951,6 +2051,12 @@ public class AiConversationManage implements AiToolConversationFeature {
                 failure = AiErrors.error("response_invalid");
             }
             String error = AiErrors.taskCode(failure);
+            try {
+                if (recoverPlacement(run, error)) return;
+            } catch (RuntimeException stopped) {
+                failure = stopped;
+                error = AiErrors.taskCode(stopped);
+            }
             if ("step_limit".equals(error) && run.stream instanceof AiRuntimeManage.ToolStreaming
                     && !scene(run.state.view.scene()).editorConversation())
                 complete(run, AnswerSource.REQUEST_LIMIT, "");
@@ -2046,6 +2152,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             run.state.keepUntil = System.currentTimeMillis() + run.leaseMillis;
             run.state.active = null; run.state.executing.set(false);
         }
+        run.repair = null;
         run.resultTools.clear(); run.tools = null; run.question = null; run.transcript = new ArrayList<>(); run.toolIds.clear(); run.toolRequests.clear(); run.retainedFailures.clear();
         run.replayedDialectReads.clear();
         try {

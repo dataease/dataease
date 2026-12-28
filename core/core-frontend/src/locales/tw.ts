@@ -826,6 +826,9 @@ export default {
     metadata_summary: '中繼資料與授權聚合結果 · 不傳送樣本明細',
     review_images: '允許製作助手使用脫敏縮圖',
     review_system_scope: '此處只適用於未進入組織的系統管理員。各組織需在組織策略中單獨開啟。',
+    online_materials: '允許製作助手取得網路素材',
+    online_materials_hint:
+      '全域生效。僅在作者要求連網選圖時，下載 Wikimedia Commons 審核清單中的 CC0 圖片。不會向素材站傳送提示詞、業務資料或搜尋詞。只有具備素材管理權限的作者可以匯入。',
     review_images_hint:
       '產生整頁時，先用隨機圖卡驗證目前模型。通過後，向模型傳送隱藏文字和數值的畫布縮圖，保留圖形輪廓和配色。可能增加耗時和 Token 用量。關閉後僅使用文字評審。',
     samples_summary: '中繼資料與授權聚合結果 · 樣本明細逐次確認',

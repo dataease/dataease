@@ -1,11 +1,15 @@
 <template>
   <div class="attr-list de-collapse-style">
-    <CommonAttr :element="curComponent">
+    <CommonAttr :element="curComponent" :themes="themes">
+      <HeaderSetting
+        v-if="curComponent?.innerType === 'DePageHeader' && !mobileInPc"
+        :themes="themes"
+      />
       <el-collapse-item
         effect="dark"
         :title="t('visualization.style')"
         name="decoration_style"
-        v-if="curComponent && !mobileInPc"
+        v-else-if="curComponent && !mobileInPc"
       >
         <div style="display: flex">
           <el-tooltip effect="dark" placement="bottom">
@@ -62,6 +66,8 @@
 <script setup lang="ts">
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import CommonAttr from '@/custom-component/common/CommonAttr.vue'
+import HeaderSetting from './page-header/HeaderSetting.vue'
+withDefaults(defineProps<{ themes?: EditorTheme }>(), { themes: 'dark' })
 import { storeToRefs } from 'pinia'
 import { useI18n } from '@/hooks/web/useI18n'
 import { onMounted, reactive, watch } from 'vue'

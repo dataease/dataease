@@ -27,7 +27,7 @@ export interface AuthoringTaskPlan {
   maxExecutions: number
 }
 export interface AuthoringRoute {
-  action: AuthoringAction | 'arrange'
+  action: AuthoringAction | 'arrange' | 'illustrate'
   layer: string
   layerName?: string
   chartId?: string
@@ -192,11 +192,27 @@ export interface NativeContextRead {
   id?: string
   section: string
 }
+// A data-only projection of the registered chart's axisConfig. Never send callbacks or UI labels.
+export interface NativeAxisRule {
+  type?: 'd' | 'q'
+  required?: boolean
+  duplicate?: boolean
+  limit?: number
+  limitAxis?: string
+  limitWhen?: number
+  sameTypeAs?: string
+  deTypes?: number[]
+  excludeCount?: boolean
+  excludeIds?: string[]
+  alternatives?: { type: 'q' | 'd'; deTypes?: number[] }[]
+  summaries?: string[]
+}
 export interface NativeInsertionEntry {
   component: string
   innerType: string
   label: string
   axes?: string[]
+  axisRules?: Record<string, NativeAxisRule>
 }
 export interface NativeSourceAxisField {
   fieldId: string
@@ -205,6 +221,7 @@ export interface NativeSourceAxisField {
 }
 export interface NativeInsertionBindings {
   datasetId: string
+  limit?: number
   axes?: Record<string, string[]>
   dimensions?: AuthoringDimension[]
   metrics?: AuthoringMetric[]
@@ -222,6 +239,12 @@ export interface NativeInsertionValues {
   '/interval'?: number
   '/bindings'?: NativeInsertionBindings
   '/material'?: { materialName: string; reference: string }
+  '/artwork'?: Pick<PageEffects, 'block' | 'icon' | 'motion'> & {
+    pattern?: PagePattern
+    intensity?: number
+    accent?: string
+    caption?: string
+  }
   '/resourceId'?: string
   '/resourceName'?: string
   '/sourceId'?: string
@@ -275,6 +298,7 @@ export interface AuthoringFilterChoice extends AuthoringFilterField {
 }
 
 export interface AuthoringFilterCondition extends AuthoringFilterField {
+  retainIndex?: number
   name: string
   displayType: string
   multiple?: boolean
@@ -298,6 +322,14 @@ export interface AuthoringLayoutCandidate {
   placements: AuthoringLayoutRect[]
 }
 export type RenderMetric =
+  | 'wrappedPercent'
+  | 'artContrast'
+  | 'artEdges'
+  | 'artHues'
+  | 'imageLoss'
+  | 'headingPx'
+  | 'headingOverflow'
+  | 'headingRatio'
   | 'titleContrast'
   | 'numberContrast'
   | 'empty'
@@ -333,6 +365,9 @@ export interface AuthoringRenderBox {
 export interface AuthoringRenderOption {
   after?: { width: number; height: number }[]
   action:
+    | 'protectText'
+    | 'fitArtwork'
+    | 'balanceHeading'
     | 'restoreContrast'
     | 'fitPieLabels'
     | 'readableText'
@@ -422,7 +457,72 @@ export interface AuthoringImageFinding {
   issue: 'contrast' | 'background' | 'hierarchy' | 'palette'
 }
 
+export type PagePattern = 'landscape' | 'city' | 'flow' | 'geometry'
+export type PageMark =
+  | 'amount'
+  | 'orders'
+  | 'rate'
+  | 'people'
+  | 'target'
+  | 'pulse'
+  | 'stock'
+  | 'time'
+  | 'horizontal'
+  | 'donut'
+export interface DesignAsset {
+  materialName: string
+  reference: string
+}
+export interface PageEffects {
+  block?: 'standard' | 'ribbon' | 'centered'
+  icon?: 'bars' | 'trend' | 'compass' | 'none'
+  motion?: 'off' | 'glow' | 'scan'
+  metrics?: 'standard' | 'soft' | 'clean'
+  backdrop?: DesignAsset
+  backdropOffer?: Illustration
+}
+export type ArtRegion = 'sky' | 'subject' | 'foreground'
+export interface ArtDetails {
+  source?: string
+  creator?: string
+  license?: string
+  palette?: string[]
+  regions?: ArtRegion[]
+}
+export interface ArtPreference extends Pick<PageEffects, 'block' | 'icon' | 'metrics'> {
+  pattern?: PagePattern
+  composition?: PageDesign['composition']
+  intensity?: number
+  scene?: string
+  palette?: string[]
+}
+export interface PageDesign {
+  effects?: PageEffects
+  version: 1
+  pattern: PagePattern | 'plain'
+  palettePattern?: PagePattern | 'plain'
+  composition: 'feature' | 'compare' | 'balanced'
+  intensity: number
+  accent?: string
+  caption?: string
+  marks: Record<string, PageMark>
+  asset?: DesignAsset
+  cardImages?: Record<string, DesignAsset>
+}
+
+export interface Illustration {
+  details?: Record<string, ArtDetails>
+  choice?: number
+  placement: 'background' | 'picture' | 'replace' | 'canvas'
+  targetId?: string
+  scene: string
+  dark: boolean
+  generated: boolean
+  choices: DesignAsset[]
+}
 export interface AuthoringPlan {
+  illustration?: Illustration
+  design?: PageDesign
   imageFindings?: AuthoringImageFinding[]
   visualRepairs?: string[]
   dataPreparation?: AuthoringDataPreparation

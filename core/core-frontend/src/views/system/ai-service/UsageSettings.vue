@@ -466,6 +466,17 @@ watch(
             :aria-label="tr('samples')"
           />
         </div>
+        <div v-if="settingsDraft.allowOnlineMaterials != null" class="ai-data-row">
+          <div>
+            <strong>{{ tr('online_materials') }}</strong>
+            <p class="ai-secondary">{{ tr('online_materials_hint') }}</p>
+          </div>
+          <el-switch
+            v-model="settingsDraft.allowOnlineMaterials"
+            :disabled="saving"
+            :aria-label="tr('online_materials')"
+          />
+        </div>
         <div v-if="settingsDraft.allowReviewImages != null" class="ai-data-row">
           <div>
             <strong>{{ tr('review_images') }}</strong>

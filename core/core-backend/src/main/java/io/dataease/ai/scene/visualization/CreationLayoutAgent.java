@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.BiFunction;
 
 /** Geometry-only delegation for a reviewed editor or wizard creation plan. */
 final class CreationLayoutAgent {
@@ -107,6 +108,10 @@ final class CreationLayoutAgent {
         var byKey = new LinkedHashMap<String, JsonNode>();
         var conflicts = new HashSet<String>();
         for (var hint : hints) {
+            if (hint.has("stack")) {
+                if (CreationColumns.valid(hint, userText, plan)) accepted.add(hint.deepCopy());
+                continue;
+            }
             String key = hint.path("key").textValue();
             String type = hint.path("type").textValue();
             String quote = hint.path("quote").textValue();
@@ -124,6 +129,9 @@ final class CreationLayoutAgent {
             // The layout agent and fallback both receive the same concrete component keys.
             var targets = type == null ? List.of(key) : plan.charts().stream()
                     .filter(chart -> type.equals(chart.type())).map(Chart::key).toList();
+            // A type group pinned to one row can span that row only as a group. Expanding
+            // fullWidth onto every member would demand several exclusive rows at one position.
+            if (positioned && targets.size() > 1) fullWidth = false;
             for (String target : targets) {
                 if (!keys.contains(target)) continue;
                 var anchor = JSON.createObjectNode().put("key", target).put("quote", quote);
@@ -160,7 +168,7 @@ final class CreationLayoutAgent {
         var hints = new LinkedHashMap<JsonNode, Integer>();
         if (anchors != null) for (var anchor : anchors) {
             ObjectNode hint = anchor.deepCopy();
-            hint.remove("key");
+            if (!hint.has("stack")) hint.remove("key");
             hints.merge(hint, 1, Integer::sum);
         }
         return hints;
@@ -216,16 +224,34 @@ final class CreationLayoutAgent {
         return merge(CreationSurface.of(canvasType, null), original, answer, authorRows, userText, prior);
     }
 
+    // Geometry can be rejected while the independently validated artwork is usable.
+    // Never inspect partial replies, duplicate properties or trailing content.
+    static JsonNode designOf(String completeReply) {
+        if (completeReply == null || completeReply.isBlank()) return null;
+        try {
+            JsonNode layout = JSON.readTree(completeReply);
+            return layout == null ? null : layout.get("design");
+        } catch (JsonProcessingException invalid) {
+            return null;
+        }
+    }
+
     static Plan merge(CreationSurface surface, Plan original, String answer, JsonNode authorRows, String userText, Plan prior) {
+        return merge(surface, original, answer, authorRows, userText, prior, null);
+    }
+
+    static Plan merge(CreationSurface surface, Plan original, String answer, JsonNode authorRows, String userText,
+                      Plan prior, BiFunction<Plan, JsonNode, Plan> designer) {
         boolean dashboard = surface.dashboard();
         String canvasType = dashboard ? "dashboard" : "dataV";
         require(eligible(original), "仅能编排已确认绑定的创建方案。");
         JsonNode layout;
         try {
-            layout = answer == null ? null : JSON.readTree(answer);
+            layout = answer == null ? null : VisualizationRepair.readPlan(JSON, answer);
         } catch (JsonProcessingException invalid) {
             throw new InvalidAnswer("只返回一个合法的布局 JSON 对象。");
         }
+        var design = designer != null && layout instanceof ObjectNode object ? object.remove("design") : null;
         require(layout != null && layout.isObject() && layout.path("slots").isArray()
                         && layout.size() == 1 + (layout.has("queryRow") ? 1 : 0) + (layout.has("fixedRows") ? 1 : 0)
                         + (layout.has("authorRows") ? 1 : 0),
@@ -239,6 +265,7 @@ final class CreationLayoutAgent {
         var remaining = new HashMap<String, Chart>();
         original.charts().forEach(c -> remaining.put(c.key(), c));
         var rows = new TreeMap<Integer, List<Chart>>();
+        var unquotedColumns = new HashMap<String, String>();
         var wholeRows = new HashSet<Integer>();
         var equalRows = new HashSet<Integer>();
         for (var slot : slots) {
@@ -246,10 +273,11 @@ final class CreationLayoutAgent {
                             && slot.size() == 2 + (slot.has("weight") ? 1 : 0) + (slot.has("focus") ? 1 : 0)
                                 + (slot.has("overlay") ? 1 : 0) + (slot.has("fullWidth") ? 1 : 0)
                                 + (slot.has("equalWidth") ? 1 : 0) + (slot.has("anchor") ? 1 : 0)
+                                + (slot.has("anchorQuote") ? 1 : 0)
                             && (!slot.has("equalWidth") || slot.get("equalWidth").isBoolean())
                             && (!slot.has("fullWidth") || slot.get("fullWidth").isBoolean())
                             && (!slot.has("focus") || slot.get("focus").isBoolean()),
-                    "每项接受 key、row、weight，可选 focus，大屏还可指定 anchor 和 overlay。");
+                    "每项接受 key、row、weight，可选 focus 和 anchor。仪表板分栏主图须附 anchorQuote，只有大屏可以 overlay。");
             var chart = remaining.remove(slot.get("key").textValue());
             require(chart != null, "只使用本页的图表 key，每个 key 恰好一次。");
             int row = integer(slot.path("row"), 1, 64);
@@ -273,9 +301,26 @@ final class CreationLayoutAgent {
                 require(!dashboard && (inherited || quoted), "新建或调整悬浮卡时须逐字引用本轮叠放要求。");
             }
             String anchor = slot.path("anchor").textValue();
-            if (slot.has("anchor")) {
-                require(!dashboard && !indicator(chart) && anchor != null && Set.of("left", "center", "right").contains(anchor),
-                        "只有大屏分析主图可以设置 left、center 或 right 锚点。");
+            if (dashboard && slot.has("anchor")) {
+                String side = anchor;
+                boolean inherited = side != null && prior != null && prior.charts() != null && !slot.has("anchorQuote")
+                        && prior.charts().stream().anyMatch(c -> c.key().equals(chart.key()) && c.slot() != null
+                                && side.equals(c.slot().anchor()));
+                require(anchor != null && Set.of("left", "right").contains(anchor), "仪表板分栏主图只能在左侧或右侧。");
+                if (slot.has("anchorQuote")) {
+                    require(VisualizationIntentRouter.quoted(slot.get("anchorQuote"), userText),
+                            "请在主图的 anchorQuote 中逐字摘录分栏要求。");
+                } else if (!inherited) {
+                    unquotedColumns.put(chart.key(), side);
+                }
+            } else {
+                require(!slot.has("anchorQuote"), "anchorQuote 只用于仪表板分栏主图。");
+                if (slot.has("anchor")) {
+                    require(anchor != null && Set.of("left", "center", "right").contains(anchor),
+                            "大屏分析主图只允许 left、center 或 right 锚点。");
+                    // An emphasized KPI is still in its normal row. It cannot be a host column.
+                    if (indicator(chart)) anchor = null;
+                }
             }
             Boolean focus = anchor != null || slot.path("focus").asBoolean() ? true : null;
             var placement = new CreationSlot(row, weight, focus, overlay, anchor, null);
@@ -292,18 +337,32 @@ final class CreationLayoutAgent {
             require(rows.get(row).stream().filter(chart -> chart.slot().overlay() == null).count() == 1,
                     "全宽图表需要独占一行。");
         }
-        require(VisualizationPlanValidator.validOverlays(canvasType, rows.values().stream().flatMap(List::stream).toList()),
-                "大屏悬浮指标应指定同一行的分析图为底图，每张底图最多关联一个悬浮指标。");
         authorRows = reviewedRows(authorRows, layout, userText, original, rows, queryRow);
+        // Some replies quote the whole column group once instead of repeating it on the slot.
+        // Only the reviewed group for that exact primary and side can supply missing evidence.
+        if (!unquotedColumns.isEmpty()) {
+            for (var hint : authorRows) {
+                if (hint.has("stack")) unquotedColumns.remove(hint.get("key").textValue(), hint.get("anchor").textValue());
+            }
+            require(unquotedColumns.isEmpty(), "仪表板分栏主图须在 anchorQuote 或对应的分栏组中逐字引用作者要求。");
+        }
+        // A quoted column group can join split dashboard rows before the final overlay check.
+        if (!dashboard || authorRows.isEmpty())
+            require(VisualizationPlanValidator.validOverlays(canvasType, rows.values().stream().flatMap(List::stream).toList()),
+                    dashboard ? "分栏主图与另一列的分析图必须在同一 row，只在主图上设置 anchor。指标、明细表和查询单独排列。"
+                            : "大屏悬浮指标应指定同一行的分析图为底图，每张底图最多关联一个悬浮指标。");
         if (!authorRows.isEmpty() || queryRow != null && rows.containsKey(queryRow)) {
             var anchored = applyAuthorRows(original, surface, rows, queryRow, authorRows);
-            require(VisualizationPlanValidator.validOverlays(canvasType, anchored.charts()), "叠放的组件必须位于同一指定行。");
-            return anchored;
+            require(VisualizationPlanValidator.validOverlays(canvasType, anchored.charts()),
+                    dashboard ? "左右分栏是同一区内的位置关系，不应再用 authorRows 把主图与辅助图拆开或锁成一排。"
+                            : "叠放的组件必须位于同一指定行。");
+            return designer == null ? anchored : designer.apply(anchored, design);
         }
         var ordered = rows.values().stream().flatMap(List::stream).toList();
         String capacity = placementProblem(surface, ordered, queryRow, surface.queryHeight(queries));
         require(capacity == null, capacity);
-        return withPositions(original, ordered, queryRow);
+        var positioned = withPositions(original, ordered, queryRow);
+        return designer == null ? positioned : designer.apply(positioned, design);
     }
 
     static boolean hasOverlay(Plan plan, String key, CreationOverlay overlay) {
@@ -325,6 +384,7 @@ final class CreationLayoutAgent {
             byKey.put(key, at);
             if (anchor.path("equalWidth").asBoolean(false)) equalWidths.add(at);
         }
+        CreationColumns.align(rows, queryRow, anchors, byKey, fullWidth, equalWidths);
         // A foreground card and its host are a single movable unit, including when splitting rows.
         var layers = new LinkedHashMap<String, Chart>();
         for (var row : rows.values()) {
@@ -430,9 +490,13 @@ final class CreationLayoutAgent {
             require(label >= 1 && label <= 64, "指定行位超出原生图表行号范围。");
             // Only corroborated author constraints can freeze a physical row. Keep the prefix of a
             // numbered row stable, but allow free analysis bands above a last-row table to reflow.
+            var band = ordered.get(i);
             boolean fixed = i < lastNumber || pinned.containsKey(i + 1)
-                    || ordered.get(i).stream().anyMatch(c -> fullWidth.contains(c.key()));
-            for (var chart : ordered.get(i)) {
+                    || band.stream().anyMatch(c -> fullWidth.contains(c.key()));
+            // A single pinned focal chart places its whole band. The order has already
+            // been resolved. fixedRow would additionally force every peer side by side.
+            if (fixed && !equalWidths.contains(i + 1) && focalBand(band, byKey, fullWidth)) fixed = false;
+            for (var chart : band) {
                 int weight = equalWidths.contains(i + 1) || chart.slot() == null ? 1 : chart.slot().weight();
                 var slot = chart.slot();
                 charts.add(position(chart, new CreationSlot(label, weight, slot == null ? null : slot.focus(),
@@ -442,6 +506,20 @@ final class CreationLayoutAgent {
         String capacity = placementProblem(surface, charts, queryLabel, surface.queryHeight(plan.queries()));
         require(capacity == null, capacity);
         return withPositions(plan, List.copyOf(charts), queryLabel);
+    }
+
+    private static boolean focalBand(List<Chart> band, Map<String, Integer> pinned, Set<String> fullWidth) {
+        if (band.size() < 2) return false;
+        boolean primary = false;
+        for (var chart : band) {
+            if (chart.slot() == null || chart.slot().overlay() != null || fullWidth.contains(chart.key())
+                    || Set.of("indicator", "table", "detail").contains(chart.type())) return false;
+            if (chart.slot().anchor() != null) {
+                if (primary || !pinned.containsKey(chart.key())) return false;
+                primary = true;
+            } else if (pinned.containsKey(chart.key())) return false;
+        }
+        return primary;
     }
 
     record Fallback(Plan plan, String mode) { }
@@ -556,7 +634,7 @@ final class CreationLayoutAgent {
                 : new CreationSlot(row, weight, old.focus(), old.overlay(), old.anchor(), old.fixedRow()));
     }
 
-    private static Chart position(Chart chart, CreationSlot slot) {
+    static Chart position(Chart chart, CreationSlot slot) {
         return new Chart(chart.key(), chart.title(), chart.type(), chart.datasetId(), chart.dimensions(), chart.metrics(),
                 chart.filters(), chart.basis(), chart.questions(), slot, chart.limit());
     }
@@ -615,6 +693,9 @@ final class CreationLayoutAgent {
             int requiredWidth = 2 * surface.margin() - gap;
             boolean hasOverlay = false;
             boolean onlyIndicators = true;
+            // Match dashboardCreationLayout. Only shrink a short, author-pinned KPI strip.
+            boolean compact = surface.dashboard() && row.size() <= 3 && row.stream().allMatch(CreationLayoutAgent::indicator)
+                    && row.stream().anyMatch(c -> c.slot() != null && Boolean.TRUE.equals(c.slot().fixedRow()));
             for (var chart : row) {
                 if (chart.slot() != null && chart.slot().overlay() != null) {
                     hasOverlay = true;
@@ -622,7 +703,7 @@ final class CreationLayoutAgent {
                 }
                 boolean indicator = indicator(chart);
                 onlyIndicators &= indicator;
-                int width = indicator ? surface.indicatorWidth() : surface.chartWidth();
+                int width = compact ? 112 : indicator ? surface.indicatorWidth() : surface.chartWidth();
                 requiredWidth += gap + (surface.dashboard()
                         ? Math.min(surface.columns(), Math.ceilDiv(width * surface.columns(), surface.width())) : width);
             }

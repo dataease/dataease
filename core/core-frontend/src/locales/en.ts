@@ -958,6 +958,9 @@ export default {
     review_images: 'Allow masked thumbnails in the authoring assistant',
     review_system_scope:
       'Applies to system administrators outside an organization. Enable this separately in each organization’s policy.',
+    online_materials: 'Allow online images in the authoring assistant',
+    online_materials_hint:
+      'Applies system-wide. Authors with material management permission can request approved CC0 images from Wikimedia Commons. Prompts, business data and search terms stay off the image site.',
     review_images_hint:
       'For full pages, the assistant tests the current model with a random image first. Supported models receive a thumbnail with text and values masked. Chart shapes and colors remain visible. This can increase latency and token use. Turn this off for text-only reviews.',
     samples_summary: 'Metadata and authorized aggregates · Confirm samples per call',

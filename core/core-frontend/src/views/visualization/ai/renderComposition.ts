@@ -61,8 +61,9 @@ export function validComposition(
 
 export function aspectCost(kind: string, box: Pick<Box, 'width' | 'height'>) {
   const ratio = box.width / box.height
-  if (kind === 'pie') return Math.max(0, 1 - ratio, (ratio - 1.85) * 0.45)
-  if (['line', 'bar', 'dual'].includes(kind)) return Math.max(0, 1.18 - ratio, (ratio - 3.5) * 0.25)
+  if (['pie', 'pie-donut'].includes(kind)) return Math.max(0, 1 - ratio, (ratio - 1.85) * 0.45)
+  if (['line', 'bar', 'bar-horizontal', 'dual'].includes(kind))
+    return Math.max(0, 1.18 - ratio, (ratio - 3.5) * 0.25)
   return 0
 }
 
@@ -90,7 +91,7 @@ export function compositionOptions(
       item.isLock ||
       item.freeze ||
       item.style.rotate ||
-      !['line', 'bar', 'dual', 'pie'].includes(item.innerType)
+      !['line', 'bar', 'bar-horizontal', 'dual', 'pie', 'pie-donut'].includes(item.innerType)
     )
       continue
     const key = bounds(item, grid).y
@@ -129,7 +130,13 @@ export function compositionOptions(
       continue
     const main = Math.round(
       inner *
-        (split ? 0.56 : row[0].innerType === 'pie' ? 0.39 : row[1].innerType === 'pie' ? 0.61 : 0.5)
+        (split
+          ? 0.56
+          : row[0].innerType.startsWith('pie')
+          ? 0.39
+          : row[1].innerType.startsWith('pie')
+          ? 0.61
+          : 0.5)
     )
     const side = inner - main
     const top = split ? Math.floor((first.height - gap) / 2) : first.height

@@ -822,6 +822,9 @@ export default {
     metadata_summary: '元数据与授权聚合结果 · 不发送样本明细',
     review_images: '允许制作助手使用脱敏缩略图',
     review_system_scope: '此处只适用于未进入组织的系统管理员。各组织需在组织策略中单独开启。',
+    online_materials: '允许制作助手获取联网素材',
+    online_materials_hint:
+      '全局生效。仅在作者要求联网选图时，下载 Wikimedia Commons 审核清单中的 CC0 图片。不会向素材站发送提示词、业务数据或搜索词。仅有素材管理权限的作者可以导入。',
     review_images_hint:
       '生成整页时，先用随机图卡验证当前模型。验证通过后，向模型发送隐藏文字和数值的画布缩略图，保留图形轮廓和配色。可能增加耗时和 Token 用量。关闭后仅使用文本评审。',
     samples_summary: '元数据与授权聚合结果 · 样本明细逐次确认',

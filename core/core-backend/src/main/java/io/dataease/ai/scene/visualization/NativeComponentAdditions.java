@@ -1,13 +1,17 @@
 package io.dataease.ai.scene.visualization;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.AddableComponent;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Chart;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Dataset;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.DesignAsset;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.NativeChange;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Open;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.PageDesign;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.Plan;
 import org.springframework.core.io.ClassPathResource;
 
 import java.io.IOException;
@@ -78,6 +82,7 @@ final class NativeComponentAdditions {
         }
         Set<String> availablePlugins = null;
         for (var item : items(open.addableComponents(), 512)) {
+            NativeAxisRules.checkDirectory(item);
             if (!identifier(item.component()) || !identifier(item.innerType()) || !plain(item.label(), 160)) throw invalid();
             if (item.axes() != null && (items(item.axes(),32).size() != new HashSet<>(item.axes()).size()
                     || !NativeChartBindings.axisPaths().containsAll(item.axes()) || item.axes().contains("/sortPriority"))) throw invalid();
@@ -107,6 +112,7 @@ final class NativeComponentAdditions {
 
     private static boolean builtin(String canvas, String component, String type) {
         if (component.equals(type) && ORDINARY.contains(component)) return true;
+        if ("DeDecoration".equals(component) && "DePageHeader".equals(type)) return true;
         if ("UserView".equals(component)) return Set.of("rich-text", "picture-group").contains(type) || NativeVisualEdit.builtinChart(type);
         if (!"dataV".equals(canvas)) return false;
         if (Set.of("ScrollText", "DeTimeClock").contains(component)) return component.equals(type);
@@ -119,7 +125,7 @@ final class NativeComponentAdditions {
                 && s.chars().noneMatch(c -> Character.isISOControl(c) && c != '\n' && c != '\t');
     }
     private static InvalidAnswer invalid() {
-        return new InvalidAnswer("Choose a currently listed addableComponents entry with its exact component and innerType. Use only the supported creation values.");
+        return new InvalidAnswer("从当前 addableComponents 逐字复制 /component 和 /innerType 的组合，不用分类名或简称。只提交该组件支持的初始值。");
     }
 
     NativeChange fromModel(NativeChange change, Function<String,String> dataset, Function<String,String> field) {
@@ -165,9 +171,12 @@ final class NativeComponentAdditions {
             return new NativeChange(OP, "componentData", null, resolved,null,null);
         }
         if (!(values.get(TYPE) instanceof String type) || !directory.containsKey(new Key(kind,type))
-                || !Set.of(KIND,TYPE,NAME,TEXT,MATERIAL,BINDINGS,"/url","/images","/carousel","/interval",NativeStructureEdits.PLACEMENT).containsAll(values.keySet())) throw invalid();
+                || !Set.of(KIND,TYPE,NAME,TEXT,MATERIAL,BINDINGS,"/url","/images","/carousel","/interval","/artwork",NativeStructureEdits.PLACEMENT).containsAll(values.keySet())) throw invalid();
         if (pluginTypes.contains(type) && !plugins.get().contains(type)) throw invalid();
         var result = new LinkedHashMap<String,Object>(values);
+        boolean header = "DeDecoration".equals(kind) && "DePageHeader".equals(type);
+        if (values.containsKey("/artwork") && (!header || !CreationDesignAgent.validArtwork(values.get("/artwork"))))
+            throw invalid();
         if (values.containsKey(NAME) && !plain(values.get(NAME),100)) throw invalid();
         if (values.containsKey(TEXT) && (!Set.of("rich-text","ScrollText").contains(type) || !plain(values.get(TEXT),8192))) throw invalid();
         if (values.containsKey("/url")) {
@@ -190,7 +199,8 @@ final class NativeComponentAdditions {
         }
         if (values.containsKey(MATERIAL)) {
             var keys = receipt ? Set.of("materialName","reference") : Set.of("materialName");
-            if (!"Picture".equals(kind) || !(values.get(MATERIAL) instanceof Map<?,?> image) || !image.keySet().equals(keys)
+            boolean chart = "UserView".equals(kind) && !Set.of("rich-text", "picture-group").contains(type);
+            if (!(header || chart || "Picture".equals(kind)) || !(values.get(MATERIAL) instanceof Map<?,?> image) || !image.keySet().equals(keys)
                     || !plain(image.get("materialName"),128)) throw invalid();
             var name = (String) image.get("materialName");
             result.put(MATERIAL, Map.of("materialName", name, "reference", material.apply(name)));
@@ -223,12 +233,40 @@ final class NativeComponentAdditions {
     }
 
     List<Map<String,List<String>>> chartAxisGroups() {
-        var groups = new LinkedHashMap<List<String>,List<String>>();
-        directory.forEach((key,item) -> {
-            if ("UserView".equals(key.kind()) && item.axes() != null)
-                groups.computeIfAbsent(item.axes(), unused -> new ArrayList<>()).add(item.innerType());
+        record Contract(List<String> axes, List<String> rules) { }
+        var groups = new LinkedHashMap<Contract, List<String>>();
+        directory.forEach((key, item) -> {
+            if ("UserView".equals(key.kind()) && item.axes() != null) {
+                var contract = new Contract(item.axes(), NativeAxisRules.describe(item));
+                groups.computeIfAbsent(contract, unused -> new ArrayList<>()).add(item.innerType());
+            }
         });
-        return groups.entrySet().stream().map(group -> Map.of("types",group.getValue(),"axes",group.getKey())).toList();
+        return groups.entrySet().stream().<Map<String,List<String>>>map(group -> {
+            var result = new LinkedHashMap<String, List<String>>();
+            result.put("types", group.getValue());
+            result.put("axes", group.getKey().axes());
+            if (!group.getKey().rules().isEmpty()) result.put("rules", group.getKey().rules());
+            return result;
+        }).toList();
+    }
+
+    void validateChangedAxes(List<NativeChange> changes, Map<String, String> datasets, Map<String, String> chartTypes) {
+        var sources = new HashMap<>(datasets);
+        var types = new HashMap<>(chartTypes);
+        var changed = new LinkedHashMap<String, Map<String, List<String>>>();
+        for (var change : changes) {
+            if (!"canvasViewInfo".equals(change.scope()) || !"set".equals(change.op())) continue;
+            if (change.values().get("/tableId") instanceof String dataset) sources.put(change.id(), dataset);
+            if (change.values().get("/type") instanceof String type) types.put(change.id(), type);
+            change.values().forEach((path, value) -> {
+                if (!"/sortPriority".equals(path) && NativeChartBindings.axisPaths().contains(path) && value instanceof List<?> ids)
+                    changed.computeIfAbsent(change.id(), ignored -> new LinkedHashMap<>())
+                            .put(path, ids.stream().map(String.class::cast).toList());
+            });
+        }
+        // Check only explicit field writes. Switching the chart type alone uses the native adapter.
+        changed.forEach((id, axes) -> NativeAxisRules.validate(directory.get(new Key("UserView", types.get(id))),
+                axes, field -> validator.field(sources.get(id), field), false, false, null));
     }
 
     boolean dataChart(String type) {
@@ -238,7 +276,36 @@ final class NativeComponentAdditions {
 
     boolean hasChart(String type) { return directory.containsKey(new Key("UserView",type)); }
 
+    // A single chart has no page layout phase. Resolve its image before the preview is signed.
+    Plan withChartPicture(Plan plan, JsonNode names, Plan pending) {
+        if (plan.charts().size() != 1 || !plan.questions().isEmpty()) return plan;
+        var chart = plan.charts().getFirst();
+        if (!chart.questions().isEmpty()) return plan;
+        DesignAsset picture;
+        if (names != null && !names.isObject()) throw NativeMaterialSelection.invalid();
+        if (names != null && !names.isEmpty()) {
+            if (names.size() != 1) throw NativeMaterialSelection.invalid();
+            picture = chartPicture(names, chart.key());
+            if (picture == null) throw NativeMaterialSelection.invalid();
+        } else if (pending != null && pending.design() != null && pending.charts().size() == 1) {
+            picture = pending.design().cardImages().get(pending.charts().getFirst().key());
+        } else return plan;
+        return picture == null ? plan : plan.withDesign(new PageDesign(1, "plain", "balanced", 0, null,
+                null, Map.of(), null, null, Map.of(chart.key(), picture)));
+    }
+
+    private DesignAsset chartPicture(JsonNode names, String key) {
+        if (names == null || key == null || !names.has(key)) return null;
+        String name = names.path(key).textValue();
+        if (!plain(name, 128)) throw NativeMaterialSelection.invalid();
+        return new DesignAsset(name, material.apply(name));
+    }
+
     NativeChange normalize(Chart chart) {
+        return normalize(chart, null);
+    }
+
+    NativeChange normalize(Chart chart, JsonNode names) {
         var entry = directory.get(new Key("UserView",chart.type()));
         if (entry == null || entry.axes() == null || !entry.axes().containsAll(List.of("/xAxis","/yAxis"))
                 || chart.dimensions() == null || chart.dimensions().size() != 1
@@ -247,29 +314,52 @@ final class NativeComponentAdditions {
         try { verified = validator.nativeFields(chart, true); }
         catch (io.dataease.ai.support.AiErrors.Failure invalid) { throw NativeChartSpec.invalid(); }
         var result = NativeChartSpec.fromChart(verified);
+        var image = chartPicture(names, chart.key());
+        if (image != null) {
+            var values = new LinkedHashMap<>(result.values());
+            values.put(MATERIAL, Map.of("materialName", image.materialName(), "reference", image.reference()));
+            result = new NativeChange(result.op(), result.scope(), null, values, null, null);
+        }
         validateReceipt(result);
         return result;
     }
 
     private Map<String,Object> bindings(Object value, String type, Function<String,String> dataset, Function<String,String> field, BindingMode mode) {
         boolean encode = mode == BindingMode.MODEL_CONTEXT;
-        if (!(value instanceof Map<?,?> input) || !Set.of("datasetId","axes","dimensions","metrics","filters").containsAll(input.keySet())
+        if (!(value instanceof Map<?,?> input) || !Set.of("datasetId","axes","dimensions","metrics","filters","limit").containsAll(input.keySet())
                 || !(input.get("datasetId") instanceof String token) || dataset.apply(token) == null) throw invalid();
         String source = dataset.apply(token);
         if (!encode && !fieldsByDataset.containsKey(source)) throw invalid();
         var result = new LinkedHashMap<String,Object>();
         result.put("datasetId", source);
         Map<Object,Object> options = new LinkedHashMap<>(input);
+        var mapped = new LinkedHashMap<String, List<String>>();
+        var entry = directory.get(new Key("UserView", type));
         if (input.containsKey("axes")) {
             if (!(input.get("axes") instanceof Map<?,?> axes) || axes.containsKey("/sortPriority") || !NativeChartBindings.axisPaths().containsAll(axes.keySet())) throw invalid();
-            var available = directory.get(new Key("UserView",type)).axes();
-            if (available != null && !available.containsAll(axes.keySet())) throw NativeChartSpec.invalid();
-            var mapped = new LinkedHashMap<String,List<String>>();
+            var available = entry.axes();
+            if (available != null && !available.containsAll(axes.keySet())) {
+                var unsupported = new LinkedHashSet<>(axes.keySet());
+                unsupported.removeAll(available);
+                throw new InvalidAnswer(type + " 不支持轴 " + unsupported + "。可用轴 " + available
+                        + "，角色与数量 " + NativeAxisRules.describe(entry)
+                        + "。同轴多指标使用同一个数组，不要把指标放进堆叠维度。");
+            }
             for (var axis : axes.entrySet()) {
                 if (!(axis.getValue() instanceof List<?> refs) || refs.size() > 64) throw invalid();
                 var ids = new ArrayList<String>();
                 for (Object ref : refs) {
                     if (mode == BindingMode.MODEL_RESPONSE && ref instanceof Map<?,?> row) {
+                        // A copied axis can include a display name from the directory.
+                        // Only discard it after verifying that it belongs to the bound field.
+                        if (row.containsKey("name")) {
+                            if (!(row.get("fieldId") instanceof String alias)) throw invalid();
+                            String fieldId = field.apply(alias);
+                            if (fieldId == null || !fieldsByDataset.get(source).contains(fieldId)
+                                    || !Objects.equals(row.get("name"), validator.field(source, fieldId).name())) throw invalid();
+                            row = new LinkedHashMap<>(row);
+                            row.remove("name");
+                        }
                         ref = NativeChartSpec.inlineAxisField((String) axis.getKey(), row, options);
                     }
                     if (!(ref instanceof String alias)) throw invalid();
@@ -279,11 +369,49 @@ final class NativeComponentAdditions {
                 }
                 mapped.put((String)axis.getKey(), ids);
             }
-            if (!encode && "metric-board".equals(type)) validateMetricBoard(source, mapped);
             result.put("axes", mapped);
         }
-        NativeChartSpec.options(options, result, field, type, encode ? null : validator, mode == BindingMode.MODEL_RESPONSE);
+        boolean model = mode == BindingMode.MODEL_RESPONSE;
+        NativeChartSpec.options(options, result, field, type, encode ? null : validator, model);
+        if (result.containsKey("limit") && (mapped.values().stream().allMatch(List::isEmpty)
+                || "metric-board".equals(type) && mapped.getOrDefault("/xAxis", List.of()).isEmpty())) {
+            throw new InvalidAnswer("limit 只能用于已绑定的图表，未分组的指标看板没有可排名的行。");
+        }
+        if (!encode && !mapped.isEmpty()) {
+            NativeAxisRules.validate(entry, mapped, id -> validator.field(source, id), true, model, result.get("metrics"));
+            if ("metric-board".equals(type)) validateMetricBoard(source, mapped);
+            NativeAxisRules.aggregates(entry, mapped, result.get("metrics"));
+        }
         return result;
+    }
+
+    // Try only local binding checks. Do not replay the addition itself (asset and reuse lookups),
+    // infer intent from the name, or silently change the requested chart type.
+    List<String> compatibleCharts(NativeChange change, NativeChartBindings aliases) {
+        var values = change.values();
+        if (values == null || !"UserView".equals(values.get(KIND))
+                || !(values.get(TYPE) instanceof String type)
+                || !(values.get(BINDINGS) instanceof Map<?, ?> spec)
+                || !(spec.get("axes") instanceof Map<?, ?> axes)
+                || axes.values().stream().noneMatch(refs -> refs instanceof List<?> list && !list.isEmpty()))
+            return List.of();
+        if (hasChart(type) && (!dataChart(type) || acceptsBindings(spec, type, aliases))) return List.of();
+        return directory.values().stream()
+                .filter(item -> "UserView".equals(item.component()) && !pluginTypes.contains(item.innerType())
+                        && item.axisRules() != null && !item.axisRules().isEmpty()
+                        && item.axes().containsAll(axes.keySet()) && !item.innerType().equals(type))
+                .sorted(Comparator.comparingInt(item -> item.axes().size()))
+                .filter(item -> acceptsBindings(spec, item.innerType(), aliases))
+                .limit(16).map(AddableComponent::innerType).toList();
+    }
+
+    private boolean acceptsBindings(Map<?, ?> spec, String type, NativeChartBindings aliases) {
+        try {
+            bindings(spec, type, aliases::nativeDataset, aliases::nativeField, BindingMode.MODEL_RESPONSE);
+            return true;
+        } catch (InvalidAnswer incompatible) {
+            return false;
+        }
     }
 
     private void validateMetricBoard(String dataset, Map<String, List<String>> axes) {

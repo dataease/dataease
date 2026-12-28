@@ -37,14 +37,24 @@ final class NativeMaterialSelection {
         };
     }
 
-    static String find(MaterialApi materials, String resource, String type, String name) {
-        if (materials == null || !materials.capabilities().isAvailable()) throw invalid();
+    static MaterialQuery context(String resource, String type, boolean folder) {
         var query = new MaterialQuery();
         var parent = Pattern.compile(UNSAVED_CANVAS).matcher(resource);
         if (parent.matches()) query.setParentId(Long.valueOf(parent.group(1)));
+        else if (folder) query.setParentId(VisualizationCatalog.id(resource));
         else query.setResourceId(VisualizationCatalog.id(resource));
         query.setResourceType(type);
         query.setResourceTable("snapshot");
+        return query;
+    }
+
+    static String find(MaterialApi materials, String resource, String type, String name) {
+        return find(materials, resource, type, name, false);
+    }
+
+    static String find(MaterialApi materials, String resource, String type, String name, boolean folder) {
+        if (materials == null || !materials.capabilities().isAvailable()) throw invalid();
+        var query = context(resource, type, folder);
         query.setAllSources(true);
         query.setKeyword(name);
         String reference = null;

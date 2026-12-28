@@ -9,7 +9,7 @@ interface Point {
 // labels and mixed series cannot establish a comparison. No result rows leave this view.
 export function leadingPoint(view: ChartObj, points?: Point[]) {
   if (
-    !['line', 'bar', 'pie'].includes(view.type) ||
+    !['line', 'bar', 'bar-horizontal', 'pie', 'pie-donut'].includes(view.type) ||
     view.xAxis?.length !== 1 ||
     view.yAxis?.length !== 1 ||
     view.xAxisExt?.length ||
@@ -26,7 +26,7 @@ export function leadingPoint(view: ChartObj, points?: Point[]) {
   let label = ''
   let total = 0
   let tied = false
-  const share = view.type === 'pie'
+  const share = view.type === 'pie' || view.type === 'pie-donut'
   if (share && !['count', 'sum'].includes(metric.summary)) return
   for (const point of points) {
     if (

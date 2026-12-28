@@ -45,6 +45,13 @@ export interface CommonBackground {
   innerImageColor?: string
   innerImage?: string
   outerImage?: string
+  /** Only used while the same illustration is selected in the native image slot. */
+  illustration?: {
+    reference: string
+    treatment: 'banner' | 'light' | 'dark' | 'framed'
+    protect?: boolean
+    frameWidth?: number
+  }
 }
 
 export interface State {

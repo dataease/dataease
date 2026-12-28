@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Dataset;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.NativeChange;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Open;
 
 import java.util.*;
@@ -31,6 +32,10 @@ final class VisualizationComposition {
         });
     }
 
+    List<String> chartLabels(List<String> keys) {
+        return keys.stream().map(labels::get).toList();
+    }
+
     void describe(Map<String, Object> context, NativeComponentAdditions additions, boolean adding) {
         if (!adding) {
             context.put("chartTypes", List.copyOf(labels.values()));
@@ -39,8 +44,9 @@ final class VisualizationComposition {
         var menu = new LinkedHashMap<String, Object>(additions.directory());
         if (!labels.isEmpty()) menu.put("UserView", List.copyOf(labels.values()));
         context.put("addableComponents", menu);
-        context.put("chartAxisGroups", additions.chartAxisGroups().stream().map(group ->
-                Map.of("types", group.get("types").stream().map(labels::get).toList(), "axes", group.get("axes"))).toList());
+        var groups = additions.chartAxisGroups();
+        groups.forEach(group -> group.put("types", chartLabels(group.get("types"))));
+        context.put("chartAxisGroups", groups);
     }
 
     // Translate only chart-type slots on the inbound, untrusted model proposal. Native
@@ -88,12 +94,43 @@ final class VisualizationComposition {
         if (!(values.get(NativeComponentAdditions.BINDINGS) instanceof ObjectNode binding)) return;
         // Only the outer paths and individual axis paths use a slash. Preserve every field
         // and reject duplicate spellings instead of silently choosing one of the two.
-        for (String key : List.of("datasetId", "axes", "dimensions", "metrics", "filters")) {
+        for (String key : List.of("datasetId", "axes", "dimensions", "metrics", "filters", "limit")) {
             JsonNode alias = binding.remove("/" + key);
+            if (values.has("/" + key)) {
+                if (alias != null) throw new InvalidAnswer("同一绑定字段不能出现两次：" + key);
+                alias = values.remove("/" + key);
+            }
             if (alias == null) continue;
             if (binding.has(key)) throw new InvalidAnswer("同一绑定字段不能出现两次：" + key);
             binding.set(key, alias);
         }
+    }
+
+    static boolean separateQueryStep(Open open) {
+        return open.route() != null && "compose".equals(open.route().specialist())
+                && (VisualizationTaskPlanner.requested(open, "filters") || VisualizationTaskPlanner.requested(open, "appendFilters"));
+    }
+
+    // The later query step owns switchable defaults. A chart-level condition survives
+    // a reset, so an otherwise unfiltered source needs independent author evidence.
+    static void checkNewRestrictions(Open open, List<NativeChange> changes, boolean quoted) {
+        if (quoted || changes == null || !separateQueryStep(open)) return;
+        for (int i = 0; i < changes.size(); i++) {
+            var change = changes.get(i);
+            if (!NativeComponentAdditions.OP.equals(change.op()) || change.values() == null
+                    || !(change.values().get(NativeComponentAdditions.BINDINGS) instanceof Map<?, ?> binding)
+                    || !(binding.get("filters") instanceof List<?> filters) || filters.isEmpty()) continue;
+            if (filteredPeers(open, binding.get("datasetId"))) continue;
+            throw new InvalidAnswer("changes[" + i + "] 的 /bindings.filters 会永久限制结果，切换查询值也不会解除。"
+                    + "若作者仅要求查询条件、默认值或预选项，将所有相关新图的 filters 改为 []，"
+                    + "交给下一步设置查询。仅在作者独立要求固定统计范围时保留，并在顶层以 fixedFilterQuote 逐字摘录限定范围的原话。"
+                    + "保留其他图表、轴与聚合。");
+        }
+    }
+
+    private static boolean filteredPeers(Open open, Object source) {
+        return items(open.components(), 128).stream()
+                .anyMatch(c -> Boolean.TRUE.equals(c.hasFixedFilters()) && Objects.equals(source, c.datasetId()));
     }
 
     static void validateBindings(Open open, List<Dataset> sources, Map<?, ?> binding) {
@@ -101,9 +138,7 @@ final class VisualizationComposition {
         if (open.datasetIds() != null && !open.datasetIds().isEmpty()
                 && (source == null || !open.datasetIds().contains(source)))
             throw new InvalidAnswer("新图只使用作者已选的 selectedDatasetIds，原图保留自己的数据绑定。");
-        boolean filteredPeers = items(open.components(), 128).stream()
-                .anyMatch(c -> Boolean.TRUE.equals(c.hasFixedFilters()) && Objects.equals(source, c.datasetId()));
-        if (filteredPeers && !(binding.get("filters") instanceof List<?>))
+        if (filteredPeers(open, source) && !(binding.get("filters") instanceof List<?>))
             throw new InvalidAnswer("原图含固定筛选。请核对作者的统计范围，逐张在 /bindings.filters 写完整固定条件。"
                     + "仅在新图确实统计所有行时显式填写空数组。查询栏筛选不能替代固定条件。");
 

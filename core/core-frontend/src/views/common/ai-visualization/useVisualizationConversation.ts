@@ -29,8 +29,16 @@ import {
 } from '@/api/aiVisualization'
 import type { AuthoringPlan, AuthoringProof } from '@/api/visualization/authoringTypes'
 import { isRequestError } from '@/config/axios/error'
+import { rejectedAdmission } from '@/api/aiService'
 import { conversationFailureReason } from '@/views/visualized/data/dataset/form/assistantFailure'
 import { useI18n } from '@/hooks/web/useI18n'
+import {
+  failureCode,
+  recoverableProposal,
+  recoverVisualizationRequest,
+  waitForRecovery,
+  type VisualizationRecovery
+} from './visualizationRecovery'
 
 export type VisualizationContext = NonNullable<
   Parameters<typeof openConversation>[0]['visualization']
@@ -39,7 +47,11 @@ export type VisualizationContext = NonNullable<
 }
 
 export function useVisualizationConversation(
-  onProgress?: (action: VisualizationContext['action'], page?: AiConversationEvents) => void,
+  onProgress?: (
+    action: VisualizationContext['action'],
+    page?: AiConversationEvents,
+    recovery?: VisualizationRecovery
+  ) => void,
   beforeExecution?: () => void
 ) {
   const { t } = useI18n('ai_authoring')
@@ -73,17 +85,20 @@ export function useVisualizationConversation(
   useEventListener(document, 'visibilitychange', () => {
     if (!document.hidden) wake()
   })
+  const checks = new Map<AbortController, string>()
   let request: AbortController | undefined
   let executing: { sessionId: string; executionId: string } | undefined
-  function release(id: string) {
+  function release(id: string, exiting = false) {
+    for (const [check, owner] of checks) if (id === owner) check.abort()
     if (history?.sessionId === id) history = undefined
     const entry = sessions.get(id)
     if (!entry) return
     sessions.delete(id)
     if (![...sessions.values()].some(item => item.channel === entry.channel)) entry.channel.close()
-    return closeConversation(id).catch(() => undefined)
+    return closeConversation(id, false, exiting).catch(() => undefined)
   }
   function stop() {
+    for (const check of checks.keys()) check.abort()
     if (request) {
       editorId = uuid.v4()
       history = undefined
@@ -110,6 +125,10 @@ export function useVisualizationConversation(
     onProgress?.(context.action)
     let sessionId: string | undefined
     const current = () => !read.signal.aborted && request === read
+    const recovering = (stage: VisualizationRecovery) => {
+      if (current()) onProgress?.(context.action, undefined, stage)
+    }
+    const reconnect = () => recovering('reconnect')
     const checkCurrent = () => {
       if (!current()) throw new DOMException(t('stopped'), 'AbortError')
     }
@@ -121,7 +140,10 @@ export function useVisualizationConversation(
         visualization.action,
         visualization.targetId
       ])
-      const routed = visualization.action === 'route' || !!visualization.route
+      const routed =
+        visualization.action === 'route' ||
+        visualization.action === 'illustrate' ||
+        !!visualization.route
       const previousSessionId =
         !routed &&
         !visualization.dialogue &&
@@ -138,21 +160,23 @@ export function useVisualizationConversation(
       async function ask() {
         const previous = reads.length ? undefined : previousSessionId
         const openKey = uuid.v4()
-        const session = await openConversation(
-          {
-            scene: 'visualization-design',
-            resourceId,
-            visualization: {
-              ...visualization,
-              purpose: visualization.purpose || text,
-              ...(reads.length ? { nativeReads: reads } : {})
-            },
-            previousSessionId: previous,
-            editorId: routed || visualization.dialogue ? dialogueEditorId : editorId,
-            sql: '',
-            openKey
+        const opening: Parameters<typeof openConversation>[0] = {
+          scene: 'visualization-design',
+          resourceId,
+          visualization: {
+            ...visualization,
+            purpose: visualization.purpose || text,
+            ...(reads.length ? { nativeReads: reads } : {})
           },
-          read.signal
+          previousSessionId: previous,
+          editorId: routed || visualization.dialogue ? dialogueEditorId : editorId,
+          sql: '',
+          openKey
+        }
+        const session = await recoverVisualizationRequest(
+          () => openConversation(opening, read.signal),
+          read.signal,
+          reconnect
         ).catch(error => {
           if (read.signal.aborted || uncertainResponse(error))
             void cancelConversationOpening(openKey).catch(() => undefined)
@@ -162,17 +186,25 @@ export function useVisualizationConversation(
         const channel = attach(session, visualization.canvasType)
         checkCurrent()
         const unsent = () => new Error(editorText('connection_failed_unsent'))
-        // One recovery attempt before admission. Once submitted, only the shared delivery
-        // protocol can decide whether a request was accepted, using its submission key.
+        // Before admission a lost binding can be rebuilt without starting a model run.
         async function ensureBound() {
-          for (let attempt = 0; attempt < 2 && !channel.closed; attempt++) {
+          for (let attempt = 0; attempt < 3 && !channel.closed; attempt++) {
+            if (attempt) {
+              reconnect()
+              await waitForRecovery(attempt * 500, read.signal)
+            }
             try {
               const connected = await channel.connect()
               checkCurrent()
               if (connected && (await channel.bind(session)) && channel.subscription) return
             } catch (error) {
               checkCurrent()
-              if (attempt || channel.closed || !(lostBinding(error) || uncertainResponse(error)))
+              if (
+                attempt === 2 ||
+                channel.closed ||
+                editorSessionFailure(error) ||
+                !(lostBinding(error) || uncertainResponse(error))
+              )
                 throw error
             }
             checkCurrent()
@@ -182,10 +214,52 @@ export function useVisualizationConversation(
         }
         await ensureBound()
         checkCurrent()
-        async function submit(send: (subscription?: string) => Promise<AiConversationExecution>) {
-          const run = await submitEditorExecution(channel, send, current, () => undefined)
-          checkCurrent()
-          return run
+        async function submit(
+          send: (key: string, subscription?: string) => Promise<AiConversationExecution>
+        ) {
+          let key = uuid.v4()
+          let until = Infinity
+          for (let attempt = 0; attempt < 3; attempt++) {
+            if (attempt) {
+              reconnect()
+              await waitForRecovery(attempt * 500, read.signal)
+              await ensureBound()
+            }
+            checkCurrent()
+            if (Date.now() >= until) throw new Error(t('unconfirmed_submission'))
+            const original = channel.subscription
+            try {
+              // On a lost receipt the shared transport only checks the same key, without
+              // a subscription. Never admit a second run while the first is uncertain.
+              const run = await submitEditorExecution(
+                channel,
+                subscription => send(key, subscription),
+                () => current() && Date.now() < until,
+                () => {
+                  until = Math.min(until, Date.now() + 30000)
+                  reconnect()
+                }
+              )
+              checkCurrent()
+              if (run) return run
+              if (Date.now() >= until) throw new Error(t('unconfirmed_submission'))
+              // A replaced binding excluded the old submission. Keep its idempotency key.
+            } catch (error) {
+              checkCurrent()
+              // The server records refusals by key. Only an explicit refusal due to a
+              // disconnected editor permits a new one. Never retry permissions or quotas.
+              if (
+                editorSessionFailure(error) ||
+                !lostBinding(error) ||
+                !rejectedAdmission(error) ||
+                attempt === 2
+              )
+                throw error
+              channel.rejected(original)
+              key = uuid.v4()
+            }
+          }
+          throw unsent()
         }
         async function readAttempt(execution: AiConversationExecution) {
           if (read.signal.aborted) {
@@ -207,7 +281,13 @@ export function useVisualizationConversation(
             phaseDeadline: execution.deadline,
             recovering: () => undefined,
             terminalReadError: error => {
-              if (temporaryReadConflict(error)) return false
+              if (
+                !editorSessionFailure(error) &&
+                (temporaryReadConflict(error) || uncertainResponse(error))
+              ) {
+                reconnect()
+                return false
+              }
               const status = isRequestError(error) && error.response?.status
               return (
                 !!editorSessionFailure(error) ||
@@ -238,8 +318,7 @@ export function useVisualizationConversation(
         }
         // A transport reconnect reuses the submission key. Count only a new model execution.
         beforeExecution?.()
-        const submissionKey = uuid.v4()
-        let execution = await submit(subscription =>
+        let execution = await submit((submissionKey, subscription) =>
           startConversationExecution(
             session.sessionId,
             session.contextVersion,
@@ -250,26 +329,22 @@ export function useVisualizationConversation(
             read.signal
           )
         )
-        if (!execution) throw unsent()
         let terminal = await readAttempt(execution)
-        const failureCode = (page?: AiConversationEvents) =>
-          page?.events
-            .slice()
-            .reverse()
-            .find(event => !!event.error)?.error ?? page?.recovery?.reason
-        if (
-          terminal?.status === 'FAILED' &&
-          !visualization.checkLayout?.render &&
-          terminal.retryEligible &&
-          terminal.attemptId &&
-          failureCode(terminal) === 'response_invalid'
+        for (
+          let retries = 0;
+          terminal?.attemptId && !visualization.checkLayout?.render;
+          retries++
         ) {
-          // Keep the same task and user turn when the provider answered with an invalid plan.
+          const recovery = recoverableProposal(terminal, retries)
+          if (!recovery) break
           beforeExecution?.()
-          const retryKey = uuid.v4()
+          recovering(recovery)
+          if (recovery === 'serviceRetry') await waitForRecovery(1000, read.signal)
+          await ensureBound()
+          checkCurrent()
           const attemptId = terminal.attemptId
           const failedExecution = execution
-          const retry = await submit(subscription =>
+          execution = await submit((retryKey, subscription) =>
             retryConversationExecution(
               session.sessionId,
               failedExecution.executionId,
@@ -279,22 +354,27 @@ export function useVisualizationConversation(
               read.signal
             )
           )
-          if (retry) {
-            execution = retry
-            terminal = await readAttempt(retry)
-          }
+          terminal = await readAttempt(execution)
         }
         if (terminal?.status !== 'COMPLETED' || !terminal.result?.visualization) {
           if (!terminal)
             void stopConversationExecution(sessionId, execution.executionId).catch(() => undefined)
           if (terminal?.status === 'CANCELLED') throw new Error(t('stopped'))
           const reason = failureCode(terminal)
-          const message =
-            reason === 'response_invalid'
-              ? t('invalid_model_plan')
-              : reason
-              ? conversationFailureReason(reason)
-              : t('failed')
+          const specialist = visualization.route?.specialist
+          const stage =
+            visualization.action === 'layout' &&
+            specialist &&
+            ['compose', 'filters', 'interactions', 'style'].includes(specialist)
+              ? specialist
+              : visualization.action
+          const message = !terminal
+            ? t('unconfirmed_submission')
+            : reason === 'response_invalid'
+            ? t('invalid_stage', { stage: t('chat.steps.' + stage) })
+            : reason
+            ? conversationFailureReason(reason)
+            : t('failed')
           throw visualizationExecutionError(message, execution.executionId)
         }
         const proof: AuthoringProof = {
@@ -335,6 +415,8 @@ export function useVisualizationConversation(
       throw new Error(t('native_context_incomplete'))
     } catch (error) {
       if (sessionId) release(sessionId)
+      if (uncertainResponse(error) && !editorSessionFailure(error) && !rejectedAdmission(error))
+        throw new Error(t('connection_exhausted'))
       throw visualizationAdmissionError(error)
     } finally {
       if (request === read) {
@@ -344,9 +426,31 @@ export function useVisualizationConversation(
       }
     }
   }
-  function verify(context: VisualizationContext, plan: AuthoringPlan, proof: AuthoringProof) {
-    return checkVisualizationApplication(proof, context, plan)
+  async function verify(context: VisualizationContext, plan: AuthoringPlan, proof: AuthoringProof) {
+    // This endpoint only validates the proof. The editor still applies the preview once.
+    const check = new AbortController()
+    checks.set(check, proof.sessionId)
+    try {
+      return await recoverVisualizationRequest(
+        () => checkVisualizationApplication(proof, context, plan, check.signal),
+        check.signal,
+        () => onProgress?.(context.action, undefined, 'reconnect')
+      )
+    } catch (error) {
+      if (uncertainResponse(error) && !editorSessionFailure(error))
+        throw new Error(t('connection_exhausted'))
+      throw error
+    } finally {
+      checks.delete(check)
+    }
   }
   onScopeDispose(close)
+  // A closed tab does not dispose Vue. Leave a page in the browser back/forward
+  // cache alone so it can resume the same editor activity.
+  useEventListener(window, 'pagehide', event => {
+    if (event.persisted) return
+    stop()
+    for (const id of sessions.keys()) void release(id, true)
+  })
   return { busy, generate, verify, stop, close, release }
 }

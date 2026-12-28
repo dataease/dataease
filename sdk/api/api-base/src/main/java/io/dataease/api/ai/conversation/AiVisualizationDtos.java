@@ -271,6 +271,91 @@ public final class AiVisualizationDtos {
 
     public record DataPreparation(String kind, @JsonInclude(JsonInclude.Include.NON_NULL) String datasetId, String purpose) { }
 
+    /** The editor receives native asset references only after the server has resolved a local alias. */
+    public record DesignAsset(String materialName, String reference) { }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record PageEffects(String block, String icon, String motion, String metrics, DesignAsset backdrop,
+                              Illustration backdropOffer) {
+        public PageEffects(String block, String icon, String motion, String metrics, DesignAsset backdrop) {
+            this(block, icon, motion, metrics, backdrop, null);
+        }
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record PageDesign(int version, String pattern, String composition, int intensity, String accent,
+                             String caption, Map<String, String> marks, DesignAsset asset, String palettePattern,
+                             @JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, DesignAsset> cardImages,
+                             PageEffects effects) {
+        public PageDesign(int version, String pattern, String composition, int intensity, String accent,
+                          String caption, Map<String, String> marks, DesignAsset asset, String palettePattern,
+                          Map<String, DesignAsset> cardImages) {
+            this(version, pattern, composition, intensity, accent, caption, marks, asset, palettePattern, cardImages, null);
+        }
+
+        public PageDesign withEffects(PageEffects value) {
+            return new PageDesign(version, pattern, composition, intensity, accent, caption, marks, asset,
+                    palettePattern, cardImages, value);
+        }
+
+        public PageDesign {
+            cardImages = cardImages == null ? Map.of() : Map.copyOf(cardImages);
+        }
+
+        public PageDesign(int version, String pattern, String composition, int intensity, String accent,
+                          String caption, Map<String, String> marks, DesignAsset asset, String palettePattern) {
+            this(version, pattern, composition, intensity, accent, caption, marks, asset, palettePattern, Map.of());
+        }
+
+        // Changing a header illustration does not implicitly recolor the entire page.
+        public String paletteKey() {
+            return palettePattern == null ? pattern : palettePattern;
+        }
+    }
+
+    /** Only public source metadata and editable region names, never the stored drawing recipe. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record ArtDetails(String source, String license, String creator, List<String> palette, List<String> regions) { }
+
+    /** The first asset is the default. The other candidates are ordinary authorized material references. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Illustration(String placement, String targetId, String scene, boolean dark,
+                               boolean generated, List<DesignAsset> choices, Integer choice,
+                               Map<String, ArtDetails> details) {
+        public Illustration {
+            choices = List.copyOf(choices);
+            details = details == null || details.isEmpty() ? null : Map.copyOf(details);
+        }
+        public Illustration(String placement, String targetId, String scene, boolean dark,
+                            boolean generated, List<DesignAsset> choices, Integer choice) {
+            this(placement, targetId, scene, dark, generated, choices, choice, null);
+        }
+        public Illustration(String placement, String targetId, String scene, boolean dark,
+                            boolean generated, List<DesignAsset> choices) {
+            this(placement, targetId, scene, dark, generated, choices, null);
+        }
+    }
+
+    /** Opt-in artistic hints only. The original reference image stays in the author's browser. */
+    public record ArtPreference(@Size(max = 24) String pattern, @Size(max = 24) String composition,
+                                @Size(max = 24) String block, @Size(max = 24) String icon,
+                                @Size(max = 24) String metrics, @Size(max = 24) String scene,
+                                Integer intensity, @Size(max = 5) List<String> palette) { }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record IllustrationRequest(boolean regenerate, @Size(max = 16) String placement,
+                                      @Size(max = 24) String scene, @Size(max = 16) String region,
+                                      @Valid ArtPreference preference, @Size(max = 5) List<String> referenceColors,
+                                      @JsonInclude(JsonInclude.Include.NON_EMPTY) @Size(max = 5) List<String> canvasColors) {
+        public IllustrationRequest(boolean regenerate, String placement, String scene, String region,
+                                   ArtPreference preference, List<String> referenceColors) {
+            this(regenerate, placement, scene, region, preference, referenceColors, null);
+        }
+        public IllustrationRequest(boolean regenerate, String placement, String scene) {
+            this(regenerate, placement, scene, null, null, null);
+        }
+    }
+
     public record Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
                        List<String> questions, List<String> advice, Integer fontSize,
                        @JsonInclude(JsonInclude.Include.NON_NULL) List<DashboardPlacement> placements,
@@ -287,7 +372,51 @@ public final class AiVisualizationDtos {
                        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<StylePeerGroup> stylePeerGroups,
                        @JsonInclude(JsonInclude.Include.NON_NULL) DataPreparation dataPreparation,
                        @JsonInclude(JsonInclude.Include.NON_NULL) List<String> visualRepairs,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) List<ImageFinding> imageFindings) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<ImageFinding> imageFindings,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) PageDesign design,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) Illustration illustration) {
+        /** Whole-page turns can offer a second independent set of choices for the canvas. */
+        public Illustration illustrationFor(Boolean backdrop) {
+            if (!Boolean.TRUE.equals(backdrop)) return illustration;
+            return design == null || design.effects() == null ? null : design.effects().backdropOffer();
+        }
+
+        public Plan withIllustration(Illustration value) {
+            return new Plan(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads,
+                    filterChoices, deletionMovableIds, route, readingSuggestions, checkFocus, layoutSuggestions,
+                    verifiedGridCandidateIds, verifiedLayoutComponentIds, stylePeerGroups, dataPreparation, visualRepairs,
+                    imageFindings, design, value);
+        }
+
+        public Plan withDesign(PageDesign value) {
+            return new Plan(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads,
+                    filterChoices, deletionMovableIds, route, readingSuggestions, checkFocus, layoutSuggestions,
+                    verifiedGridCandidateIds, verifiedLayoutComponentIds, stylePeerGroups, dataPreparation, visualRepairs,
+                    imageFindings, value, illustration);
+        }
+
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
+                    List<String> deletionMovableIds, Route route, List<ReadingSuggestion> readingSuggestions, String checkFocus,
+                    List<LayoutSuggestion> layoutSuggestions, List<String> verifiedGridCandidateIds, List<String> verifiedLayoutComponentIds,
+                    List<StylePeerGroup> stylePeerGroups, DataPreparation dataPreparation, List<String> visualRepairs,
+                    List<ImageFinding> imageFindings, PageDesign design) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads, filterChoices,
+                    deletionMovableIds, route, readingSuggestions, checkFocus, layoutSuggestions, verifiedGridCandidateIds,
+                    verifiedLayoutComponentIds, stylePeerGroups, dataPreparation, visualRepairs, imageFindings, design, null);
+        }
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
+                    List<String> deletionMovableIds, Route route, List<ReadingSuggestion> readingSuggestions, String checkFocus,
+                    List<LayoutSuggestion> layoutSuggestions, List<String> verifiedGridCandidateIds, List<String> verifiedLayoutComponentIds,
+                    List<StylePeerGroup> stylePeerGroups, DataPreparation dataPreparation, List<String> visualRepairs,
+                    List<ImageFinding> imageFindings) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads, filterChoices,
+                    deletionMovableIds, route, readingSuggestions, checkFocus, layoutSuggestions, verifiedGridCandidateIds,
+                    verifiedLayoutComponentIds, stylePeerGroups, dataPreparation, visualRepairs, imageFindings, null, null);
+        }
         public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
                     List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
                     List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
@@ -397,7 +526,14 @@ public final class AiVisualizationDtos {
                             @JsonInclude(JsonInclude.Include.NON_NULL) Double top,
                             @JsonInclude(JsonInclude.Include.NON_NULL) List<String> removalIds,
                             @JsonInclude(JsonInclude.Include.NON_NULL) Boolean filterTarget,
-                            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean titleEditable) {
+                            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean titleEditable,
+                            @JsonInclude(JsonInclude.Include.NON_EMPTY) @Size(max = 64) List<@Valid FilterField> queryFields) {
+        public Component(String id, String title, String type, String datasetId, Boolean locked,
+                         List<String> fieldIds, Integer fontSize, Map<String,List<BoundField>> axes, Boolean hasFixedFilters,
+                         Boolean deletable, Double top, List<String> removalIds, Boolean filterTarget, Boolean titleEditable) {
+            this(id, title, type, datasetId, locked, fieldIds, fontSize, axes, hasFixedFilters, deletable, top,
+                    removalIds, filterTarget, titleEditable, null);
+        }
         public Component(String id, String title, String type, String datasetId, Boolean locked,
                          List<String> fieldIds, Integer fontSize, Map<String,List<BoundField>> axes, Boolean hasFixedFilters,
                          Boolean deletable, Double top, List<String> removalIds, Boolean filterTarget) {
@@ -423,10 +559,35 @@ public final class AiVisualizationDtos {
     }
     public record BoundField(String fieldId, String aggregation, String dateStyle) { }
     /** Author-visible, completed editor turns. Message contents are resolved from server-owned receipts. */
-    public record DialogueTurn(Proof proof, String state, List<String> targetIds) { }
+    public record DialogueTurn(Proof proof, String state, List<String> targetIds,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) Integer illustrationChoice,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) Boolean illustrationBackdrop) {
+        public DialogueTurn(Proof proof, String state, List<String> targetIds, Integer illustrationChoice) {
+            this(proof, state, targetIds, illustrationChoice, null);
+        }
+
+        public DialogueTurn(Proof proof, String state, List<String> targetIds) {
+            this(proof, state, targetIds, null);
+        }
+    }
+
+    /** Optional editor constraints. They cannot grant access to any additional chart or field. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record AxisAlternative(String type, List<Integer> deTypes) { }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record AxisRule(String type, Integer limit, Boolean required, Boolean duplicate,
+                           List<Integer> deTypes, Boolean excludeCount, List<String> excludeIds,
+                           List<AxisAlternative> alternatives, String sameTypeAs,
+                           String limitAxis, Integer limitWhen, List<String> summaries) { }
 
     /** A native toolbar entry actually offered by the current editor. The server verifies the type independently. */
-    public record AddableComponent(String component, String innerType, String label, @JsonInclude(JsonInclude.Include.NON_NULL) List<String> axes) {
+    public record AddableComponent(String component, String innerType, String label,
+                                   @JsonInclude(JsonInclude.Include.NON_NULL) List<String> axes,
+                                   @JsonInclude(JsonInclude.Include.NON_NULL) Map<String, AxisRule> axisRules) {
+        public AddableComponent(String component, String innerType, String label, List<String> axes) {
+            this(component, innerType, label, axes, null);
+        }
         public AddableComponent(String component, String innerType, String label) { this(component,innerType,label,null); }
     }
 
@@ -444,7 +605,18 @@ public final class AiVisualizationDtos {
                        @JsonInclude(JsonInclude.Include.NON_NULL) Boolean presetOnly,
                        @JsonInclude(JsonInclude.Include.NON_NULL) List<CheckFinding> checkFindings,
                        @JsonInclude(JsonInclude.Include.NON_NULL) CheckLayout checkLayout,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) CreationFrame creationFrame) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) CreationFrame creationFrame,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) @Valid IllustrationRequest illustration) {
+        public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
+                    String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid,
+                    NativeEdit nativeEdit, List<NativeRead> nativeReads, List<DialogueTurn> dialogue,
+                    List<AddableComponent> addableComponents, FilterSelection filterChoice, RouteContext routeContext, Route route,
+                    ChartSelection chartChoice, Boolean presetOnly, List<CheckFinding> checkFindings, CheckLayout checkLayout,
+                    CreationFrame creationFrame) {
+            this(action, canvasType, datasetIds, targetId, draftRevision, layout, theme, components, plan, purpose,
+                    dashboardGrid, nativeEdit, nativeReads, dialogue, addableComponents, filterChoice, routeContext, route,
+                    chartChoice, presetOnly, checkFindings, checkLayout, creationFrame, null);
+        }
         public Open(String action, String canvasType, List<String> datasetIds, String targetId, String draftRevision,
                     String layout, String theme, List<Component> components, Plan plan, String purpose, DashboardGrid dashboardGrid,
                     NativeEdit nativeEdit, List<NativeRead> nativeReads, List<DialogueTurn> dialogue,

@@ -135,6 +135,13 @@ export function describeComponents(
       ...(type && { top: type === 'dashboard' ? item.y : item.style?.top }),
       datasetId: view?.tableId ? String(view.tableId) : undefined,
       fieldIds: [...new Set(axes(view).map(f => String(f.id)))],
+      ...(item.component === 'VQuery' &&
+        Array.isArray(item.propValue) && {
+          queryFields: item.propValue
+            .filter(row => row?.visible !== false && row?.dataset?.id && row?.field?.id)
+            .slice(0, 64)
+            .map(row => ({ datasetId: String(row.dataset.id), fieldId: String(row.field.id) }))
+        }),
       ...(view?.tableId && { hasFixedFilters: !!view.customFilter?.items?.length }),
       ...(Object.keys(bindings).length && { axes: bindings }),
       fontSize: Number(view?.customStyle?.text?.fontSize) || undefined

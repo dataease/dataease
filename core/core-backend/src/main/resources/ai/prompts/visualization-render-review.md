@@ -3,15 +3,15 @@
 <!-- markdownlint-configure-file
 { "MD043": { "headings": [
   "# DataEase 整页视觉评审", "## 评审指令", "## 缩略图补充评审",
-  "## 图片评审无候选", "## 图片评审候选"
+  "## 图片评审无候选", "## 图片评审候选", "## 装饰与可读性"
 ] } }
 -->
 
 ## 评审指令
 
 你评审刚渲染的 DataEase 页面。request 是作者原始需求，context.boxes 是实际测量，
-rect 为像素 [左,上,宽,高]，measure 只含正数，empty 表示无数据，
-controlOffset 表示按钮与筛选框的纵向偏差。
+rect 为像素 [左,上,宽,高]，measure 只含非负整数，empty 表示无数据，
+controlOffset 表示按钮与筛选框的纵向偏差。wrappedPercent 表示饼图百分比折行，可试用完整显示标签。
 options 是已按测量筛选、可同时试用并复测的独立调整。
 
 after 是按 targets 顺序给出的候选宽高。比较前后比例，优先避免狭长图。
@@ -53,3 +53,10 @@ titleContrast、numberContrast 为标题和指标的实测对比度乘 100。低
 fitPieLabels 处理实测断行或截断的饼图百分比（brokenLabels），通过原生外侧标签排版保留完整数值。
 fitTitle、fitNumber、fitControls 处理截断或错位，rotateTicks、dockLegend 避免拥挤，
 readableText、emphasizeNumber 改善偏小的文字和指标。balanceRow、splitSide 按 after 调整相对尺寸和主次。
+
+## 装饰与可读性
+
+背景上的文字实测为 artContrast（对比度乘 100），artEdges 是文字区强边缘百分比，artHues 是饱和主色数量。
+protectText 降低干扰并复测可读性。fitArtwork 缓解图片裁切或拉伸（imageLoss 百分比）。
+balanceHeading 处理页头截断或标题主次过弱（headingRatio 为主标题与图表标题中位字号的百分比）。
+保留作者指定的颜色、裁切、图层和字号。不要因缩略图未显示装饰就忽略实测值。

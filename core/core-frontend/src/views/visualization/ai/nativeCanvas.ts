@@ -7,6 +7,7 @@ import type {
   AuthoringDataset,
   AuthoringPlan,
   AuthoringQuery,
+  PageMark,
   DashboardGrid,
   DashboardPlacement,
   DashboardRectangle,
@@ -23,7 +24,13 @@ import {
   DEFAULT_CANVAS_STYLE_DATA_LIGHT,
   DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK
 } from '@/views/chart/components/editor/util/dataVisualization'
-import { applyMetricFormats, axisFor, buildFilters, fieldFor } from './authoringChartOptions'
+import {
+  applyAuthoringLimit,
+  applyMetricFormats,
+  axisFor,
+  buildFilters,
+  fieldFor
+} from './authoringChartOptions'
 import { adaptAuthoringLabelPosition } from './chartOptionFilter'
 export { applyMetricFormats, authoringUnit } from './authoringChartOptions'
 import { DEFAULT_BASIC_STYLE } from '@/views/chart/components/editor/util/chart'
@@ -40,8 +47,14 @@ import {
   insertionDatasetFields,
   type NativeInsertionSources
 } from './nativeInsertions'
-import { creationAppearance, sizeDashboardChart } from './creationAppearance'
+import {
+  initializeChartPresentation,
+  creationAppearance,
+  materialBackground,
+  sizeDashboardChart
+} from './creationAppearance'
 import { creationLayout } from './creationLayout'
+import { pageHeaderKey } from './creationGeometry'
 import { removeNativeComponents } from './nativeRemoval'
 import { dashboardRemovalRows } from './dashboardRemovalLayout'
 import {
@@ -49,12 +62,17 @@ import {
   validDashboardGrid,
   validDashboardRect
 } from './dashboardGridValidation'
-import { includeNewQueryTargets, replaceQueryConditions } from './authoringQueryEdits'
+import {
+  changedQueryFilters,
+  includeNewQueryTargets,
+  replaceQueryConditions
+} from './authoringQueryEdits'
+import { querySpace } from './authoringQueryLayout'
 import type { NativeJumpState } from './nativeJumps'
 import type { NativeTrackInfo } from './nativeLinkages'
 import { isScreenDecoration } from './screenLayers'
 import { applyNativeFields, nativeEditable, type NativeFieldSources } from './nativeEdit'
-import { inheritAddedChartStyles } from './inspectionPeerStyle'
+import { inheritAddedChartStyles, matchCardTypography } from './inspectionPeerStyle'
 
 const fail = (key: string, title?: string): never => {
   const message = useI18n().t('ai_authoring.' + key)
@@ -146,11 +164,18 @@ function buildChart(
   dataset: AuthoringDataset,
   id: string,
   style: NativeCanvasSnapshot['canvasStyleData'],
-  previousType?: string
+  previousType?: string,
+  mark?: PageMark
 ) {
   const compatible = authoringNativeType(spec)
   const type =
-    spec.type === 'dual' && previousType === 'chart-mix-dual-line' ? previousType : compatible
+    compatible === 'bar' && mark === 'horizontal' && spec.metrics.length === 1
+      ? 'bar-horizontal'
+      : compatible === 'pie' && mark === 'donut'
+      ? 'pie-donut'
+      : spec.type === 'dual' && previousType === 'chart-mix-dual-line'
+      ? previousType
+      : compatible
   const component = findNewComponentFromList('UserView', type, {
     value: style.dashboard.themeColor
   })
@@ -176,17 +201,7 @@ function buildChart(
   const series =
     ['line', 'bar-group', 'chart-mix-group', 'chart-mix-dual-line'].includes(type) &&
     dims.length === 2
-  if (spec.limit != null) {
-    if (
-      !Number.isInteger(spec.limit) ||
-      spec.limit < 1 ||
-      spec.limit > 1000000 ||
-      type === 'indicator'
-    )
-      fail('invalid_chart', spec.title)
-    view.resultMode = 'custom'
-    view.resultCount = spec.limit
-  }
+  applyAuthoringLimit(view, spec.limit, spec.title)
   Object.assign(view, {
     tableId: dataset.id,
     title: spec.title,
@@ -256,10 +271,12 @@ function buildCondition(
     checkedFieldsMap: Object.fromEntries(checked.map(id => [id, field.id])),
     defaultValueCheck: defaults.length > 0,
     defaultValue: multi ? [...nativeDefaults] : defaults[0],
+    selectValue: multi ? [...nativeDefaults] : defaults[0],
     ...(q.control === 'text' && {
       conditionType: 0,
       defaultConditionValueOperatorF: 'like',
       defaultConditionValueF: defaults[0] || '',
+      conditionValueF: defaults[0] || '',
       conditionValueOperatorF: 'like'
     })
   }
@@ -513,7 +530,8 @@ export function materializePage(
       (target === 'dataV' ? DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK : DEFAULT_CANVAS_STYLE_DATA_LIGHT)
   )
   canvasStyleData.dvType = target
-  const appearance = creationAppearance(target, plan.theme)
+  const design = plan.design?.version === 1 ? plan.design : undefined
+  const appearance = creationAppearance(target, plan.theme, design)
   const base = appearance.dark
     ? DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK
     : DEFAULT_CANVAS_STYLE_DATA_LIGHT
@@ -532,7 +550,14 @@ export function materializePage(
   for (const spec of plan.charts) {
     const dataset =
       catalog.find(ds => ds.id === spec.datasetId) ?? fail('invalid_chart', spec.title)
-    const { component, view } = buildChart(spec, dataset, id(spec.key), canvasStyleData)
+    const { component, view } = buildChart(
+      spec,
+      dataset,
+      id(spec.key),
+      canvasStyleData,
+      undefined,
+      design?.marks[spec.key]
+    )
     appearance.chart(view, spec, component.commonBackground)
     if (plan.fontSize) styleChart(view, component, 'keep', plan.fontSize)
     componentData.push(component)
@@ -557,6 +582,14 @@ export function materializePage(
     options.gridCell
   )
   if (!positions) fail('layout_limit')
+  if (positions.some(position => position.key === pageHeaderKey)) {
+    const header = findNewComponentFromList('DeDecoration', 'DePageHeader', {
+      value: canvasStyleData.dashboard.themeColor
+    })
+    header.id = id(pageHeaderKey)
+    appearance.header(header, plan.name)
+    componentData.unshift(header)
+  }
   const byId = new Map(componentData.map(c => [c.id, c]))
   for (const spec of plan.charts) {
     const layer = spec.slot?.overlay
@@ -574,7 +607,7 @@ export function materializePage(
     if (!plan.fontSize && c.component === 'UserView') {
       const view = canvasViewInfo[c.id]
       if (target === 'dashboard' && options.gridCell && options.columns && grid.sizeY) {
-        sizeDashboardChart(view, height, canvasStyleData.scale, grid.sizeY, options.columns)
+        sizeDashboardChart(view, width, height, canvasStyleData.scale, grid.sizeY, options.columns)
         if (view.type === 'indicator') {
           c.commonBackground.innerPadding = {
             mode: 'per_edge',
@@ -587,6 +620,7 @@ export function materializePage(
       }
       if (target === 'dataV' && view.type === 'indicator')
         appearance.sizeScreenIndicator(view, c.commonBackground, height)
+      else if (target === 'dataV' && width < 320) appearance.narrowChart(view, width)
     }
     return c
   })
@@ -891,6 +925,119 @@ function reserveTopRow(
   }
   return at
 }
+// Only independent illustrations use this placement. Try an empty space, then a
+// wide header or an editable row with enough spare width. Never cover a chart.
+function screenIllustration(
+  layer: NativeComponent[],
+  bounds: { width: number; height: number },
+  ratio: number,
+  affected: Set<string>,
+  bounded: boolean
+): Rect {
+  const visible = layer.filter(c => c.isShow !== false && c.category !== 'hidden')
+  const content = visible.filter(
+    c => !isScreenDecoration(c) || (c.component === 'Picture' && c.style.width < bounds.width)
+  )
+  const used = content.map(c => rectOf(c, 'dataV'))
+  for (const fraction of ratio > 5 ? [0.92, 0.7, 0.5] : [0.34, 0.25, 0.18, 0.12]) {
+    const w = Math.round(Math.min(bounds.width * fraction, bounds.height * 0.8 * ratio))
+    const h = Math.max(1, Math.round(w / ratio))
+    const center = {
+      x: Math.round((bounds.width - w) / 2),
+      y: Math.round((bounds.height - h) / 2),
+      w,
+      h
+    }
+    if (!used.some(other => overlaps(center, other))) return center
+    const space = freePosition(used, w, h, 0, bounds.width, bounds.height)
+    if (space) return space
+  }
+  for (const header of content) {
+    if (header.innerType !== 'DePageHeader' || header.style.rotate || !nativeEditable(header))
+      continue
+    const r = rectOf(header, 'dataV')
+    const gap = Math.max(6, Math.round(bounds.width / 120))
+    const w = Math.floor(Math.min(r.w * 0.49, r.h * ratio))
+    const h = Math.min(r.h, Math.round(w / ratio))
+    const rest = r.w - w - gap
+    const at = { x: r.x + r.w - w, y: r.y + Math.floor((r.h - h) / 2), w, h }
+    if (
+      rest <
+        Math.max(
+          bounds.width * 0.42,
+          String(header.propValue.title || '').length * r.h * 0.34 + r.h
+        ) ||
+      w < 48 ||
+      h < 24 ||
+      at.x < 0 ||
+      at.y < 0 ||
+      at.x + w > bounds.width ||
+      at.y + h > bounds.height ||
+      content.some(c => c !== header && overlaps(at, rectOf(c, 'dataV')))
+    )
+      continue
+    header.style.width = rest
+    if (bounded) groupStyleRevert(header, bounds)
+    affected.add(String(header.id))
+    return at
+  }
+  // An already full screen without a title can share a regular row with the
+  // picture. All changes stay on this draft and are part of the same undo.
+  const scale = Math.min(2, bounds.width / 1920, bounds.height / 1080)
+  const gap = Math.max(8, Math.round(16 * scale))
+  const rows = new Map<number, NativeComponent[]>()
+  for (const c of content) {
+    if (c.component !== 'UserView' || c.style.rotate || !nativeEditable(c)) continue
+    const row = rows.get(c.style.top) || []
+    row.push(c)
+    rows.set(c.style.top, row)
+  }
+  for (const row of rows.values()) {
+    row.sort((a, b) => a.style.left - b.style.left)
+    const first = rectOf(row[0], 'dataV')
+    const last = rectOf(row.at(-1)!, 'dataV')
+    const span = last.x + last.w - first.x
+    if (
+      span < bounds.width * 0.65 ||
+      first.h < 64 ||
+      first.x < 0 ||
+      first.y < 0 ||
+      first.x + span > bounds.width ||
+      first.y + first.h > bounds.height ||
+      row.some(c => c.style.height !== first.h) ||
+      content.some(c => !row.includes(c) && overlaps({ ...first, w: span }, rectOf(c, 'dataV')))
+    )
+      continue
+    const w = Math.floor(Math.min(span / (row.length + 1), span * 0.3, first.h * ratio))
+    const h = Math.floor(w / ratio)
+    if (w < 96 || h < 48) continue
+    const rest = span - gap * row.length - w
+    const remaining = row.reduce((total, c) => total + c.style.width, 0)
+    if (remaining <= 0) continue
+    const widths = row.map(c => Math.floor((c.style.width * rest) / remaining))
+    if (
+      widths.some(
+        (width, i) =>
+          width <
+          (row[i].innerType === 'indicator'
+            ? Math.max(168, Math.round(240 * scale))
+            : Math.max(260, Math.round(400 * scale)))
+      )
+    )
+      continue
+    let x = first.x
+    for (const [index, item] of row.entries()) {
+      const width = index === row.length - 1 ? first.x + span - w - gap - x : widths[index]
+      Object.assign(item.style, { left: x, width })
+      if (bounded) groupStyleRevert(item, bounds)
+      affected.add(String(item.id))
+      x += width + gap
+    }
+    return { x, y: first.y + Math.floor((first.h - h) / 2), w, h }
+  }
+  return fail('screen_picture_space')
+}
+
 function positionAddedComponent(
   component: NativeComponent,
   layer: NativeComponent[],
@@ -898,18 +1045,41 @@ function positionAddedComponent(
   bounds: { width: number; height: number },
   placement: NativeInsertionPlacement | undefined,
   intent: InsertionLayout,
-  conditionCount?: number
+  conditionCount?: number,
+  illustrationRatio?: number,
+  bounded = false
 ) {
-  const top = placement === 'top' ? intent : undefined
+  if (illustrationRatio && component.component === 'Picture') {
+    component.style.adaptation = 'equiratio'
+    if (!grid) {
+      intent.affected.add(String(component.id))
+      const at = screenIllustration(layer, bounds, illustrationRatio, intent.affected, bounded)
+      Object.assign(component.style, { left: at.x, top: at.y, width: at.w, height: at.h })
+      return
+    }
+    component.sizeX = illustrationRatio > 5 ? grid.columns : Math.ceil(grid.columns / 3)
+    component.sizeY = Math.max(
+      1,
+      Math.round((component.sizeX * grid.cell.width) / grid.cell.height / illustrationRatio)
+    )
+  }
+  const header = component.innerType === 'DePageHeader'
+  const top = placement === 'top' || (header && typeof placement !== 'object') ? intent : undefined
   if (grid) {
     const query = component.component === 'VQuery'
-    const width = query
-      ? grid.columns
-      : Math.min(grid.columns, Math.max(1, Math.round(Number(component.sizeX) || grid.columns / 2)))
+    const width =
+      query || header
+        ? grid.columns
+        : Math.min(
+            grid.columns,
+            Math.max(1, Math.round(Number(component.sizeX) || grid.columns / 2))
+          )
     const minimum = query
       ? Math.max(3, Math.ceil((conditionCount ?? component.propValue.length) / 4) * 3)
       : 1
-    let height = Math.max(minimum, Math.round(Number(component.sizeY) || 14))
+    let height = header
+      ? Math.max(Math.ceil(grid.columns / 18), Math.ceil(66 / grid.cell.height))
+      : Math.max(minimum, Math.round(Number(component.sizeY) || 14))
     if (top && query) {
       const freed = top.removed.find(
         c => c.x === 1 && c.y === 1 && c.sizeX === width && c.sizeY >= minimum && c.sizeY < height
@@ -934,15 +1104,15 @@ function positionAddedComponent(
     syncShapeItemStyle(component, grid.cell.width, grid.cell.height)
     return
   }
-  const w = Math.min(component.style.width, bounds.width)
-  const h = Math.min(component.style.height, bounds.height)
+  const w = header ? bounds.width : Math.min(component.style.width, bounds.width)
+  const h = header
+    ? Math.round(bounds.height * 0.135)
+    : Math.min(component.style.height, bounds.height)
   if (![w, h].every(v => Number.isFinite(v) && v > 0)) return fail('invalid_layout')
   const center = { x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, w, h }
-  const content = isScreenDecoration(component.component)
+  const content = isScreenDecoration(component)
     ? []
-    : layer.filter(
-        c => c.isShow !== false && c.category !== 'hidden' && !isScreenDecoration(c.component)
-      )
+    : layer.filter(c => c.isShow !== false && c.category !== 'hidden' && !isScreenDecoration(c))
   const used = content.map(c => rectOf(c, 'dataV'))
   // A provisional collision may only be passed to the layout specialist, never to the editor.
   const defer = (at: Rect) => {
@@ -970,6 +1140,7 @@ function positionAddedComponent(
 }
 
 export interface EditorChangeTarget {
+  illustrationRatio?: number
   detachQueryTargets?: boolean
   inheritChartStyles?: boolean
   deferScreenLayout?: () => void
@@ -1003,6 +1174,14 @@ export function prepareEditorChange(
   const canvasId = options.canvasId || 'canvas-main'
   const scope = locateCanvas(result.componentData, canvasId) ?? fail('spec_error')
   const items = scope.items
+  const matchNewCard = (view: ChartObj) => {
+    const peers = items
+      .filter(
+        item => item.canvasId === canvasId && item.isShow !== false && item.category !== 'hidden'
+      )
+      .map(item => current.canvasViewInfo[item.id])
+    matchCardTypography(view, peers)
+  }
   const rootStyle = result.canvasStyleData
   const bounded = target === 'dataV' && scope.container
   const style = bounded ? { ...rootStyle, ...canvasDesignBounds(result, canvasId) } : rootStyle
@@ -1153,8 +1332,6 @@ export function prepareEditorChange(
         } else if (items.some(item => String(item.id) === id && item.component === 'VQuery'))
           affected.add(id)
       }
-      result.calcIds = [...calc]
-      if (calc.size) result.refresh = 'calcData'
       const bounds = canvasDesignBounds(result, canvasId)
       const requestedPositions = new Set(
         plan.changes.flatMap(change =>
@@ -1296,6 +1473,7 @@ export function prepareEditorChange(
               createNativeInsertion(change.values, result, canvasId, sources!)
             const binding = change.values['/bindings']
             const view = result.canvasViewInfo[component.id]
+            if (change.values['/material'] && view?.type === 'indicator') matchNewCard(view)
             if (
               binding &&
               sources &&
@@ -1320,9 +1498,12 @@ export function prepareEditorChange(
             bounds,
             placement,
             layout,
-            change.op === 'addQuery' ? change.values['/conditions'].length : undefined
+            change.op === 'addQuery' ? change.values['/conditions'].length : undefined,
+            options.illustrationRatio,
+            bounded
           )
-          if (placement === 'top') layout.placed.add(String(component.id))
+          if (placement === 'top' || component.innerType === 'DePageHeader')
+            layout.placed.add(String(component.id))
           if (typeof placement === 'object') layout.pinned.add(String(component.id))
           if (bounded) groupStyleRevert(component, bounds)
           if (target === 'dataV') resizeNativeChildren(component)
@@ -1346,6 +1527,40 @@ export function prepareEditorChange(
           for (const { component, rows } of deferredQueries) {
             const conditions = includeNewQueryTargets(rows, charts, sources, invalid)
             replaceQueryConditions(component, conditions, result, sources, invalid, ready)
+          }
+        }
+      }
+      // Appending a date range can wrap the entire button group even when the
+      // original query has not moved. Only a verified arrangement may displace siblings.
+      if (options.deferScreenLayout) {
+        const changedQueries = new Set(
+          plan.changes.flatMap(change =>
+            change.op === 'set' &&
+            change.scope === 'componentData' &&
+            change.id &&
+            Object.hasOwn(change.values, '/conditions')
+              ? [change.id]
+              : []
+          )
+        )
+        for (const component of layer) {
+          const id = String(component.id)
+          if (
+            component.component !== 'VQuery' ||
+            !affected.has(id) ||
+            (!changedQueries.has(id) && !additions.some(change => change.op === 'addQuery'))
+          )
+            continue
+          const space = querySpace(
+            result,
+            component,
+            insertionGrid?.columns ?? 72,
+            insertionGrid ? undefined : bounds.width
+          )
+          const height = insertionGrid ? component.sizeY : component.style.height
+          if (space && space.queryMinHeight > height) {
+            options.deferScreenLayout()
+            break
           }
         }
       }
@@ -1374,6 +1589,13 @@ export function prepareEditorChange(
         if (!validDashboardGrid(layer, insertionGrid.columns)) return fail('invalid_layout')
         rememberVerifiedGrid(rootStyle, canvasId, layer)
       }
+      for (const id of changedQueryFilters(current, result, target).keys()) {
+        if (!current.canvasViewInfo[id] || !result.canvasViewInfo[id]) continue
+        affected.add(id)
+        calc.add(id)
+      }
+      result.calcIds = [...calc]
+      if (calc.size) result.refresh = 'calcData'
       result.affectedIds = [...affected]
       return result
     }
@@ -1448,15 +1670,18 @@ export function prepareEditorChange(
   result.componentIds[spec.key] = id
   if (!old) {
     styleChart(view, component, plan.theme, plan.fontSize)
+    initializeChartPresentation(view)
+    const picture = plan.design?.cardImages?.[spec.key]
+    if (picture) {
+      Object.assign(component.commonBackground, materialBackground(picture.reference))
+      if (!plan.fontSize) matchNewCard(view)
+    }
     component.canvasId = canvasId
     const fixed =
       target === 'dashboard'
         ? dashboardLayerItems(items, canvasId)
         : items.filter(
-            item =>
-              item.isShow !== false &&
-              item.category !== 'hidden' &&
-              !isScreenDecoration(item.component)
+            item => item.isShow !== false && item.category !== 'hidden' && !isScreenDecoration(item)
           )
     placeHere([component], fixed, 'keep')
     if (target === 'dashboard') {

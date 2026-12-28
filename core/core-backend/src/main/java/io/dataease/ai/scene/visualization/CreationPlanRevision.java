@@ -7,15 +7,42 @@ import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Open;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Plan;
 
+import java.lang.reflect.RecordComponent;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /** Reconstruct a creation follow-up before normal binding, permission and proposal validation. */
 final class CreationPlanRevision {
+    private static final Set<String> PLAN_FIELDS = Arrays.stream(Plan.class.getRecordComponents())
+            .map(RecordComponent::getName).collect(Collectors.toUnmodifiableSet());
     private static final Set<String> PRESENTATION = Set.of("name", "layout", "theme", "fontSize", "advice");
 
     private CreationPlanRevision() { }
+
+    // A reuse reply with only prose leaves the preview unchanged. Ask the design
+    // specialist for the actual patch without inferring intent from the author's words.
+    static boolean needsDesign(ObjectNode reply, Plan plan, Plan previous) {
+        if (reply.path("redesign").asBoolean(false) || reply.path("materialName").isTextual()
+                || reply.path("cardMaterials").isObject() || reply.path("visualBrief").isContainerNode()) return true;
+        return previous != null && reply.path("reuseContent").asBoolean(false)
+                && Objects.equals(plan.name(), previous.name()) && Objects.equals(plan.theme(), previous.theme())
+                && Objects.equals(plan.layout(), previous.layout()) && Objects.equals(plan.fontSize(), previous.fontSize());
+    }
+
+    static void describeChartTypes(ObjectNode data, Plan previous) {
+        if (previous == null || previous.design() == null || previous.design().marks() == null) return;
+        for (var chart : data.path("previousPlan").path("charts")) {
+            if (!(chart instanceof ObjectNode item)) continue;
+            String mark = previous.design().marks().get(item.path("key").asText(""));
+            String type = item.path("type").asText("");
+            if ("bar".equals(type) && "horizontal".equals(mark)) item.put("type", "bar-horizontal");
+            if ("pie".equals(type) && "donut".equals(mark)) item.put("type", "pie-donut");
+        }
+    }
 
     /** Editor turns use typed receipts (an empty list on the first turn). The directory wizard uses session continuation. */
     static boolean inEditor(Open open) {
@@ -29,15 +56,75 @@ final class CreationPlanRevision {
                 && open.addableComponents() == null && open.route() == null);
     }
 
+    /** Keep the native choice by chart key. Field validation uses the corresponding base chart. */
+    static ObjectNode nativeTypes(ObjectNode content) {
+        var types = content.objectNode();
+        for (var chart : content.path("charts")) {
+            if (!(chart instanceof ObjectNode item) || !chart.path("key").isTextual()) continue;
+            String type = item.path("type").asText("");
+            String base = switch (type) {
+                case "bar-horizontal", "bar" -> "bar";
+                case "pie-donut", "pie" -> "pie";
+                default -> null;
+            };
+            if (base != null) {
+                types.put(item.get("key").textValue(), type);
+                item.put("type", base);
+            }
+        }
+        return types;
+    }
+
+    // A model default at page level otherwise disables the native responsive type
+    // hierarchy for every KPI, axis and title. A user-specified value stays authoritative.
+    static void globalFont(ObjectNode answer, Open open) {
+        var quote = answer.remove("fontSizeQuote");
+        var literal = answer.remove("fontSizeLiteral");
+        var size = answer.get("fontSize");
+        if (size == null || !size.isIntegralNumber()) return;
+        String excerpt = quote == null ? "" : quote.asText("");
+        if (excerpt.length() <= 128 && open.purpose() != null && open.purpose().contains(excerpt)
+                && quotedSize(excerpt, size.asText(), literal == null ? "" : literal.asText(""))) return;
+        if (open.plan() != null && open.plan().fontSize() != null) answer.put("fontSize", open.plan().fontSize());
+        else answer.remove("fontSize");
+    }
+
+    // Check numeric evidence, not the language used to ask for the edit. Quoting an
+    // unrelated sentence, or "2024" for 24px, must not flatten all responsive sizes.
+    private static boolean quotedSize(String excerpt, String size, String literal) {
+        var digits = new StringBuilder();
+        boolean numeric = false;
+        for (int i = 0; i <= excerpt.length(); i++) {
+            int digit = i == excerpt.length() ? -1 : Character.digit(excerpt.charAt(i), 10);
+            if (digit >= 0) {
+                digits.append(digit);
+                numeric = true;
+            } else if (!digits.isEmpty()) {
+                if (size.contentEquals(digits)) return true;
+                digits.setLength(0);
+            }
+        }
+        // For a number written out in words the model supplies both verbatim spans.
+        return !numeric && !literal.isBlank() && literal.length() <= 32 && literal.length() < excerpt.length()
+                && excerpt.contains(literal);
+    }
+
     static Plan read(ObjectMapper mapper, ObjectNode answer, String target, Plan prior) throws JsonProcessingException {
         return read(mapper, answer, CreationSurface.of(target, null), prior);
     }
 
     static Plan read(ObjectMapper mapper, ObjectNode answer, CreationSurface surface, Plan prior) throws JsonProcessingException {
+        // Presentation and material references are bound by the design pass, never by content JSON.
+        answer.remove(List.of("design", "visualBrief", "materialName", "cardMaterials",
+                "headerIllustration", "backdrop", "drawing"));
+        var template = answer.remove("templateName");
+        var redesign = answer.remove("redesign");
         var requested = answer.remove("reflow");
         var rows = answer.remove("authorRows");
         if (requested != null && !requested.isBoolean()) throw new InvalidAnswer("reflow 必须是布尔值。");
-        boolean reflow = requested != null && requested.booleanValue() || rows != null && !rows.isEmpty();
+        if (redesign != null && !redesign.isBoolean()) throw new InvalidAnswer("redesign 必须是布尔值。");
+        boolean reflow = requested != null && requested.booleanValue() || rows != null && !rows.isEmpty()
+                || template != null && template.isTextual();
 
         var reuse = answer.remove("reuseContent");
         if (reuse != null && !reuse.isBoolean()) throw new InvalidAnswer("reuseContent 必须是布尔值。");
@@ -58,6 +145,11 @@ final class CreationPlanRevision {
         // Only the layout agent can introduce placements. Preserve known ones by key for local edits.
         for (var chart : answer.path("charts")) if (chart instanceof ObjectNode node) node.remove("slot");
         for (var query : answer.path("queries")) if (query instanceof ObjectNode node) node.remove("row");
+        // Empty extensions occasionally accompany a complete content plan. Do not spend
+        // another model turn regenerating it. Keep all nested and populated fields strict.
+        answer.remove(answer.properties().stream().filter(e -> !PLAN_FIELDS.contains(e.getKey()))
+                .filter(e -> e.getValue().isNull() || e.getValue().isContainerNode() && e.getValue().isEmpty())
+                .map(Map.Entry::getKey).toList());
         var content = mapper.treeToValue(answer, Plan.class);
         return reflow || prior == null ? content : CreationLayoutAgent.reusePositions(surface, content, prior);
     }
@@ -81,7 +173,20 @@ final class CreationPlanRevision {
             }
         }
         for (var query : answer.path("queries")) {
-            if (query instanceof ObjectNode field) normalizeFieldAlias(field, query.path("datasetId").textValue(), aliases);
+            if (!(query instanceof ObjectNode field)) continue;
+            String dataset = query.path("datasetId").textValue();
+            normalizeFieldAlias(field, dataset, aliases);
+            // Only the explicit all shorthand may expand. Never widen a list, guess a
+            // cross-source mapping or put the shorthand into an application receipt.
+            if (!"all".equals(query.path("targets").textValue())) continue;
+            if (dataset == null || !aliases.containsKey(dataset))
+                throw new InvalidAnswer("查询条件需指定当前已授权的数据集别名。");
+            var targets = field.putArray("targets");
+            for (var chart : answer.path("charts")) {
+                if (dataset.equals(chart.path("datasetId").textValue()) && chart.path("key").isTextual())
+                    targets.add(chart.get("key"));
+            }
+            if (targets.isEmpty()) throw new InvalidAnswer("查询条件没有同源图表，请核对数据集和图表来源。");
         }
     }
 

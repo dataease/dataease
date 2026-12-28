@@ -23,6 +23,7 @@ import {
   type MaterialContext
 } from '@/api/material'
 import { authenticatedImageUrl } from '@/utils/resourceImages'
+import { cardPictureSample } from '@/components/material/cardPictures'
 import { imageMaxFileSizeMb } from '@/utils/imageUploadLimit'
 import { useI18n } from '@/hooks/web/useI18n'
 import FileSaver from 'file-saver'
@@ -56,7 +57,7 @@ const showBatchActions = computed(
   () => canEditCustomMaterials.value && batchSelection.value.size > 0
 )
 const preview = ref('')
-const previewName = ref('')
+const previewed = ref<MaterialItem>()
 const uploadOpen = ref(false)
 let requestSequence = 0
 let gridObserver: ResizeObserver | undefined
@@ -274,7 +275,7 @@ const previewItem = async (item: MaterialItem) => {
   const reader = new FileReader()
   reader.onload = () => {
     preview.value = String(reader.result)
-    previewName.value = item.name
+    previewed.value = item
   }
   reader.readAsDataURL(blob)
 }
@@ -472,7 +473,7 @@ onBeforeUnmount(() => gridObserver?.disconnect())
             :class="{ selected: batchSelection.has(item.id) }"
             @click="previewItem(item)"
           >
-            <div class="thumbnail">
+            <div class="thumbnail" :style="cardPictureSample(item)">
               <img :src="authenticatedImageUrl(item.reference)" :alt="item.name" loading="lazy" />
             </div>
             <div v-if="canEditCustomMaterials && !item.preset" class="batch-checkbox" @click.stop>
@@ -561,7 +562,7 @@ onBeforeUnmount(() => gridObserver?.disconnect())
     </SettingSplitLayout>
     <el-dialog
       :model-value="Boolean(preview)"
-      :title="previewName"
+      :title="previewed?.name"
       class="material-management-preview-dialog"
       modal-class="material-management-preview-overlay"
       append-to-body
@@ -570,7 +571,13 @@ onBeforeUnmount(() => gridObserver?.disconnect())
       :effect="themes"
       @close="preview = ''"
     >
-      <img v-if="preview" class="full-preview" :src="preview" :alt="previewName" />
+      <img
+        v-if="preview"
+        class="full-preview"
+        :src="preview"
+        :alt="previewed?.name"
+        :style="cardPictureSample(previewed, true)"
+      />
     </el-dialog>
     <material-upload-dialog
       v-model="uploadOpen"

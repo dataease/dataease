@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.ai.support.AiPromptResources;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
@@ -31,8 +32,12 @@ final class VisualizationIntentRouter {
 
     static String instruction(Open open) {
         if (items(open.components(), 128).isEmpty() && open.routeContext().layers().size() == 1) return EMPTY_CANVAS;
-        if (!"dashboard".equals(open.canvasType())) return INSTRUCTION;
-        return INSTRUCTION + "\n仪表板复合编辑中，若只要求把整页排好、紧凑对齐，未指定位置、侧重或结构，"
+        String instruction = INSTRUCTION;
+        if (items(open.components(), 128).stream().anyMatch(c -> "DePageHeader".equals(c.type())))
+            instruction += "\nDePageHeader 是视觉页头。只改页头文字、内置图案、强度、颜色、指标图标等都属于同一项样式任务，"
+                    + "用 editProperties 和 specialist=style，省略 target 和 tasks。要求保留坐标时也不需要位置参数。";
+        if (!"dashboard".equals(open.canvasType())) return instruction;
+        return instruction + "\n仪表板复合编辑中，若只要求把整页排好、紧凑对齐，未指定位置、侧重或结构，"
                 + "在 batch 中保留 arrange 并附 \"placementIntent\":\"balanced\"，允许编辑器核对标准布局。"
                 + "只有所有位置和尺寸已与标准布局一致时才保留现状。作者要求换一种排布、突出主图、"
                 + "指定行列、大小或限制移动范围时不能使用 balanced。";
@@ -57,6 +62,7 @@ final class VisualizationIntentRouter {
         for (var layer : layers) {
             check(layerKey(layer.key()) && keys.add(layer.key()));
             var entries = new ArrayList<Map<String, Object>>();
+            boolean hasData = false;
             int ordinal = 0;
             for (var item : items(layer.components(), 128)) {
                 ordinal++;
@@ -74,12 +80,14 @@ final class VisualizationIntentRouter {
                     if (Boolean.TRUE.equals(c.locked())) entry.put("locked", true);
                     if (Boolean.TRUE.equals(item.selected())) entry.put("selected", true);
                     entries.add(entry);
+                    if (dataChart(c)) hasData = true;
                 } else {
                     unavailable.add(c.id());
                 }
             }
             directory.add(Map.of("key", layer.key(), "name", Objects.toString(optional(layer.name(), 256), ""),
-                    "components", entries));
+                    "hasQuery", entries.stream().anyMatch(item -> "VQuery".equals(item.get("type"))),
+                    "hasData", hasData, "components", entries));
         }
         for (var component : components) if (!seen.contains(component.id())) unavailable.add(component.id());
         check(keys.contains(route.activeLayer()) && (route.previousLayer() == null || keys.contains(route.previousLayer())));
@@ -117,6 +125,8 @@ final class VisualizationIntentRouter {
         if (r.specialist() != null) hint.put("specialist", r.specialist());
         var operations = VisualizationTaskPlanner.stepOperations(r);
         if (!operations.isEmpty()) hint.put("operations", operations);
+        if ("compose".equals(r.specialist()) && operations.contains("add"))
+            hint.put("availableSpace", VisualizationTaskPlanner.availableSpace(open));
         if (layerName != null) hint.put("layerName", layerName);
         if (r.placementIntent() != null) hint.put("placementIntent", r.placementIntent());
         if (Boolean.TRUE.equals(r.rearrange())) hint.put("rearrange", true);
@@ -140,6 +150,7 @@ final class VisualizationIntentRouter {
                     if (!question.isEmpty() && question.length() <= 1000)
                         return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(question), List.of(), null);
                 }
+                normalizeSingleOperation((ObjectNode) result, open.purpose());
                 boolean positioned = result.has("placementIntent");
                 String placement = result.path("placementIntent").textValue();
                 boolean balanced = "balanced".equals(placement) && "dashboard".equals(open.canvasType())
@@ -160,12 +171,26 @@ final class VisualizationIntentRouter {
                 var layer = open.routeContext().layers().stream()
                         .filter(l -> l.key().equals(result.path("layer").textValue())).findFirst().orElse(null);
                 if (layer == null) throw new InvalidAnswer("Choose a layer in the current directory.");
+                if ("illustrate".equals(action)) {
+                    String delivery = result.path("delivery").asText("");
+                    if (result.size() != 3 || !Set.of("preview", "apply").contains(delivery))
+                        throw new InvalidAnswer("插画只返回 action、layer、delivery。");
+                    return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(), List.of(), null,
+                            null, null, null, null, null, new Route(action, layer.key(), delivery));
+                }
                 Boolean rearrange = flag(result, "rearrange");
                 // arrange already runs the layout step. A redundant flag must not schedule it twice.
                 if ("arrange".equals(action) && "preview".equals(result.path("delivery").textValue())) rearrange = null;
                 Boolean review = flag(result, "review");
                 TaskPlan taskPlan = null;
                 Boolean appendOnly = null;
+                // Resolve prerequisites against the selected layer, never previous dialogue or another tab.
+                var layerIds = layer.components().stream().map(RouteItem::id).collect(Collectors.toSet());
+                var current = items(open.components(), 128).stream().filter(c -> layerIds.contains(c.id())).toList();
+                boolean hasQuery = current.stream().anyMatch(c -> "VQuery".equals(c.type()));
+                boolean hasData = current.stream().anyMatch(c -> dataChart(c) && !unavailable.contains(c.id()));
+                boolean hasQueryScope = hasData && current.stream()
+                        .anyMatch(c -> "VQuery".equals(c.type()) && !unavailable.contains(c.id()));
                 String single = singleOperation(action, result.get("tasks"));
                 boolean remove = "remove".equals(single);
                 boolean filter = "filters".equals(single) || "appendFilters".equals(single);
@@ -187,7 +212,8 @@ final class VisualizationIntentRouter {
                     } else {
                         action = "layout";
                         specialist = "filters";
-                        if ("appendFilters".equals(single)) appendOnly = true;
+                        // A missing target can only become a new query when there are actual charts to filter.
+                        if ("appendFilters".equals(single) && (hasQuery || !hasData)) appendOnly = true;
                     }
                 } else if (result.has("tasks")) {
                     if (!Set.of("batch", "create", "layout", "add", "modify").contains(Objects.toString(action, ""))
@@ -195,7 +221,7 @@ final class VisualizationIntentRouter {
                         throw new InvalidAnswer("复合任务只返回 action、layer、delivery 和 tasks，专项和具体目标在后续步骤核对。");
                     taskPlan = VisualizationTaskPlanner.read(result.get("tasks"), "create".equals(action),
                             rearrange != null, review != null, items(open.components(), 128).isEmpty()
-                                    && open.routeContext().layers().size() == 1);
+                                    && open.routeContext().layers().size() == 1, hasQuery, hasData);
                     var first = VisualizationTaskPlanner.first(taskPlan);
                     if (specialist != null && !VisualizationTaskPlanner.includesSpecialist(taskPlan, specialist))
                         throw new InvalidAnswer("专项与任务清单不符。复合任务只列出 tasks，省略 specialist。");
@@ -206,8 +232,34 @@ final class VisualizationIntentRouter {
                 } else if ("compose".equals(specialist)) {
                     throw new InvalidAnswer("用 tasks 列出本轮操作。");
                 }
+                verifyQueryPlan(hasQuery, hasQueryScope, taskPlan, "add".equals(action) && rearrange != null,
+                        result.get("keepQueryScope"));
+                verifyExistingEdit(taskPlan, result.get("editQuote"), open.purpose());
+                if ((taskPlan != null && taskPlan.operations().containsAll(List.of("add", "style"))) || result.has("styleQuote")) {
+                    if (taskPlan == null || !taskPlan.operations().contains("style") || !quoted(result.get("styleQuote"), open.purpose()))
+                        throw new InvalidAnswer("只有本轮明确要求改动配色或外观才加入 style 并用 styleQuote 摘录原话。"
+                                + "新增内容和重新排版保留现有风格，省略 style 及 styleQuote。保留其余明确操作。");
+                }
                 verifyInteractionTriggers(taskPlan, result.get("triggers"), open.purpose());
+                if (result.has("placementQuote")) {
+                    // A verbatim placement constraint is sufficient to restrict an existing
+                    // layout step. It must never authorize an extra step or free reflow.
+                    if (!positioned && taskPlan != null && taskPlan.operations().contains("arrange"))
+                        placement = "specified";
+                    if (!"specified".equals(placement) || !quoted(result.get("placementQuote"), open.purpose()))
+                        throw new InvalidAnswer("placementQuote 只能逐字摘录本轮明确的几何要求，自动排版时省略它和 placementIntent。");
+                }
                 var scope = result.get("moveOnly");
+                // A style-only preview cannot change geometry. A redundant empty move scope
+                // has exactly that meaning and must not schedule a layout pass.
+                if ("editProperties".equals(modelAction) && "style".equals(specialist)
+                        && taskPlan == null && rearrange == null && review == null
+                        && scope != null && scope.isArray() && scope.isEmpty() && !balanced) {
+                    ((ObjectNode) result).remove(List.of("moveOnly", "placementIntent"));
+                    scope = null;
+                    positioned = false;
+                    placement = null;
+                }
                 List<String> moveOnly = null;
                 if (scope != null) {
                     if (!scope.isArray() || scope.size() > layer.components().size()
@@ -237,13 +289,20 @@ final class VisualizationIntentRouter {
                         (remove || chartId != null || specialist != null || rearrange != null || review != null || "arrange".equals(action)))
                     delivery = "preview";
                 if (taskPlan != null && !"create".equals(action)) delivery = "preview";
+                if (result.has("selectionQuote")) {
+                    if (!"chooseFields".equals(delivery) || !quoted(result.get("selectionQuote"), open.purpose()))
+                        throw new InvalidAnswer("默认用 apply 自动绑定可用筛选字段，要求先预览时用 preview。"
+                                + "只有明确要求亲自挑选字段时才用 chooseFields，并用 selectionQuote 逐字摘录自选要求。");
+                }
                 Route route = new Route(action, layer.key(), delivery, null, placement,
                         rearrange, review, moveOnly, specialist, chartId, taskPlan, appendOnly);
                 if (result.size() == (defaultPreview ? 2 : 3) + (positioned ? 1 : 0) + (result.has("review") ? 1 : 0)
                         + (result.has("target") ? 1 : 0)
                         + (result.has("rearrange") ? 1 : 0) + (scope == null ? 0 : 1)
                         + (result.has("specialist") ? 1 : 0) + (result.has("tasks") ? 1 : 0)
-                        + (result.has("triggers") ? 1 : 0) && valid(route)) {
+                        + (result.has("triggers") ? 1 : 0) + (result.has("editQuote") ? 1 : 0)
+                        + (result.has("selectionQuote") ? 1 : 0) + (result.has("styleQuote") ? 1 : 0)
+                        + (result.has("keepQueryScope") ? 1 : 0) + (result.has("placementQuote") ? 1 : 0) && valid(route)) {
                     return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(), List.of(), null,
                             null, null, null, null, null, route);
                 }
@@ -252,6 +311,48 @@ final class VisualizationIntentRouter {
             throw new InvalidAnswer("Return a JSON routing object.");
         }
         throw new InvalidAnswer("Return action, a layer key from the directory and delivery, or a single clarification question.");
+    }
+
+    private static boolean dataChart(Component chart) {
+        return chart.datasetId() != null && !chart.datasetId().isBlank() && !"VQuery".equals(chart.type());
+    }
+
+    // A query already present on the source canvas cannot, by itself, cover a new chart.
+    // Force a decision before composing the draft. Never infer permission to widen a binding
+    // from a chart title, an earlier turn or the mere presence of the query component.
+    private static void verifyQueryPlan(boolean hasQuery, boolean hasQueryScope, TaskPlan plan,
+                                        boolean addAndArrange, JsonNode keep) {
+        boolean adding = addAndArrange || plan != null && plan.operations().contains("add");
+        boolean filters = plan != null && plan.steps().stream().anyMatch(step -> "filters".equals(step.kind()));
+        if (hasQueryScope && adding && !filters) {
+            if (keep == null || !keep.isBoolean() || !keep.booleanValue())
+                throw new InvalidAnswer("新增组件后原查询不会自动控制新图。请复核本轮完整要求。需要查询功能时保留 add 等任务并列出 filters，"
+                        + "只追加原栏条件用 appendFilters。只有本轮不涉及交互筛选或明确要求不改绑定时，才在 tasks 同级写 keepQueryScope:true。");
+        } else if (keep != null) {
+            // There are no old bindings to preserve when adding the first query. An unavailable
+            // query still exists, so never infer absence from hasQueryScope alone.
+            if (filters && keep.isBoolean() && (!keep.booleanValue() || (adding && !hasQuery))) return;
+            throw new InvalidAnswer("仅在本层同时有图表、查询栏且复合新增不操作筛选时才填 keepQueryScope:true。涉及查询时保留筛选任务并省略此标记。");
+        }
+    }
+
+    static boolean quoted(JsonNode quote, String request) {
+        if (quote == null || !quote.isTextual() || request == null) return false;
+        String phrase = quote.textValue().strip();
+        return !phrase.isEmpty() && phrase.length() <= 256 && request.contains(phrase);
+    }
+
+    // A request for more content can be satisfied entirely by adding components. Resolve
+    // ambiguous plans here, before any expensive drawing step, never by dropping an edit
+    // from an already approved plan. Receipts contain operations only, not the author's quote.
+    private static void verifyExistingEdit(TaskPlan plan, JsonNode quote, String request) {
+        var operations = plan == null ? List.<String>of() : plan.operations();
+        boolean mixed = operations.contains("add") && operations.contains("edit");
+        if (quote == null && !(mixed && operations.contains("filters"))) return;
+        if (mixed && quoted(quote, request)) return;
+        throw new InvalidAnswer("请重新核对本轮原话。新增图表、增加信息量、配置查询或给新内容腾位置无需 edit。"
+                + "仅当还要改动原组件内容时保留 edit，在 tasks 同级用 editQuote 逐字摘录修改要求。"
+                + "保留其他明确的操作。当前层无查询栏时用 filters 新建。");
     }
 
     // Query targets and click targets can coincide. Require independent source
@@ -283,6 +384,34 @@ final class VisualizationIntentRouter {
         }
         throw new InvalidAnswer("查询栏筛选全页、下钻都不增加 chartClick。移除多余操作和 triggers。"
                 + "确需同时配置查询栏和图间点击联动时，triggers 的 query、click 以及涉及的 drill 分别摘录独立的原话。");
+    }
+
+    // Removing a redundant batch wrapper must preserve the same capability. For example,
+    // a lone "style" cannot become an unrestricted edit, or turn a preview into a write.
+    private static void normalizeSingleOperation(ObjectNode result, String request) {
+        String action = result.path("action").asText("");
+        String operation = singleOperation(action, result.get("tasks"));
+        if (operation == null || result.has("review") || result.has("rearrange")) return;
+        boolean batch = "batch".equals(action);
+        if ("style".equals(operation)) {
+            if (result.has("specialist") && !"style".equals(result.path("specialist").textValue())) return;
+            result.put("action", "editProperties").put("specialist", "style");
+        } else if (batch) {
+            if (result.has("specialist") || !(Set.of("arrange", "check", "add").contains(operation)
+                    || "modify".equals(operation) && result.has("target"))) return;
+            result.put("action", operation);
+        }
+        if (batch) {
+            result.remove("tasks");
+            if (!result.has("delivery") || "apply".equals(result.path("delivery").textValue())) result.put("delivery", "preview");
+        }
+        boolean style = "editProperties".equals(result.path("action").textValue())
+                && "style".equals(result.path("specialist").textValue());
+        if (style && quoted(result.get("styleQuote"), request)) result.remove("styleQuote");
+        // A style, position or read-only check cannot change query bindings.
+        if ((style || Set.of("arrange", "check").contains(operation))
+                && result.path("keepQueryScope").isBoolean() && result.get("keepQueryScope").booleanValue())
+            result.remove("keepQueryScope");
     }
 
     // A single operation may be returned in the action slot or as a one-item batch.

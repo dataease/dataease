@@ -4,13 +4,22 @@ import type { NativeCanvasSnapshot } from './nativeCanvas'
 // Computed, opaque sRGB only. A translucent card, image, effect or gradient
 // cannot be evaluated reliably using the element's CSS color alone.
 function luminance(color: string) {
-  const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color)
+  const rgb = /^#[\da-f]{6}$/i.test(color)
+    ? [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16))
+    : /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color)?.slice(1).map(Number)
   if (!rgb) return
-  const [r, g, b] = rgb.slice(1).map(value => {
-    const n = Number(value) / 255
+  const [r, g, b] = rgb.map(value => {
+    const n = value / 255
     return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4
   })
   return r * 0.2126 + g * 0.7152 + b * 0.0722
+}
+
+export function colorContrast(ink: string, paper: string) {
+  const a = luminance(ink)
+  const b = luminance(paper)
+  if (a == null || b == null) return
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
 }
 
 // Integer hundredths of the measured ratio. No rendered strings or RGB values leave the frame.

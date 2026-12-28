@@ -6,6 +6,9 @@ import type {
 } from '@/api/visualization/authoringTypes'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
 import { dashboardNumberLimit, dashboardReading, numberRatio } from './creationGeometry'
+import { headerInk } from '@/custom-component/de-decoration/page-header/headerInk'
+import { isMaterialReference } from '@/components/material/useMaterialLibrary'
+import { framedArtwork } from './creationAppearance'
 import { contrastRepair } from './renderContrast'
 import {
   aspectCost,
@@ -105,6 +108,79 @@ function textOptions(
     })
 }
 
+type Tile = NativeCanvasSnapshot['componentData'][number]
+
+function artworkOptions(
+  item: Tile,
+  box: Box,
+  dark: boolean,
+  fixedFont: boolean,
+  add: (action: Action, change: Change) => void
+) {
+  const m = box.metrics
+  const heading = item.innerType === 'DePageHeader'
+  if (heading && !fixedFont && m.headingPx) {
+    const size = item.propValue.titleSize ?? 100
+    if (m.headingOverflow && size > 40) {
+      const ratio = Math.min(0.92, (box.width * 0.5) / (box.width * 0.5 + m.headingOverflow))
+      add('balanceHeading', (_, next) => {
+        next.propValue.titleSize = Math.max(40, Math.floor(size * ratio))
+      })
+    } else if (!m.headingOverflow && m.headingRatio && m.headingRatio < 120 && size < 175) {
+      add('balanceHeading', (_, next) => {
+        next.propValue.titleSize = Math.min(
+          180,
+          Math.max(100, Math.ceil((size * 135) / m.headingRatio))
+        )
+      })
+    }
+  }
+  if (
+    item.component === 'Picture' &&
+    m.imageLoss >= 35 &&
+    isMaterialReference(item.propValue?.url)
+  ) {
+    add('fitArtwork', (_, next) => {
+      next.style.adaptation = 'equiratio'
+    })
+    return
+  }
+  const bg = item.commonBackground
+  if (
+    !bg?.backgroundImageEnable ||
+    bg.backgroundType !== 'outerImage' ||
+    !isMaterialReference(bg.outerImage)
+  )
+    return
+  if (heading && m.imageLoss >= 35) {
+    add('fitArtwork', (_, next) => {
+      next.commonBackground.illustration = framedArtwork(bg.outerImage, 100 - m.imageLoss)
+    })
+  }
+  if (
+    !m.artContrast ||
+    (m.artContrast >= (heading ? 300 : 450) && !(m.artEdges >= 16 || m.artHues >= 4))
+  )
+    return
+  if (heading) {
+    add('protectText', (_, next) => {
+      next.propValue.intensity = Math.min(
+        next.propValue.intensity ?? 82,
+        m.imageLoss >= 35 ? 80 : 30
+      )
+      if (m.artContrast < 300) next.style.color1 = headerInk(!!next.propValue.night)
+    })
+  } else if (item.component === 'UserView' && !bg.illustration?.protect) {
+    add('protectText', (_, next) => {
+      next.commonBackground.illustration = {
+        reference: bg.outerImage,
+        treatment: dark ? 'dark' : 'light',
+        protect: true
+      }
+    })
+  }
+}
+
 export function prepareRenderRepairs<T extends NativeCanvasSnapshot>(
   page: T,
   boxes: Box[],
@@ -124,12 +200,14 @@ export function prepareRenderRepairs<T extends NativeCanvasSnapshot>(
     const box = measured.get(id)!
     const m = box.metrics
     const view = page.canvasViewInfo[id]
-    if (!view) continue
     function add(action: Action, change: Change) {
       const group = grouped.get(action) || []
       group.push({ id, change })
       grouped.set(action, group)
     }
+    const dark = page.canvasStyleData.dashboard?.themeColor === 'dark'
+    artworkOptions(c, box, dark, fixedFont, add)
+    if (!view) continue
     if (c.component === 'VQuery' && c.commonBackground?.innerPadding?.mode === 'uniform') {
       const padding = c.commonBackground.innerPadding.top
       if (m.controlOverflow && padding > 4) {
@@ -152,23 +230,23 @@ export function prepareRenderRepairs<T extends NativeCanvasSnapshot>(
       }
     }
     if (c.component !== 'UserView') continue
+    const label = view.customAttr?.label
+    if (
+      ['pie', 'pie-donut'].includes(view.type) &&
+      label?.show &&
+      label.position === 'outer' &&
+      !label.fullDisplay &&
+      label.showProportion &&
+      !label.showDimension &&
+      !label.showQuota &&
+      m.brokenLabels &&
+      m.visibleLabels &&
+      m.labelCollisions === 0
+    )
+      add('fitPieLabels', next => {
+        next.customAttr.label.fullDisplay = true
+      })
     if (withImage) {
-      const label = view.customAttr?.label
-      if (
-        view.type === 'pie' &&
-        label?.show &&
-        label.position === 'outer' &&
-        !label.fullDisplay &&
-        label.showProportion &&
-        !label.showDimension &&
-        !label.showQuota &&
-        m.brokenLabels &&
-        m.visibleLabels &&
-        m.labelCollisions === 0
-      )
-        add('fitPieLabels', next => {
-          next.customAttr.label.fullDisplay = true
-        })
       const title = contrastRepair(page, measured, c, 'titleContrast')
       const number = contrastRepair(page, measured, c, 'numberContrast')
       if (title || number)
@@ -239,13 +317,15 @@ export function prepareRenderRepairs<T extends NativeCanvasSnapshot>(
         draft,
         accepted: selected.map(describe),
         actions: selected.map(c => c.action),
-        improves: (after: Box[]) => improves(page, measured, after, sizing, draft)
+        improves: (after: Box[]) => improves(page, measured, after, sizing, draft, selected)
       }
     }
   }
 }
 
 const defects: RenderMetric[] = [
+  'headingOverflow',
+  'imageLoss',
   'empty',
   'titleOverflow',
   'numberOverflow',
@@ -263,7 +343,8 @@ function improves(
   before: Map<string, Box>,
   after: Box[],
   { titleSize, labelSize }: ReadingSize,
-  draft: NativeCanvasSnapshot
+  draft: NativeCanvasSnapshot,
+  repairs: Adjustment[]
 ) {
   const next = collect(page, after)
   if (!next) return false
@@ -272,6 +353,48 @@ function improves(
     const id = String(item.id),
       a = before.get(id)!,
       b = next.get(id)!
+    const applied = (action: Action) =>
+      repairs.some(opt => opt.action === action && opt.targets.includes(id))
+    if (applied('balanceHeading')) {
+      if (!b.metrics.headingPx || b.metrics.headingOverflow == null) return false
+      if (a.metrics.headingOverflow) {
+        if (b.metrics.headingOverflow >= a.metrics.headingOverflow || b.metrics.headingPx < 12)
+          return false
+      } else if (
+        !b.metrics.headingRatio ||
+        b.metrics.headingRatio <= a.metrics.headingRatio ||
+        b.metrics.headingRatio < 120
+      )
+        return false
+      gain++
+    }
+    if (applied('fitArtwork')) {
+      if (b.metrics.imageLoss == null || b.metrics.imageLoss >= a.metrics.imageLoss) return false
+      gain++
+    }
+    if (a.metrics.artContrast != null) {
+      const first = a.metrics.artContrast
+      const last = b.metrics.artContrast
+      if (
+        !last ||
+        last < Math.min(first, 450) - 5 ||
+        (b.metrics.artEdges >= 16 && b.metrics.artEdges > a.metrics.artEdges) ||
+        (b.metrics.artHues >= 4 && b.metrics.artHues > a.metrics.artHues)
+      )
+        return false
+      if (applied('protectText')) {
+        if (
+          last < 450 ||
+          !(
+            last > first + 10 ||
+            b.metrics.artEdges < a.metrics.artEdges ||
+            b.metrics.artHues < a.metrics.artHues
+          )
+        )
+          return false
+        gain++
+      }
+    }
     const view = page.canvasViewInfo[id]
     const changed = draft.canvasViewInfo[id]
     if (view?.customAttr?.label?.fullDisplay !== changed?.customAttr?.label?.fullDisplay) {

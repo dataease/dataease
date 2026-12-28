@@ -13,12 +13,13 @@ import {
   defineAsyncComponent
 } from 'vue'
 import findComponent from '@/utils/components'
-import { downloadCanvas2, imgUrlTrans } from '@/utils/imgUtils'
+import { downloadCanvas2 } from '@/utils/imgUtils'
 import ComponentEditBar from '@/components/visualization/ComponentEditBar.vue'
 import ComponentSelector from '@/components/visualization/ComponentSelector.vue'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import { useCache } from '@/hooks/web/useCache'
 import Board from '@/components/de-board/Board.vue'
+import LegacyCardPicture from '@/components/material/LegacyCardPicture.vue'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { activeWatermarkCheckUser, removeActiveWatermark } from '@/components/watermark/watermark'
 import { isMobile } from '@/utils/utils'
@@ -27,7 +28,8 @@ import { isDashboard, isMainCanvas } from '@/utils/canvasUtils'
 import {
   isBlurBgEnabled,
   getBlurBgStyle,
-  getComponentBackgroundStyle
+  imageBackground,
+  imageBackgroundClass
 } from '@/utils/backgroundStyleUtils'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import DePreviewPopDialog from '@/components/visualization/DePreviewPopDialog.vue'
@@ -322,7 +324,7 @@ const componentBackgroundStyle = computed(() => {
     }
     if (backgroundImageEnable) {
       if (backgroundType === 'outerImage' && typeof outerImage === 'string') {
-        style['background'] = `url(${imgUrlTrans(outerImage)}) no-repeat ${colorRGBA}`
+        style['background'] = imageBackground(commonBackground, colorRGBA)
       } else {
         style['background-color'] = colorRGBA
       }
@@ -595,6 +597,7 @@ onBeforeUnmount(() => {
     />
     <div
       class="wrapper-inner"
+      :class="imageBackgroundClass(config.commonBackground, config.innerType)"
       ref="componentWrapperInnerRef"
       :id="viewDemoInnerId"
       :style="componentBackgroundStyle"
@@ -637,11 +640,12 @@ onBeforeUnmount(() => {
         />
       </div>
       <!--边框背景-->
-      <Board
+      <component
         v-if="svgInnerEnable"
+        :is="commonBackgroundSvgInner?.startsWith('page_') ? LegacyCardPicture : Board"
         :style="{ color: config.commonBackground.innerImageColor, pointerEvents: 'none' }"
         :name="commonBackgroundSvgInner"
-      ></Board>
+      />
     </div>
     <OpenHandler v-if="appStore.getXpackValid" ref="openHandler"></OpenHandler>
     <DePreviewPopDialog ref="dePreviewPopDialogRef"></DePreviewPopDialog>
@@ -669,7 +673,13 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   position: relative;
-  background-size: 100% 100% !important;
+  &:not(.illustration-background) {
+    background-size: 100% 100% !important;
+  }
+  &.page-header-background {
+    background-size: cover !important;
+    background-position: center !important;
+  }
   .wrapper-inner-adaptor {
     position: relative;
     transform-style: preserve-3d;
@@ -678,7 +688,7 @@ onBeforeUnmount(() => {
   }
 }
 
-.blur-bg {
+:not(.illustration-background) > .blur-bg {
   width: 100%;
   height: 100%;
   background-size: 100% 100% !important;

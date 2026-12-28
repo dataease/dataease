@@ -16,6 +16,7 @@ import {
   type MaterialItem
 } from '@/api/material'
 import { authenticatedImageUrl } from '@/utils/resourceImages'
+import { cardPictureSample } from './cardPictures'
 import { commonHandleDragStart, commonHandleDragEnd } from '@/utils/canvasUtils'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { useI18n } from '@/hooks/web/useI18n'
@@ -49,7 +50,7 @@ const loaded = ref(false)
 const failed = ref(false)
 const uploadOpen = ref(false)
 const preview = ref('')
-const previewName = ref('')
+const previewed = ref<MaterialItem>()
 let sequence = 0
 let requestedKeyword = ''
 let previewController: AbortController | undefined
@@ -132,7 +133,7 @@ const previewItem = async (item: MaterialItem) => {
   try {
     const blob = await fetchMaterial(item.id, props.context, controller.signal)
     if (!controller.signal.aborted) {
-      previewName.value = item.name
+      previewed.value = item
       preview.value = URL.createObjectURL(blob)
     }
   } catch {
@@ -275,7 +276,7 @@ onBeforeUnmount(() => {
               @click="choose(item)"
               @dblclick="!toolbar && previewItem(item)"
             >
-              <span class="picker-thumbnail">
+              <span class="picker-thumbnail" :style="cardPictureSample(item)">
                 <img
                   :src="authenticatedImageUrl(item.reference)"
                   :alt="item.name"
@@ -337,14 +338,20 @@ onBeforeUnmount(() => {
     />
     <el-dialog
       :model-value="Boolean(preview)"
-      :title="previewName"
+      :title="previewed?.name"
       width="800px"
       append-to-body
       class="material-preview-dialog"
       :class="{ 'is-dark': themes === 'dark' }"
       @close="closePreview"
     >
-      <img v-if="preview" class="picker-full-preview" :src="preview" :alt="previewName" />
+      <img
+        v-if="preview"
+        class="picker-full-preview"
+        :src="preview"
+        :alt="previewed?.name"
+        :style="cardPictureSample(previewed, true)"
+      />
     </el-dialog>
   </section>
 </template>

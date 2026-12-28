@@ -11,6 +11,7 @@ const decorations = new Set([
   'DeDecoration'
 ])
 
-export function isScreenDecoration(kind: string) {
-  return decorations.has(kind)
+// Page headers carry the author's title and need their own space on a screen.
+export function isScreenDecoration(item: { component: string; innerType?: string }) {
+  return item.innerType !== 'DePageHeader' && decorations.has(item.component)
 }

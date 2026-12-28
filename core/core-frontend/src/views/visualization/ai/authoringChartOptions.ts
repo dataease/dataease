@@ -13,6 +13,20 @@ function invalidChart(title: string): never {
   throw new Error(title + ' – ' + useI18n().t('ai_authoring.invalid_chart'))
 }
 
+export function applyAuthoringLimit(view: ChartObj, limit: number | undefined, title: string) {
+  if (limit == null) return
+  if (
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > 1000000 ||
+    view.type === 'indicator' ||
+    (view.type === 'metric-board' && !view.xAxis?.length)
+  )
+    invalidChart(title)
+  view.resultMode = 'custom'
+  view.resultCount = limit
+}
+
 export const fieldFor = (dataset: AuthoringDataset, id: string) =>
   dataset.fields.find(field => field.id === id) ?? invalidChart(dataset.name)
 
@@ -30,6 +44,11 @@ export function authoringUnit(format?: {
       : { 1000: 'K', 1000000: 'M', 1000000000: 'B' }[format.unit] || ''
   return prefix + (format.suffix || '')
 }
+
+const isCountAggregation = (aggregation?: string) =>
+  aggregation === 'count' || aggregation === 'count_distinct'
+
+export const isCountMetric = (metric?: AuthoringMetric) => isCountAggregation(metric?.aggregation)
 
 export function axisFor(field: AuthoringField, dateStyle?: string, metric?: AuthoringMetric) {
   const valueFormat = {
@@ -52,12 +71,7 @@ export function axisFor(field: AuthoringField, dateStyle?: string, metric?: Auth
       explicitUnitLanguage: true,
       suffix: scaledUnit[2]
     })
-  if (
-    !scaledUnit &&
-    metric?.unit &&
-    metric.unit !== '%' &&
-    ['count', 'count_distinct'].includes(metric.aggregation)
-  )
+  if (!scaledUnit && metric?.unit && metric.unit !== '%' && isCountMetric(metric))
     valueFormat.decimalCount = 0
   const points = field.percentPoints ?? metric?.percentPoints
   if (valueFormat.suffix === '%' && points !== true) {
@@ -68,6 +82,8 @@ export function axisFor(field: AuthoringField, dateStyle?: string, metric?: Auth
   }
   return {
     ...cloneDeep(field),
+    // An aggregate belongs to the measure axis. Do not change the source directory.
+    ...(isCountMetric(metric) && { groupType: 'q' }),
     sort: field.deType === 1 && !metric ? 'asc' : 'none',
     dateStyle: dateStyle || 'y_M_d',
     datePattern: 'date_sub',
@@ -161,7 +177,7 @@ export function applyMetricFormats(view: ChartObj, changedFields?: ReadonlySet<A
   const metrics = [...(view.yAxis || []), ...(view.yAxisExt || [])]
   if (!metrics.some(field => authoringUnit(field.formatterCfg))) return
   for (const [axis, fields] of [
-    [view.customStyle.yAxis, view.yAxis],
+    [view.type === 'bar-horizontal' ? view.customStyle.xAxis : view.customStyle.yAxis, view.yAxis],
     [view.customStyle.yAxisExt, view.yAxisExt]
   ] as const) {
     if (
@@ -171,7 +187,19 @@ export function applyMetricFormats(view: ChartObj, changedFields?: ReadonlySet<A
       !fields.every(f => isEqual(f.formatterCfg, fields[0].formatterCfg))
     )
       continue
-    axis.axisLabelFormatter = cloneDeep(fields[0].formatterCfg)
+    const format = cloneDeep(fields[0].formatterCfg)
+    // Count values are integers, but an automatic axis can have half-step ticks.
+    // Keep precision for ticks only. Labels and tooltips still format the actual count.
+    if (
+      axis.axisValue?.auto !== false &&
+      format?.type === 'value' &&
+      format.unit === 1 &&
+      format.decimalCount === 0 &&
+      fields.every(field => isCountAggregation(field.summary))
+    ) {
+      format.type = 'auto'
+    }
+    axis.axisLabelFormatter = format
   }
   const tooltip = view.customAttr.tooltip
   if (!tooltip) return

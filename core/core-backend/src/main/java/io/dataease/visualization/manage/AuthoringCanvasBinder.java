@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Chart;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.PageDesign;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Plan;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Query;
 import io.dataease.api.visualization.request.DataVisualizationBaseRequest;
@@ -37,10 +38,12 @@ import java.util.stream.Collectors;
 @Component
 public class AuthoringCanvasBinder {
     private static final String QUERY = "__query_container";
+    private static final String HEADER = "__page_header";
     static final TypeReference<Map<String, Object>> MAP = new TypeReference<>() { };
     private final ObjectMapper mapper;
     private final ChartViewQueryManage charts;
     private final ObjectNode defaults;
+    private final JsonNode patterns;
     private final Map<String, ObjectNode> appearances = new HashMap<>();
 
     public AuthoringCanvasBinder(ObjectMapper mapper, ChartViewQueryManage charts) throws IOException {
@@ -51,6 +54,7 @@ public class AuthoringCanvasBinder {
         }
         try (var input = new ClassPathResource("ai/visualization-creation-styles.json").getInputStream()) {
             var source = mapper.readTree(input);
+            patterns = source.required("patterns");
             source.path("palettes").fields().forEachRemaining(palette -> {
                 ObjectNode sheet = source.required("style").deepCopy();
                 expandColors(sheet, palette.getValue());
@@ -90,6 +94,38 @@ public class AuthoringCanvasBinder {
         }
     }
 
+    // Rebuild from trusted fragments and the applicable receipt, never from client decoration properties.
+    private static ObjectNode pageHeader(Plan plan, ObjectNode sheet, JsonNode templates, boolean dark, long id) {
+        var design = plan.design();
+        var header = ((ObjectNode) templates.path("UserView")).deepCopy();
+        header.remove(List.of("render", "isPlugin", "innerType"));
+        merge(header, sheet.path("header"));
+        header.put("id", Long.toString(id)).put("name", plan.name()).put("label", plan.name());
+        header.putObject("propValue").put("pattern", design.pattern()).put("title", plan.name())
+                .put("caption", Objects.toString(design.caption(), "")).put("intensity", design.intensity())
+                .put("night", dark).put("titleSize", 100);
+        if (design.effects() != null) {
+            var effects = design.effects();
+            header.withObject("/propValue").put("block", effects.block()).put("icon", effects.icon()).put("motion", effects.motion());
+        }
+        if (design.accent() != null) header.withObject("/style").put("color0", design.accent());
+        if (design.asset() != null) {
+            header.withObject("/commonBackground").put("backgroundImageEnable", true)
+                    .put("backgroundType", "outerImage").put("outerImage", design.asset().reference());
+            if (design.asset().materialName().matches(".* · AI-[a-z]+-B[DL]-[a-f0-9]{8}"))
+                header.withObject("/commonBackground").putObject("illustration")
+                        .put("treatment", "banner").put("reference", design.asset().reference());
+        }
+        return header;
+    }
+
+    private static void cardArt(PageDesign design, Chart chart, ObjectNode sheet, ObjectNode background) {
+        var picture = design.cardImages().get(chart.key());
+        if (picture == null) return;
+        merge(background, sheet.path("cardArt"));
+        background.put("outerImage", picture.reference());
+    }
+
     public DataVisualizationBaseRequest bind(Plan plan, Canvas canvas, Map<String, String> componentIds) {
         check(plan.name().equals(canvas.name()) && Set.of("dashboard", "dataV").contains(canvas.busiFlag()));
         var ids = new LinkedHashMap<String, Long>();
@@ -99,6 +135,10 @@ public class AuthoringCanvasBinder {
             allocate(ids, chart.key(), componentIds);
         }
         if (!plan.queries().isEmpty()) allocate(ids, QUERY, componentIds);
+        var design = plan.design();
+        boolean decorated = design != null && design.version() == 1 && patterns.has(design.pattern());
+        boolean header = decorated && componentIds.containsKey(HEADER);
+        if (header) allocate(ids, HEADER, componentIds);
         for (var query : plan.queries()) allocate(ids, query.key(), componentIds);
         check(ids.keySet().equals(componentIds.keySet()) && new HashSet<>(componentIds.values()).size() == ids.size());
         var expectedViews = new HashSet<Long>();
@@ -116,22 +156,37 @@ public class AuthoringCanvasBinder {
                 && submittedStyle.path("height").asInt() == style.path("height").asInt());
         style.put("dvType", canvas.busiFlag());
         boolean dark = "dark".equals(plan.theme()) || "keep".equals(plan.theme()) && "dataV".equals(canvas.busiFlag());
-        var sheet = appearances.get(dark ? "dark" : "teal".equals(plan.theme()) ? "teal" : "business");
+        String palette = dark ? "dark" : "teal".equals(plan.theme()) ? "teal" : "business";
+        if (design != null && design.version() == 1 && patterns.has(design.paletteKey())
+                && (!"teal".equals(plan.theme()) || "landscape".equals(design.paletteKey()))) {
+            palette = patterns.required(design.paletteKey()).required(dark ? "dark" : "light").textValue();
+        }
+        var sheet = appearances.get(palette);
         String variant = dark ? "dataV" : "dashboard";
         var base = variant("canvases", variant);
         style.set("themeId", base.get("themeId"));
         style.withObject("/dashboard").put("themeColor", dark ? "dark" : "light");
         style.set("component", base.get("component"));
         merge(style, sheet.path("canvas"));
+        if (design != null && design.effects() != null && design.effects().backdrop() != null)
+            style.put("backgroundImageEnable", true).put("background", design.effects().backdrop().reference());
         var templates = variant("components", variant);
         var occupied = new LinkedHashMap<String, Rect>();
         var backgrounds = new HashMap<String, ObjectNode>();
         int count = plan.charts().size() + (plan.queries().isEmpty() ? 0 : 1);
-        check(parsed.isArray() && parsed.size() == count && canvas.canvasViewInfo().size() == count);
+        check(parsed.isArray() && parsed.size() == count + (header ? 1 : 0) && canvas.canvasViewInfo().size() == count);
         for (JsonNode item : parsed) {
             String old = item.path("id").asText(), key = byClientId.get(old);
             check(key != null && "canvas-main".equals(item.path("canvasId").asText()));
             long oldId = positiveId(old), newId = ids.get(key);
+            if (HEADER.equals(key)) {
+                check(header && occupied.isEmpty() && "DeDecoration".equals(item.path("component").asText())
+                        && "DePageHeader".equals(item.path("innerType").asText()));
+                var banner = pageHeader(plan, sheet, templates, dark, newId);
+                occupied.put(key, geometry(canvas.busiFlag(), style, banner, item));
+                components.add(banner);
+                continue;
+            }
             var input = canvas.canvasViewInfo().get(oldId);
             check(expectedViews.add(oldId) && input != null && Objects.equals(input.getId(), oldId));
             boolean query = QUERY.equals(key);
@@ -182,22 +237,52 @@ public class AuthoringCanvasBinder {
             } else {
                 var chart = chartByKey.get(key);
                 check(chart != null);
-                var nativeType = NativeAuthoringChart.type(chart);
+                String mark = design == null ? null : design.marks().get(key);
+                var nativeType = NativeAuthoringChart.type(chart, mark);
                 check(nativeType.equals(item.path("innerType").asText()) && NativeAuthoringChart.render(nativeType).equals(item.path("render").asText()));
                 component.put("state", "ready").put("innerType", nativeType).put("name", chart.title()).put("label", chart.title())
                         .put("icon", nativeType).put("render", NativeAuthoringChart.render(nativeType)).put("isPlugin", false);
                 component.putObject("propValue").put("textValue", "").putArray("urlList");
-                view = NativeAuthoringChart.bind(chart, input, newId, dataset.apply(chart.datasetId()));
+                view = NativeAuthoringChart.bind(chart, input, newId, dataset.apply(chart.datasetId()), mark);
                 var visual = defaults.withObject("/base").deepCopy();
                 if (dark) merge(visual, defaults.path("screenBase"));
                 // Both native tables share visual defaults. The raw table keeps its
                 // own type and column-only bindings above, including repeated rows.
-                var visualType = "table-info".equals(nativeType) ? "table-normal" : nativeType;
+                String visualType = switch (nativeType) {
+                    case "table-info" -> "table-normal";
+                    case "pie-donut" -> "pie";
+                    case "bar-horizontal" -> "bar";
+                    default -> nativeType;
+                };
                 merge(visual, defaults.path(dark ? "screenTypes" : "types").path(visualType));
                 boolean screen = "dataV".equals(canvas.busiFlag());
                 if (screen && !"indicator".equals(chart.type()) && chart.slot() != null && Boolean.TRUE.equals(chart.slot().focus()))
                     merge(background, sheet.path("primaryCard"));
                 applyAppearance(visual, sheet, chart, screen);
+                if (decorated && "line".equals(chart.type())) merge(visual.withObject("/customStyle/xAxis"), sheet.path("trendAxis"));
+                if ("pie-donut".equals(nativeType)) merge(visual, sheet.path("donut"));
+                if ("bar-horizontal".equals(nativeType)) merge(visual, sheet.path("horizontal"));
+                if (screen && plan.fontSize() == null) {
+                    if ("indicator".equals(chart.type())) {
+                        var metric = visual.withObject("/customAttr/indicator");
+                        int maxSize = (int) Math.round(rect.h() / 3);
+                        if (maxSize > 0 && metric.path("fontSize").asInt() > maxSize) {
+                            metric.put("fontSize", maxSize);
+                            background.withObject("/innerPadding").put("mode", "uniform").put("top", 8);
+                        }
+                    } else if (rect.w() < 320) {
+                        merge(visual, sheet.path("narrowChart"));
+                        if ("pie-donut".equals(nativeType) && rect.w() < 260) merge(visual, sheet.path("narrowDonut"));
+                        for (String axis : List.of("xAxis", "yAxis", "yAxisExt"))
+                            if (visual.at("/customStyle/" + axis).isObject())
+                                merge(visual.withObject("/customStyle/" + axis), sheet.path("narrowAxis"));
+                    }
+                }
+                if (overlay == null && design != null && design.version() == 1) {
+                    var metrics = design.effects() == null ? "standard" : design.effects().metrics();
+                    if (!"indicator".equals(chart.type()) || !"clean".equals(metrics)) cardArt(design, chart, sheet, background);
+                    if ("indicator".equals(chart.type()) && "soft".equals(metrics)) merge(background, sheet.path("softMetric"));
+                }
                 if (overlay != null) merge(visual, sheet.path("insetChart"));
                 NativeAuthoringChart.style(mapper, view, visual, plan.fontSize());
                 applyVisual(view, visual);
