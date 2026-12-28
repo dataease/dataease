@@ -528,6 +528,7 @@ public class ExportCenterDownLoadManage {
         Long proxyOid = V3UserUtil.getProxy().getProxyOid();
         String clientIp = IPUtils.get();
         exportTaskExecutionService.submit(exportTarget.taskId(), () -> {
+            Workbook wb = null;
             try {
                 V3UserUtil.setUid(uid);
                 if (ObjectUtils.isNotEmpty(proxyOid) && proxyOid > 0) {
@@ -623,7 +624,7 @@ public class ExportCenterDownLoadManage {
                 totalCount = Math.max(totalCount, 1L);
 
                 Long sheetCount = (totalCount / sheetLimit) + (totalCount % sheetLimit > 0 ? 1 : 0);
-                Workbook wb = new SXSSFWorkbook();
+                wb = new SXSSFWorkbook();
                 CellStyle cellStyle = wb.createCellStyle();
                 Font font = wb.createFont();
                 font.setFontHeightInPoints((short) 12);
@@ -723,7 +724,6 @@ public class ExportCenterDownLoadManage {
                     wb.write(fileOutputStream);
                     fileOutputStream.flush();
                 }
-                wb.close();
                 if (isCancelled(exportTarget.taskId())) {
                         cleanupCancelledTask(exportTarget);
                     } else {
@@ -738,6 +738,7 @@ public class ExportCenterDownLoadManage {
                         updateExportTask(exportTarget.taskId(), "FAILED", null, e.getMessage(), null, null);
                     }
             } finally {
+                closeWorkbook(wb);
                 IPUtils.remove();
                 V3UserUtil.clear();
             }
@@ -777,6 +778,7 @@ public class ExportCenterDownLoadManage {
         Long proxyOid = V3UserUtil.getProxy().getProxyOid();
         String clientIp = IPUtils.get();
         exportTaskExecutionService.submit(exportTarget.taskId(), () -> {
+            Workbook wb = null;
             try {
                 V3UserUtil.setUid(uid);
                 if (ObjectUtils.isNotEmpty(proxyOid) && proxyOid > 0) {
@@ -786,7 +788,7 @@ public class ExportCenterDownLoadManage {
                 coreExportTaskRepository.saveAndFlush(exportTask);
                 LicenseUtil.validate();
                 updateExportTask(exportTarget.taskId(), "IN_PROGRESS", null, null, null, null);
-                Workbook wb = new SXSSFWorkbook();
+                wb = new SXSSFWorkbook();
                 CellStyle cellStyle = wb.createCellStyle();
                 Font font = wb.createFont();
                 font.setFontHeightInPoints((short) 12);
@@ -859,7 +861,6 @@ public class ExportCenterDownLoadManage {
                     wb.write(outputStream);
                     outputStream.flush();
                 }
-                wb.close();
                 if (isCancelled(exportTarget.taskId())) {
                         cleanupCancelledTask(exportTarget);
                     } else {
@@ -873,10 +874,20 @@ public class ExportCenterDownLoadManage {
                         updateExportTask(exportTarget.taskId(), "FAILED", null, e.getMessage(), null, null);
                     }
             } finally {
+                closeWorkbook(wb);
                 IPUtils.remove();
                 V3UserUtil.clear();
             }
         });
+    }
+
+    private void closeWorkbook(Workbook wb) {
+        if (wb == null) return;
+        try {
+            wb.close();
+        } catch (Exception e) {
+            LogUtil.warn("Failed to close workbook", e);
+        }
     }
 
     private void updateExportTask(String taskId, String exportStatus, String exportProgress, String msg, Double fileSize, String fileSizeUnit) {
@@ -1041,6 +1052,7 @@ public class ExportCenterDownLoadManage {
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public void downloadDataset(DataSetExportRequest request, HttpServletResponse response) throws Exception {
         OutputStream outputStream = response.getOutputStream();
+        Workbook wb = null;
         try {
             CoreDatasetGroup coreDatasetGroup = coreDatasetGroupRepository.findById(request.getId()).orElse(null);
             if (coreDatasetGroup == null) {
@@ -1119,7 +1131,7 @@ public class ExportCenterDownLoadManage {
             totalCount = Math.max(totalCount, 1L);
 
             Long sheetCount = (totalCount / sheetLimit) + (totalCount % sheetLimit > 0 ? 1 : 0);
-            Workbook wb = new SXSSFWorkbook();
+            wb = new SXSSFWorkbook();
             CellStyle cellStyle = wb.createCellStyle();
             Font font = wb.createFont();
             font.setFontHeightInPoints((short) 12);
@@ -1224,6 +1236,8 @@ public class ExportCenterDownLoadManage {
             outputStream.close();
         } catch (Exception e) {
             DEException.throwException(e);
+        } finally {
+            closeWorkbook(wb);
         }
     }
 
