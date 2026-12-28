@@ -45,6 +45,21 @@ public interface CoreExportTaskRepository extends JpaRepository<CoreExportTask, 
                                   @Param("expected") String expected, @Param("status") String status,
                                   @Param("message") String message);
 
+    /** 原子写入成功状态：只有仍处于 expected 且未取消的任务才能更新，防止后到的 SUCCESS 覆盖已接受的取消。 */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Modifying
+    @Query("update CoreExportTask t set t.exportStatus = :status, t.exportProgress = :progress, t.msg = :message, "
+            + "t.fileSize = :fileSize, t.fileSizeUnit = :fileSizeUnit "
+            + "where t.id = :id and t.exportStatus = :expected "
+            + "and (t.cancelFlag is null or t.cancelFlag = false)")
+    int transitionExportTask(@Param("id") String id,
+                             @Param("expected") String expected,
+                             @Param("status") String status,
+                             @Param("progress") String progress,
+                             @Param("message") String message,
+                             @Param("fileSize") Double fileSize,
+                             @Param("fileSizeUnit") String fileSizeUnit);
+
     default long countByUserIdAndExportStatus(Long userId, String exportStatus) {
         Specification<CoreExportTask> spec = (root, query, cb) ->
                 cb.and(cb.equal(root.get("userId"), userId), cb.equal(root.get("exportStatus"), exportStatus));

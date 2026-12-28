@@ -975,12 +975,20 @@ public class ExportCenterDownLoadManage {
         }
     }
 
-    private void updateExportTaskSuccess(ExportTaskFileTarget exportTarget, String exportProgress) {
+    private boolean updateExportTaskSuccess(ExportTaskFileTarget exportTarget, String exportProgress) {
         try {
             ExportTaskFileTarget.FileSize fileSize = exportTarget.readFileSize();
-            updateExportTask(exportTarget.taskId(), "SUCCESS", exportProgress, null, fileSize.size(), fileSize.unit());
+            int updated = coreExportTaskRepository.transitionExportTask(exportTarget.taskId(),
+                    "IN_PROGRESS", "SUCCESS", exportProgress, null, fileSize.size(), fileSize.unit());
+            if (updated == 0) {
+                // 已接受的取消或状态变化不能由后到的成功写入覆盖。
+                cleanupCancelledTask(exportTarget);
+                return false;
+            }
+            return true;
         } catch (IOException e) {
             DEException.throwException(e);
+            return false;
         }
     }
 
