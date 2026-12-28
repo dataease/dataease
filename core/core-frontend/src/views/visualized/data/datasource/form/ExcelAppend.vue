@@ -134,6 +134,11 @@ const selectedSheets = ref<string[]>([])
 const uploadedFileData = ref<any>(null)
 let validationRequestId = 0
 
+const isEmptyUploadedFile = computed(() => {
+  const fileSheets = uploadedFileData.value?.sheets || []
+  return fileSheets.length === 0 || fileSheets.every((sheet: any) => !(sheet.data || []).length)
+})
+
 const invalidateValidationState = () => {
   validationRequestId++
   validateResult.value = null
@@ -341,7 +346,7 @@ const confirmNotice = computed(() => {
   if (!result) return ''
   if (hasDuplicateSheets.value) return t('data_source.append_duplicate_imported')
   if (hasFailedSheets.value) return t('data_source.append_partial_pass')
-  if (result.status === 'EMPTY') return t('data_source.append_empty_hint')
+  if (result.status === 'EMPTY') return t('data_source.append_empty_file')
   return t('data_source.append_validate_pass')
 })
 
@@ -489,6 +494,13 @@ const open = async (node: any, fileData: any) => {
   validationPassed.value = false
   confirmVisible.value = false
   confirmValidating.value = false
+  if (isEmptyUploadedFile.value) {
+    sheets.value = []
+    loading.value = false
+    currentSheet.value = ''
+    activeTab.value = 'preview'
+    return
+  }
   await loadPreview()
 }
 
@@ -612,6 +624,11 @@ const buildPayload = (force: boolean, sheetNames?: string[]) => ({
 })
 
 const runValidation = async () => {
+  if (isEmptyUploadedFile.value) {
+    ElMessage.warning(t('data_source.append_empty_file'))
+    validationPassed.value = false
+    return false
+  }
   if (!hasAppendableSheets.value) {
     ElMessage.warning(t('data_source.append_nothing'))
     validationPassed.value = false
@@ -983,7 +1000,9 @@ defineExpose({ open })
       <el-empty
         v-else-if="!loading"
         :image="emptyStateIcons['no-data']"
-        :description="t('data_source.append_nothing')"
+        :description="
+          isEmptyUploadedFile ? t('data_source.append_empty_file') : t('data_source.append_nothing')
+        "
       />
     </div>
 

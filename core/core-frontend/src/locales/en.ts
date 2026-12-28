@@ -1463,6 +1463,7 @@ export default {
     append_partial_pass:
       'Some tables failed validation. Only the selected passed tables will be appended.',
     append_empty_hint: 'Field validation passed and there is no data to append.',
+    append_empty_file: 'The file is empty and has no data to append.',
     append_select: 'Select',
     append_table: 'Table',
     append_check_result: 'Validation result',

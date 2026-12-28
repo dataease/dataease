@@ -1303,6 +1303,7 @@ export default {
     append_new_columns_ignored: '新增欄位「{columns}」將忽略，既有欄位不變。',
     append_partial_pass: '部分資料表未通過驗證，僅追加勾選的通過表。',
     append_empty_hint: '欄位驗證通過，沒有可追加的資料。',
+    append_empty_file: '空檔案，沒有可追加的資料。',
     append_select: '選擇',
     append_table: '資料表',
     append_check_result: '驗證結果',

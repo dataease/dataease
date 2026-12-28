@@ -1299,6 +1299,7 @@ export default {
     append_new_columns_ignored: '新增列“{columns}”将忽略，已有字段不变。',
     append_partial_pass: '部分数据表未通过校验，仅追加勾选的通过表。',
     append_empty_hint: '字段校验通过，没有可追加的数据。',
+    append_empty_file: '空文件，没有可追加的数据。',
     append_select: '选择',
     append_table: '数据表',
     append_check_result: '校验结果',
