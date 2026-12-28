@@ -1881,6 +1881,9 @@ public class DatasourceServer implements DatasourceApi {
         if (syncSetting.getEndTime() > 0 && syncSetting.getStartTime() > syncSetting.getEndTime()) {
             throw DEException.of(ErrorCategory.VALIDATION, "i18n_sync_start_after_end");
         }
+        if (CollectionUtils.isEmpty(CronUtils.getNextTriggerTimes(syncSetting.getCron(), syncSetting.getStartTime(), syncSetting.getEndTime(), 5))) {
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_cron_no_future_fire");
+        }
     }
 
     private void validateExcelFiles(DatasourceDTO requested, DatasourceDTO stored) {
