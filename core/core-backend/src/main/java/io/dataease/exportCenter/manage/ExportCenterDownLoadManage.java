@@ -406,7 +406,8 @@ public class ExportCenterDownLoadManage {
         }
         Long uid = V3UserUtil.getUid();
         Long proxyOid = V3UserUtil.getProxy().getProxyOid();
-        exportTaskExecutionService.submit(exportTarget.taskId(), () -> {
+        try {
+            exportTaskExecutionService.submit(exportTarget.taskId(), () -> {
             try {
                 LicenseUtil.set(null);
                 if (!LicenseUtil.validate() || !LicenseUtil.licenseValid()) {
@@ -418,7 +419,6 @@ public class ExportCenterDownLoadManage {
                 if (ObjectUtils.isNotEmpty(proxyOid) && proxyOid > 0) {
                     V3UserUtil.setProxy(proxyOid);
                 }
-                coreExportTaskRepository.saveAndFlush(exportTask);
                 updateExportTask(exportTarget.taskId(), "IN_PROGRESS", null, null, null, null);
                 Object orgObj = request.get("org");
                 Long org = ObjectUtils.isNotEmpty(orgObj) ? Long.parseLong(orgObj.toString()) : null;
@@ -452,19 +452,23 @@ public class ExportCenterDownLoadManage {
                 V3UserUtil.clear();
             }
         });
+        } catch (Exception e) {
+            LogUtil.error("Failed to enqueue data filling export task " + exportTarget.taskId(), e);
+            updateExportTask(exportTarget.taskId(), "FAILED", null, e.getMessage(), null, null);
+        }
     }
 
     public void startLogTask(CoreExportTask exportTask, ExportTaskFileTarget exportTarget, Long userId, HashMap<String, Object> request) {
         if (ObjectUtils.isEmpty(getLogApi())) {
             return;
         }
-        exportTarget.createParentDirectory();
-        String clientIp = IPUtils.get();
-        Object proxyObj = request.get("proxy");
-        Long proxyOid = ObjectUtils.isNotEmpty(proxyObj) ? Long.parseLong(proxyObj.toString()) : null;
-        final List<Long> scope = resolveLogScope(request);
-        exportTaskExecutionService.submit(exportTarget.taskId(), () -> {
-            coreExportTaskRepository.saveAndFlush(exportTask);
+        try {
+            exportTarget.createParentDirectory();
+            String clientIp = IPUtils.get();
+            Object proxyObj = request.get("proxy");
+            Long proxyOid = ObjectUtils.isNotEmpty(proxyObj) ? Long.parseLong(proxyObj.toString()) : null;
+            final List<Long> scope = resolveLogScope(request);
+            exportTaskExecutionService.submit(exportTarget.taskId(), () -> {
             V3UserUtil.setUid(userId);
             if (ObjectUtils.isNotEmpty(proxyOid) && proxyOid > 0) {
                 V3UserUtil.setProxy(proxyOid);
@@ -493,6 +497,10 @@ public class ExportCenterDownLoadManage {
                 V3UserUtil.clear();
             }
         });
+        } catch (Exception e) {
+            LogUtil.error("Failed to enqueue log export task " + exportTarget.taskId(), e);
+            updateExportTask(exportTarget.taskId(), "FAILED", null, e.getMessage(), null, null);
+        }
     }
 
     private List<Long> resolveLogScope(HashMap<String, Object> request) {
@@ -523,11 +531,12 @@ public class ExportCenterDownLoadManage {
 
     @DeLog(id = "#p2", ot = LogOT.EXPORT, st = LogST.DATASET)
     public void startDatasetTask(CoreExportTask exportTask, ExportTaskFileTarget exportTarget, Long exportFrom, DataSetExportRequest request) {
-        exportTarget.createParentDirectory();
-        Long uid = V3UserUtil.getUid();
-        Long proxyOid = V3UserUtil.getProxy().getProxyOid();
-        String clientIp = IPUtils.get();
-        exportTaskExecutionService.submit(exportTarget.taskId(), () -> {
+        try {
+            exportTarget.createParentDirectory();
+            Long uid = V3UserUtil.getUid();
+            Long proxyOid = V3UserUtil.getProxy().getProxyOid();
+            String clientIp = IPUtils.get();
+            exportTaskExecutionService.submit(exportTarget.taskId(), () -> {
             Workbook wb = null;
             try {
                 V3UserUtil.setUid(uid);
@@ -535,7 +544,6 @@ public class ExportCenterDownLoadManage {
                     V3UserUtil.setProxy(proxyOid);
                 }
                 IPUtils.set(clientIp);
-                coreExportTaskRepository.saveAndFlush(exportTask);
                 LicenseUtil.validate();
                 updateExportTask(exportTarget.taskId(), "IN_PROGRESS", null, null, null, null);
                 CoreDatasetGroup coreDatasetGroup = coreDatasetGroupRepository.findById(exportFrom).orElse(null);
@@ -743,6 +751,10 @@ public class ExportCenterDownLoadManage {
                 V3UserUtil.clear();
             }
         });
+        } catch (Exception e) {
+            LogUtil.error("Failed to enqueue dataset export task " + exportTarget.taskId(), e);
+            updateExportTask(exportTarget.taskId(), "FAILED", null, e.getMessage(), null, null);
+        }
     }
 
     @DeLog(id = "#p2.viewId", ot = LogOT.EXPORT, st = LogST.PANEL)
@@ -773,11 +785,12 @@ public class ExportCenterDownLoadManage {
     }
 
     public void startViewTask(CoreExportTask exportTask, ExportTaskFileTarget exportTarget, ChartExcelRequest request) {
-        exportTarget.createParentDirectory();
-        Long uid = V3UserUtil.getUid();
-        Long proxyOid = V3UserUtil.getProxy().getProxyOid();
-        String clientIp = IPUtils.get();
-        exportTaskExecutionService.submit(exportTarget.taskId(), () -> {
+        try {
+            exportTarget.createParentDirectory();
+            Long uid = V3UserUtil.getUid();
+            Long proxyOid = V3UserUtil.getProxy().getProxyOid();
+            String clientIp = IPUtils.get();
+            exportTaskExecutionService.submit(exportTarget.taskId(), () -> {
             Workbook wb = null;
             try {
                 V3UserUtil.setUid(uid);
@@ -785,7 +798,6 @@ public class ExportCenterDownLoadManage {
                     V3UserUtil.setProxy(proxyOid);
                 }
                 IPUtils.set(clientIp);
-                coreExportTaskRepository.saveAndFlush(exportTask);
                 LicenseUtil.validate();
                 updateExportTask(exportTarget.taskId(), "IN_PROGRESS", null, null, null, null);
                 wb = new SXSSFWorkbook();
@@ -879,6 +891,10 @@ public class ExportCenterDownLoadManage {
                 V3UserUtil.clear();
             }
         });
+        } catch (Exception e) {
+            LogUtil.error("Failed to enqueue chart export task " + exportTarget.taskId(), e);
+            updateExportTask(exportTarget.taskId(), "FAILED", null, e.getMessage(), null, null);
+        }
     }
 
     private void closeWorkbook(Workbook wb) {
