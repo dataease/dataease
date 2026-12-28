@@ -2294,6 +2294,8 @@ export default {
     rightTable: '右表',
     leftField: '选择左表字段',
     rightField: '选择右表字段',
+    moreConditions: '比「{name}」多出条件 {pairs}，匹配范围可能缩小。',
+    fewerConditions: '比「{name}」少了条件 {pairs}，匹配范围可能扩大。',
     addCondition: '添加关联条件',
     cardinality: '关系基数',
     joinType: '推荐连接方式',

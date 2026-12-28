@@ -103,6 +103,42 @@ const relationValid = computed(() => {
   )
 })
 
+const containmentHints = computed(() => {
+  if (!relationValid.value) return []
+  const draft = relation.value
+  const pairs = (row: Relation, reverse = false) =>
+    new Map(
+      row.conditions.map(condition => {
+        const left = reverse ? condition.rightField : condition.leftField
+        const right = reverse ? condition.leftField : condition.rightField
+        return [
+          JSON.stringify([left, right]),
+          `${draft.leftTable}.${left} = ${draft.rightTable}.${right}`
+        ]
+      })
+    )
+  const current = pairs(draft)
+  return relations.value.flatMap(row => {
+    if (row.id === draft.id) return []
+    const same = row.leftTable === draft.leftTable && row.rightTable === draft.rightTable
+    const reversed = row.leftTable === draft.rightTable && row.rightTable === draft.leftTable
+    if (!same && !reversed) return []
+    const existing = pairs(row, !same)
+    if (existing.size === current.size) return []
+    const more = current.size > existing.size
+    const larger = more ? current : existing
+    const smaller = more ? existing : current
+    if (![...smaller.keys()].every(key => larger.has(key))) return []
+    const extra = [...larger].filter(([key]) => !smaller.has(key)).map(([, label]) => label)
+    return [
+      tr(more ? 'moreConditions' : 'fewerConditions', {
+        name: row.name,
+        pairs: extra.join(' AND ')
+      })
+    ]
+  })
+})
+
 // Returning to a running task can start a refresh before the initial list request settles.
 let listRequest = 0
 const refreshRelations = async (request: number) => {
@@ -481,6 +517,14 @@ const fieldLabel = (field: PhysicalField) =>
             >{{ tr('addCondition') }}</el-button
           >
         </el-form-item>
+        <el-alert
+          v-for="(hint, index) in containmentHints"
+          :key="index"
+          :title="hint"
+          type="warning"
+          :closable="false"
+          style="margin-bottom: 16px; overflow-wrap: anywhere"
+        />
         <div class="metadata-columns">
           <el-form-item :label="tr('cardinality')" required>
             <el-select v-model="relation.cardinality">
