@@ -1,5 +1,6 @@
 import {
   bindConversationSubscription,
+  obsoleteAuthentication,
   bindEditorSubscription,
   checkEditorSession,
   getConversationEvents,
@@ -198,6 +199,11 @@ export function createEditorConnection(
       return true
     } catch (error) {
       if (read.signal.aborted) return false
+      if (await obsoleteAuthentication(error, read.signal)) {
+        drop(undefined, true)
+        return false
+      }
+      if (read.signal.aborted) return false
       drop(error)
       throw error
     }
@@ -377,7 +383,10 @@ export function followConversationSocket(options: ConversationDelivery): Promise
         deadline(8500)
         handling = handling
           .then(() => receive(JSON.parse(body)))
-          .catch(error => finish(false, editorSessionFailure(error) ? error : undefined))
+          .catch(async error => {
+            if (await obsoleteAuthentication(error, read.signal)) return finish(false)
+            finish(false, editorSessionFailure(error) ? error : undefined)
+          })
       },
       () => finish(false)
     )

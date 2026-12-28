@@ -1,8 +1,10 @@
+import { changeSession, type Credentials } from '@/config/axios/session'
 import { clearConfigRequestCaches } from '@/utils/configRequestCache'
 import { clearResourceImages } from '@/utils/resourceImageCache'
 import { useCache } from '@/hooks/web/useCache'
 const { wsCache } = useCache()
-export const clearCache = () => {
+export const clearCache = (source?: Credentials) => {
+  changeSession(source)
   clearConfigRequestCaches()
   const keys = [
     'DataEaseKey',

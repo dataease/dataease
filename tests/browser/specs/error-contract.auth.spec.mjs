@@ -186,15 +186,11 @@ const restricted = async (browser) => {
 const cacheState = (page) =>
   page.evaluate(async () => {
     const { useCache } = await import('/src/hooks/web/useCache.ts')
-    const { useRequestStoreWithOut } = await import(
-      '/src/store/modules/request.ts'
-    )
     return {
       embedded: !!(await import('/src/store/modules/embedded.ts')).useEmbedded()
         .getToken,
       token: !!useCache().wsCache.get('user.token'),
-      hash: location.hash,
-      queued: useRequestStoreWithOut().getRequestList.length
+      hash: location.hash
     }
   })
 const switchAdminOrg = async (oid) =>
@@ -463,10 +459,7 @@ test('six simultaneous ordinary requests perform one real refresh and all resolv
   })
   expect(result.passed).toBe(6)
   expect(refreshes).toBe(1)
-  expect(await cacheState(page)).toMatchObject({
-    token: true,
-    queued: 0
-  })
+  expect(await cacheState(page)).toMatchObject({ token: true })
 })
 test('revoked session refresh rejects all waiting requests and drains refresh queue', async ({
   browser
@@ -492,10 +485,7 @@ test('revoked session refresh rejects all waiting requests and drains refresh qu
   })
   expect(result.rejected).toBe(6)
   expect(refreshes).toBe(1)
-  expect(await cacheState(page)).toMatchObject({
-    token: false,
-    queued: 0
-  })
+  expect(await cacheState(page)).toMatchObject({ token: false })
 })
 test('logout followed by protected request yields 401 and clears session to login', async ({
   browser
@@ -508,9 +498,7 @@ test('logout followed by protected request yields 401 and clears session to logi
     status: 401,
     category: 'UNAUTHENTICATED'
   })
-  await expect
-    .poll(() => cacheState(page))
-    .toMatchObject({ token: false, queued: 0 })
+  await expect.poll(() => cacheState(page)).toMatchObject({ token: false })
   await expect
     .poll(async () => (await cacheState(page)).hash)
     .toContain('login')
@@ -649,10 +637,7 @@ test('naturally expired ordinary JWT refreshes inside the remaining server sessi
     agedToken
   )
   expect(rotated).toBe(true)
-  expect(await cacheState(page)).toMatchObject({
-    token: true,
-    queued: 0
-  })
+  expect(await cacheState(page)).toMatchObject({ token: true })
 })
 
 test('actual login form wrong password presents one error and releases loading', async ({
@@ -761,7 +746,9 @@ test('two tabs sharing login storage finish simultaneous refresh without strande
       await import('/src/config/axios/index.ts')
       await import('/src/hooks/web/useCache.ts')
     })
+  let refreshes = 0
   await ctx.route('**/login/refresh*', async (route) => {
+    refreshes++
     await new Promise((resolve) => setTimeout(resolve, 450))
     await route.continue()
   })
@@ -788,7 +775,8 @@ test('two tabs sharing login storage finish simultaneous refresh without strande
   ])
   const states = await Promise.all([cacheState(page), cacheState(second)])
   expect(completed, JSON.stringify(states)).toEqual([4, 4])
-  expect(states.every((state) => state.queued === 0 && state.token)).toBe(true)
+  expect(refreshes).toBe(1)
+  expect(states.every((state) => state.token)).toBe(true)
 })
 
 test('custom roles enforce read/manage/revoke and cross-organization isolation', async ({
@@ -1037,10 +1025,7 @@ test('complete server session TTL expires before JWT and clears both tabs', asyn
     })
   expect(refreshes).toBe(0)
   for (const tab of [page, second]) {
-    expect(await cacheState(tab)).toMatchObject({
-      token: false,
-      queued: 0
-    })
+    expect(await cacheState(tab)).toMatchObject({ token: false })
     await expect
       .poll(async () => (await cacheState(tab)).hash)
       .toContain('login')

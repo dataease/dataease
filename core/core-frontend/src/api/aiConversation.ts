@@ -1,3 +1,6 @@
+import { original, renewed, snapshot } from '@/config/axios/session'
+import { settleFailure } from '@/config/axios/refreshCoordinator'
+import { isRequestError } from '@/config/axios/error'
 import request from '@/config/axios'
 import type { VisualizationOpen, VisualizationRead } from '@/api/aiVisualization'
 import type { AuthoringPlan } from '@/api/visualization/authoringTypes'
@@ -255,20 +258,59 @@ export const startConversationExecution = (
       handleErrorLocally: true
     })
   )
+
+// Only recovery reads can be repeated. Subscription challenges belong to one socket.
+async function recoveryRead<T>(signal: AbortSignal, read: () => Promise<T>) {
+  try {
+    return await read()
+  } catch (error) {
+    if (signal.aborted) throw error
+    const retry = await obsoleteAuthentication(error, signal)
+    signal.throwIfAborted()
+    if (!retry) throw error
+    return read()
+  }
+}
+export async function obsoleteAuthentication(error: unknown, signal: AbortSignal) {
+  if (!isRequestError(error) || signal.aborted) return false
+  const source = original(error.config)
+  const reason =
+    error.response?.headers?.['x-de-error-reason'] || ('category' in error && error.category)
+  const legacy =
+    error.response?.status === 200 && 'code' in error && error.code === 80001 && !reason
+  if (
+    !source?.token ||
+    (!legacy &&
+      (error.response?.status !== 401 ||
+        !(reason === 'UNAUTHENTICATED' || error.response.headers?.['de-gateway-flag'])))
+  )
+    return false
+  if ('messageKey' in error && error.messageKey === 'i18n_ai_scope_changed') return false
+  try {
+    await settleFailure(source, undefined, signal)
+    return !signal.aborted && renewed(source, snapshot())
+  } catch {
+    // Preserve the original authentication failure when coordination storage is unavailable.
+    return false
+  }
+}
 export const getConversationEvents = (
   id: string,
   execution: string,
   after: number,
   signal: AbortSignal
 ) =>
-  data<AiConversationEvents>(
-    request.get({
-      url: `/ai/conversations/${id}/executions/${execution}/events`,
-      params: { after },
-      signal,
-      handleErrorLocally: true
-    })
+  recoveryRead(signal, () =>
+    data<AiConversationEvents>(
+      request.get({
+        url: `/ai/conversations/${id}/executions/${execution}/events`,
+        params: { after },
+        signal,
+        handleErrorLocally: true
+      })
+    )
   )
+
 export const getConversationToolDetail = (
   id: string,
   execution: string,
@@ -283,12 +325,14 @@ export const getConversationToolDetail = (
     })
   )
 export const checkEditorSession = (session: AiConversationSession, signal: AbortSignal) =>
-  request.get({
-    url: `/ai/conversations/${session.sessionId}/status`,
-    params: { editorId: session.editorId },
-    signal,
-    handleErrorLocally: true
-  })
+  recoveryRead(signal, () =>
+    request.get({
+      url: `/ai/conversations/${session.sessionId}/status`,
+      params: { editorId: session.editorId },
+      signal,
+      handleErrorLocally: true
+    })
+  )
 
 export const bindEditorSubscription = (
   session: AiConversationSession,

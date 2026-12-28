@@ -48,7 +48,9 @@ import Oauth2 from './Oauth2.vue'
 import Saml2 from './Saml2.vue'
 import Cas from './Cas.vue'
 import QrTab from './QrTab.vue'
+import { isCancel } from 'axios'
 import request from '@/config/axios'
+import { epoch } from '@/config/axios/session'
 import { useCache } from '@/hooks/web/useCache'
 import router from '@/router'
 import { loginReturnPath } from '@/utils/loginRedirect'
@@ -90,9 +92,12 @@ const state = reactive({
   } as MfaData
 })
 const emits = defineEmits(['switchTab', 'autoCallback', 'mfa-start'])
+const showLoginForm = () => emits('autoCallback', { preheat: false, activeName: 'simple' })
 const init = cb => {
+  const source = epoch()
   queryCategoryStatus()
     .then(res => {
+      if (source !== epoch()) return showLoginForm()
       if (res['data']) {
         const list: any[] = res['data'] as any[]
         list.forEach(item => {
@@ -110,7 +115,8 @@ const init = cb => {
         window.location.reload()
       }
     })
-    .catch(() => {
+    .catch(error => {
+      if (source !== epoch() || isCancel(error)) return showLoginForm()
       if (!wsCache.get('oidc-error')) {
         wsCache.set('oidc-error', 1)
         window.location.reload()
@@ -182,8 +188,10 @@ const switcherCategory = (param: Categoryparam) => {
 }
 
 const platformLogin = (origin: number, exchange?: Oauth2Exchange) => {
+  const source = epoch()
   platformLoginApi(origin, userStore.getToken, exchange)
     .then(res => {
+      if (source !== epoch()) return showLoginForm()
       const mfa = res.data?.mfa
       if (mfa?.enabled) {
         mfa['origin'] = origin
@@ -209,14 +217,18 @@ const platformLogin = (origin: number, exchange?: Oauth2Exchange) => {
       }
     })
     .catch((e: any) => {
+      if (source !== epoch() || isCancel(e)) return showLoginForm()
       if (origin !== 9) userStore.setToken('')
+      const failedSession = epoch()
       if (isLarkPlatform()) {
         setTimeout(() => {
+          if (failedSession !== epoch()) return showLoginForm()
           window.location.href =
             window.location.origin + window.location.pathname + window.location.hash
         }, 2000)
       } else {
         setTimeout(() => {
+          if (failedSession !== epoch()) return showLoginForm()
           if (origin !== 9) logoutHandler(true, true)
           platformLoginMsg.value = e?.message || e
         }, 1500)
@@ -229,26 +241,21 @@ const queryCategoryStatus = () => {
   return request.get({ url })
 }
 
-const wecomToken = async () => {
+const exchangePlatformLogin = async (origin: number) => {
+  const source = epoch()
   const code = getQueryString('code')
   const state = getQueryString('state')
-  if (!code || !state) {
-    return null
+  if (code && state) {
+    try {
+      const res = await platformTokenApi(origin, { code, state })
+      if (source !== epoch()) return showLoginForm()
+      userStore.setToken(res.data)
+    } catch (error) {
+      if (source !== epoch() || isCancel(error)) return showLoginForm()
+      throw error
+    }
   }
-  const res = await platformTokenApi(6, { code, state })
-  userStore.setToken(res.data)
-  return res.data
-}
-
-const larkToken = async () => {
-  const code = getQueryString('code')
-  const state = getQueryString('state')
-  if (!code || !state) {
-    return null
-  }
-  const res = await platformTokenApi(4, { code, state })
-  userStore.setToken(res.data)
-  return res.data
+  platformLogin(origin)
 }
 
 const saml2Token = cb => {
@@ -261,38 +268,22 @@ const saml2Token = cb => {
 }
 
 const oauth2Token = () => {
+  const source = epoch()
   const state = getQueryString('state') || ''
   const code = getQueryString(oauth2CodeKey(state))
   exchangeOauth2Token(code, state)
-    .then(exchange => platformLogin(9, exchange))
-    .catch(() => {
+    .then(exchange => {
+      if (source !== epoch()) return showLoginForm()
+      platformLogin(9, exchange)
+    })
+    .catch(error => {
+      if (source !== epoch() || isCancel(error)) return showLoginForm()
       setTimeout(() => {
+        if (source !== epoch()) return showLoginForm()
         window.location.href =
           window.location.origin + window.location.pathname + window.location.hash
       }, 2000)
     })
-}
-
-const larksuiteToken = async () => {
-  const code = getQueryString('code')
-  const state = getQueryString('state')
-  if (!code || !state) {
-    return null
-  }
-  const res = await platformTokenApi(7, { code, state })
-  userStore.setToken(res.data)
-  return res.data
-}
-
-const dingtalkToken = async () => {
-  const code = getQueryString('code')
-  const state = getQueryString('state')
-  if (!code || !state) {
-    return null
-  }
-  const res = await platformTokenApi(5, { code, state })
-  userStore.setToken(res.data)
-  return res.data
 }
 
 const callBackType = () => {
@@ -336,7 +327,6 @@ const auto2Platform = async () => {
 }
 
 const bindingCallback = bindingCallbackState()
-const showLoginForm = () => emits('autoCallback', { preheat: false, activeName: 'simple' })
 onMounted(() => {
   if (bindingCallback) return
   const failedBinding = consumeBindingFailure()
@@ -349,17 +339,13 @@ onMounted(() => {
     } else if (window.location.pathname.includes('/oidcbi/')) {
       platformLogin(2)
     } else if (state?.includes('dingtalk')) {
-      await dingtalkToken()
-      platformLogin(5)
+      await exchangePlatformLogin(5)
     } else if (state?.includes('larksuite')) {
-      await larksuiteToken()
-      platformLogin(7)
+      await exchangePlatformLogin(7)
     } else if (state?.includes('wecom')) {
-      await wecomToken()
-      platformLogin(6)
+      await exchangePlatformLogin(6)
     } else if (state?.includes('lark')) {
-      await larkToken()
-      platformLogin(4)
+      await exchangePlatformLogin(4)
     } else if (state?.includes('oauth2')) {
       oauth2Token()
     } else if (state?.includes('saml2')) {

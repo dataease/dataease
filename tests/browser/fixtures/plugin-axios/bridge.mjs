@@ -1,6 +1,8 @@
 export const useEmbedded = () => window.fixture.embedded;
 export const useLinkStoreWithOut = () => ({
-  getLinkToken: window.fixture.link,
+  get getLinkToken() {
+    return window.fixture.link;
+  },
 });
 export const useCache = () => ({
   wsCache: { get: (key) => window.fixture.cache[key] },

@@ -49,7 +49,9 @@ import btn_oidc from '@/assets/svg/btn_oidc.svg'
 import logo_oauth from "@/assets/svg/logo_oauth.svg";
 import { Icon } from '@/components/icon-custom'
 import { LoginCategory } from './PlatformClient'
+import { isCancel } from 'axios'
 import request from '@/config/axios'
+import { epoch } from '@/config/axios/session'
 import { useCache } from '@/hooks/web/useCache'
 import { getQueryString } from '@/utils/utils'
 import { useUserStoreWithOut } from '@/store/modules/user'
@@ -133,51 +135,72 @@ const queryCategoryStatus = () => {
   const url = `/setting/authentication/status`
   return request.get({ url })
 }
-const init = (cb) => {
-  queryCategoryStatus().then(res => {
-    if (res['data']) {
-      const list: any[] = res['data'] as any[]
-      list.forEach(item => {
-        loginCategory.value[item.name] = item.enable
-        if (item.enable) {
-          anyEnable.value = true
-        }
-      })
-    }
-    if (res?.code === 0) {
-      wsCache.delete('oidc-error')
-      cb && cb()
-    } else if (!wsCache.get('oidc-error')) {
-      wsCache.set('oidc-error', 1)
-      window.location.reload()
-    }
-  }).catch(() => {
-    if (!wsCache.get('oidc-error')) {
-      wsCache.set('oidc-error', 1)
-      window.location.reload()
-    }
+const showLoginForm = () => {
+  document.querySelectorAll<HTMLElement>('.platform-login-mask').forEach(mask => {
+    mask.style.display = 'none'
   })
+}
+const init = cb => {
+  const source = epoch()
+  queryCategoryStatus()
+    .then(res => {
+      if (source !== epoch()) return showLoginForm()
+      if (res['data']) {
+        const list: any[] = res['data'] as any[]
+        list.forEach(item => {
+          loginCategory.value[item.name] = item.enable
+          if (item.enable) {
+            anyEnable.value = true
+          }
+        })
+      }
+      if (res?.code === 0) {
+        wsCache.delete('oidc-error')
+        cb && cb()
+      } else if (!wsCache.get('oidc-error')) {
+        wsCache.set('oidc-error', 1)
+        window.location.reload()
+      }
+    })
+    .catch(error => {
+      if (source !== epoch() || isCancel(error)) return showLoginForm()
+      if (!wsCache.get('oidc-error')) {
+        wsCache.set('oidc-error', 1)
+        window.location.reload()
+      }
+    })
 }
 const callBackType = () => {
   return getQueryString('state')
 }
 const oauth2Token = () => {
+  const source = epoch()
   const state = getQueryString('state') || ''
   const code = getQueryString(oauth2CodeKey(state))
   exchangeOauth2Token(code, state)
-    .then(exchange => platformLogin(9, exchange))
-    .catch(retryOauth2Login)
+    .then(exchange => {
+      if (source !== epoch()) return showLoginForm()
+      platformLogin(9, exchange)
+    })
+    .catch(error => {
+      if (source !== epoch() || isCancel(error)) return showLoginForm()
+      retryOauth2Login()
+    })
 }
 
 const retryOauth2Login = () => {
+  const source = epoch()
   setTimeout(() => {
+    if (source !== epoch()) return showLoginForm()
     window.location.href = window.location.origin + window.location.pathname + window.location.hash
   }, 2000)
 }
 
 const platformLogin = (origin: number, exchange?: Oauth2Exchange) => {
+  const source = epoch()
   platformLoginApi(origin, userStore.getToken, exchange)
     .then(res => {
+      if (source !== epoch()) return showLoginForm()
       const mfa = res.data?.mfa
       if (mfa?.enabled) {
         mfa['origin'] = origin
@@ -190,7 +213,8 @@ const platformLogin = (origin: number, exchange?: Oauth2Exchange) => {
       userStore.setTime(Date.now())
       emits('toMain')
     })
-    .catch(() => {
+    .catch(error => {
+      if (source !== epoch() || isCancel(error)) return showLoginForm()
       if (origin === 9) return retryOauth2Login()
       userStore.setToken('')
     })
@@ -206,10 +230,7 @@ onMounted(() => {
     } else if (state?.includes('oauth2')) {
       oauth2Token()
     } else {
-      const domArray = document.getElementsByClassName('platform-login-mask')
-      for (let index = 0; index < domArray.length; index++) {
-        domArray[index].style.display = 'none'
-      }
+      showLoginForm()
     }
   })
 })
