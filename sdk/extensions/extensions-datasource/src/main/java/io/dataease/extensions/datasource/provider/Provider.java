@@ -269,7 +269,10 @@ public abstract class Provider {
 
         if (!fieldsDialect.isEmpty()) {
             for (Map.Entry<String, String> ele : fieldsDialect.entrySet()) {
-                s = s.replaceAll(SqlPlaceholderConstants.KEYWORD_PREFIX_REGEX + ele.getKey() + SqlPlaceholderConstants.KEYWORD_SUFFIX_REGEX, Matcher.quoteReplacement(ele.getValue()));
+                String fieldRegex = SqlPlaceholderConstants.KEYWORD_PREFIX_REGEX
+                        + Pattern.quote(ele.getKey())
+                        + SqlPlaceholderConstants.KEYWORD_SUFFIX_REGEX;
+                s = s.replaceAll(fieldRegex, Matcher.quoteReplacement(ele.getValue()));
             }
         }
         return s;
