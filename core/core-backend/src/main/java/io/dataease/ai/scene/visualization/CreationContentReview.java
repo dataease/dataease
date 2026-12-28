@@ -97,6 +97,27 @@ final class CreationContentReview {
         if (!issues.isEmpty()) throw new InvalidAnswer(String.join(" ", issues));
     }
 
+    // Unlike a style suggestion, an impossible intersection remains invalid after a corrective reply.
+    static boolean conflictingPeriods(List<Filter> filters) {
+        var periods = new HashMap<List<String>, String>();
+        for (var filter : filters) {
+            String grain = filter.periodGranularity();
+            if (grain == null) continue;
+            var period = filter.values().getFirst();
+            var existing = periods.putIfAbsent(List.of(filter.fieldId(), grain), period);
+            if (existing != null && !period.equals(existing)) return true;
+        }
+        return false;
+    }
+
+    static void checkPeriods(List<Chart> charts) {
+        for (var chart : charts) {
+            if (chart.filters() != null && conflictingPeriods(chart.filters()))
+                throw new InvalidAnswer("同一日期字段上互斥的 period 经过且运算会导致空图。最近两期变化分析使用一条连续时间轴，"
+                        + "不要同时绑定本期和上期。仅在作者明确要求固定日历范围时才限制图表日期。");
+        }
+    }
+
     // A first draft has no previous selection to inherit. Different invented values
     // across charts can bypass an identical-page-filter check and silently produce zeroes.
     static void checkNewFilters(List<Chart> charts, String request) {

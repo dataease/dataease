@@ -12,7 +12,7 @@ export interface TaskRun {
   followUps: SpecialistStep[]
 }
 
-const order: AuthoringTaskStep[] = [
+const supported = new Set<AuthoringTaskStep>([
   'sources',
   'create',
   'compose',
@@ -21,10 +21,10 @@ const order: AuthoringTaskStep[] = [
   'style',
   'arrange',
   'check'
-]
+])
 
-// Only dispatch stages supported by this editor. No tool name or execution order from a model
-// is ever evaluated. The service independently validates the plan and every tool's resource scope.
+// The server compiles operations and their dependencies. The editor verifies that the
+// sequence can execute locally and never dispatches a model-provided tool name.
 export function startTasks(route: AuthoringRoute, invalid: () => never): TaskRun | undefined {
   const plan = route.taskPlan
   if (!plan) return
@@ -43,7 +43,11 @@ export function startTasks(route: AuthoringRoute, invalid: () => never): TaskRun
       if (i === 0) return dependsOn.length !== 0
       const previous = steps[i - 1].kind
       return (
-        order.indexOf(kind) <= order.indexOf(previous) ||
+        !supported.has(kind) ||
+        steps.slice(0, i).some(step => step.kind === kind) ||
+        previous === 'check' ||
+        (previous === 'arrange' && kind !== 'check') ||
+        (i !== 1 && (kind === 'create' || kind === 'compose')) ||
         dependsOn.length !== 1 ||
         dependsOn[0] !== previous
       )
@@ -67,6 +71,12 @@ export function startTasks(route: AuthoringRoute, invalid: () => never): TaskRun
     active: first === 'create' ? undefined : first,
     followUps
   }
+}
+
+export function canStyleReadings(route?: AuthoringRoute) {
+  // A create step already owns data, queries and layout. A redundant task wrapper
+  // must not disable labels. Never overwrite an explicit styling step.
+  return !route?.taskPlan?.operations.includes('style')
 }
 
 // Each step works on an isolated copy. Preserve the original creation keys, deletions and

@@ -40,6 +40,7 @@ export interface VisualizationDialogueTurn {
   proof: AuthoringProof
   state: 'pending' | 'applied' | 'previous'
   targetIds?: string[]
+  currentSnapshot?: boolean
 }
 
 export interface VisualizationOpen {

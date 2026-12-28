@@ -62,7 +62,8 @@ public class AiVisualizationReadScene implements AiConversationScene {
     private record Scope(VisualizationCatalog.Snapshot columns, String rowPolicy) { }
     private record State(String type, String resourceVersion, Map<String, Scope> scopes, List<Source> candidates,
                          String evidence, int skipped, Locale locale) implements SceneState { }
-    public record Analysis(String instruction, String input, Function<String, AiConversationDtos.Result> finish) { }
+    public record Analysis(String instruction, String input, Function<String, AiConversationDtos.Result> finish,
+                           AiConversationDtos.Result verified, boolean missingPeriods) { }
     @Override public String code() { return "visualization-read"; }
     @Override public SharedPrompt sharedPrompt() { return SharedPrompt.VISUALIZATION; }
     @Override public List<Resource> resources() { return List.of(); }
@@ -153,6 +154,7 @@ public class AiVisualizationReadScene implements AiConversationScene {
             var contributions = new ArrayList<CrossChartAnalysis.Contribution>();
             var unverified = new ArrayList<String>();
             CrossChartAnalysis.Interval bounds = null;
+            String verified = null;
             var timeline = plan.sources().getFirst();
             for (var source : plan.sources()) {
                 active.run();
@@ -161,18 +163,24 @@ public class AiVisualizationReadScene implements AiConversationScene {
                 if (plan.comparing() && source != timeline) {
                     CrossChartAnalysis.Contribution grouped = null;
                     if (bounds != null) {
-                        var period = json.convertValue(timeline.dimension(), ChartViewFieldDTO.class);
-                        view.setXAxis(new ArrayList<>(List.of(period, view.getXAxis().getFirst())));
+                        if (!source.series()) {
+                            var period = json.convertValue(timeline.dimension(), ChartViewFieldDTO.class);
+                            view.setXAxis(new ArrayList<>(List.of(period, view.getXAxis().getFirst())));
+                        }
                         var points = points(calculate(view));
                         grouped = CrossChartAnalysis.breakdown(timeline, source, bounds, points, locale);
                     }
-                    if (grouped == null) unverified.add(clip(source.dimension().getName()));
+                    if (grouped == null) unverified.add(clip(source.category().getName()));
                     else contributions.add(grouped);
                 } else {
                     var data = calculate(view);
                     var result = evidence(view, data);
                     if (result != null) results.add(result);
-                    if (plan.comparing()) bounds = CrossChartAnalysis.interval(timeline, points(data), plan.periods());
+                    if (plan.comparing()) {
+                        var periods = CrossChartAnalysis.observations(timeline, points(data));
+                        bounds = CrossChartAnalysis.interval(timeline, periods, plan.periods());
+                        verified = CrossChartAnalysis.describe(timeline, periods, plan.periods(), bounds, locale);
+                    }
                 }
             }
             active.run();
@@ -189,13 +197,16 @@ public class AiVisualizationReadScene implements AiConversationScene {
             }
             String input = serialize(Map.of("verifiedNativeResults", facts, "request", question));
             String instructions = INSTRUCTIONS + "\n" + AiPromptResources.section("conversation.md", "editorLocale").formatted(locale.toLanguageTag());
-            return new Analysis(instructions, input, answer -> {
-                StringBuilder details = new StringBuilder(summary(answer));
+            boolean incomplete = plan.comparing() && bounds == null;
+            Function<String, AiConversationDtos.Result> render = heading -> {
+                StringBuilder details = new StringBuilder(heading);
                 for (var contribution : contributions) details.append("\n\n").append(contribution.details());
-                if (!unverified.isEmpty()) details.append("\n").append(Translator.getForLocale(locale,
+                if (!incomplete && !unverified.isEmpty()) details.append("\n").append(Translator.getForLocale(locale,
                         "i18n_ai_visualization_unverified_groups", String.join(" / ", unverified)));
                 return explanation(context, details.toString(), skipped, editorId, draftVersion, locale);
-            });
+            };
+            return new Analysis(instructions, input, answer -> render.apply(summary(answer)),
+                    verified == null ? null : render.apply(verified), incomplete);
         } finally {
             pendingQueries.release();
         }
@@ -343,20 +354,23 @@ public class AiVisualizationReadScene implements AiConversationScene {
     static String timeBucket(ChartViewFieldDTO axis, JsonNode dimensions) {
         if (axis == null || !Objects.equals(axis.getDeType(), 1) || dimensions.size() != 1
                 || !String.valueOf(axis.getId()).equals(dimensions.path(0).path("id").asText())) return null;
-        String label = dimensions.path(0).path("value").asText("");
-        return validPeriod(axis, label) ? label : null;
+        return canonicalPeriod(axis, dimensions.path(0).path("value").asText(""));
     }
 
-    static boolean validPeriod(ChartViewFieldDTO axis, String label) {
-        if (label.length() > 16) return false;
-        String pattern = switch (Objects.toString(axis.getDateStyle(), "")) {
-            case "y" -> "[0-9]{4}";
-            case "y_M" -> "[0-9]{4}-(0[1-9]|1[0-2])";
-            case "y_Q" -> "[0-9]{4}-?Q[1-4]";
-            case "y_W" -> "[0-9]{4}-?W(0[1-9]|[1-4][0-9]|5[0-3])";
-            default -> null;
+    // Normalize both the native keys and the planner's explicit bounds before sorting,
+    // matching or deduplicating. Only unambiguous ISO weeks may cross a year boundary.
+    static String canonicalPeriod(ChartViewFieldDTO axis, String value) {
+        if (value == null || value.length() > 16) return null;
+        String grain = Objects.toString(axis.getDateStyle(), "");
+        String key = CreationComparison.period(value, grain);
+        boolean valid = switch (grain) {
+            case "y" -> key.matches("[0-9]{4}");
+            case "y_M" -> key.matches("[0-9]{4}-(0[1-9]|1[0-2])");
+            case "y_Q" -> key.matches("[0-9]{4}-Q[1-4]");
+            case "y_W" -> CreationComparison.previous(key, grain, false) != null;
+            default -> false;
         };
-        return pattern != null && label.matches(pattern);
+        return valid ? key : null;
     }
 
     static Map<String, Object> metric(ChartViewFieldDTO axis) {

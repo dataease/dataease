@@ -40,6 +40,7 @@ export interface AuthoringRoute {
     | 'compose'
     | 'style'
     | 'data'
+    | 'chart'
     | 'derive'
     | 'filters'
     | 'interactions'
@@ -520,6 +521,51 @@ export interface Illustration {
   generated: boolean
   choices: DesignAsset[]
 }
+export interface AuthoringAnalysis {
+  reused?: boolean
+  elapsedMillis: number
+  queries: number
+  skipped: number
+  sources: {
+    dataset: string
+    filters: { name: string; operator: string; values: string[] }[]
+    rows: string | null
+    fields: { name: string; missing: string | null; distinctValues: string | null }[]
+    metrics: { name: string; aggregation: string; value: string; unit: string }[]
+    leaders: {
+      dimension: string
+      member: string
+      metric: string
+      value: string
+      unit: string
+      share: string | null
+      tied: boolean
+    }[]
+    timeField: string | null
+    earliest: string | null
+    latest: string | null
+    change: {
+      metric: string
+      unit: string
+      from: string
+      to: string
+      before: string
+      after: string
+      difference: string
+      percent: string | null
+      contributions: {
+        dimension: string
+        member: string
+        before: string | null
+        after: string | null
+        difference: string
+        share: string | null
+      }[]
+    } | null
+    limitations: string[]
+  }[]
+}
+
 export interface AuthoringPlan {
   illustration?: Illustration
   design?: PageDesign

@@ -72,6 +72,8 @@
   {"action":"remove","layer":"L0","delivery":"preview"}，替换为实际图层键。
   删除对象在下一步核对，不填 target、specialist 或 tasks。保留其他内容、先预览都不增加任务。
 - add 新增组件，包括单图、单独添加查询栏或仅需单张图回答的问题。
+  如果只新增一张基础图表或指标卡，优先 {"action":"add","specialist":"chart","layer":"L0","delivery":"preview"}。
+  可同时指定指标、维度、时间、图内过滤和统计口径。要求素材、摆放、联动、非标准图型、原生属性、多图或继续修改待确认提案时，保留原来的完整流程。
   新组件的标题、内容和配色由 add 完成。单独寻找或生成图片用 illustrate。仅新增并让原有组件腾出位置时，使用 action=add、rearrange=true，
   位置有要求时加 placementIntent=specified。保留旧内容无需再列 edit 或 style。
   仅需要可用的查询组件或筛选功能，不问新建还是追加。按本层实际状态决定。

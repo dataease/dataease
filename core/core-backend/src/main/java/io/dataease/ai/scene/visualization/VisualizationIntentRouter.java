@@ -22,7 +22,7 @@ final class VisualizationIntentRouter {
     private static final Set<String> ACTIONS = Set.of("create", "add", "modify", "layout", "check", "arrange");
     private static final Set<String> DELIVERIES = Set.of("preview", "apply", "chooseFields");
     private static final Map<String, String> SPECIALISTS = Map.of(
-            "style", "layout", "filters", "layout", "interactions", "layout",
+            "chart", "add", "style", "layout", "filters", "layout", "interactions", "layout",
             "mobile", "layout", "rebind", "layout", "data", "add", "derive", "add", "compose", "layout");
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
@@ -291,6 +291,8 @@ final class VisualizationIntentRouter {
                         (remove || chartId != null || specialist != null || rearrange != null || review != null || "arrange".equals(action)))
                     delivery = "preview";
                 if (taskPlan != null && !"create".equals(action)) delivery = "preview";
+                if ("chart".equals(specialist) && (positioned || rearrange != null || review != null))
+                    specialist = null;
                 if (result.has("selectionQuote")) {
                     if (!"chooseFields".equals(delivery) || !quoted(result.get("selectionQuote"), open.purpose()))
                         throw new InvalidAnswer("默认用 apply 自动绑定可用筛选字段，要求先预览时用 preview。"

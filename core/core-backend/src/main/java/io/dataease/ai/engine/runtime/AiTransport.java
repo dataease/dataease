@@ -235,6 +235,7 @@ public class AiTransport {
             if (expired != null && !rejected) failure = cancellation.timeout(expired);
             error = failure instanceof AiErrors.Failure ? AiErrors.taskCode(failure) : connectionFailure(failure); throw failure;
         } finally {
+            if (usage != null) usage.end();
             clock.close();
             if (capture[0] != null && image != null) {
                 var metadata = json.createObjectNode().put("image", image.kind).put("content", "omitted");
@@ -690,10 +691,14 @@ public class AiTransport {
             var choice = streamChoice(event, usage, maxTokens, finished, signals);
             if (choice == null) continue;
             var chunk = choice.path("delta");
-            if (!streamText(chunk.path("reasoning")).isEmpty() || !streamText(chunk.path("reasoning_content")).isEmpty()) clock.progress();
+            if (!streamText(chunk.path("reasoning")).isEmpty() || !streamText(chunk.path("reasoning_content")).isEmpty()) {
+                usage.progress(false);
+                clock.progress();
+            }
             if (chunk.hasNonNull("content")) {
                 String content = chunk.path("content").asText();
                 if (!content.isEmpty()) {
+                    usage.progress(true);
                     clock.progress();
                     characters += content.length(); budget.generated(content.length());
                     if (characters > (maxTokens > 0 ? Math.min(262144L, maxTokens * 16L) : 262144L)) throw AiErrors.error("output_limit");

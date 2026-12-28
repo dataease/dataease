@@ -4,6 +4,7 @@ import { CanceledError } from 'axios'
 import { getData, type ChartQueryResult } from '@/api/chart'
 import type { QueryRequest } from '@/config/axios/queryScope'
 import type { Chart as G2Chart } from '@antv/g2'
+import { chartReadings } from './creationReading'
 import { measurePreview } from './measurePreview'
 import { chartDataLoaderKey, chartRenderedKey } from '@/hooks/web/useChartDataLoader'
 import { provideQueryScope } from '@/hooks/web/useQueryScope'
@@ -91,8 +92,18 @@ function bindingOf(view: ChartObj) {
   }
   if (attr?.label) {
     delete attr.label.fontSize
+    // Reading adjustments only change the native paint. Filters, axes, sorts and data identity stay in the key.
+    if (view.type === 'line' || view.type === 'bar-group') {
+      delete attr.label.show
+      delete attr.label.position
+      delete attr.label.color
+      delete attr.label.labelFormatter
+      delete attr.label.seriesLabelFormatter
+    }
     if (view.type === 'pie' || view.type === 'pie-donut') delete attr.label.fullDisplay
   }
+  if (attr?.basicStyle && ['pie', 'pie-donut', 'bar-group', 'line'].includes(view.type))
+    delete attr.basicStyle.colors
   if (attr?.indicator) {
     delete attr.indicator.fontSize
     delete attr.indicator.color
@@ -138,7 +149,14 @@ function notifyReady() {
           if (Array.isArray(rows) && !rows.length) box.metrics.empty = 1
         }
         if (boxes.length === root.children.length && boxes.length) measuredId = requestId
-        window.parent.postMessage({ type: previewRendered, requestId, boxes }, location.origin)
+        const readings =
+          scene.value && boxes.length
+            ? chartReadings(scene.value.canvas.canvasViewInfo, samples, boxes)
+            : undefined
+        window.parent.postMessage(
+          { type: previewRendered, requestId, boxes, readings },
+          location.origin
+        )
       })
   } else window.parent.postMessage({ type: previewRendered, requestId }, location.origin)
 }

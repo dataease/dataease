@@ -227,7 +227,20 @@ public final class AiConversationDtos {
                          @JsonInclude(JsonInclude.Include.NON_NULL) String candidateId,
                          @JsonInclude(JsonInclude.Include.NON_NULL) String sqlValidation,
                          @JsonInclude(JsonInclude.Include.NON_NULL) String sqlValidationReason,
-                         @JsonInclude(JsonInclude.Include.NON_NULL) AiVisualizationDtos.Plan visualization) {
+                         @JsonInclude(JsonInclude.Include.NON_NULL) AiVisualizationDtos.Plan visualization,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) AiVisualizationDtos.CreationAnalysis analysis) {
+        public Result(String type, String text, String sql, String resourceId, String resourceName,
+                      String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence,
+                      CalcFieldSuggestion calcField, String candidateId, String sqlValidation, String sqlValidationReason,
+                      AiVisualizationDtos.Plan visualization) {
+            this(type, text, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence, calcField,
+                    candidateId, sqlValidation, sqlValidationReason, visualization, null);
+        }
+        public Result withAnalysis(AiVisualizationDtos.Plan page, AiVisualizationDtos.CreationAnalysis report) {
+            return new Result(type, text, sql, resourceId, resourceName, resourceVersion, editorId, draftVersion, evidence,
+                    calcField, candidateId, sqlValidation, sqlValidationReason, page, report);
+        }
+
         public Result(String type, String text, String sql, String resourceId, String resourceName,
                       String resourceVersion, String editorId, String draftVersion, java.util.List<TableEvidence> evidence,
                       CalcFieldSuggestion calcField, AiVisualizationDtos.Plan visualization, String candidateId) {
@@ -272,7 +285,15 @@ public final class AiConversationDtos {
         }
         public Application(String contextVersion, String draftVersion) { this(contextVersion, draftVersion, null); }
     }
-    public record Metering(long elapsedMillis, Long inputTokens, Long outputTokens, String usageStatus) { }
+    /** One upstream request, including a provider retry. Reasoning is part of output, never added to it. */
+    public record ModelExchange(String stage, long elapsedMillis, Long firstResponseMillis, Long firstContentMillis,
+                                Integer inputTokens, Integer outputTokens, Integer reasoningTokens) { }
+    public record Metering(long elapsedMillis, Long inputTokens, Long outputTokens, String usageStatus,
+                           @JsonInclude(JsonInclude.Include.NON_EMPTY) java.util.List<ModelExchange> exchanges) {
+        public Metering(long elapsedMillis, Long inputTokens, Long outputTokens, String usageStatus) {
+            this(elapsedMillis, inputTokens, outputTokens, usageStatus, null);
+        }
+    }
     public record Events(String sessionId, String executionId, String contextVersion, String status, long cursor, java.util.List<Event> events, Result result,
                          String taskId, String attemptId, int attemptNumber, String sourceAttemptId, boolean retryEligible, RecoveryProgress recovery, Metering metering,
                          @JsonInclude(JsonInclude.Include.NON_EMPTY) java.util.List<Result> suggestions, Long acceptedAt, Long queueDeadline, Long startedAt, Long deadline,

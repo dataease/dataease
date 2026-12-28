@@ -319,7 +319,11 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             if (!permitsImage(ctx, expected)) return AiVisualizationDtos.ReviewAccess.textOnly();
             var owner = reviewScope(ctx, expected, resource, open);
             if (thumbnail != null) return reviewImages.stage(owner, execution, thumbnail);
-            return reviewImages.negotiate(owner, execution, () -> stream(ctx, prompt, 1), probe, json);
+            return reviewImages.negotiate(owner, execution, () -> {
+                var attempt = stream(ctx, prompt, 1);
+                attempt.recovery().usage().stage("vision");
+                return attempt;
+            }, probe, json);
         }
     }
 
@@ -383,7 +387,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         private Runnable verify;
         private final Runnable delivery;
         private AiTransport.Stream stream;
-        private boolean dataReviewed, delegated, closed;
+        private boolean exploring, dataReviewed, delegated, closed;
         private final ModelSnapshot model;
         private final AiRecovery recovery;
         private Streaming(Context context, Prompt prompt, AiConfigurationManage.Connection connection, CoreAiSetting settings, Runnable verify, Runnable delivery, ModelSnapshot model, Integer maxRequests) {
@@ -403,6 +407,25 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             start(null, context.deadline(), progress, delta, completed, failed);
         }
         public int inputLimit() { return settings.getMaxInputChars(); }
+
+        /** One optional preflight, sharing this execution's authorization, model, deadline and usage. */
+        public synchronized void explore(Prompt input, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
+                                         Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            if (connection == null || exploring || !"development-assistant".equals(context.feature()))
+                throw AiErrors.error("cancelled");
+            exploring = true;
+            startDelegate(input, deadline, progress, delta, completed, failed);
+        }
+
+        /** Re-authorize the enriched content request under the same admission ticket. */
+        public synchronized void resumePlan(Prompt input, Runnable progress, java.util.function.Consumer<String> delta,
+                                            Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            if (!exploring || connection == null || closed) throw AiErrors.error("cancelled");
+            connection = null;
+            prompt = null;
+            verify = null;
+            startDelegate(input, context.deadline(), progress, delta, completed, failed);
+        }
 
         // A visualization plan is consumed only after the complete JSON has arrived.
         public synchronized void startPlan(Runnable progress, java.util.function.Consumer<String> delta, Runnable completed,

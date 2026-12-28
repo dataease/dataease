@@ -10,6 +10,12 @@ import type { VisualizationContext } from '@/views/common/ai-visualization/useVi
 type ModelAction = VisualizationContext['action']
 type SpecialistAction = 'compose' | 'filters' | 'interactions' | 'style'
 const delegateStages = {
+  VISUALIZATION_ANALYSIS_PLAN: 'analysisPlan',
+  VISUALIZATION_PROFILING: 'profiling',
+  VISUALIZATION_REPLAN: 'replan',
+  VISUALIZATION_CONFIRM_INDICATORS: 'confirmIndicators',
+  VISUALIZATION_CONTRIBUTION: 'contribution',
+  VISUALIZATION_CONTENT: 'content',
   VISUALIZATION_DATA_REVIEW: 'dataReview',
   VISUALIZATION_LAYOUT: 'design',
   VISUALIZATION_DEFAULT_LAYOUT: 'fallback',
