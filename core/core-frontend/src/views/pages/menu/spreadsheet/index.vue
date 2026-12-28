@@ -17,6 +17,7 @@ import { SPREADSHEET_EVENTS } from '@/views/menu/spreadsheet/utils/events'
 import icon_add_outlined from '@/assets/svg/icon_add_outlined.svg'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_spreadsheet from '@/assets/svg/icon_spreadsheet.svg'
+import icon_spreadsheet_disabled from '@/assets/svg/icon_spreadsheet-disabled.svg'
 import icon_fileExcel_colorful from '@/assets/svg/icon_file-excel_colorful.svg'
 import icon_pc_fullscreen from '@/assets/svg/icon_pc_fullscreen.svg'
 import dvPreviewOuter from '@/assets/svg/dv-preview-outer.svg'
@@ -197,6 +198,10 @@ const getSpreadsheetStatus = (data: SpreadsheetTreeNode) =>
 const isSpreadsheetUnpublished = (data: SpreadsheetTreeNode) =>
   !!data.leaf && getSpreadsheetStatus(data) === SpreadsheetPublishStatus.Unpublished
 
+// 无权限或未发布的节点置灰，图标与文字使用同一禁用口径。
+const isSpreadsheetNodeDisabled = (data: SpreadsheetTreeNode) =>
+  !data.weight || isSpreadsheetUnpublished(data)
+
 const getSpreadsheetTree = () => {
   dtLoading.value = true
   let curSortType = sortList[Number(wsCache.get('TreeSort-backend')) ?? 1].value
@@ -233,7 +238,7 @@ const defaultProps = {
   children: 'children',
   label: 'name',
   // 文件夹没有发布状态，仅禁用未发布的电子表格叶子节点。
-  disabled: (data: SpreadsheetTreeNode) => !data.weight || isSpreadsheetUnpublished(data)
+  disabled: (data: SpreadsheetTreeNode) => isSpreadsheetNodeDisabled(data)
 }
 
 const sortList = [
@@ -965,14 +970,23 @@ onBeforeUnmount(() => {
               <span
                 class="custom-tree-node"
                 :class="{
-                  'node-disabled-custom': !data.weight || isSpreadsheetUnpublished(data)
+                  'node-disabled-custom': isSpreadsheetNodeDisabled(data)
                 }"
               >
                 <el-icon v-if="!data.leaf" style="font-size: 18px">
                   <Icon name="dv-folder"><dvFolder class="svg-icon" /></Icon>
                 </el-icon>
                 <el-icon v-if="data.leaf" style="font-size: 18px">
-                  <Icon name="icon_spreadsheet"><icon_spreadsheet class="svg-icon" /></Icon>
+                  <Icon name="icon_spreadsheet">
+                    <component
+                      :is="
+                        isSpreadsheetNodeDisabled(data)
+                          ? icon_spreadsheet_disabled
+                          : icon_spreadsheet
+                      "
+                      class="svg-icon"
+                    />
+                  </Icon>
                 </el-icon>
                 <el-tooltip
                   v-if="!data.weight"
