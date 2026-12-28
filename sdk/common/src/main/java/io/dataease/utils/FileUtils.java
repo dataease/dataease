@@ -10,6 +10,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.*;
 import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -154,16 +155,14 @@ public class FileUtils {
                 copyFolder(file.getAbsolutePath(), movePath);
             } else {
                 //如果是文件则复制文件
-                BufferedInputStream in = new BufferedInputStream(new FileInputStream(file));
-                BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(movePath));
-
-                byte[] b = new byte[1024];
-                int temp = 0;
-                while ((temp = in.read(b)) != -1) {
-                    out.write(b, 0, temp);
+                try (BufferedInputStream in = new BufferedInputStream(new FileInputStream(file));
+                     BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(movePath))) {
+                    byte[] b = new byte[1024];
+                    int temp = 0;
+                    while ((temp = in.read(b)) != -1) {
+                        out.write(b, 0, temp);
+                    }
                 }
-                out.close();
-                in.close();
             }
         }
     }
@@ -199,19 +198,13 @@ public class FileUtils {
     }
 
     public static String readJson(File file) {
-        String str = null;
-        try {
-            FileReader fileReader = new FileReader(file);
-            Reader reader = new InputStreamReader(new FileInputStream(file), "utf-8");
+        try (Reader reader = new FileReader(file, StandardCharsets.UTF_8)) {
             int ch = 0;
             StringBuffer sb = new StringBuffer();
             while ((ch = reader.read()) != -1) {
                 sb.append((char) ch);
             }
-            fileReader.close();
-            reader.close();
-            str = sb.toString();
-            return str;
+            return sb.toString();
         } catch (Exception e) {
             LogUtil.error(e);
             return null;
