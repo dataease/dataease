@@ -460,7 +460,7 @@ public class ExportCenterDownLoadManage {
         });
         } catch (Exception e) {
             LogUtil.error("Failed to enqueue data filling export task " + exportTarget.taskId(), e);
-            updateExportTask(exportTarget.taskId(), "FAILED", null, e.getMessage(), null, null);
+            markTaskFailedInNewTransaction(exportTarget.taskId(), e.getMessage());
         }
     }
 
@@ -505,7 +505,7 @@ public class ExportCenterDownLoadManage {
         });
         } catch (Exception e) {
             LogUtil.error("Failed to enqueue log export task " + exportTarget.taskId(), e);
-            updateExportTask(exportTarget.taskId(), "FAILED", null, e.getMessage(), null, null);
+            markTaskFailedInNewTransaction(exportTarget.taskId(), e.getMessage());
         }
     }
 
@@ -759,7 +759,7 @@ public class ExportCenterDownLoadManage {
         });
         } catch (Exception e) {
             LogUtil.error("Failed to enqueue dataset export task " + exportTarget.taskId(), e);
-            updateExportTask(exportTarget.taskId(), "FAILED", null, e.getMessage(), null, null);
+            markTaskFailedInNewTransaction(exportTarget.taskId(), e.getMessage());
         }
     }
 
@@ -899,7 +899,7 @@ public class ExportCenterDownLoadManage {
         });
         } catch (Exception e) {
             LogUtil.error("Failed to enqueue chart export task " + exportTarget.taskId(), e);
-            updateExportTask(exportTarget.taskId(), "FAILED", null, e.getMessage(), null, null);
+            markTaskFailedInNewTransaction(exportTarget.taskId(), e.getMessage());
         }
     }
 
@@ -910,6 +910,11 @@ public class ExportCenterDownLoadManage {
         } catch (Exception e) {
             LogUtil.warn("Failed to close workbook", e);
         }
+    }
+
+    private void markTaskFailedInNewTransaction(String taskId, String message) {
+        new TransactionTemplate(transactionManager).executeWithoutResult(tx ->
+            updateExportTask(taskId, "FAILED", null, message, null, null));
     }
 
     private void updateExportTask(String taskId, String exportStatus, String exportProgress, String msg, Double fileSize, String fileSizeUnit) {
