@@ -3,6 +3,7 @@ package io.dataease.job.schedule;
 import io.dataease.license.utils.LicenseUtil;
 import io.dataease.utils.CommonBeanFactory;
 import io.dataease.utils.LogUtil;
+import org.quartz.CronTrigger;
 import org.quartz.DisallowConcurrentExecution;
 import org.quartz.Job;
 import org.quartz.JobDataMap;
@@ -23,7 +24,11 @@ public class DeXpackDataSyncTaskScheduleJob implements Job {
 
     @Override
     public void execute(JobExecutionContext jobExecutionContext) throws JobExecutionException {
-        JobDataMap jobDataMap = jobExecutionContext.getJobDetail().getJobDataMap();
+        JobDataMap jobDataMap = new JobDataMap(jobExecutionContext.getJobDetail().getJobDataMap());
+        if (jobExecutionContext.getTrigger() instanceof CronTrigger) {
+            // 延迟执行仍按计划触发时间判断窗口，不修改持久化任务参数
+            jobDataMap.put("scheduledFireTime", jobExecutionContext.getScheduledFireTime().getTime());
+        }
         DeXpackDataSyncTaskExecutor deTaskExecutor = CommonBeanFactory.getBean(DeXpackDataSyncTaskExecutor.class);
         assert deTaskExecutor != null;
         try {

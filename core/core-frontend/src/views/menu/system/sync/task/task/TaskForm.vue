@@ -2,7 +2,7 @@
 import icon_close_outlined from '@/assets/svg/icon_close_outlined.svg'
 import icon_warning_colorful from '@/assets/svg/icon_warning_colorful.svg'
 import dvInfo from '@/assets/svg/dv-info.svg'
-import { computed, defineEmits, reactive, ref, watch } from 'vue'
+import { computed, defineEmits, reactive, ref, watch, watchEffect } from 'vue'
 import {
   addApi,
   findTaskInfoByIdApi,
@@ -18,6 +18,9 @@ import { ElIcon, ElMessage } from 'element-plus-secondary'
 import SourceForm from './SourceForm.vue'
 import TargetForm from './TargetForm.vue'
 import cron from 'cron-validate'
+import { previewCronNextTimes } from '@/api/datasource'
+import icon_time_outlined from '@/assets/svg/icon_time_outlined.svg'
+import icon_warning_filled from '@/assets/svg/icon_warning_filled.svg'
 import { Icon } from '@/components/icon-custom'
 import dayjs from 'dayjs'
 import { deepCopy } from '@/utils/utils'
@@ -220,6 +223,56 @@ const options = [
   { value: 'h', label: t('sync_task.hour') }
 ]
 
+const validateCron = (value: string) =>
+  cron(value, {
+    preset: 'npm-cron-schedule',
+    override: {
+      useSeconds: true,
+      useBlankDay: true,
+      useLastDayOfWeek: true,
+      useLastDayOfMonth: true,
+      useNearestWeekday: true,
+      useNthWeekdayOfMonth: true
+    }
+  })
+
+const cronPreview = ref('')
+const previewWarning = ref(false)
+
+watchEffect(onCleanup => {
+  cronPreview.value = ''
+  if (!taskFormVisible.value || activeStep.value !== 0 || formLoading.value) return
+  const { schedulerType, schedulerConf, startTimeString, stopTimeString } = formState.value
+  if (schedulerType !== 'CRON' || !schedulerConf || !startTimeString) return
+  const startTime = dayjs(startTimeString).valueOf()
+  const endTime = stopTimeString ? dayjs(stopTimeString).valueOf() : undefined
+  if (!Number.isFinite(startTime) || !validateCron(schedulerConf).isValid()) return
+  if (endTime !== undefined && (!Number.isFinite(endTime) || endTime <= startTime)) return
+
+  // 修改配置或关闭表单后忽略旧响应，预览结果不参与保存校验
+  let expired = false
+  const timer = window.setTimeout(async () => {
+    const times = await previewCronNextTimes({ cron: schedulerConf, startTime, endTime }).catch(
+      () => undefined
+    )
+    if (expired) return
+    previewWarning.value = true
+    if (!Array.isArray(times) || (times.length && !Number.isFinite(Number(times[0])))) {
+      cronPreview.value = t('sync_task.cron_preview_failed')
+    } else if (!times.length) {
+      cronPreview.value = t('sync_task.cron_no_schedule')
+    } else {
+      previewWarning.value = false
+      const time = dayjs(Number(times[0])).format('YYYY-MM-DD HH:mm:ss')
+      cronPreview.value = t('sync_task.cron_next_run', { time })
+    }
+  }, 350)
+  onCleanup(() => {
+    expired = true
+    window.clearTimeout(timer)
+  })
+})
+
 /**
  * 表单验证
  */
@@ -248,17 +301,7 @@ const rules = reactive({
     {
       validator: (rule: any, value: any, callback: any) => {
         if (formState.value.schedulerType === 'CRON') {
-          const cronResult = cron(value, {
-            preset: 'npm-cron-schedule',
-            override: {
-              useSeconds: true,
-              useBlankDay: true,
-              useLastDayOfWeek: true,
-              useLastDayOfMonth: true,
-              useNearestWeekday: true,
-              useNthWeekdayOfMonth: true
-            }
-          })
+          const cronResult = validateCron(value)
           if (!cronResult.isValid()) {
             console.log(cronResult.getError())
             callback(new Error(t('sync_task.please_cron') + cronResult.getError()))
@@ -774,6 +817,24 @@ defineExpose({ taskFormVisible })
                         :placeholder="t('sync_task.cron_expression')"
                       />
                     </el-form-item>
+                    <div
+                      v-if="cronPreview"
+                      class="cron-preview"
+                      :class="{ warning: previewWarning }"
+                      role="status"
+                    >
+                      <el-icon v-if="previewWarning">
+                        <Icon name="icon_warning_filled">
+                          <icon_warning_filled class="svg-icon" />
+                        </Icon>
+                      </el-icon>
+                      <el-icon v-else>
+                        <Icon name="icon_time_outlined">
+                          <icon_time_outlined class="svg-icon" />
+                        </Icon>
+                      </el-icon>
+                      {{ cronPreview }}
+                    </div>
                   </div>
                   <div v-if="formState.schedulerType === 'FIX_RATE'">
                     <el-form-item prop="schedulerOption.interval">
@@ -1189,6 +1250,20 @@ defineExpose({ taskFormVisible })
           .scheduler {
             border-radius: 4px;
             margin-bottom: 20px;
+
+            .cron-preview {
+              display: flex;
+              align-items: center;
+              gap: 6px;
+              margin: -10px 0 16px;
+              font-size: 12px;
+              line-height: 18px;
+              color: var(--ed-text-color-secondary);
+
+              &.warning {
+                color: var(--ed-color-warning);
+              }
+            }
 
             .ds-task-form-inline {
               width: 100%;
