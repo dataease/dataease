@@ -101,9 +101,9 @@ public interface DatasourceApi {
     boolean perDelete(@PathVariable("datasourceId") Long datasourceId);
 
     @DePermit({"#p0.id+':manage'"})
-    @PostMapping("/delete")
+    @PostMapping("/deleteDs")
     @Operation(summary = "删除")
-    void delete(@RequestBody ResourceDeleteRequest request) throws DEException;
+    void deleteDs(@RequestBody ResourceDeleteRequest request) throws DEException;
 
     @DePermit({"#p0+':manage'"})
     @GetMapping("/get/{datasourceId}")

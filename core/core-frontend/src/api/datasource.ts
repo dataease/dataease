@@ -166,7 +166,7 @@ export const getDsTree = async (data = {}): Promise<IResponse> => {
 }
 
 export const deleteById = (data: { id: number; rootOrgNode?: boolean }) =>
-  request.post({ url: '/datasource/delete', data })
+  request.post({ url: '/datasource/deleteDs', data })
 
 export const getById = (id: number) => request.get({ url: '/datasource/get/' + id })
 

@@ -716,7 +716,7 @@ public class DatasourceServer implements DatasourceApi {
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     @DeLog(id = "#p0.id", ot = LogOT.DELETE, st = LogST.DATASOURCE)
     @Override
-    public void delete(ResourceDeleteRequest request) throws DEException {
+    public void deleteDs(ResourceDeleteRequest request) throws DEException {
         Long id = request.getId();
         if (id == null || id <= 0) throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         boolean organizationRoot = Boolean.TRUE.equals(request.getRootOrgNode());
