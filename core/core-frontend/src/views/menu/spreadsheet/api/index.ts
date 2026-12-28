@@ -86,6 +86,7 @@ export interface SpreadsheetVO {
   orgId?: number | string
   level?: number
   sheetData?: string
+  publishedVersion?: string | null
   version?: number
   status?: SpreadsheetPublishStatus
   sort?: number

@@ -15,5 +15,10 @@ public interface SpreadsheetExportService {
 
     void writeWorkbook(Long resourceId, SpreadsheetExportRequest request, Path target, String callbackToken);
 
+    /** 旧版扩展仍收到包含 sheetData 的完整请求。 */
+    default void writeSnapshot(Long resourceId, SpreadsheetExportSnapshot snapshot, Path target, String callbackToken) {
+        writeWorkbook(resourceId, snapshot.request(), target, callbackToken);
+    }
+
     Object queryFrozenTable(Long resourceId, SpreadsheetExportRequest request, JsonNode query);
 }

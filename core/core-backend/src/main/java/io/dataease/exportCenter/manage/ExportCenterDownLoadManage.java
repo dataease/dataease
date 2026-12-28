@@ -15,7 +15,7 @@ import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.api.dataset.union.UnionDTO;
 import io.dataease.api.log.LogApi;
 import io.dataease.api.spreadsheet.SpreadsheetExportService;
-import io.dataease.api.spreadsheet.dto.SpreadsheetExportRequest;
+import io.dataease.api.spreadsheet.SpreadsheetExportSnapshot;
 import io.dataease.api.log.dto.LogGridRequest;
 import io.dataease.api.permissions.dataset.dto.DataSetRowPermissionsTreeDTO;
 import io.dataease.api.permissions.org.api.OrgApi;
@@ -284,13 +284,19 @@ public class ExportCenterDownLoadManage {
         try {
             var task = coreExportTaskRepository.findRunningSpreadsheetAttempt(id, uid, machine, accepted)
                     .orElseThrow(SpreadsheetQueryTicket::denied);
-            var request = restoreSpreadsheetContext(task);
+            var snapshot = restoreSpreadsheetContext(task);
             target.createParentDirectory();
             Path file = Path.of(target.filePath());
             Path partial = Files.createTempFile(file.getParent(), id + "-", ".part");
             try {
                 String ticket = SpreadsheetQueryTicket.issue(task, spreadsheetTimeout);
-                spreadsheetExporter.getObject().writeWorkbook(task.getExportFrom(), request, partial, ticket);
+                var exporter = spreadsheetExporter.getObject();
+                if (snapshot.workbookUtf8() == null) {
+                    // 历史任务沿用完整请求和原扩展入口。
+                    exporter.writeWorkbook(task.getExportFrom(), snapshot.options(), partial, ticket);
+                } else {
+                    exporter.writeSnapshot(task.getExportFrom(), snapshot, partial, ticket);
+                }
                 if (Files.size(partial) == 0) {
                     throw DEException.getException("未收到电子表格导出文件");
                 }
@@ -328,7 +334,7 @@ public class ExportCenterDownLoadManage {
             if (query == null || !query.isObject()) {
                 throw DEException.getException("导出取数参数无效");
             }
-            var request = restoreSpreadsheetContext(task);
+            var request = restoreSpreadsheetContext(task).request();
             var result = spreadsheetExporter.getObject().queryFrozenTable(task.getExportFrom(), request, query);
             if (coreExportTaskRepository.countRunningSpreadsheetAttempt(ticket.taskId(), ticket.uid(),
                     ticket.machine(), ticket.accepted()) == 0) {
@@ -344,7 +350,7 @@ public class ExportCenterDownLoadManage {
         }
     }
 
-    private SpreadsheetExportRequest restoreSpreadsheetContext(CoreExportTask task) throws IOException {
+    private SpreadsheetExportSnapshot restoreSpreadsheetContext(CoreExportTask task) throws IOException {
         LicenseUtil.set(null);
         if (!LicenseUtil.validate() || !LicenseUtil.licenseValid()) {
             throw DEException.of(ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
@@ -363,18 +369,19 @@ public class ExportCenterDownLoadManage {
             throw DEException.getException("发起人已禁用或工作空间已变更");
         }
         IPUtils.set(params.clientIp());
-        SpreadsheetExportRequest request;
+        SpreadsheetExportSnapshot snapshot;
         try {
-            request = params.request(objectMapper, exportData_path, task.getId());
+            snapshot = params.snapshot(objectMapper, exportData_path, task.getId());
         } catch (IOException e) {
             LogUtil.error("Failed to read spreadsheet export snapshot {} ({})", task.getId(), e.getClass().getSimpleName());
             throw DEException.of(ErrorCategory.INTERNAL, "i18n_spreadsheet_export_snapshot_read");
         }
+        var request = snapshot.options();
         if (StringUtils.isNotBlank(request.locale())) {
             String locale = "tw".equalsIgnoreCase(request.locale()) ? "zh-TW" : request.locale().replace('_', '-');
             LocaleContextHolder.setLocale(Locale.forLanguageTag(locale));
         }
-        return request;
+        return snapshot;
     }
 
     private void publishSpreadsheetFile(ExportTaskFileTarget target, Path partial, String machine, long uid, long accepted) {
