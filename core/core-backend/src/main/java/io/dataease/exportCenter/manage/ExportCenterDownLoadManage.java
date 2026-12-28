@@ -226,8 +226,7 @@ public class ExportCenterDownLoadManage {
             ExportTaskExecutionService.CancelResult result = exportTaskExecutionService.cancel(task.getId());
             if (result == ExportTaskExecutionService.CancelResult.QUEUED_CANCELLED
                     || result == ExportTaskExecutionService.CancelResult.NOT_FOUND) {
-                boolean spreadsheet = SpreadsheetTaskParameters.TYPE.equals(task.getExportFromType());
-                cleanupCancelledTask(exportTarget(task.getId()), spreadsheet);
+                cleanupCancelledTask(exportTarget(task.getId()), true);
             }
         }
     }
@@ -981,7 +980,7 @@ public class ExportCenterDownLoadManage {
     }
 
     private void cleanupCancelledTask(ExportTaskFileTarget exportTarget) {
-        cleanupCancelledTask(exportTarget, false);
+        cleanupCancelledTask(exportTarget, true);
     }
 
     private void cleanupCancelledTask(ExportTaskFileTarget exportTarget, boolean retryOnFailure) {

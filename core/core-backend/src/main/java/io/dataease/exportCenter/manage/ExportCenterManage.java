@@ -518,9 +518,7 @@ public class ExportCenterManage implements BaseExportApi {
         if (result == ExportTaskExecutionService.CancelResult.RUNNING_MARKED) {
             // 运行中：真实 Future 已收到中断，任务退出后再清理文件与记录。
             exportTask.setExportStatus("IN_PROGRESS");
-            if (SpreadsheetTaskParameters.TYPE.equals(exportTask.getExportFromType())) {
-                exportTask.setCancelFlag(true);
-            }
+            exportTask.setCancelFlag(true);
             coreExportTaskRepository.saveAndFlush(exportTask);
             return;
         }
