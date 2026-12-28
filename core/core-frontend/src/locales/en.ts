@@ -6654,6 +6654,10 @@ export default {
     sync_immediately: 'Immediate synchronization',
     sync_cron: 'Expression setting',
     sync_fixed_frequency: 'Fixed frequency',
+    cron_next_run: 'Next execution time: {time}',
+    cron_no_schedule:
+      'No runs scheduled in this time range. Adjust the frequency or start and end times.',
+    cron_preview_failed: 'Unable to preview the next run. Try again later.',
     cron_expression: 'Cron expression',
     each: 'Every',
     sync_once: 'Synchronize once',

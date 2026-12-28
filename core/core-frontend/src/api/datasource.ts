@@ -71,7 +71,7 @@ export const getSchema = (data = {}) => {
 
 export const previewCronNextTimes = (data = {}) => {
   return request.post({ url: '/datasource/cronNextTimes', data }).then(res => {
-    return res?.data || []
+    return res?.data
   })
 }
 
