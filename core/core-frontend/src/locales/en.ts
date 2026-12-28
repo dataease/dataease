@@ -184,101 +184,32 @@ export default {
     sql_preview_empty_parameters_skipped:
       'Suggested SQL (preview succeeded, no rows returned). Conditions skipped due to missing parameters were not validated.',
     unrun_sql: 'Suggested SQL (not run)',
-    mutex_accepted:
-      'Controlled background task {id} accepted. See background tasks for the result.',
-    mutex_execute: 'Controlled background structure explanation',
-    mutex_request: 'Explain the selected table structures',
-    mutex_title: 'Controlled read-only structure / resource mutex acceptance',
-    mutex_scope:
-      'Explain selected table structures only; no semantic generation, SQL execution or business saving.',
-    mutex_tables: 'Mutex batch tables',
-    mutex_message: 'Start controlled background from message',
-    mutex_busy:
-      'Selected resources are occupied by a similar background task. This request was not accepted.',
-    mutex_locate: 'Locate my current task',
-
-    submission_expired:
-      'The original operation is outside its temporary reconciliation window. Explicitly start a new task.',
-    submission_limit:
-      'Too many unconfirmed submissions. Reconcile the existing operations with their original keys first.',
-    resume_background: 'Read background progress again',
-    retry_configuration_confirm:
-      'Verify and repair model authentication, balance or configuration first. Confirm the repair to create a new attempt for the original task with current settings.',
     progress_unreachable: 'Progress is temporarily unreachable; execution status is unconfirmed.',
     answer_again: 'Answer again',
     editor_recovering: 'Connection interrupted. Reconnecting.',
     connection_interrupted:
       'The connection was lost and this answer was interrupted. The partial response is still available.',
-    progress_recovering: 'Reconnecting to the same execution',
     submission_unconfirmed: 'We could not confirm whether this submission was accepted.',
     submission_unknown:
       'Delivery of this message is unconfirmed. We will check when the connection returns.',
     resume_progress: 'Read original execution',
-    retry_attempt: 'Safely retry original task',
-    retry_unknown: 'Retry acceptance is unconfirmed. Click again to reuse the same retry key.',
-    current_step: 'Current step',
     technical_retries: 'Technical retries',
-    recovery_reason_provider_unavailable:
-      'The model service is temporarily unavailable. Retrying this step.',
-    recovery_reason_provider_rate_limit: 'The model rate limit was reached. Waiting to retry.',
-    recovery_reason_connection_failed: 'The connection was interrupted. Retrying this step.',
-    recovery_reason_model_correction: 'Correcting the model output.',
-    recovery_reason_retry: 'Retrying the current step.',
     corrections: 'Model corrections',
-    copy_execution: 'Copy execution ID',
     copy_failed: 'Copy failed. Select the execution ID manually.',
 
-    tasks: 'Background tasks',
-    background: 'Background SQL assistance',
-    task_lifecycle:
-      'Background work continues after leaving, refreshing or signing out. Only your active tasks are listed. Click “View result” in the completion notice to read the answer; successful notices stay until dismissed. Results and pending notices remain available for 7 days, without reopening closed chats or applying results.',
-    task_expiry: 'Results and completion notices remain available for 7 days.',
-    task_load_failed: 'Background tasks are temporarily unavailable',
-    task_request_failed: 'Task operation was not confirmed. Retry the same operation safely.',
-    task_attempt: 'Attempt',
-    task_cancel: 'Cancel background task',
-    task_retry: 'Retry background task',
-    task_completed: 'Background task completed and its result was stored.',
-    task_view_result: 'View result',
-    task_result: 'Background task result',
-    task_result_loading: 'Loading result…',
-    task_result_unavailable: 'This task result is currently unavailable. Try reading it again.',
-    task_result_expired: 'This task result has expired and is no longer available.',
-    task_result_reload: 'Read result again',
-    task_result_close: 'Close',
     submitting_question: 'Submitting',
     no_model_request: 'No request was sent to the model',
     waiting_seconds: 'Queued · Waited {seconds} s',
     task_status_queued: 'Queued',
-    task_status_running: 'Running',
-    task_status_completed: 'Completed',
-    task_status_failed: 'Failed',
-    task_status_cancelled: 'Cancelled',
-    task_status_interrupted: 'Interrupted',
-
-    select_target:
-      'Select a datasource before generating SQL or reading schema. General SQL questions need no selection.',
-    interrupt_title: 'Interrupt current generation?',
-    interrupt_message:
-      'Incomplete output cannot be applied. Cancel to keep the original execution and context.',
-    interrupt: 'Confirm interruption',
-    keep_running: 'Keep generating',
-
     suggestion_forbidden:
       'You do not have permission to use this suggestion. Check your access to the resource and try again.',
     stale_draft: 'The target or draft has changed. Review the current draft and try again.',
     original_target: 'Original target',
     no_resource: 'No datasource selected',
-    suggestion: 'SQL suggestion (not saved)',
-    explanation: 'Explanation',
     apply: 'Apply to current draft',
     generating_answer: 'Answering',
 
-    single: 'One-time SQL assistance',
-    single_request:
-      'Suggest SQL using the current SQL and authorized schema. Use propose_sql for the complete candidate.',
     tool: 'Program tool',
-    tool_started: 'Started',
     tool_running: 'Running',
     tool_succeeded: 'Succeeded',
     table_no_match: 'No matching table in the current catalog',
@@ -311,71 +242,17 @@ export default {
     validation_rejected: 'Did not pass',
     validation_clarify: 'Clarification needed',
     tool_parameters: 'Parameters',
-    validation_pass: 'Static validation passed',
-    validation_invalid: 'Invalid reference',
-    validation_unsupported: 'Static validation unsupported',
     validation_unknown: 'Unrecognized validation result',
-    validation_verified:
-      'Supported syntax and authorized table/column references checked. SQL was not executed.',
-    validation_reference:
-      'Unknown exact table, column or table qualifier in authorized metadata. Correct the reference and validate again.',
-    validation_parse:
-      'Cannot parse the whole input within this tool’s supported syntax; database syntax was not verified.',
-    validation_subset: 'Outside the declared static validation subset. SQL was not executed.',
-    validation_dialect: 'Static validation supports MySQL only. SQL was not executed.',
-    validation_unknown_scope: 'See the raw result; the validation scope cannot be confirmed.',
-    validation_scope:
-      'MySQL only; one SELECT from one exact-case table; explicit columns with optional aliases, WHERE comparisons (=, <>, >, >=, <, <=), AND/OR/NOT, ORDER BY real columns. No comments, functions, star, joins, subqueries, aggregates, LIMIT or other dialects. PASS checks only this subset and authorized references, never database executability or data types.',
     tool_result: 'Result',
 
     stop: 'Stop generating',
     send_prompt: 'Please enter your question',
-    hide: 'Hide assistant',
-    expand: 'Expand assistant',
-    title: 'AI conversation demo (development acceptance)',
-    description:
-      'A SQL development demo for checking multiround context, streaming output and controlled tools with the current datasource and SQL.',
-    guide_title: 'Capabilities, boundaries and usage notes',
-    guide_capabilities: 'What it can do',
-    guide_dialogue:
-      'Ask follow-up questions about the same SQL and watch incremental output. Hide, expand or stop the current generation.',
-    guide_metadata:
-      'list_tables reads authorized table names and comments; get_table_fields reads a table’s column names, types and comments.',
-    guide_validation:
-      'validate_sql statically checks candidate SQL. The model can correct and revalidate it using actual tool results.',
-    guide_boundaries: 'Capability boundaries',
-    guide_structure_only:
-      'Read authorized structure through existing DE permissions only. No business samples, candidate SQL execution, automatic application of suggestions or resource saving.',
-    guide_sql_scope:
-      'Static validation supports MySQL only: one exact-case table, SELECT with explicit columns, simple aliases, WHERE comparisons and ORDER BY. No *, functions/aggregates, JOIN, subqueries, LIMIT, comments or other dialects; writes and multiple statements cannot pass.',
-    guide_verdict:
-      'PASS covers only the declared static syntax and reference checks, not database executability or type correctness. INVALID needs correction; UNSUPPORTED is not validated.',
-    guide_notices: 'Before use and important notes',
-    guide_setup:
-      'Enable AI and configure an available model in AI Service, then select a datasource you can read. The model must support streaming and tool calls.',
-    guide_data:
-      'Current SQL, questions and authorized structure returned by tools are sent to the configured model. Use isolated test datasources only; do not enter sensitive SQL, business samples, passwords or tokens.',
-    guide_evidence:
-      'Use the actual status, parameters and results in Program tool cards as evidence. Model prose is not execution evidence; tool success does not mean SQL validation passed.',
-    guide_budget:
-      'Each round allows at most four tool calls within shared time and input/output limits. Cancelled, timed-out, failed or truncated output is incomplete and must not be treated as applicable SQL.',
-    guide_lifecycle: 'Session and context',
-    guide_controls:
-      'Hiding keeps the session and ongoing generation. Stopping ends only the current generation and retains earlier completed dialogue.',
-    guide_session:
-      'Conversations are temporary. Follow-ups, SQL edits and selecting, switching or clearing the datasource retain completed dialogue. Later operations use only the current datasource; historical information retains its original source. Earlier results retain their original target. Apply suggestions explicitly after permission and version checks. Stopping or ending an active execution requires confirmation. Leaving or refreshing ends the foreground activity. Identity/workspace changes clear SQL and message drafts.',
     resource: 'Datasource',
-    sql: 'Current SQL',
     message: 'Message',
-    conversation: 'Conversation',
     send: 'Send',
-    end: 'End session',
     running: 'Generating',
-    ready: 'Ready',
     failed: 'The request failed or the connection was interrupted. Check the service and retry.',
-    incomplete: 'Incomplete',
-    user: 'User',
-    assistant: 'Assistant'
+    incomplete: 'Incomplete'
   },
   ai_records: {
     more_filters: 'More filters',

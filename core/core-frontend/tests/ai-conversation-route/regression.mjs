@@ -14,6 +14,12 @@ function load(file, dependencies = {}, globals = {}) {
   return evaluate(source, dependencies, globals)
 }
 
+function loadLocale(locale) {
+  return load('locales/' + locale, {
+    ['./authoring/' + locale]: load('locales/authoring/' + locale)
+  }).default
+}
+
 function evaluate(source, dependencies, globals) {
   const { code } = transformSync(source, {
     loader: 'ts',
@@ -192,6 +198,7 @@ async function metadataDrawer(context, status, tables, submit) {
     },
     'vue-uuid': { uuid: { v4: () => 'key' } },
     'vue-clipboard3': () => ({}),
+    '@/utils/emptyStateIcons': { emptyStateIcons: {} },
     '@/hooks/web/useCache': { useCache: () => ({ wsCache }) },
     '@/store/modules/user': { useUserStoreWithOut: () => user },
     '@/config/axios/error': errors,
@@ -282,6 +289,7 @@ function relationPanel(context, requests) {
     vue: { ...vue, onMounted: noop, useModel: () => vue.ref('') },
     '@/assets/svg/icon_edit_outlined.svg': {},
     '@/assets/svg/icon_delete-trash_outlined.svg': {},
+    '@/utils/emptyStateIcons': { emptyStateIcons: {} },
     'element-plus-secondary': { ElMessageBox: { confirm: noop } },
     '@/views/visualized/data/dataset/form/util': {},
     '@/components/grid-table/src/GridTable.vue': {},
@@ -672,8 +680,7 @@ function page(
   })
   const api = {
     ...load('api/aiConversation', { '@/config/axios': request }),
-    ...load('api/aiService', { '@/config/axios': request, '@/config/axios/error': errors }),
-    ...load('api/aiTask', { '@/config/axios': request })
+    ...load('api/aiService', { '@/config/axios': request, '@/config/axios/error': errors })
   }
   const sockets = []
   const notices = []
@@ -804,11 +811,15 @@ function assistantSetup(context, name, api = {}, dependencies = {}) {
     content,
     {
       ...views,
-      vue: { ...vue, onMounted: noop, onBeforeUnmount: noop },
+      vue: { ...vue, onMounted: noop, onBeforeUnmount: noop, inject: (_, fallback) => fallback },
       'vue-uuid': { uuid: { v4: () => 'key' } },
       'vue-clipboard3': () => ({}),
       'element-plus-secondary': {},
       '@/components/icon-custom': {},
+      '@/utils/emptyStateIcons': { emptyStateIcons: {} },
+      '@/views/common/ai-visualization/datasetHandoff': load(
+        'views/common/ai-visualization/datasetHandoff'
+      ),
       '@/hooks/web/useI18n': { useI18n: () => ({ t: key => key }) },
       '@/hooks/web/useCache': { useCache: () => ({ wsCache: new Map() }) },
       '@/store/modules/user': { useUserStoreWithOut: () => ({}) },
@@ -838,7 +849,7 @@ test('SQL cards and steps distinguish skipped conditions and empty previews in e
     context,
     'DatasetEditorAssistant'
   )({})
-  const locales = ['zh-CN', 'tw', 'en'].map(locale => load('locales/' + locale).default)
+  const locales = ['zh-CN', 'tw', 'en'].map(loadLocale)
   for (const [outcome, key, reason] of [
     ['PREVIEW_PASS', 'sql_preview_pass', 'unexpected driver message'],
     ['NO_PREVIEW_ROWS', 'sql_preview_empty'],
@@ -1063,13 +1074,14 @@ test('both editors keep their socket route across opens, requests, catch-up and 
 })
 
 test('only task requests accessing the original conversation share its route', async () => {
-  const { api, requests, sockets } = page('https://embed.example.invalid/')
+  const { api, request, requests, sockets } = page('https://embed.example.invalid/')
+  const http = request.default
   const origin = { sessionId: 's', contextVersion: 'v' }
-  await api.submitAiTask({ origin })
-  await api.deliverAiTaskConversation('123', origin)
-  await api.submitAiTask({})
-  await api.activeAiTasks()
-  await api.getAiTask('123')
+  await http.post({ url: '/ai/tasks', data: { origin } })
+  await http.post({ url: '/ai/tasks/123/conversation', data: origin })
+  await http.post({ url: '/ai/tasks', data: {} })
+  await http.get({ url: '/ai/tasks' })
+  await http.get({ url: '/ai/tasks/123' })
   await api.getAiAvailability()
   assert.equal(sockets.length, 1)
   assert.equal(sockets[0].url.searchParams.has('de_ai_route'), false)
@@ -2087,23 +2099,21 @@ test('HTTP recovery follows promotion past the original queue deadline without r
   )
 })
 
-test('synchronous answers and admin probes allow the server to report its own deadline', async () => {
+test('admin probes allow a longer timeout and event reads use the default', async () => {
   const timeouts = []
   const { api } = page('https://example.invalid/', false, undefined, config => {
     timeouts.push(config.timeout)
     return { data: {} }
   })
-  await api.sendConversationTurn('s', 'v', 'question')
   await api.testSavedAiModel('m')
   await api.getConversationEvents('s', 'e', 0)
-  assert.ok(timeouts[0] > (600 + 7200) * 1000)
-  assert.ok(timeouts[1] > 60000)
-  assert.equal(timeouts[2], undefined)
+  assert.ok(timeouts[0] > 60000)
+  assert.equal(timeouts[1], undefined)
 })
 
 function failureLabels(locale) {
   const service = load('api/aiService', { '@/config/axios': {}, '@/config/axios/error': errors })
-  const messages = load('locales/' + locale).default
+  const messages = loadLocale(locale)
   const dependencies = {
     '@/api/aiService': service,
     '@/hooks/web/useI18n': {
@@ -2116,6 +2126,22 @@ function failureLabels(locale) {
   const { useAuditLabels } = load('views/system/ai-records/auditLabels', dependencies)
   return { service, messages, ...editor, ...useAuditLabels() }
 }
+
+test('audit records retain localized labels for retired assistant scenes', () => {
+  for (const locale of ['zh-CN', 'tw', 'en']) {
+    const { messages, featureLabel } = failureLabels(locale)
+    for (const [feature, scene, label] of [
+      ['development-assistant', 'sql', messages.ai_records.feature_sql_demo],
+      ['background-assistance', 'structure-mutex', messages.ai_records.feature_structure]
+    ]) {
+      assert.ok(label)
+      assert.equal(
+        featureLabel({ feature, resourceReference: scene + ':11', taskId: '1', attemptId: '2' }),
+        label
+      )
+    }
+  }
+})
 
 test('metadata outcomes separate writes, table results and relationship counts in each locale', () => {
   for (const locale of ['zh-CN', 'tw', 'en']) {

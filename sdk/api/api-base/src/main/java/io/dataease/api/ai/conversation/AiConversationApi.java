@@ -5,13 +5,12 @@ import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
-/** 需登录的开发验收入口；授权由可信场景及既有 AI 使用策略逐步复核。 */
+/** AI 助手会话接口。服务端按当前场景和 AI 使用策略逐步复核权限。 */
 @RequestMapping("/ai/conversations")
 public interface AiConversationApi {
     @GetMapping("/resources") List<Resource> resources();
     @PostMapping Session open(@Valid @RequestBody Open request);
     @GetMapping("/{id}/status") void status(@PathVariable String id, @RequestParam String editorId);
-    @PostMapping("/capabilities/{capability}") Execution invoke(@PathVariable String capability, @Valid @RequestBody Invoke request);
     @PostMapping("/{id}/turns") Answer turn(@PathVariable String id, @Valid @RequestBody Turn request);
     @PostMapping("/{id}/executions") Execution start(@PathVariable String id, @Valid @RequestBody Turn request);
     @PostMapping("/{id}/executions/{execution}/retry") Execution retry(@PathVariable String id, @PathVariable String execution, @Valid @RequestBody Retry request);

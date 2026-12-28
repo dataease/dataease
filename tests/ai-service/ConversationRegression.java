@@ -64,7 +64,7 @@ public final class ConversationRegression {
     }
     private static com.fasterxml.jackson.databind.JsonNode open(MockMvc mvc, ObjectMapper json, String editor) throws Exception {
         var result = mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsBytes(Map.of("scene", "sql", "resourceId", "11", "editorId", editor, "sql", "select 1"))))
+                .content(json.writeValueAsBytes(Map.of("scene", "visualization-read", "resourceId", "11", "editorId", editor, "sql", "select 1"))))
                 .andReturn().getResponse();
         if (result.getStatus() != 200) throw new AssertionError("temporary context capacity is available");
         return json.readTree(result.getContentAsString());
@@ -196,7 +196,7 @@ public final class ConversationRegression {
     private static com.fasterxml.jackson.databind.JsonNode continueContext(MockMvc mvc, ObjectMapper json,
             com.fasterxml.jackson.databind.JsonNode previous, String resource, String sql, String openKey) throws Exception {
         var body = new HashMap<String, Object>();
-        body.put("scene", "sql"); body.put("resourceId", resource); body.put("editorId", "continuous-context");
+        body.put("scene", "visualization-read"); body.put("resourceId", resource); body.put("editorId", "continuous-context");
         body.put("sql", sql); body.put("openKey", openKey);
         if (previous != null) body.put("previousSessionId", previous.path("sessionId").asText());
         var response = mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(body))).andReturn().getResponse();
@@ -273,11 +273,6 @@ public final class ConversationRegression {
                     retained.add(session.path("sessionId").asText());
                 }
             }
-            var button = json.readTree(mvc.perform(post("/ai/conversations/capabilities/sql.assist").contentType(MediaType.APPLICATION_JSON)
-                    .content(json.writeValueAsBytes(Map.of("scene", "sql", "resourceId", "11", "editorId", "idle-button", "sql", "select 1", "text", "Idle one-shot"))))
-                    .andReturn().getResponse().getContentAsString());
-            retained.add(button.path("sessionId").asText());
-            await(mvc, json, "/ai/conversations/" + button.path("sessionId").asText() + "/executions/" + button.path("executionId").asText() + "/events", "COMPLETED", "多字节");
             retained.add(open(mvc, json, "idle-unstarted").path("sessionId").asText());
             long queries = statistics.getPrepareStatementCount();
             int checks = identityChecks.get();
@@ -290,7 +285,7 @@ public final class ConversationRegression {
             await(mvc, json, events, "COMPLETED", "多字节");
             deny(mvc, "/ai/conversations/" + session.path("sessionId").asText() + "/executions", session.path("contextVersion").asText(), "Disabled user cannot submit another question");
             identityAllowed.set(true);
-            System.out.println("PASS idle/unstarted, completed, retired and one-shot conversations: 0 SQL and 0 identity checks over 2.2s; accepted result remains readable but disabled user cannot start another question");
+            System.out.println("PASS idle/unstarted, completed and retired conversations: 0 SQL and 0 identity checks over 2.2s; accepted result remains readable but disabled user cannot start another question");
         } finally {
             identityAllowed.set(true);
             for (String id : retained) mvc.perform(delete("/ai/conversations/" + id));
@@ -489,7 +484,7 @@ public final class ConversationRegression {
             var saved = configuration.save(candidate, true); var s = configuration.setting();
             configuration.saveSettings(new SettingsChange(s.getRowVersion(), true, saved.id(), false, 60, 30000, 4096, 5, 2, configuration.impact("SETTINGS", saved.id() + ":true").token()));
             AiConversationScene scene = new AiConversationScene() {
-                public String code() { return "sql"; }
+                public String code() { return "visualization-read"; }
                 public List<AiToolProtocol.Definition> tools() { return unknownTool.get() ? List.of(new AiToolProtocol.Definition("controlled_write", "Synthetic uncertain side effect, never business SQL", Map.of())) : List.of(); }
                 public String execute(Context context, String name, Map<String, String> arguments) { uncertainWrites.incrementAndGet(); throw AiErrors.error("connection_failed"); }
                 public List<Resource> resources() { return List.of(new Resource("11", "Synthetic database")); }
@@ -612,7 +607,7 @@ public final class ConversationRegression {
             catch (Exception | AssertionError failure) { manage.destroy(); throw failure; }
             protocol.set("normal"); sent.clear();
 
-            byte[] openOnce = json.writeValueAsBytes(Map.of("scene", "sql", "resourceId", "11", "editorId", "idempotent-editor", "sql", "select 1", "openKey", "open-once"));
+            byte[] openOnce = json.writeValueAsBytes(Map.of("scene", "visualization-read", "resourceId", "11", "editorId", "idempotent-editor", "sql", "select 1", "openKey", "open-once"));
             var openedOnce = json.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(openOnce)).andReturn().getResponse().getContentAsString());
             var reopened = json.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(openOnce)).andReturn().getResponse().getContentAsString());
             if (!openedOnce.path("sessionId").equals(reopened.path("sessionId"))) throw new AssertionError("lost Open response must reuse the same session and quota");
@@ -628,15 +623,12 @@ public final class ConversationRegression {
             if (!closedOpeningDenied) throw new AssertionError("closed Open keys cannot recreate a context or consume new quota");
 
             protocol.set("framed");
-            byte[] invokeOnce = json.writeValueAsBytes(Map.of("scene", "sql", "resourceId", "11", "editorId", "button-key", "sql", "select 1", "text", "One button task", "submissionKey", "button-once"));
-            var invoked = json.readTree(mvc.perform(post("/ai/conversations/capabilities/sql.assist").contentType(MediaType.APPLICATION_JSON).content(invokeOnce)).andReturn().getResponse().getContentAsString());
-            var invokedAgain = json.readTree(mvc.perform(post("/ai/conversations/capabilities/sql.assist").contentType(MediaType.APPLICATION_JSON).content(invokeOnce)).andReturn().getResponse().getContentAsString());
-            if (!invoked.path("executionId").equals(invokedAgain.path("executionId"))) throw new AssertionError("unknown Invoke response replays the accepted task before opening a new session");
-            mvc.perform(delete("/ai/conversations/" + invoked.path("sessionId").asText()));
-            boolean closedInvokeDenied = false;
-            try { mvc.perform(post("/ai/conversations/capabilities/sql.assist").contentType(MediaType.APPLICATION_JSON).content(invokeOnce)); }
-            catch (jakarta.servlet.ServletException expected) { closedInvokeDenied = expected.getCause() instanceof AiErrors.Failure known && "scope_changed".equals(known.safeCode()); }
-            if (!closedInvokeDenied) throw new AssertionError("closed button task keys cannot replay model work");
+            for (String retired : List.of("sql", "structure-mutex")) {
+                var rejected = mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of("scene", retired, "resourceId", "11", "editorId", "retired"))))
+                        .andReturn().getResponse();
+                if (rejected.getStatus() != 400) throw new AssertionError("Retired scene accepted: " + retired);
+            }
             var otherKeyScope = open(mvc, json, "other-key-context");
             boolean changedScopeDenied = false;
             try { mvc.perform(post("/ai/conversations/" + otherKeyScope.path("sessionId").asText() + "/executions").contentType(MediaType.APPLICATION_JSON)
@@ -798,33 +790,9 @@ public final class ConversationRegression {
             await(mvc, json, balanceRun + "/events", "FAILED", "provider_balance");
             if (sent.size() != 1) throw new AssertionError("429 insufficient balance must not be automatically retried as rate limiting");
             mvc.perform(delete("/ai/conversations/" + balanceSession.path("sessionId").asText()));
-            // A finished one-shot result releases its slot, but a retry must atomically reacquire it.
-            protocol.set("eof");
-            var quotaButton = json.readTree(mvc.perform(post("/ai/conversations/capabilities/sql.assist").contentType(MediaType.APPLICATION_JSON)
-                    .content(json.writeValueAsBytes(Map.of("scene", "sql", "resourceId", "11", "editorId", "quota-button", "sql", "select 1", "text", "Safe failed one-shot"))))
-                    .andReturn().getResponse().getContentAsString());
-            String quotaButtonPath = "/ai/conversations/" + quotaButton.path("sessionId").asText() + "/executions/" + quotaButton.path("executionId").asText();
-            var failedButton = await(mvc, json, quotaButtonPath + "/events", "FAILED", "partial");
+            protocol.set("normal");
             var occupied = new ArrayList<com.fasterxml.jackson.databind.JsonNode>();
-            for (int slot = 0; slot < 4; slot++) occupied.add(open(mvc, json, "quota-active-" + slot));
-            byte[] buttonRetry = json.writeValueAsBytes(Map.of("retryKey", "quota-retry", "expectedAttemptId", failedButton.path("attemptId").asText()));
-            boolean quotaDenied = false;
-            try { mvc.perform(post(quotaButtonPath + "/retry").contentType(MediaType.APPLICATION_JSON).content(buttonRetry)); }
-            catch (jakarta.servlet.ServletException expected) { quotaDenied = expected.getCause() instanceof AiErrors.Failure known && "concurrency".equals(known.safeCode()); }
-            if (!quotaDenied) throw new AssertionError("finished one-shot retry cannot launch a fifth active conversation");
-            mvc.perform(delete("/ai/conversations/" + occupied.remove(0).path("sessionId").asText()));
-            protocol.set("normal"); streamRelease.set(new CountDownLatch(1));
-            var admittedButton = json.readTree(mvc.perform(post(quotaButtonPath + "/retry").contentType(MediaType.APPLICATION_JSON).content(buttonRetry)).andReturn().getResponse().getContentAsString());
-            String admittedButtonPath = "/ai/conversations/" + admittedButton.path("sessionId").asText() + "/executions/" + admittedButton.path("executionId").asText();
-            await(mvc, json, admittedButtonPath + "/events", "RUNNING", "星河");
-            quotaDenied = false;
-            try { open(mvc, json, "quota-overflow"); }
-            catch (jakarta.servlet.ServletException expected) { quotaDenied = expected.getCause() instanceof AiErrors.Failure known && "concurrency".equals(known.safeCode()); }
-            if (!quotaDenied) throw new AssertionError("running one-shot retry occupies a conversation slot");
-            mvc.perform(post(admittedButtonPath + "/stop")); streamRelease.get().countDown();
-            occupied.add(open(mvc, json, "quota-after-cancel"));
-            for (var active : occupied) mvc.perform(delete("/ai/conversations/" + active.path("sessionId").asText()));
-            mvc.perform(delete("/ai/conversations/" + quotaButton.path("sessionId").asText()));
+            boolean quotaDenied;
             // A retired chat keeps its Task snapshot, while each running retry still occupies a slot.
             var retiredSource = open(mvc, json, "retired-quota");
             streamRelease.set(new CountDownLatch(1));
@@ -836,7 +804,7 @@ public final class ConversationRegression {
                     || stoppedMeter.hasNonNull("outputTokens") || stoppedMeter.path("elapsedMillis").asLong(-1) < 0)
                 throw new AssertionError("Stop freezes duration and preserves unreported usage: " + stoppedMeter);
             streamRelease.get().countDown();
-            occupied.clear(); occupied.add(open(mvc, json, "retired-quota"));
+            occupied.add(open(mvc, json, "retired-quota"));
             for (int slot = 1; slot < 4; slot++) occupied.add(open(mvc, json, "retired-active-" + slot));
             byte[] retiredRetry = json.writeValueAsBytes(Map.of("retryKey", "retired-retry", "expectedAttemptId", cancelledRetired.path("attemptId").asText()));
             quotaDenied = false;
@@ -861,7 +829,7 @@ public final class ConversationRegression {
             try {
                 var requests = List.of(
                         post(admittedRetiredPath + "/retry").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(Map.of("retryKey", "retired-race", "expectedAttemptId", stoppedRetired.path("attemptId").asText()))),
-                        post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(Map.of("scene", "sql", "resourceId", "11", "editorId", "competing-open", "sql", "select 1"))));
+                        post("/ai/conversations").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(Map.of("scene", "visualization-read", "resourceId", "11", "editorId", "competing-open", "sql", "select 1"))));
                 var outcomes = new ArrayList<Future<com.fasterxml.jackson.databind.JsonNode>>();
                 for (var request : requests) outcomes.add(quotaRace.submit(() -> {
                     V3UserUtil.setUid(1L); readyQuotaRace.countDown();
@@ -892,7 +860,7 @@ public final class ConversationRegression {
             String lastEditedSession = null;
             for (int edit = 0; edit < 6; edit++) {
                 var edited = json.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsBytes(Map.of("scene", "sql", "resourceId", "11", "editorId", "continuously-edited", "sql", "select " + edit)))).andReturn().getResponse().getContentAsString());
+                        .content(json.writeValueAsBytes(Map.of("scene", "visualization-read", "resourceId", "11", "editorId", "continuously-edited", "sql", "select " + edit)))).andReturn().getResponse().getContentAsString());
                 lastEditedSession = edited.path("sessionId").asText();
                 String editedRun = start(mvc, json, "/ai/conversations/" + edited.path("sessionId").asText() + "/executions", edited, "Explain edited SQL");
                 await(mvc, json, editedRun + "/events", "COMPLETED", "多字节");
@@ -904,7 +872,7 @@ public final class ConversationRegression {
             System.out.println("PASS public foreground Open/submit idempotency, frozen manual retry, atomic activity quota and temporary model recovery");
             if (Boolean.getBoolean("ai.test.recoveryOnly")) { manage.destroy(); return; }
             var open = mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"editor-a\",\"sql\":\"select 1\"}"))
+                    .content("{\"scene\":\"visualization-read\",\"resourceId\":\"11\",\"editorId\":\"editor-a\",\"sql\":\"select 1\"}"))
                     .andReturn().getResponse();
             if (open.getStatus() != 200) throw new AssertionError("conversation opens through HTTP");
             var session = json.readTree(open.getContentAsString());
@@ -938,7 +906,7 @@ public final class ConversationRegression {
             deny(mvc, path, version, "revoked history cannot resume");
             if (sent.size() != before) throw new AssertionError("revoked history reused");
             var second = mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"editor-b\",\"sql\":\"select 2\"}"))
+                    .content("{\"scene\":\"visualization-read\",\"resourceId\":\"11\",\"editorId\":\"editor-b\",\"sql\":\"select 2\"}"))
                     .andReturn().getResponse();
             var other = json.readTree(second.getContentAsString());
             String otherPath = "/ai/conversations/" + other.path("sessionId").asText() + "/turns";
@@ -951,7 +919,7 @@ public final class ConversationRegression {
             deny(mvc, otherPath, otherVersion, "late history cannot resume");
             // Closing a context removes its history and prevents later delivery/reuse.
             var third = mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"editor-c\",\"sql\":\"select 3\"}"))
+                    .content("{\"scene\":\"visualization-read\",\"resourceId\":\"11\",\"editorId\":\"editor-c\",\"sql\":\"select 3\"}"))
                     .andReturn().getResponse();
             var closed = json.readTree(third.getContentAsString());
             String closedId = closed.path("sessionId").asText();
@@ -959,7 +927,7 @@ public final class ConversationRegression {
                 throw new AssertionError("context close HTTP");
             deny(mvc, "/ai/conversations/" + closedId + "/turns", closed.path("contextVersion").asText(), "closed history");
             var streamingOpen = mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"stream\",\"sql\":\"select 1\"}"))
+                    .content("{\"scene\":\"visualization-read\",\"resourceId\":\"11\",\"editorId\":\"stream\",\"sql\":\"select 1\"}"))
                     .andReturn().getResponse();
             var streamingSession = json.readTree(streamingOpen.getContentAsString());
             String streamingPath = "/ai/conversations/" + streamingSession.path("sessionId").asText() + "/executions";
@@ -1006,7 +974,7 @@ public final class ConversationRegression {
             deny(mvc, streamingPath, streamingSession.path("contextVersion").asText(), "Concurrent turn on same context");
             boolean activeRefreshDenied = false;
             try { mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                    .content(json.writeValueAsBytes(Map.of("scene", "sql", "resourceId", "11", "editorId", streamingSession.path("editorId").asText(), "sql", "select 2", "previousSessionId", streamingSession.path("sessionId").asText())))); }
+                    .content(json.writeValueAsBytes(Map.of("scene", "visualization-read", "resourceId", "11", "editorId", streamingSession.path("editorId").asText(), "sql", "select 2", "previousSessionId", streamingSession.path("sessionId").asText())))); }
             catch (jakarta.servlet.ServletException expected) { activeRefreshDenied = expected.getCause() instanceof AiErrors.Failure known && "concurrency".equals(known.safeCode()); }
             if (!activeRefreshDenied) throw new AssertionError("context refresh cannot retire a running conversation");
             streamFinish.countDown();
@@ -1026,7 +994,7 @@ public final class ConversationRegression {
             await(mvc, json, stopRun + "/events", "RUNNING", "星河");
             // Another editor cannot acquire the occupied interactive slot; stream must retain it through its full body.
             var competing = json.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"competitor\",\"sql\":\"select 1\"}"))
+                    .content("{\"scene\":\"visualization-read\",\"resourceId\":\"11\",\"editorId\":\"competitor\",\"sql\":\"select 1\"}"))
                     .andReturn().getResponse().getContentAsString());
             String competingPath = "/ai/conversations/" + competing.path("sessionId").asText() + "/executions";
             queuePolicy(configMvc, json, 0, 60);

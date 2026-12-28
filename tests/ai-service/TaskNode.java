@@ -96,7 +96,7 @@ public final class TaskNode {
             }
         };
         beans.addBean("scene", new AiConversationScene() {
-            public String code() { return "sql"; }
+            public String code() { return "dataset-sql"; }
             public List<ResourceClaim> resourceClaims(Context context) {
                 String prefix = context.instruction().startsWith("Explain SQL: mutex2:") ? "Explain SQL: mutex2:" : "Explain SQL: mutex:";
                 if (!context.instruction().startsWith(prefix)) return List.of();

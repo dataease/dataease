@@ -800,7 +800,7 @@ public final class ConversationSocketRegression {
             try (var original = Tab.open(service.getPort(), client, "writer");
                  var sibling = Tab.open(service.getPort(), client, "writer");
                  var other = Tab.open(service.getPort(), client, "other")) {
-                var session = post(base, Map.of("scene","sql","resourceId","11","editorId","first-tab"), true);
+                var session = post(base, Map.of("scene","visualization-read","resourceId","11","editorId","first-tab"), true);
                 String sessionUrl = base + "/" + session.path("sessionId").asText();
                 http.expectStatus(sessionUrl, "first-tab", "writer", null, 403);
                 var accepted = post(sessionUrl + "/executions", Map.of("contextVersion",session.path("contextVersion").asText(),"text","stream slowly"), true);
