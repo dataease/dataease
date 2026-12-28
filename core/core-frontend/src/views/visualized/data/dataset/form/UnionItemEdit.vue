@@ -5,7 +5,6 @@ import icon_intersect from '@/assets/svg/icon_intersect.svg'
 import icon_leftAssociation from '@/assets/svg/icon_left-association.svg'
 import icon_rightAssociation from '@/assets/svg/icon_right-association.svg'
 import icon_add_outlined from '@/assets/svg/icon_add_outlined.svg'
-import joinJoin from '@/assets/svg/join-join.svg'
 import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
 import { PropType, ref } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
@@ -138,9 +137,7 @@ init()
               </el-option>
             </el-select>
           </span>
-          <el-icon>
-            <Icon name="join-join"><joinJoin class="svg-icon" /></Icon>
-          </el-icon>
+          <span class="relation-equal">=</span>
           <!--右侧孩子field-->
           <span class="column">
             <el-select
@@ -276,6 +273,12 @@ init()
   & > .ed-icon {
     margin: 0 9px;
   }
+}
+.relation-equal {
+  margin: 0 9px;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--deTextSecondary, #646a73);
 }
 .union-body-item .column {
   width: 364px;
