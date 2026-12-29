@@ -141,19 +141,21 @@ final class DatasetSqlGenerateRegression {
                 var pending = new ArrayList<Pending>();
                 for (int i = 0; i < 8; i++) pending.add(submit(mvc, 1));
                 awaitQueued(mvc, 8);
-                var busy = audited(mvc, mvc.perform(request("11", QUESTION)).andReturn().getResponse(), "REJECTED");
+                var busy = rejectWhileEditorAuthorizes(mvc);
                 if (!"i18n_ai_concurrency".equals(busy.path("messageKey").asText()) || !requests.isEmpty())
-                    throw new AssertionError("A full HTTP wait limit must reject before model dispatch");
+                    throw new AssertionError("Expected a concurrency refusal before model dispatch, got " + busy);
                 var interrupted = pending.removeFirst();
                 interrupted.worker().interrupt();
                 audited(mvc, interrupted.response(), "CANCELLED");
                 pending.add(submit(mvc, 1));
                 awaitQueued(mvc, 8);
                 enableService(config, false);
-                audited(mvc, mvc.perform(request("11", QUESTION)).andReturn().getResponse(), "REJECTED");
                 occupied.close();
                 for (var run : pending) audited(mvc, run.response(), "COMPLETED");
                 if (requests.size() != 8) throw new AssertionError("Only already accepted attempts should run after disablement");
+                var disabled = audited(mvc, mvc.perform(request("11", QUESTION)).andReturn().getResponse(), "REJECTED");
+                if (!"i18n_ai_disabled".equals(disabled.path("messageKey").asText()) || requests.size() != 8)
+                    throw new AssertionError("Expected a service-disabled refusal without another model request, got " + disabled);
             } finally {
                 enableService(config, true);
             }
@@ -185,16 +187,46 @@ final class DatasetSqlGenerateRegression {
         System.out.println("PASS bounded SQL generation, promotion, interruption, disablement, timeout, shutdown and resource invalidation");
     }
 
+    private static JsonNode openEditor(MockMvc mvc, String editorId) throws Exception {
+        var reply = mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11",
+                        "editorId", editorId, "sql", "SELECT 9")))).andReturn().getResponse();
+        if (reply.getStatus() != 200) throw new AssertionError("Cannot open the SQL editor");
+        return JSON.readTree(reply.getContentAsByteArray());
+    }
+
+    private static JsonNode rejectWhileEditorAuthorizes(MockMvc mvc) throws Exception {
+        var session = openEditor(mvc, "held-read");
+        var gate = new DatasetSqlDeliveryRegression.BeforeModel();
+        var editor = new FutureTask<>(() -> {
+            V3UserUtil.setUid(1L);
+            heldEditorRead.set(gate);
+            try { return start(mvc, session, QUESTION); }
+            finally { heldEditorRead.remove(); V3UserUtil.clear(); }
+        });
+        Thread.ofPlatform().daemon().start(editor);
+        try {
+            if (!gate.entered().await(5, TimeUnit.SECONDS)) throw new AssertionError("Editor did not check READ");
+            var busy = submit(mvc, 1).result().get(5, TimeUnit.SECONDS);
+            return audited(mvc, busy, "REJECTED");
+        } finally {
+            gate.release().countDown();
+            try {
+                var answer = terminal(mvc, editor.get(5, TimeUnit.SECONDS));
+                if (!"QUEUED".equals(answer.path("status").asText()))
+                    throw new AssertionError("An editor question must still enter the foreground queue");
+            } finally {
+                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+            }
+        }
+    }
+
     private static void verifyIsolation(MockMvc mvc, AtomicReference<String> mode, AtomicBoolean canRead) throws Exception {
         mode.set("generate-held");
         var editors = new ArrayList<String>();
         try {
             for (int i = 0; i < 4; ++i) {
-                var reply = mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                        .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11",
-                                "editorId", "retained-" + i, "sql", "SELECT 9")))).andReturn().getResponse();
-                if (reply.getStatus() != 200) throw new AssertionError("Cannot fill the editor quota");
-                editors.add("/ai/conversations/" + JSON.readTree(reply.getContentAsByteArray()).path("sessionId").asText());
+                editors.add("/ai/conversations/" + openEditor(mvc, "retained-" + i).path("sessionId").asText());
             }
             arrived = new CountDownLatch(2);
             release = new CountDownLatch(1);
