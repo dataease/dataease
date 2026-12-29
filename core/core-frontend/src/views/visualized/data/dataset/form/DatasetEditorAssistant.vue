@@ -1985,6 +1985,7 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
         </div>
         <AssistantFailure
           v-if="turn.issue"
+          class="answer-failure"
           :assistant="title()"
           :issue="turn.issue"
           :can-retry="turn.retryEligible && !!turn.attemptId"
@@ -2171,6 +2172,9 @@ const apply = async (turn: Turn, result: AiAssistanceResult) => {
   .choice-number {
     font-variant-numeric: tabular-nums;
   }
+}
+div.answer-failure {
+  margin: 0;
 }
 .answer-details {
   display: grid;
