@@ -70,7 +70,7 @@ import {
   initModuleAuth,
   InnerInteractive
 } from '@/views/menu/data/data-filling/manage/DataFillAuth'
-import { RefreshLeft } from '@element-plus/icons-vue'
+import icon_loading_outlined from '@/assets/svg/icon_loading_outlined.svg'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import { useEmbedded } from '@/store/modules/embedded'
 import iconFilter from '@/assets/svg/icon-filter.svg'
@@ -989,7 +989,7 @@ const openMessageLoading = cb => {
       t('data_fill.progress_to_download')
     ]),
     iconClass,
-    icon: h(RefreshLeft),
+    icon: h(icon_loading_outlined),
     showClose: true,
     customClass
   })
