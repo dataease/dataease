@@ -5,7 +5,15 @@ import java.util.SplittableRandom;
 
 /** Compile once from validated values. The same canvas resource is used in preview and after apply. */
 final class IllustrationSvg {
-    enum Format { PANORAMA, BANNER, BACKGROUND, PICTURE, SCENE }
+    enum Format {
+        PANORAMA, BANNER, BACKGROUND, PICTURE, SCENE, PANEL;
+
+        // Keep the existing picture resource and provider contracts. Only the
+        // vector recipe needs to remember whether the panel supplies the sky.
+        String placement() {
+            return (this == PANEL ? PICTURE : this).name().toLowerCase(java.util.Locale.ROOT);
+        }
+    }
     private final StringBuilder svg = new StringBuilder(24000);
     private final IllustrationSpec art;
     private final long seed;
@@ -25,14 +33,14 @@ final class IllustrationSvg {
         width = switch (format) {
             case BANNER -> 2160;
             case PANORAMA -> 720;
-            case PICTURE -> art.painted() ? 360 : 480;
+            case PICTURE, PANEL -> art.painted() ? 360 : 480;
             default -> 480;
         };
         start = switch (format) {
             case PANORAMA -> 244;
             case BANNER -> 900;
             case BACKGROUND -> art.painted() ? 120 : 224;
-            case PICTURE, SCENE -> 0;
+            case PICTURE, SCENE, PANEL -> 0;
         };
         focus = position(art.focus());
         base = night ? "#0b213c" : "#f0faf8";
@@ -83,10 +91,11 @@ final class IllustrationSvg {
             rect(0, 0, width, height, base, 1);
             svg.append("<g transform='translate(0 90)'>");
         }
-        boolean plain = art.paper() != null && format == Format.PICTURE;
-        rect(0, 0, width, 180, plain ? art.paper() : base, 1);
+        boolean panel = format == Format.PANEL;
+        boolean plain = art.paper() != null && (format == Format.PICTURE || panel);
+        if (!panel || plain) rect(0, 0, width, 180, plain ? art.paper() : base, 1);
         if (!plain) {
-            rect(0, 0, width, 180, "url(#sky)", 1);
+            if (!panel) rect(0, 0, width, 180, "url(#sky)", 1);
             svg.append("<ellipse cx='").append(focus).append("' cy='112' rx='").append(width / 3)
                     .append("' ry='133' fill='url(#bloom)' opacity='").append(night ? ".48" : ".24").append("'/>");
             if (night) stars(start, width, art.density() * 2);
@@ -117,7 +126,7 @@ final class IllustrationSvg {
             }
             if (!art.shapes().isEmpty()) motif(layer);
         }
-        if (art.painted() && format != Format.PICTURE) blendEdges();
+        if (art.painted() && format != Format.PICTURE && !panel) blendEdges();
         if (format == Format.SCENE) {
             svg.append("</g>");
             rect(0, 0, width, height, base, night ? .58 : .68);

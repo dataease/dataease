@@ -397,7 +397,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         private Runnable verify;
         private final Runnable delivery;
         private AiTransport.Stream stream;
-        private boolean exploring, dataReviewed, delegated, closed;
+        private boolean exploring, planRetried, dataReviewed, delegated, closed;
         private int drawingAttempts;
         private final ModelSnapshot model;
         private final AiRecovery recovery;
@@ -435,6 +435,16 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             connection = null;
             prompt = null;
             verify = null;
+            startDelegate(input, context.deadline(), progress, delta, completed, failed);
+        }
+
+        /** One smaller, independently buffered plan before any review or illustration.
+         * Reuse the accepted ticket, authorization, model, request counter and deadline. */
+        public synchronized void retryPlan(Prompt input, Runnable progress, java.util.function.Consumer<String> delta,
+                                           Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            if (!exploring || connection != null || closed || planRetried || dataReviewed || delegated || drawingAttempts != 0)
+                throw AiErrors.error("cancelled");
+            planRetried = true;
             startDelegate(input, context.deadline(), progress, delta, completed, failed);
         }
 

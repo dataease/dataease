@@ -62,7 +62,7 @@ import { computed, nextTick, reactive, ref, toRefs, watch, onMounted, PropType }
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import eventBus from '@/utils/eventBus'
 import { guid } from '@/views/visualized/data/dataset/form/util'
-import { getData } from '@/api/chart'
+import { useChartDataLoader } from '@/hooks/web/useChartDataLoader'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { provideChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
 import { storeToRefs } from 'pinia'
@@ -392,6 +392,29 @@ const initCurFieldsChange = () => {
   }
 }
 
+// A report uses the native formatting rules. In automatic mode the requested
+// precision is a minimum, so a model cannot round away significant decimals.
+function formatReportToken(mark: HTMLElement, fieldName: string, value: string) {
+  const raw = dataRowNameSelectSource.value[fieldName]
+  if (mark.closest('.dr-delta')) {
+    const measured = Number(raw)
+    mark.classList.toggle('dr-up', measured > 0)
+    mark.classList.toggle('dr-down', measured < 0)
+  }
+  const config = props.view?.yAxis?.find((axis: Axis) => axis.name === fieldName)?.formatterCfg
+  const unit = mark.nextElementSibling
+  if (
+    unit?.classList.contains('dr-unit') &&
+    (raw == null || config?.suffix || config?.type === 'percent' || Number(config?.unit || 1) !== 1)
+  )
+    unit.remove()
+  if (config?.type !== 'auto' || !/^-?[0-9,]+(?:\.[0-9]+)?$/.test(value)) return value
+  const digits = Math.min(4, config.decimalCount || 0)
+  if (digits <= 0) return value
+  const [whole, fraction = ''] = value.split('.')
+  return whole + '.' + fraction.padEnd(digits, '0')
+}
+
 const assignment = (templateHtml: string) => {
   if (!templateHtml) return ''
 
@@ -414,8 +437,13 @@ const assignment = (templateHtml: string) => {
       fragment.append(text.slice(offset, index))
       const value = dataRowNameSelect.value[fieldName]
       const thresholdStyle = thresholdStyleInfo?.[fieldName]
-      const replacement = String((value || state.emptyValue) ?? '')
-      if (!initReady.value && !value) {
+      const mark = node.parentElement
+      const formatted = String((value === 0 ? 0 : value || state.emptyValue) ?? '')
+      const replacement =
+        mark?.classList.contains('dr-number') && mark.closest('.de-report')
+          ? formatReportToken(mark, fieldName, formatted)
+          : formatted
+      if (!initReady.value && !value && value !== 0) {
         fragment.append(`[${t('visualization.data_loading')}]`)
       } else if (thresholdStyle) {
         const span = document.createElement('span')
@@ -624,6 +652,7 @@ const checkCompareCalc = view => {
   return compareCount > 0
 }
 
+const getData = useChartDataLoader()
 const dataQuery = useLatestQuery('chart-data')
 const invalidateQuery = () => dataQuery.invalidate()
 
@@ -836,6 +865,8 @@ defineExpose({
   renderChart
 })
 </script>
+
+<style lang="less" src="./report.less"></style>
 
 <style lang="less" scoped>
 .rich-main-class {

@@ -21,7 +21,7 @@ final class SkylineIllustration {
     private final IllustrationSpec art;
     private final StringBuilder svg = new StringBuilder(90000);
     private final int width, start;
-    private final boolean dark;
+    private final boolean dark, panel;
     private final long seed;
     private final String base, rim, warm;
     private final List<Tower> towers;
@@ -30,6 +30,7 @@ final class SkylineIllustration {
     private SkylineIllustration(IllustrationSpec art, Format format, boolean dark, long seed) {
         this.art = art;
         this.dark = dark;
+        panel = format == Format.PANEL;
         this.seed = seed;
         width = switch (format) {
             case PANORAMA -> 1968;
@@ -37,6 +38,7 @@ final class SkylineIllustration {
             case BACKGROUND -> 1420;
             case SCENE -> 875;
             case PICTURE -> 1080;
+            case PANEL -> 1180;
         };
         start = switch (format) {
             case PANORAMA -> 666;
@@ -46,7 +48,7 @@ final class SkylineIllustration {
         };
         base = dark ? "#071931" : "#edf6ff";
         rim = dark ? "#c8faff" : "#ffffff";
-        warm = dark ? "#ffbe82" : "#ffc279";
+        warm = panel ? art.light() : dark ? "#ffbe82" : "#ffc279";
         towers = arrange();
     }
 
@@ -88,7 +90,8 @@ final class SkylineIllustration {
         for (var shape : shapes) {
             int w = (int) (shape.width() * 4 * scale);
             int px = Math.max(right + w / 2 + 8, x(shape.x()));
-            group.add(new Tower(px, w, 304 * shape.height() / 100, shape.profile(), shape.light()));
+            int rise = panel ? 363 : 304;
+            group.add(new Tower(px, w, rise * shape.height() / 100, shape.profile(), shape.light()));
             right = px + w / 2;
         }
         right = width - 8;
@@ -102,15 +105,19 @@ final class SkylineIllustration {
     }
 
     private void sky() {
+        int height = panel ? WATER + 20 : HEIGHT;
         svg.append("<svg xmlns='http://www.w3.org/2000/svg' width='").append(width)
-                .append("' height='492' viewBox='0 0 ").append(width).append(" 492'><defs>");
+                .append("' height='").append(height).append("' viewBox='0 0 ").append(width).append(' ').append(height)
+                .append(panel ? "' preserveAspectRatio='none'><defs>" : "'><defs>");
         gradient("sky", true, dark ? "#041331" : "#acdafa", dark ? "#0c2c72" : "#c5ebff",
                 dark ? "#304d8b" : "#e5f7ff", dark ? "#ff906d" : "#fff1cc");
         gradient("river", true, dark ? "#203960" : "#8bc4e7", dark ? "#0f2747" : "#c1e4f4", base);
-        gradient("pearl", false, dark ? "#3d1a50" : "#c95783", dark ? "#d74775" : "#ec6c82",
+        if (panel) gradient("pearl", false, art.ink(), art.light(), rim, art.light(), art.ink());
+        else gradient("pearl", false, dark ? "#3d1a50" : "#c95783", dark ? "#d74775" : "#ec6c82",
                 dark ? "#ffba95" : "#fff0c0", dark ? "#b43763" : "#cd456e", dark ? "#3d204c" : "#a63168");
         gradient("facade", false, dark ? "#071c3c" : "#4e7fa1", art.ink(), dark ? "#11234a" : "#6893bd");
-        gradient("glass", false, dark ? "#143662" : "#4b91c6", dark ? "#4067a1" : "#95d4fa",
+        if (panel) gradient("glass", true, art.light(), dark ? "#14678b" : "#5aa2cf", art.ink());
+        else gradient("glass", false, dark ? "#143662" : "#4b91c6", dark ? "#4067a1" : "#95d4fa",
                 dark ? "#142751" : "#517ea3", dark ? "#071435" : "#2a73a7", dark ? "#144c7e" : "#81c2ea");
         for (var name : List.of("glow", "dusk", "mist", "bloom")) {
             String shade = "glow".equals(name) ? art.light() : "dusk".equals(name) ? warm : rim;
@@ -120,6 +127,10 @@ final class SkylineIllustration {
         svg.append("<linearGradient id='fade'><stop stop-color='").append(base)
                 .append("'/><stop offset='.68' stop-color='").append(base)
                 .append("'/><stop offset='1' stop-color='").append(base).append("' stop-opacity='0'/></linearGradient></defs>");
+        if (panel) {
+            ellipse(x(art.focus()), WATER - 100, width / 2, 290, "url(#glow)", .12);
+            return;
+        }
         rect(0, 0, width, WATER, "url(#sky)", 1);
         ellipse(x(art.focus()), WATER - 144, (width - start) / 2, 276, "url(#glow)", dark ? .14 : .32);
         ellipse(x(42), WATER - 12, width / 3, 146, "url(#dusk)", .65);
@@ -158,7 +169,8 @@ final class SkylineIllustration {
             }
             int y = WATER - h;
             String fill = depth == 0 ? dark ? "#213a66" : "#88b3d0" : "url(#facade)";
-            rect(left, y, w, h, fill, depth == 0 ? .79 : 1);
+            if (panel && depth > 0) fill = "url(#glass)";
+            rect(left, y, w, h, fill, panel ? depth == 0 ? .34 : .51 : depth == 0 ? .79 : 1);
             rect(left + w * 2 / 3, y, w / 3 + 1, h, base, .57);
             if (random.nextBoolean()) rect(left + w / 4, y - 7, w / 2, 7, fill, 1);
             segment(lights[random.nextInt(3)], left, y, w);
@@ -170,7 +182,7 @@ final class SkylineIllustration {
             }
             left += w + random.nextInt(0, 4);
         }
-        double alpha = depth == 0 ? .38 : dark ? .9 : .72;
+        double alpha = panel ? depth == 0 ? .11 : .39 : depth == 0 ? .38 : dark ? .9 : .72;
         stroke(lights[0], rim, 1.4, alpha);
         stroke(lights[1], warm, 1.6, alpha);
         stroke(lights[2], art.light(), 1.3, alpha);
@@ -248,8 +260,8 @@ final class SkylineIllustration {
                 if (random.nextInt(100) < art.density() / 3) segment(windows, left + dx, i - h - 2, 2);
             }
         }
-        stroke(lines, t.color, 1.35, .69);
-        if (!windows.isEmpty()) stroke(windows, warm, 1.2, dark ? .93 : .54);
+        stroke(lines, t.color, 1.35, panel ? .2 : .69);
+        if (!windows.isEmpty()) stroke(windows, warm, 1.2, panel ? .45 : dark ? .93 : .54);
         if (twist) {
             for (int i = 0; i < 4; i++) stroke("M" + (i * 4 - top) + " -" + h + "Q" + side * 2 +
                     " -" + h / 2 + " " + (i * 7 - side) + " 0", rim, 1, .7);
@@ -266,6 +278,11 @@ final class SkylineIllustration {
     }
 
     private void water() {
+        if (panel) {
+            rect(start, WATER, width - start, 2, art.light(), .58);
+            for (var t : towers) rect(t.x - t.w / 2, WATER + 3, t.w, 10, t.color, .09);
+            return;
+        }
         rect(0, WATER, width, HEIGHT - WATER, "url(#river)", 1);
         var random = new SplittableRandom(seed + 96);
         ellipse(x(art.focus()), WATER, (width - start) / 2, 94, "url(#glow)", .2);
@@ -314,7 +331,7 @@ final class SkylineIllustration {
         for (var f : art.features()) {
             int x = x(f.x());
             if ("liner".equals(f.kind()) || "sail".equals(f.kind())) {
-                int y = WATER + 24, n = f.size() / 3;
+                int y = WATER + (panel ? 1 : 24), n = f.size() / 3;
                 fill("M" + (x - n) + " " + y + "h" + (2 * n) + "l-9 7h-" + (2 * n - 18) + "Z", base, 1);
                 rect(x - n + 7, y - 6, n, 6, rim, .9);
                 if ("sail".equals(f.kind())) fill("M" + x + " " + (y - 8) + "v-" + n + "l" + (n / 2) + " " + n + "Z", rim, .85);

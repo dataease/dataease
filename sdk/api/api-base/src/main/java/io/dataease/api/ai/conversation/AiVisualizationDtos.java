@@ -349,11 +349,33 @@ public final class AiVisualizationDtos {
         }
     }
 
+    /** Relative bands and metric positions, never markup, data values or resource IDs. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record ScreenValue(int index, Integer change, Integer detail, String label, String code, Integer digits) { }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record ScreenRank(int top, String accent) { }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record ScreenPanel(String kind, String key, String plot, String tag, String note, int weight,
+                              List<ScreenValue> values, ScreenRank rank, String artTitle) { }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record ScreenReport(String badge, String kicker, String period, String source,
+                               List<List<ScreenPanel>> rows) { }
+
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record PageDesign(int version, String pattern, String composition, int intensity, String accent,
                              String caption, Map<String, String> marks, DesignAsset asset, String palettePattern,
                              @JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, DesignAsset> cardImages,
-                             PageEffects effects) {
+                             PageEffects effects, ScreenReport report) {
+        public PageDesign(int version, String pattern, String composition, int intensity, String accent,
+                          String caption, Map<String, String> marks, DesignAsset asset, String palettePattern,
+                          Map<String, DesignAsset> cardImages, PageEffects effects) {
+            this(version, pattern, composition, intensity, accent, caption, marks, asset, palettePattern,
+                    cardImages, effects, null);
+        }
+
         public PageDesign(int version, String pattern, String composition, int intensity, String accent,
                           String caption, Map<String, String> marks, DesignAsset asset, String palettePattern,
                           Map<String, DesignAsset> cardImages) {
@@ -362,7 +384,7 @@ public final class AiVisualizationDtos {
 
         public PageDesign withEffects(PageEffects value) {
             return new PageDesign(version, pattern, composition, intensity, accent, caption, marks, asset,
-                    palettePattern, cardImages, value);
+                    palettePattern, cardImages, value, report);
         }
 
         public PageDesign {

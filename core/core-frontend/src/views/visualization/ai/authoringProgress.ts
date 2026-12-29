@@ -17,6 +17,7 @@ const delegateStages = {
   VISUALIZATION_CONFIRM_INDICATORS: 'confirmIndicators',
   VISUALIZATION_CONTRIBUTION: 'contribution',
   VISUALIZATION_CONTENT: 'content',
+  VISUALIZATION_COMPACT_CONTENT: 'compactContent',
   VISUALIZATION_INTENT_REVIEW: 'intentReview',
   VISUALIZATION_DATA_REVIEW: 'dataReview',
   VISUALIZATION_LAYOUT: 'design',

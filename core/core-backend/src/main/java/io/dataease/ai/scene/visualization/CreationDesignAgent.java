@@ -209,7 +209,7 @@ final class CreationDesignAgent {
         return plan.withDesign(current == null
                 ? new PageDesign(1, "plain", "balanced", 0, null, null, Map.copyOf(marks), null, null)
                 : new PageDesign(1, current.pattern(), current.composition(), current.intensity(), current.accent(),
-                        current.caption(), Map.copyOf(marks), current.asset(), current.palettePattern(), current.cardImages(), current.effects()));
+                        current.caption(), Map.copyOf(marks), current.asset(), current.palettePattern(), current.cardImages(), current.effects(), current.report()));
     }
 
     /** Keep the same bindings, geometry and existing artwork for a partial design edit. */
@@ -308,6 +308,6 @@ final class CreationDesignAgent {
             if (image != null && (mark == null || compatible(chart, mark))) pictures.put(chart.key(), image);
         }
         return plan.withDesign(new PageDesign(1, previous.pattern(), previous.composition(), previous.intensity(),
-                previous.accent(), previous.caption(), Map.copyOf(marks), previous.asset(), previous.palettePattern(), pictures, previous.effects()));
+                previous.accent(), previous.caption(), Map.copyOf(marks), previous.asset(), previous.palettePattern(), pictures, previous.effects(), previous.report()));
     }
 }

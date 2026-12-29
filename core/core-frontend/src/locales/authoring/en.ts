@@ -295,6 +295,7 @@ export default {
       confirmIndicators: 'Checking additional KPIs against the original totals',
       profiling: 'Check coverage and metrics',
       contribution: 'Reconcile changes by dimension',
+      compactContent: 'Replan sections using the existing analysis',
       content: 'Plan charts from the findings',
       dataReview: 'Check sources and fields',
       design: 'Design colors, artwork and layout',

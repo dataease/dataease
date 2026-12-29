@@ -141,6 +141,18 @@ public final class IllustrationStudio {
         return draft != null;
     }
 
+    public enum Recovery { REDRAW, DELIVER, FAIL }
+
+    /** A failed critique cannot discard the validated draft. Never consume partial output. */
+    public Recovery recovery(String code, boolean corrected) {
+        boolean oversized = "response_limit".equals(code);
+        if (!corrected && !reviewing() && (oversized || "response_invalid".equals(code))) {
+            return Recovery.REDRAW;
+        }
+        if (oversized && (reviewing() || page != null)) return Recovery.DELIVER;
+        return VisualizationOrchestrator.canUseNativeLayout(code) ? Recovery.DELIVER : Recovery.FAIL;
+    }
+
     public String instruction() {
         if (organizing) return ORGANIZE;
         return reviewing() ? CRITIQUE : INSTRUCTION;
@@ -153,7 +165,11 @@ public final class IllustrationStudio {
         if (page != null) {
             var look = page.design();
             params.put("title", page.name());
-            params.put("placement", "backdrop".equals(slot) ? "canvas" : panorama(look) ? "panorama" : "banner");
+            params.put("placement", "backdrop".equals(slot) ? "canvas"
+                    : look.report() != null ? "picture" : panorama(look) ? "panorama" : "banner");
+            if (look.report() != null)
+                params.put("composition", "在指标下方的独立宽幅插画，宽高比约 2.6。画面左右贯通，主体轮廓高低错落。"
+                        + "不画数据、文字或卡片。城市优先用 landmarks 表达指定地标。");
             params.put("theme", page.theme());
             params.put("pattern", look.pattern());
             if (look.accent() != null) params.put("accent", look.accent());

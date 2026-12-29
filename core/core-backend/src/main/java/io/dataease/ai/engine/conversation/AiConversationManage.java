@@ -1219,11 +1219,32 @@ public class AiConversationManage implements AiToolConversationFeature {
                 authorized(run.state, () -> { stream.verifyDelivery(); return null; });
                 run.task.visualization.observed(analysis);
                 visualizationStage(run, "VISUALIZATION_CONTENT");
-                stream.resumePlan(run.task.visualization.content(run.task.prompt, stream.inputLimit()), () -> progress(run), text -> append(run, text), () -> complete(run),
-                        failure -> fail(run, failure));
+                var content = run.task.visualization.content(run.task.prompt, stream.inputLimit());
+                stream.resumePlan(content, () -> progress(run), text -> append(run, text), () -> complete(run),
+                        failure -> recoverReport(run, stream, content, failure));
             }
         } catch (RuntimeException failure) {
             fail(run, failure);
+        }
+    }
+
+    private void recoverReport(Run run, AiRuntimeManage.Streaming stream, Prompt content, Throwable failure) {
+        try {
+            synchronized (run.state) {
+                if (!"RUNNING".equals(run.status)) return;
+                var retry = run.text.isEmpty() ? run.task.visualization.compactReport(content, failure, visualizationBudget(stream)) : null;
+                if (retry == null) {
+                    fail(run, failure);
+                    return;
+                }
+                progress(run);
+                authorized(run.state, () -> { stream.verifyDelivery(); return null; });
+                visualizationStage(run, "VISUALIZATION_COMPACT_CONTENT");
+                stream.retryPlan(retry, () -> progress(run), text -> append(run, text), () -> complete(run),
+                        stopped -> fail(run, stopped));
+            }
+        } catch (RuntimeException stopped) {
+            fail(run, stopped);
         }
     }
 
@@ -1373,10 +1394,11 @@ public class AiConversationManage implements AiToolConversationFeature {
             synchronized (run.state) {
                 if (!"RUNNING".equals(run.status)) return;
                 String code = failure instanceof AiErrors.Failure known ? known.safeCode() : null;
-                if ("response_invalid".equals(code) && correction == null && !studio.reviewing()) {
-                    draw(run, studio, "上一稿未形成有效的 JSON。减少重复细节，返回一张简洁、分层完整的画稿。", deliver);
-                } else if (VisualizationOrchestrator.canUseNativeLayout(code)) finishDrawing(run, studio, deliver, null, false);
-                else fail(run, failure);
+                switch (studio.recovery(code, correction != null)) {
+                    case REDRAW -> draw(run, studio, "上一稿过长或未形成有效 JSON。只保留主体和少量细节，返回简短、完整的分层画稿。", deliver);
+                    case DELIVER -> finishDrawing(run, studio, deliver, null, false);
+                    case FAIL -> fail(run, failure);
+                }
             }
         };
         try {
@@ -1785,7 +1807,13 @@ public class AiConversationManage implements AiToolConversationFeature {
             authorized(run.state, () -> { stream.verifyDelivery(); return null; });
             if (run.text.toString().isBlank()) throw AiErrors.error("response_invalid");
             if (run.repair != null) {
-                run.text = new StringBuilder(run.repair.merge(run.text.toString()));
+                String reply = run.text.toString();
+                try {
+                    run.text = new StringBuilder(run.repair.merge(reply));
+                } catch (AiConversationScene.InvalidAnswer invalid) {
+                    run.text = new StringBuilder(run.repair.retainedDraft(reply));
+                    throw invalid;
+                }
                 run.repair = null;
             }
             answer = run.text.toString();

@@ -7,12 +7,14 @@ import { useUserStoreWithOut } from '@/store/modules/user'
 import { clearResourceImages, resourceImage } from './resourceImageCache'
 
 const importPreviews = new Map<string, string>()
+let previewOwner: string | undefined
 const isPageActive = ref(true)
 export const registerMaterialPreviews = (bundle?: {
   files: { reference: string; format: string; content: string }[]
 }) => {
   initialize()
   importPreviews.clear()
+  previewOwner = bundle?.files.length ? identityScope(true) : undefined
   bundle?.files.forEach(file => {
     const mime =
       file.format === 'svg'
@@ -23,15 +25,24 @@ export const registerMaterialPreviews = (bundle?: {
     importPreviews.set(file.reference, 'data:' + mime + ';base64,' + file.content)
   })
 }
-export const clearMaterialPreviews = () => importPreviews.clear()
+export const clearMaterialPreviews = () => {
+  importPreviews.clear()
+  previewOwner = undefined
+}
 let initialized = false
 const { wsCache } = useCache()
-const identityScope = () => {
+const identityScope = (localBundle = false) => {
   const user = useUserStoreWithOut()
   const embedded = useEmbedded()
+  // A local template belongs to a login session. Its embedded files cannot be
+  // fetched again when credentials are renewed. Remote resources (and legacy
+  // sessions without an epoch) must still be invalidated on every token change.
+  const epoch = wsCache.get('user.sessionEpoch')
+  const sessionBound = localBundle && Boolean(epoch)
   return JSON.stringify([
-    user.getToken,
-    wsCache.get('user.token'),
+    epoch,
+    sessionBound ? Boolean(user.getToken) : user.getToken,
+    sessionBound ? Boolean(wsCache.get('user.token')) : wsCache.get('user.token'),
     wsCache.get('user.uid'),
     wsCache.get('user.oid'),
     user.getUid,
@@ -64,7 +75,7 @@ const initialize = () => {
     if (current === previousIdentity) return
     previousIdentity = current
     clearResourceImages()
-    clearMaterialPreviews()
+    if (previewOwner && previewOwner !== identityScope(true)) clearMaterialPreviews()
   }
   // Shared by multiple pages/components; must not stop when the first image component unmounts.
   effectScope(true).run(() => watch(identityScope, reconcileIdentity, { flush: 'sync' }))
@@ -87,7 +98,10 @@ const initialize = () => {
 }
 
 export const authenticatedImageUrl = (url: string): string => {
-  if (importPreviews.has(url)) return importPreviews.get(url)!
+  if (importPreviews.has(url)) {
+    if (previewOwner === identityScope(true)) return importPreviews.get(url)!
+    clearMaterialPreviews()
+  }
   if (url?.startsWith('material://')) {
     const id = url.slice('material://'.length)
     if (!/^[1-9][0-9]{0,18}$/.test(id)) return ''

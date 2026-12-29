@@ -47,7 +47,7 @@ final class CanvasArtwork {
 
     DesignAsset save(String label, IllustrationSvg.Format placement, String extension, byte[] bytes) {
         if (!Set.of("svg", "jpg", "png").contains(extension)) throw new IllegalArgumentException("Unsupported artwork");
-        String file = "ai-art-" + placement.name().toLowerCase(java.util.Locale.ROOT) + "-"
+        String file = "ai-art-" + placement.placement() + "-"
                 + UUID.randomUUID().toString().replace("-", "") + "." + extension;
         try {
             ImageContentGuard.validateMaterial(file, bytes);

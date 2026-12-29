@@ -65,8 +65,16 @@ final class CreationContentReview {
     static void check(Plan plan, String request, boolean quotedScope) {
         var charts = plan.charts();
         var issues = new ArrayList<String>();
-        var byTitle = charts.stream().collect(Collectors.groupingBy(c -> c.title().strip().toLowerCase(Locale.ROOT),
-                Collectors.mapping(Chart::datasetId, Collectors.toSet())));
+        // A composition panel displays one heading for both its bound text and its ring.
+        // The embedded plot still participates in all source, filter and metric checks.
+        var embedded = new HashSet<String>();
+        if (plan.design() != null && plan.design().report() != null) {
+            for (var row : plan.design().report().rows()) for (var panel : row)
+                if ("mix".equals(panel.kind())) embedded.add(panel.plot());
+        }
+        var byTitle = charts.stream().filter(chart -> !embedded.contains(chart.key()))
+                .collect(Collectors.groupingBy(c -> c.title().strip().toLowerCase(Locale.ROOT),
+                        Collectors.mapping(Chart::datasetId, Collectors.toSet())));
         if (byTitle.values().stream().anyMatch(sources -> sources.size() > 1))
             issues.add("不同数据集存在同名图表。整页按业务问题分工，避免为每个来源复制一套相同的图。"
                     + "保留每个所选集的有效分析和用户指定的全部内容，同一指标跨集比较时用简短、真实的来源限定词区分。"

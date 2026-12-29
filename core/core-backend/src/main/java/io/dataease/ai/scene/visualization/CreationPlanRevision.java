@@ -35,6 +35,8 @@ final class CreationPlanRevision {
 
     static void describeChartTypes(ObjectNode data, Plan previous) {
         if (previous == null || previous.design() == null || previous.design().marks() == null) return;
+        if (previous.design().report() != null && data.get("previousPlan") instanceof ObjectNode plan)
+            plan.set("report", com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.pojoNode(previous.design().report()));
         for (var chart : data.path("previousPlan").path("charts")) {
             if (!(chart instanceof ObjectNode item)) continue;
             String mark = previous.design().marks().get(item.path("key").asText(""));

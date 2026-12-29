@@ -74,6 +74,9 @@ declare interface ChartCenterContentAttr {
  * 基础样式设置
  */
 declare interface ChartBasicStyle {
+  /** Single-series descending ranks can share a scale and a value column. */
+  rankBands?: { accent: string; track: string; top?: number }
+
   /**
    * 透明度
    */

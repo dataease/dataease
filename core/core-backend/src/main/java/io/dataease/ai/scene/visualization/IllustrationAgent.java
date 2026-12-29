@@ -305,11 +305,12 @@ final class IllustrationAgent {
         if (previous && !restyle) return plan;
         if ("none".equals(design.path("material").asText()) && !fresh && !drawing.isObject()) return plan;
         try {
-            var format = style.effects() != null && "panorama".equals(style.effects().block()) ? Format.PANORAMA : Format.BANNER;
+            var format = style.report() != null ? Format.PANEL
+                    : style.effects() != null && "panorama".equals(style.effects().block()) ? Format.PANORAMA : Format.BANNER;
             var proposal = propose("background", null, format, dark, drawing, style.pattern());
             if (proposal == null) return plan;
             var updated = new PageDesign(style.version(), style.pattern(), style.composition(), style.intensity(),
-                    style.accent(), style.caption(), style.marks(), proposal.choices().getFirst(), style.palettePattern(), style.cardImages(), style.effects());
+                    style.accent(), style.caption(), style.marks(), proposal.choices().getFirst(), style.palettePattern(), style.cardImages(), style.effects(), style.report());
             return plan.withDesign(updated).withIllustration(library.describe(proposal));
         } catch (RuntimeException failure) {
             // Optional art cannot invalidate a checked dashboard or change the binding of a chart.

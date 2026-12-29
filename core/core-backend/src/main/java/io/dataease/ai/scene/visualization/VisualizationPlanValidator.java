@@ -113,8 +113,12 @@ final class VisualizationPlanValidator {
                 queries, proposed.questions(), warnings, proposed.fontSize()), false);
     }
 
+    private static List<Metric> metricItems(Chart chart) {
+        return items(chart.metrics(), "brief".equals(chart.type()) ? ScreenReportCompiler.MAX_FIELDS : 16);
+    }
+
     private String bindingIssue(Chart chart) {
-        if (!standardChart(chart.type())) return "图型不在当前协议中，请核对 type";
+        if (!standardChart(chart.type()) && !"brief".equals(chart.type())) return "图型不在当前协议中，请核对 type";
         var directory = fields.get(chart.datasetId());
         if (directory == null) return "datasetId 不在当前目录";
         for (var dimension : items(chart.dimensions(), 16)) {
@@ -125,7 +129,7 @@ final class VisualizationPlanValidator {
             if (dimension.dateStyle() != null && (field.deType() != 1 || !DATES.contains(dimension.dateStyle())))
                 return "dateStyle 只用于时间维度，按协议指定粒度";
         }
-        for (var metric : items(chart.metrics(), 16)) {
+        for (var metric : metricItems(chart)) {
             var field = directory.get(metric.fieldId());
             if (field == null) return "metrics 的字段不在同一数据集";
             if (newChart() && "d".equals(field.groupType())
@@ -136,6 +140,8 @@ final class VisualizationPlanValidator {
             if (!field.agg() && field.deType() != 2 && field.deType() != 3
                     && !"count".equals(metric.aggregation()) && !"count_distinct".equals(metric.aggregation()))
                 return "非数值字段作指标只可用 count 或 count_distinct";
+            if (!field.agg() && "none".equalsIgnoreCase(metric.aggregation()))
+                return "普通度量不能用 none。组内只有一个值时可用 max 保留原值，多行选择符合口径的聚合。";
         }
         return "核对图型的维度和指标数量、重复绑定、聚合、单位、排序及固定条件";
     }
@@ -158,7 +164,7 @@ final class VisualizationPlanValidator {
             if (column.dateStyle() != null || column.sort() != null && !"none".equals(column.sort())) return item;
             boolean shown = charts.stream().anyMatch(chart -> !"detail".equals(chart.type())
                     && Objects.equals(item.datasetId(), chart.datasetId()) && items(chart.questions(), 12).isEmpty()
-                    && items(chart.metrics(), 16).stream().anyMatch(metric -> field.id().equals(metric.fieldId())));
+                    && metricItems(chart).stream().anyMatch(metric -> field.id().equals(metric.fieldId())));
             if (!shown) return item;
             omitted.add(field.name());
         }
@@ -326,7 +332,8 @@ final class VisualizationPlanValidator {
         boolean nativeType = mode != ChartMode.STANDARD;
         String key = key(c.key());
         String title = text(c.title(), 100);
-        String type = nativeType ? key(c.type()) : choice(c.type(), TYPES, null);
+        String type = nativeType || "brief".equals(c.type()) && ScreenReportCompiler.supported(opening)
+                ? key(c.type()) : choice(c.type(), TYPES, null);
         String basis = optional(c.basis(), 1600);
         var questions = strings(c.questions(), 12, 1000);
         boolean pending = !questions.isEmpty();
@@ -337,7 +344,7 @@ final class VisualizationPlanValidator {
         for (var d : items(c.dimensions(), 16)) {
             Field f = field(ds, d.fieldId());
             check(!"-1".equals(f.id()) && !f.agg());
-            if (nativeType && "q".equals(f.groupType()) && items(c.metrics(), 16).stream()
+            if (nativeType && "q".equals(f.groupType()) && metricItems(c).stream()
                     .anyMatch(metric -> f.id().equals(metric.fieldId()))) {
                 // Native numeric axes consume metric options even in detail mode.
                 // A bare second reference has no effect. Keep real dimension/count
@@ -351,7 +358,7 @@ final class VisualizationPlanValidator {
                 // Only drop it from a model draft with a real grouping and the same
                 // measure already bound. Never alter an application receipt or raw detail.
                 if (modelResponse && c.dimensions().size() == 2 && !dimensions.isEmpty()
-                        && d.dateStyle() == null && d.sort() == null && items(c.metrics(), 16).stream()
+                        && d.dateStyle() == null && d.sort() == null && metricItems(c).stream()
                         .anyMatch(metric -> f.id().equals(metric.fieldId()))) continue;
                 check(false);
             }
@@ -365,7 +372,7 @@ final class VisualizationPlanValidator {
                 && ("line".equals(type) || "dual".equals(type)) && !dimensions.isEmpty()
                 && !"none".equals(dimensions.getFirst().sort()) && field(ds, dimensions.getFirst().fieldId()).deType() == 1;
         var metrics = new ArrayList<Metric>();
-        for (var m : items(c.metrics(), 16)) {
+        for (var m : metricItems(c)) {
             Field f = field(ds, m.fieldId());
             String agg = Objects.toString(m.aggregation(), "").toLowerCase(Locale.ROOT);
             // A saved aggregate has exactly one legal binding. Canonicalize model drafts
@@ -398,6 +405,8 @@ final class VisualizationPlanValidator {
         if (!pending && !nativeType) {
             int d = dimensions.size(), m = metrics.size();
             check(switch (type) {
+                case "brief" -> d == 0 && m > 0
+                        && metrics.stream().map(Metric::fieldId).distinct().count() == m;
                 case "indicator" -> d == 0 && m == 1;
                 case "pie" -> d == 1 && m == 1;
                 case "dual" -> d >= 1 && d <= 2 && m == 2;

@@ -55,6 +55,7 @@ import {
   sizeDashboardChart
 } from './creationAppearance'
 import { creationLayout } from './creationLayout'
+import { composeScreenReport } from './screenReport'
 import { pageHeaderKey } from './creationGeometry'
 import { removeNativeComponents } from './nativeRemoval'
 import { dashboardRemovalRows } from './dashboardRemovalLayout'
@@ -138,6 +139,9 @@ export function authoringNativeType(spec: AuthoringChart) {
   }
   if (!m) fail('invalid_chart', spec.title)
   switch (spec.type) {
+    case 'brief':
+      if (m && !d) return 'rich-text'
+      break
     case 'indicator':
       if (m === 1 && !d) return 'indicator'
       break
@@ -559,7 +563,7 @@ export function materializePage(
       undefined,
       design?.marks[spec.key]
     )
-    appearance.chart(view, spec, component.commonBackground)
+    if (spec.type !== 'brief') appearance.chart(view, spec, component.commonBackground)
     if (plan.fontSize) styleChart(view, component, 'keep', plan.fontSize)
     componentData.push(component)
     canvasViewInfo[component.id] = view
@@ -573,6 +577,15 @@ export function materializePage(
     appearance.query(view.customStyle.component)
     componentData.unshift(c)
     canvasViewInfo[c.id] = view as unknown as ChartObj
+  }
+  if (target === 'dataV' && design?.report) {
+    return composeScreenReport(
+      plan,
+      design.report,
+      { componentData, canvasStyleData, canvasViewInfo, componentIds },
+      id,
+      appearance.dark
+    )
   }
   const positions = creationLayout(
     plan,

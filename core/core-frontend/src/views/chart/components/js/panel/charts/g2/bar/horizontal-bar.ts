@@ -27,6 +27,7 @@ import {
 } from '@/views/chart/components/js/panel/common/common_antv'
 import { valueFormatter } from '@/views/chart/components/js/formatter'
 import { defaultsDeep } from 'lodash-es'
+import { rankBands } from './rankBands'
 
 const { t } = useI18n()
 /**
@@ -367,7 +368,7 @@ export class HorizontalBar extends Bar {
   }
 
   protected setupOptions(chart: Chart, options: ViewSpec): ViewSpec {
-    return flow(
+    const configured = flow(
       this.configTheme,
       this.configEmptyDataStrategy,
       this.configBasicStyle,
@@ -381,6 +382,9 @@ export class HorizontalBar extends Bar {
       this.configBarConditions,
       this.configSlider
     )(chart, options, {}, this)
+    if (this.name !== 'bar-horizontal') return configured
+    const bands = parseJson(chart.customAttr)?.basicStyle?.rankBands
+    return bands ? rankBands(configured, chart, bands.accent, bands.track, bands.top) : configured
   }
 
   constructor(name = 'bar-horizontal') {

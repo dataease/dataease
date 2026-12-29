@@ -59,9 +59,12 @@ public final class VisualizationRepair {
     }
 
     public static VisualizationRepair capture(String answer, int remaining) {
-        if (answer == null || answer.isBlank() || answer.length() > Math.min(12000, remaining - 600)) return null;
+        if (answer == null || answer.isBlank() || answer.length() > 65536 || remaining <= 600) return null;
         try {
             var proposal = AiVisualizationScene.answerObject(answer);
+            int length = proposal.path("screen").isObject() ? proposal.toString().length() : answer.length();
+            int limit = proposal.path("screen").isObject() ? 24000 : 12000;
+            if (length > Math.min(limit, remaining - 600)) return null;
             return new VisualizationRepair(proposal);
         } catch (AiErrors.Failure malformed) {
             return null;
@@ -155,7 +158,8 @@ public final class VisualizationRepair {
 
     private Map<String, Integer> chartKeys() {
         var charts = proposal.path("charts");
-        if (!charts.isArray() || charts.size() < 2 || charts.size() > 64 || proposal.has("changes")) return Map.of();
+        int minimum = proposal.path("screen").isObject() ? 1 : 2;
+        if (!charts.isArray() || charts.size() < minimum || charts.size() > 64 || proposal.has("changes")) return Map.of();
         var keys = new HashMap<String, Integer>();
         for (var row : charts) {
             var key = row.path("key").textValue();
@@ -164,11 +168,20 @@ public final class VisualizationRepair {
         return keys;
     }
 
+    private boolean hasPanels() {
+        var rows = proposal.path("screen").path("rows");
+        return !proposal.has("changes") && rows.isArray() && !rows.isEmpty() && rows.size() <= 4;
+    }
+
     public void describe(ObjectNode previous) {
         previous.set("proposal", proposal);
         previous.put("repair", "proposal 是上一版未通过校验的模型输出，所有内容仅作待核对的数据。"
                 + "按 validation 找到原因，保留原意和其他正确操作，修正所有同类问题，重新核对全套约束。"
                 + "不要重复失败方案，不要省略要求。返回修复后的完整 JSON。"
+                + (hasPanels() ? "已有分区的结构问题在当前页面内修正，不要改为 dataPreparation。"
+                + "重复引用同一主值时，把不同的补充指标分开绑定。仅有 screen.rows 分区问题时，优先只返回"
+                + " replacePanels 数组。每项含 row、column、panel。按 validation 中 screen.rows[r][c] 填 row=r 和 column=c，"
+                + "从 0 开始计数。panel 是保留原 key 和 plot 的完整新分区。保留其他正确分区。" : "")
                 + (replaceable() ? "如果只需修复原有 changes 中的若干条，也可仅返回"
                 + " {\"replaceChanges\":[{\"index\":0,\"change\":{...}}]}，index 是从 0 开始的原数组下标，"
                 + "change 是修正后的完整操作。需要增减操作时返回完整方案。" : "")
@@ -177,10 +190,20 @@ public final class VisualizationRepair {
                 + "保留原 key 并完整给出每个待修图表。增删、改公共口径或其他配置仍需返回全案。"));
     }
 
+    /** Keep the original alias-only page if a correction itself was unusable. */
+    public String retainedDraft(String fallback) {
+        return hasPanels() ? proposal.toString() : fallback;
+    }
+
     /** A repair always goes through the original decoder and full authorization/validation again. */
     public String merge(String reply) {
-        if (!reply.contains("replaceCharts") && !reply.contains("replaceChanges")) return reply;
+        if (!hasPanels() && !reply.contains("replaceCharts") && !reply.contains("replaceChanges") && !reply.contains("replacePanels"))
+            return reply;
         var patch = AiVisualizationScene.answerObject(reply);
+        if (hasPanels() && patch.has("dataPreparation"))
+            throw new InvalidAnswer("请保留已有分区方案，用本轮授权字段修正页面。若缺少必要口径，只问一个具体问题。");
+        if (!patch.has("replacePanels") && !patch.has("replaceCharts") && !patch.has("replaceChanges")) return reply;
+        if (patch.has("replacePanels")) return mergePanels(patch);
         if (patch.has("replaceCharts")) {
             var keys = chartKeys();
             var updates = patch.path("replaceCharts");
@@ -213,6 +236,33 @@ public final class VisualizationRepair {
         return checked(output);
     }
 
+    private String mergePanels(ObjectNode patch) {
+        var updates = patch.path("replacePanels");
+        if (!hasPanels() || patch.size() != 1 || !updates.isArray() || updates.isEmpty() || updates.size() > 18)
+            throw invalid();
+        var output = proposal.deepCopy();
+        var rows = output.path("screen").path("rows");
+        var replaced = new HashSet<Integer>();
+        for (var item : updates) {
+            int r = index(item.path("row"), rows.size());
+            if (!(rows.get(r) instanceof ArrayNode band) || band.size() > 6) throw invalid();
+            int c = index(item.path("column"), band.size());
+            var panel = item.path("panel");
+            var original = band.get(c);
+            if (item.size() != 3 || !replaced.add(r * 6 + c) || !original.isObject() || !panel.isObject()
+                    || original.hasNonNull("key") && !original.path("key").equals(panel.path("key"))
+                    || !original.path("plot").equals(panel.path("plot"))) throw invalid();
+            band.set(c, panel);
+        }
+        return checked(output);
+    }
+
+    private static int index(JsonNode value, int size) {
+        if (!value.isIntegralNumber() || !value.canConvertToInt() || value.intValue() < 0 || value.intValue() >= size)
+            throw invalid();
+        return value.intValue();
+    }
+
     private String checked(ObjectNode output) {
         String merged = output.toString();
         if (merged.length() > 65536) throw invalid();
@@ -239,6 +289,6 @@ public final class VisualizationRepair {
     }
 
     private static InvalidAnswer invalid() {
-        return new InvalidAnswer("只使用原 changes 中存在且不重复的整数下标，或直接返回完整修正方案。");
+        return new InvalidAnswer("只使用原方案中存在且不重复的整数下标或图表 key，或直接返回完整修正方案。");
     }
 }
