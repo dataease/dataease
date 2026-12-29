@@ -699,14 +699,16 @@ export default {
     view_list: '檢視名單',
     hide_list: '收起名單',
     current_policy: '目前策略：{policy}',
-    org_disabled_hint: '儲存後，該組織的成員、代理及背景任務將停止新的 AI 呼叫。',
+    org_disabled_hint:
+      '儲存後，該組織的成員、代理及背景任務將停止新的 AI 呼叫，並清除該組織的截圖授權。',
     batch_disabled_hint: '儲存後，所選組織的成員、代理及背景任務將停止新的 AI 呼叫。',
     rules_identity:
       '按使用者所屬組織選用模型，跨資源存取不切換；無組織使用者和非代理系統管理員使用系統預設。',
     rules_task: '組織代理按目標組織，背景任務按儲存的執行身分。',
     rules_policy: '組織策略不繼承上級；預設模型變更隨繼承策略生效，模型不可用時不自動切換。',
     mixed: '目前策略不一致',
-    batch_hint: '將覆寫所選組織的策略，不包含未勾選的子組織。',
+    batch_hint:
+      '僅覆寫所選組織的策略，不含未勾選的子組織。更換模型時保留各組織的截圖授權，停用 AI 時清除授權。',
     apply_orgs: '應用到 {count} 個組織',
     parent: '上級組織：{name}',
     organization: '組織',
@@ -714,16 +716,20 @@ export default {
     rules_text: '每個組織獨立生效，不繼承上級組織策略。指定模型不可用時不自動換用其他模型。',
     data_title: '資料使用範圍',
     metadata_summary: '中繼資料與授權聚合結果 · 不傳送樣本明細',
-    review_images: '允許製作助手使用脫敏縮圖',
+    review_images: '允許製作助手使用畫布截圖評審',
+    original_review_images: '傳送未遮蔽的畫布截圖',
+    original_review_images_hint:
+      '開啟後，製作助手會自動將畫布上可見的資料、圖表、篩選值和圖片一併傳送給設定的模型。請確認這些內容可以傳送給該模型。',
+    original_review_summary: '製作助手可傳送包含可見資料的畫布截圖。',
     review_system_scope: '此處只適用於未進入組織的系統管理員。各組織需在組織策略中單獨開啟。',
     online_materials: '允許製作助手取得網路素材',
     online_materials_hint:
       '全域生效。僅在作者要求連網選圖時，下載 Wikimedia Commons 審核清單中的 CC0 圖片。不會向素材站傳送提示詞、業務資料或搜尋詞。只有具備素材管理權限的作者可以匯入。',
     review_images_hint:
-      '產生整頁時，先用隨機圖卡驗證目前模型。通過後，向模型傳送隱藏文字和數值的畫布縮圖，保留圖形輪廓和配色。可能增加耗時和 Token 用量。關閉後僅使用文字評審。',
+      '產生整頁時，助手先驗證目前模型的圖片辨識能力。通過後預設傳送隱藏文字和數值的縮圖，保留圖形輪廓和配色。關閉後僅使用文字評審。',
     samples_summary: '中繼資料與授權聚合結果 · 樣本明細逐次確認',
     configure_settings: '設定',
-    data_hint: '一律遵循資源權限、列與欄權限及資料遮罩規則。',
+    data_hint: '一律遵循資源權限、列與欄權限及資料集遮罩規則。',
     metadata: '中繼資料與授權聚合結果',
     metadata_hint: '欄位資訊、圖表設定及授權聚合結果。',
     fixed: '固定啟用',

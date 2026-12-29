@@ -121,7 +121,24 @@ public final class AiConfigDtos {
             TaskScheduling taskScheduling, Recovery recovery, Retention retention, int maxModelRequests,
             int modelIdleTimeoutSeconds, int interactiveTimeoutSeconds, int backgroundTimeoutSeconds, int interactiveMaxWaitSeconds,
             String maxInputCharsText, String maxOutputTokensText, int interactiveMaxRunning, CallLimitDefaults defaults,
-            boolean allowReviewImages, boolean allowOnlineMaterials) {
+            boolean allowReviewImages, boolean allowOnlineMaterials,
+            boolean allowOriginalReviewImages) {
+        public Settings(boolean enabled, Long defaultModelId, boolean allowSamples, int requestTimeoutSeconds, int
+                maxInputChars, int maxOutputTokens, int interactiveConcurrency, int backgroundConcurrency, long revision, long
+                rowVersion, long persistedRevision, long appliedRevision, String runtimeState, boolean
+                organizationPolicyAvailable, TaskScheduling taskScheduling, Recovery recovery, Retention retention, int
+                maxModelRequests, int modelIdleTimeoutSeconds, int interactiveTimeoutSeconds, int backgroundTimeoutSeconds,
+                int interactiveMaxWaitSeconds, String maxInputCharsText, String maxOutputTokensText, int
+                interactiveMaxRunning, CallLimitDefaults defaults, boolean allowReviewImages,
+                boolean allowOnlineMaterials) {
+            this(enabled, defaultModelId, allowSamples, requestTimeoutSeconds, maxInputChars, maxOutputTokens,
+                    interactiveConcurrency, backgroundConcurrency, revision, rowVersion, persistedRevision, appliedRevision,
+                    runtimeState, organizationPolicyAvailable, taskScheduling, recovery, retention, maxModelRequests,
+                    modelIdleTimeoutSeconds, interactiveTimeoutSeconds, backgroundTimeoutSeconds, interactiveMaxWaitSeconds,
+                    maxInputCharsText, maxOutputTokensText, interactiveMaxRunning, defaults, allowReviewImages,
+                    allowOnlineMaterials, false);
+        }
+
         public Settings(boolean enabled, Long defaultModelId, boolean allowSamples, int requestTimeoutSeconds, int
                 maxInputChars, int maxOutputTokens, int interactiveConcurrency, int backgroundConcurrency, long revision, long
                 rowVersion, long persistedRevision, long appliedRevision, String runtimeState, boolean
@@ -201,7 +218,22 @@ public final class AiConfigDtos {
             @ExactInteger @Min(5) @Max(3600) Integer modelIdleTimeoutSeconds, @ExactInteger @Min(10) @Max(7200) Integer interactiveTimeoutSeconds,
             @ExactInteger @Min(10) @Max(86400) Integer backgroundTimeoutSeconds, @ExactInteger @Min(0) @Max(600) Integer interactiveMaxWaitSeconds,
             String maxInputCharsText, String maxOutputTokensText,
-            @ExactInteger @Min(1) @Max(MAX_RUNNING_PER_CATEGORY) Integer interactiveMaxRunning, Boolean allowReviewImages, Boolean allowOnlineMaterials) {
+            @ExactInteger @Min(1) @Max(MAX_RUNNING_PER_CATEGORY) Integer interactiveMaxRunning, Boolean allowReviewImages, Boolean allowOnlineMaterials,
+            Boolean allowOriginalReviewImages) {
+        public SettingsChange(Long expectedVersion, Boolean enabled, Long defaultModelId, Boolean allowSamples, Integer
+                legacyTimeout, Integer inputChars, Integer outputTokens, Integer legacyInteractiveConcurrency, Integer
+                legacyBackgroundConcurrency, String impactToken, TaskScheduling taskScheduling, Recovery recovery, Retention
+                retention, BigDecimal maxModelRequests, Integer modelIdleTimeoutSeconds, Integer interactiveTimeoutSeconds,
+                Integer backgroundTimeoutSeconds, Integer interactiveMaxWaitSeconds, String maxInputCharsText, String
+                maxOutputTokensText, Integer interactiveMaxRunning, Boolean allowReviewImages,
+                Boolean allowOnlineMaterials) {
+            this(expectedVersion, enabled, defaultModelId, allowSamples, legacyTimeout, inputChars, outputTokens,
+                    legacyInteractiveConcurrency, legacyBackgroundConcurrency, impactToken, taskScheduling, recovery,
+                    retention, maxModelRequests, modelIdleTimeoutSeconds, interactiveTimeoutSeconds, backgroundTimeoutSeconds,
+                    interactiveMaxWaitSeconds, maxInputCharsText, maxOutputTokensText, interactiveMaxRunning,
+                    allowReviewImages, allowOnlineMaterials, null);
+        }
+
         public SettingsChange(Long expectedVersion, Boolean enabled, Long defaultModelId, Boolean allowSamples, Integer
                 legacyTimeout, Integer inputChars, Integer outputTokens, Integer legacyInteractiveConcurrency, Integer
                 legacyBackgroundConcurrency, String impactToken, TaskScheduling taskScheduling, Recovery recovery, Retention
@@ -265,7 +297,12 @@ public final class AiConfigDtos {
     public record Impact(String token, boolean systemDefault, long organizationCount, List<String> organizations) { }
     public record Org(@JsonSerialize(using = ToStringSerializer.class) Long id, String name, String parentName,
             String mode, @JsonSerialize(using = ToStringSerializer.class) Long modelId,
-            Long rowVersion, String effectiveModel, String unavailableReason, boolean allowReviewImages) {
+            Long rowVersion, String effectiveModel, String unavailableReason, boolean allowReviewImages,
+            boolean allowOriginalReviewImages) {
+        public Org(Long id, String name, String parentName, String mode, Long modelId, Long rowVersion,
+                   String effectiveModel, String unavailableReason, boolean allowReviewImages) {
+            this(id, name, parentName, mode, modelId, rowVersion, effectiveModel, unavailableReason, allowReviewImages, false);
+        }
         public Org(Long id, String name, String parentName, String mode, Long modelId, Long rowVersion,
                    String effectiveModel, String unavailableReason) {
             this(id, name, parentName, mode, modelId, rowVersion, effectiveModel, unavailableReason, false);
@@ -274,7 +311,11 @@ public final class AiConfigDtos {
     public record ExpectedOrg(@JsonSerialize(using = ToStringSerializer.class) Long id, Long expectedVersion) { }
     public record OrgBatch(@NotEmpty @Size(max = 2000) List<ExpectedOrg> organizations,
             @NotBlank @Pattern(regexp = "INHERIT|SPECIFIED|DISABLED") String mode,
-            @JsonSerialize(using = ToStringSerializer.class) Long modelId, Boolean allowReviewImages) {
+            @JsonSerialize(using = ToStringSerializer.class) Long modelId, Boolean allowReviewImages,
+            Boolean allowOriginalReviewImages) {
+        public OrgBatch(List<ExpectedOrg> organizations, String mode, Long modelId, Boolean allowReviewImages) {
+            this(organizations, mode, modelId, allowReviewImages, null);
+        }
         public OrgBatch(List<ExpectedOrg> organizations, String mode, Long modelId) {
             this(organizations, mode, modelId, null);
         }

@@ -39,6 +39,10 @@ public class CoreAiSetting extends AiConfigEntity {
     @Comment("无组织策略时允许制作助手发送脱敏预览缩略图，空值视为关闭")
     private Boolean allowReviewImages = false;
 
+    @Column(name = "allow_original_review_images")
+    @Comment("无组织上下文允许发送未脱敏画布截图，仅在启用图片评审时生效，空值视为关闭")
+    private Boolean allowOriginalReviewImages = false;
+
     @Column(name = "allow_online_materials")
     @Comment("管理员允许制作助手从审核清单导入图片")
     private Boolean allowOnlineMaterials = false;

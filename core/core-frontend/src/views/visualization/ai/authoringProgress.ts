@@ -36,6 +36,7 @@ type Stage =
   | 'measure'
   | 'vision'
   | 'mask'
+  | 'captureOriginal'
   | 'visualReview'
   | 'recheck'
   | 'restore'

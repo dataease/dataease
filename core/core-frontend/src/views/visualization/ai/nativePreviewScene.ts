@@ -9,24 +9,33 @@ export const previewRendered = 'de-authoring-native-preview-rendered'
 export const previewFailed = 'de-authoring-native-preview-failed'
 export const previewData = 'de-authoring-native-preview-data'
 export const previewThumbnail = 'de-authoring-native-preview-thumbnail'
-export type CapturePreview = () => Promise<ReviewPixels | undefined>
+export type CapturePreview = (
+  original: boolean,
+  signal: AbortSignal
+) => Promise<ReviewPixels | undefined>
 
-// A dedicated return port keeps even the masked thumbnail off the page's message bus.
+// A dedicated return port keeps the captured pixels off the page's message bus.
 export function requestThumbnail(
   target: Window,
-  requestId: number
+  requestId: number,
+  original: boolean,
+  signal: AbortSignal
 ): Promise<ReviewPixels | undefined> {
   return new Promise(resolve => {
+    if (signal.aborted) return resolve(undefined)
     const { port1, port2 } = new MessageChannel()
+    const cancel = () => finish()
     const finish = (value?: ReviewPixels) => {
+      signal.removeEventListener('abort', cancel)
       window.clearTimeout(timer)
       port1.close()
       resolve(value)
     }
-    const timer = window.setTimeout(() => finish(), 1800)
+    const timer = window.setTimeout(cancel, original ? 8000 : 1800)
+    signal.addEventListener('abort', cancel, { once: true })
     port1.onmessage = event => finish(event.data)
     port1.onmessageerror = () => finish()
-    target.postMessage({ type: previewThumbnail, requestId }, location.origin, [port2])
+    target.postMessage({ type: previewThumbnail, requestId, original }, location.origin, [port2])
   })
 }
 

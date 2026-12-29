@@ -53,7 +53,7 @@ async function prepareImage<T extends NativeCanvasSnapshot>(task: PageReview<T>)
   const controller = new AbortController()
   const cancel = () => controller.abort()
   signal.addEventListener('abort', cancel, { once: true })
-  const timer = window.setTimeout(cancel, 8000)
+  let timer = window.setTimeout(cancel, 8000)
   const live = () => !controller.signal.aborted && current()
   try {
     advance(progress, 'vision')
@@ -68,12 +68,19 @@ async function prepareImage<T extends NativeCanvasSnapshot>(task: PageReview<T>)
       progress.visionStatus = access.status === 'DISABLED' ? 'disabled' : 'unconfirmed'
       return
     }
-    advance(progress, 'mask')
-    const image = await capture()
+    const original = access.original === true
+    if (original) {
+      // Leave room for rasterization and upload within the 30-second, single-use ticket.
+      window.clearTimeout(timer)
+      timer = window.setTimeout(cancel, 25000)
+    }
+    advance(progress, original ? 'captureOriginal' : 'mask')
+    const image = await capture(original, controller.signal)
     if (!live() || !image) return
     const receipt = await requestVisualizationReview(proof, controller.signal, {
       ...image,
-      ticket: access.ticket
+      ticket: access.ticket,
+      original: original || undefined
     })
     if (live() && receipt.status === 'READY' && receipt.previewId) {
       progress.visionStatus = 'verified'

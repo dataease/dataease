@@ -36,7 +36,7 @@ import java.util.function.Supplier;
 /** Node-local like the editor session. A probe never sees a canvas. A ticket cannot select a model. */
 final class AiReviewImages {
     record Scope(Long actor, Long organization, Long proxy, String deployment, ModelSnapshot model,
-                 String resource, String canvasType, String draftRevision) { }
+                 String resource, String canvasType, String draftRevision, boolean original) { }
     private record Grant(Scope scope, String execution) { }
     private record Pending(Scope scope, Image image) { }
     private record Capability(boolean verified, long expires) { }
@@ -47,8 +47,11 @@ final class AiReviewImages {
             .maximumSize(256).expireAfterWrite(15, TimeUnit.SECONDS).build();
     private final Cache<String, Grant> grants = CacheBuilder.newBuilder()
             .maximumSize(512).expireAfterWrite(30, TimeUnit.SECONDS).build();
+    // Bound both the number of outstanding captures (64) and their total encoded size.
     private final Cache<String, Pending> images = CacheBuilder.newBuilder()
-            .maximumSize(64).expireAfterWrite(30, TimeUnit.SECONDS).build();
+            .maximumWeight(32 * 1024 * 1024)
+            .weigher((String id, Pending pending) -> Math.max(512 * 1024, pending.image().png.length))
+            .expireAfterWrite(30, TimeUnit.SECONDS).build();
 
     private static final Set<String> ACCESS_FAILURES = Set.of("forbidden", "cancelled", "scope_changed", "organization_disabled", "disabled");
 
@@ -87,7 +90,8 @@ final class AiReviewImages {
         boolean sent = usage != null && usage.modelRequests() != 0;
         return new ReviewAccess(enabled ? "VERIFIED" : "UNCONFIRMED", enabled ? grant(scope, execution) : null,
                 null, sent ? attempt.executionId() : null,
-                sent ? usage.finish(Math.max(0L, System.currentTimeMillis() - started)) : null);
+                sent ? usage.finish(Math.max(0L, System.currentTimeMillis() - started)) : null,
+                enabled && scope.original());
     }
 
     private boolean testImage(AiRuntimeManage.Streaming stream, Probe probe, ObjectMapper json, long limit) {
@@ -156,7 +160,10 @@ final class AiReviewImages {
         if (!grants.asMap().remove(thumbnail.ticket(), new Grant(scope, execution))) throw AiErrors.error("scope_changed");
         int w = thumbnail.width(), h = thumbnail.height();
         byte[] pixels = thumbnail.pixels();
-        if (w < 32 || w > 384 || h < 32 || h > 384 || w * h > 65536
+        if (thumbnail.original() != scope.original()) throw AiErrors.error("scope_changed");
+        int maxEdge = scope.original() ? 1280 : 384;
+        int maxPixels = scope.original() ? 960_000 : 65_536;
+        if (w < 32 || w > maxEdge || h < 32 || h > maxEdge || w * h > maxPixels
                 || pixels == null || pixels.length != w * h * 2) throw AiErrors.error("invalid");
         // Reconstruct only pixels. Never decode an uploaded image, use an external URL or forward metadata.
         var raster = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
@@ -166,7 +173,7 @@ final class AiReviewImages {
             raster.setRGB(i % w, i / w, r << 16 | g << 8 | b);
         }
         String id = UUID.randomUUID().toString();
-        images.put(id, new Pending(scope, new Image(raster, "masked-preview")));
+        images.put(id, new Pending(scope, new Image(raster, scope.original() ? Image.ORIGINAL : "masked-preview")));
         return new ReviewAccess("READY", null, id, null, null);
     }
 
@@ -217,6 +224,7 @@ final class AiReviewImages {
 
     /** No image URI ever enters a prompt, application proof, conversation event or audit request. */
     static final class Image {
+        private static final String ORIGINAL = "canvas-preview";
         private final byte[] png;
         final String kind;
 
@@ -230,6 +238,8 @@ final class AiReviewImages {
             }
             png = bytes.toByteArray();
         }
+
+        boolean original() { return ORIGINAL.equals(kind); }
 
         byte[] attach(ObjectMapper json, byte[] request) throws IOException {
             var body = json.readTree(request);

@@ -151,6 +151,8 @@ export interface ReviewPixels {
 }
 
 export interface ReviewAccess {
+  // Only an explicit grant from the effective organization allows visible canvas data.
+  original?: boolean
   status: 'DISABLED' | 'UNCONFIRMED' | 'VERIFIED' | 'READY'
   ticket?: string
   previewId?: string
@@ -161,7 +163,7 @@ export interface ReviewAccess {
 export async function requestVisualizationReview(
   proof: AuthoringProof,
   signal: AbortSignal,
-  thumbnail?: ReviewPixels & { ticket: string }
+  thumbnail?: ReviewPixels & { ticket: string; original?: boolean }
 ): Promise<ReviewAccess> {
   const { sessionId, executionId, contextVersion, draftVersion } = proof
   const response = await request.post({
