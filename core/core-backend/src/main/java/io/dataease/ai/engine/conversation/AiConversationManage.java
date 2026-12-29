@@ -287,8 +287,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
     private final EditorConversationRoute editorRoute;
     private final Map<String, State> sessions = new ConcurrentHashMap<>();
-    // Bound blocking HTTP callers independently of both the editor registry and foreground model capacity.
-    private final Semaphore generationSlots = new Semaphore(8);
+    // One-shot requests share foreground admission but never occupy editor sessions.
     private final Map<String, State> generations = new ConcurrentHashMap<>();
     private final Queue<Run> waiting = new ConcurrentLinkedQueue<>();
     // Keep only opaque IDs and whether they expired offline. Losing a marker must not
@@ -794,11 +793,9 @@ public class AiConversationManage implements AiToolConversationFeature {
         if (request == null || request.datasourceId() == null || request.datasourceId().isBlank()
                 || request.question() == null || request.question().isBlank()) throw AiErrors.error("invalid");
         var scene = scene("dataset-sql");
-        boolean acquired = generationSlots.tryAcquire();
         State state = null;
         Task task = null;
         try {
-            if (!acquired) throw AiErrors.error("concurrency");
             if (request.question().length() > 30000) throw AiErrors.error("request_input_limit");
             var usage = access.acceptUsage(owner);
             var open = new Open(scene.code(), request.datasourceId(), UUID.randomUUID().toString(), "", null,
@@ -833,13 +830,9 @@ public class AiConversationManage implements AiToolConversationFeature {
             }
             throw failure;
         } finally {
-            try {
-                if (state != null) {
-                    generations.remove(state.view.sessionId(), state);
-                    invalidate(state);
-                }
-            } finally {
-                if (acquired) generationSlots.release();
+            if (state != null) {
+                generations.remove(state.view.sessionId(), state);
+                invalidate(state);
             }
         }
     }

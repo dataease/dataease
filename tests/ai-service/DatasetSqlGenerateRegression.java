@@ -7,7 +7,12 @@ import io.dataease.ai.engine.runtime.AiAdmission;
 import io.dataease.api.ai.config.AiConfigDtos.SettingsChange;
 import io.dataease.constant.AuthConstant;
 import io.dataease.exception.ErrorResponses;
+import io.dataease.license.bo.F2CLicResult;
+import io.dataease.license.utils.CommonBeanFactory;
+import io.dataease.license.utils.LicenseUtil;
 import io.dataease.permission.util.V3UserUtil;
+import io.dataease.utils.ServletUtils;
+import org.springframework.context.support.StaticApplicationContext;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -31,17 +36,20 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 final class DatasetSqlGenerateRegression {
+    static final int CONCURRENT_GENERATIONS = 9;
     private static final String QUESTION = "只查 AI_PROBE 的 ID 列，解释一下这样写的好处";
     private static final String EMPTY_SQL = "SELECT 1 AS id\nWHERE 1 = 0";
     private static volatile CountDownLatch arrived, release;
 
     static String reply(JsonNode body, String mode) throws Exception {
-        if ("generate-held".equals(mode)) {
+        if ("generate-ask".equals(mode)) return DatasetSqlDeliveryRegression.respond("sql-delivery-accepted", body);
+        if ("generate-held".equals(mode) || "generate-capacity".equals(mode)) {
             var messages = body.path("messages");
             String target = JSON.readTree(messages.path(1).path("content").asText()).at("/currentTarget/resourceId").asText();
             if (messages.size() != 2 || !List.of("11", "12").contains(target)) throw new AssertionError("Expected one fresh target");
             arrived.countDown();
             if (!release.await(20, TimeUnit.SECONDS)) throw new AssertionError("Model response was never released");
+            if ("generate-capacity".equals(mode)) return frame(Map.of("content", "请确认统计口径。"), "stop");
             return call("selected", "propose_sql", JSON.writeValueAsString(Map.of("sql", "SELECT " + target + " AS id")));
         }
         if ("generate-persisted".equals(mode)) return call("empty", "propose_sql", JSON.writeValueAsString(Map.of("sql", EMPTY_SQL)));
@@ -56,6 +64,69 @@ final class DatasetSqlGenerateRegression {
         return post("/ai/sql/generate").locale(Locale.SIMPLIFIED_CHINESE).header(ErrorResponses.CONTRACT, "2")
                 .header(ErrorResponses.REQUEST_ID, "1".repeat(32)).contentType(MediaType.APPLICATION_JSON)
                 .content(JSON.writeValueAsBytes(Map.of("datasourceId", id, "question", question)));
+    }
+
+    // AuthFilter has already authenticated the gateway's user token when the controller is called.
+    private static MockHttpServletRequestBuilder exchangedAsk() throws Exception {
+        return request("11", QUESTION).header(AuthConstant.ASK_TOKEN_KEY, "synthetic-ask")
+                .header(AuthConstant.TOKEN_KEY, "synthetic-exchanged");
+    }
+
+    private static void verifyAsk(MockMvc mvc, JsonNode login, AtomicReference<String> mode,
+                                  List<JsonNode> requests, AtomicBoolean canRead) throws Exception {
+        var previousContext = CommonBeanFactory.getApplicationContext();
+        if (previousContext == null) new CommonBeanFactory().setApplicationContext(new StaticApplicationContext());
+        var previousLicense = LicenseUtil.get();
+        var previousActor = V3UserUtil.getUid();
+        var previousMode = mode.get();
+        boolean previousRead = canRead.get();
+        var license = new F2CLicResult();
+        requests.clear();
+        try {
+            license.setStatus(F2CLicResult.Status.no_record);
+            LicenseUtil.set(license);
+            if (mvc.perform(exchangedAsk()).andReturn().getResponse().getStatus() != 403)
+                throw new AssertionError("Community login must not enable ASK");
+            license.setStatus(F2CLicResult.Status.valid);
+            for (var denied : List.of(request("11", QUESTION).header(AuthConstant.ASK_TOKEN_KEY, "unexchanged"),
+                    request("11", QUESTION).header(AuthConstant.ASK_TOKEN_KEY, " ").header(AuthConstant.TOKEN_KEY, "login"),
+                    request("11", QUESTION).header(AuthConstant.EMBEDDED_TOKEN_KEY, "embedded"),
+                    request("11", QUESTION).header(AuthConstant.LINK_TOKEN_KEY, "share"),
+                    request("11", QUESTION).with(req -> { ServletUtils.markEmbeddedRequest(req); return req; }),
+                    exchangedAsk().header(AuthConstant.EMBEDDED_TOKEN_KEY, "embedded"),
+                    exchangedAsk().header(AuthConstant.LINK_TOKEN_KEY, "share"),
+                    exchangedAsk().with(req -> { ServletUtils.markEmbeddedRequest(req); return req; }))) {
+                if (mvc.perform(denied).andReturn().getResponse().getStatus() != 403)
+                    throw new AssertionError("Unexchanged ASK, embedded and share requests must be rejected");
+            }
+            V3UserUtil.setUid(2L);
+            if (mvc.perform(exchangedAsk()).andReturn().getResponse().getStatus() != 403 || !requests.isEmpty())
+                throw new AssertionError("ASK must not bypass AI usage authorization");
+            mode.set("generate-ask");
+            canRead.set(false);
+            var refused = mvc.perform(exchangedAsk()).andReturn().getResponse();
+            if (refused.getStatus() != 403 || !requests.isEmpty())
+                throw new AssertionError("ASK must not bypass datasource READ or start a model on refusal");
+            canRead.set(true);
+            var response = mvc.perform(exchangedAsk()).andReturn().getResponse();
+            V3UserUtil.setUid(previousActor);
+            var generated = audited(mvc, response, "COMPLETED");
+            var summary = JSON.readTree(mvc.perform(get("/ai/audit/{id}/summary", generated.path("executionId").asText()))
+                    .andReturn().getResponse().getContentAsByteArray());
+            if (!"2".equals(summary.path("actorId").asText()) || requests.isEmpty()
+                    || generated.path("executionId").equals(login.path("executionId"))
+                    || !generated.path("status").equals(login.path("status"))
+                    || !generated.path("sql").equals(login.path("sql"))
+                    || !generated.path("sqlValidation").equals(login.path("sqlValidation")))
+                throw new AssertionError("ASK must use its authenticated owner and the same SQL pipeline as login");
+        } finally {
+            mode.set(previousMode);
+            canRead.set(previousRead);
+            V3UserUtil.setUid(previousActor);
+            LicenseUtil.set(previousLicense);
+            if (previousContext == null) new CommonBeanFactory().setApplicationContext(null);
+        }
+        System.out.println("PASS SQL generation accepts authenticated ASK owners with READ and preserves identity boundaries");
     }
 
     private static JsonNode audited(MockMvc mvc, MockHttpServletResponse response, String status) throws Exception {
@@ -94,11 +165,13 @@ final class DatasetSqlGenerateRegression {
     static void verify(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, AiConversationManage conversations,
                        AiConfigurationManage config, AiAdmission admission, AtomicBoolean canRead, JdbcTemplate jdbc) throws Exception {
         mode.set("sql-delivery-accepted");
-        var result = audited(mvc, mvc.perform(request("11", QUESTION)).andReturn().getResponse(), "COMPLETED");
+        var result = audited(mvc, mvc.perform(request("11", QUESTION).header(AuthConstant.LINK_TOKEN_KEY, ""))
+                .andReturn().getResponse(), "COMPLETED");
         if (!"SUCCESS".equals(result.path("status").asText()) || result.path("executionId").asText().isBlank()
                 || !"SELECT `ID` FROM `AI_PROBE`".equals(result.path("sql").asText())
                 || !"PREVIEW_PASS".equals(result.path("sqlValidation").asText()))
             throw new AssertionError("Expected the previewed primary SQL only, got " + result);
+        verifyAsk(mvc, result, mode, requests, canRead);
         jdbc.execute("create table core_datasource (id bigint primary key,name varchar,description varchar,type varchar,pid bigint,"
                 + "edit_type varchar,configuration varchar,create_time bigint,update_time bigint,update_by bigint,create_by varchar,"
                 + "status varchar,qrtz_instance varchar,task_status varchar,enable_data_fill boolean)");
@@ -138,10 +211,6 @@ final class DatasetSqlGenerateRegression {
             if (mvc.perform(invalid).andReturn().getResponse().getStatus() != 400)
                 throw new AssertionError("Expected strictly typed parameters and a positive decimal ID");
         }
-        for (var header : List.of(AuthConstant.ASK_TOKEN_KEY, AuthConstant.EMBEDDED_TOKEN_KEY)) {
-            if (mvc.perform(request("11", QUESTION).header(header, "synthetic")).andReturn().getResponse().getStatus() != 403)
-                throw new AssertionError("Dedicated credentials must not grant internal SQL access");
-        }
         mode.set("read-denied");
         audited(mvc, mvc.perform(request("11", QUESTION)).andReturn().getResponse(), "REJECTED");
         mode.set("sql-delivery-text");
@@ -151,6 +220,7 @@ final class DatasetSqlGenerateRegression {
         System.out.println("PASS SQL generation preview, empty samples, clarification, superseded suggestion, validation and admission audit");
         var original = config.setting();
         try {
+            verifySharedCapacity(mvc, config, mode, requests);
             capacity(config, 2, 30, 10, 10);
             verifyIsolation(mvc, mode, canRead);
             requests.clear();
@@ -172,23 +242,20 @@ final class DatasetSqlGenerateRegression {
             verifyEditorPromotion(mvc, config, admission, requests);
             requests.clear();
             try (var occupied = admission.enter(config.setting())) {
-                var pending = new ArrayList<Pending>();
-                for (int i = 0; i < 8; i++) pending.add(submit(mvc, 1));
-                awaitQueued(mvc, 8);
-                var busy = rejectWhileEditorAuthorizes(mvc);
-                if (!"i18n_ai_concurrency".equals(busy.path("messageKey").asText()) || !requests.isEmpty())
-                    throw new AssertionError("Expected a concurrency refusal before model dispatch, got " + busy);
+                var pending = submitConcurrentGenerations(mvc);
+                awaitQueued(mvc, pending.size());
+                if (!requests.isEmpty()) throw new AssertionError("Queued generations must not send model requests");
                 var interrupted = pending.removeFirst();
                 interrupted.worker().interrupt();
                 audited(mvc, interrupted.response(), "CANCELLED");
                 pending.add(submit(mvc, 1));
-                awaitQueued(mvc, 8);
+                awaitQueued(mvc, pending.size());
                 enableService(config, false);
                 occupied.close();
                 for (var run : pending) audited(mvc, run.response(), "COMPLETED");
-                if (requests.size() != 8) throw new AssertionError("Only already accepted attempts should run after disablement");
+                if (requests.size() != pending.size()) throw new AssertionError("Only already accepted attempts should run after disablement");
                 var disabled = audited(mvc, mvc.perform(request("11", QUESTION)).andReturn().getResponse(), "REJECTED");
-                if (!"i18n_ai_disabled".equals(disabled.path("messageKey").asText()) || requests.size() != 8)
+                if (!"i18n_ai_disabled".equals(disabled.path("messageKey").asText()) || requests.size() != pending.size())
                     throw new AssertionError("Expected a service-disabled refusal without another model request, got " + disabled);
             } finally {
                 enableService(config, true);
@@ -218,7 +285,7 @@ final class DatasetSqlGenerateRegression {
             mode.set("general");
             requests.clear();
         }
-        System.out.println("PASS bounded SQL generation, promotion, interruption, disablement, timeout, shutdown and resource invalidation");
+        System.out.println("PASS SQL generation queue, promotion, interruption, disablement, timeout, shutdown and resource invalidation");
     }
 
     private static void verifyDelayedAudit(MockMvc mvc, AiConfigurationManage config, AiAdmission admission,
@@ -291,7 +358,26 @@ final class DatasetSqlGenerateRegression {
         return JSON.readTree(reply.getContentAsByteArray());
     }
 
-    private static JsonNode rejectWhileEditorAuthorizes(MockMvc mvc) throws Exception {
+    private static void verifySharedCapacity(MockMvc mvc, AiConfigurationManage config, AtomicReference<String> mode,
+                                             List<JsonNode> requests) throws Exception {
+        capacity(config, CONCURRENT_GENERATIONS, 0, 10, 30);
+        mode.set("generate-capacity");
+        arrived = new CountDownLatch(CONCURRENT_GENERATIONS);
+        release = new CountDownLatch(1);
+        List<Pending> pending;
+        try {
+            pending = submitConcurrentGenerations(mvc);
+            if (!arrived.await(5, TimeUnit.SECONDS)) throw new AssertionError("One user must be able to use all configured slots");
+            rejectWhileEditorAuthorizes(mvc, config);
+            if (requests.size() != pending.size()) throw new AssertionError("Refused or queued requests must not reach the model");
+        } finally {
+            release.countDown();
+        }
+        for (var run : pending) audited(mvc, run.response(), "COMPLETED");
+        System.out.println("PASS nine same-user SQL generations share configured capacity and queue policy with the editor");
+    }
+
+    private static void rejectWhileEditorAuthorizes(MockMvc mvc, AiConfigurationManage config) throws Exception {
         var session = openEditor(mvc, "held-read");
         var gate = new DatasetSqlDeliveryRegression.BeforeModel();
         var editor = new FutureTask<>(() -> {
@@ -302,18 +388,22 @@ final class DatasetSqlGenerateRegression {
         });
         Thread.ofPlatform().daemon().start(editor);
         try {
-            if (!gate.entered().await(5, TimeUnit.SECONDS)) throw new AssertionError("Editor did not check READ");
-            var busy = submit(mvc, 1).result().get(5, TimeUnit.SECONDS);
-            return audited(mvc, busy, "REJECTED");
-        } finally {
-            gate.release().countDown();
             try {
-                var answer = terminal(mvc, editor.get(5, TimeUnit.SECONDS));
-                if (!"QUEUED".equals(answer.path("status").asText()))
-                    throw new AssertionError("An editor question must still enter the foreground queue");
+                if (!gate.entered().await(5, TimeUnit.SECONDS)) throw new AssertionError("Editor did not check READ");
+                var busy = submit(mvc, 1).result().get(5, TimeUnit.SECONDS);
+                var rejected = audited(mvc, busy, "REJECTED");
+                if (busy.getStatus() != 409 || !"i18n_ai_interactive_queue_full".equals(rejected.path("messageKey").asText()))
+                    throw new AssertionError("Expected a foreground refusal with waiting disabled, got " + rejected);
+                // Keep every slot occupied and enable queuing before the editor reaches admission.
+                capacity(config, CONCURRENT_GENERATIONS, 30, 10, 30);
             } finally {
-                mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
+                gate.release().countDown();
             }
+            var answer = terminal(mvc, editor.get(5, TimeUnit.SECONDS));
+            if (!"QUEUED".equals(answer.path("status").asText()))
+                throw new AssertionError("An editor question must still enter the foreground queue");
+        } finally {
+            mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
         }
     }
 
@@ -367,6 +457,12 @@ final class DatasetSqlGenerateRegression {
 
     private record Pending(Thread worker, FutureTask<MockHttpServletResponse> result) {
         MockHttpServletResponse response() throws Exception { return result.get(15, TimeUnit.SECONDS); }
+    }
+
+    private static List<Pending> submitConcurrentGenerations(MockMvc mvc) {
+        var pending = new ArrayList<Pending>();
+        for (int i = 0; i < CONCURRENT_GENERATIONS; i++) pending.add(submit(mvc, 1));
+        return pending;
     }
 
     private static Pending submit(MockMvc mvc, long actor) {

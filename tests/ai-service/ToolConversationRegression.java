@@ -544,7 +544,8 @@ public final class ToolConversationRegression {
         var fieldHistory = new DatasetSqlHistoryRegression();
         var discoveryDatabase = new AtomicReference<java.sql.Connection>();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        var providerWorkers = Executors.newFixedThreadPool(4); server.setExecutor(providerWorkers);
+        var providerWorkers = Executors.newFixedThreadPool(DatasetSqlGenerateRegression.CONCURRENT_GENERATIONS);
+        server.setExecutor(providerWorkers);
         server.createContext("/v1/chat/completions", exchange -> {
             try {
                 var body = JSON.readTree(exchange.getRequestBody()); sent.add(body);
@@ -855,8 +856,9 @@ public final class ToolConversationRegression {
             } catch (Exception error) { throw new RuntimeException(error); }
             finally { exchange.close(); }
         }); server.start();
+        var secondSqlActorModes = Set.of("generate-held", "generate-ask");
         var datasource = (DatasourceApi) Proxy.newProxyInstance(ToolConversationRegression.class.getClassLoader(), new Class<?>[]{DatasourceApi.class}, (proxy, method, args) -> {
-            boolean secondActor = "generate-held".equals(mode.get()) && Objects.equals(V3UserUtil.getUid(), 2L);
+            boolean secondActor = secondSqlActorModes.contains(mode.get()) && Objects.equals(V3UserUtil.getUid(), 2L);
             if (method.getName().equals("tree") && (!secondActor && !Objects.equals(V3UserUtil.getUid(), 1L) || V3UserUtil.getProxy().isProxy())) return List.of();
             if (!secondActor && !Objects.equals(V3UserUtil.getUid(), 1L)) throw new AssertionError("metadata lost trusted actor");
             return switch (method.getName()) {
@@ -1032,7 +1034,8 @@ public final class ToolConversationRegression {
             beans.addBean("permission", (InteractiveAuthApi) Proxy.newProxyInstance(ToolConversationRegression.class.getClassLoader(), new Class<?>[]{InteractiveAuthApi.class}, (proxy, method, args) -> {
                 if (Set.of("checkAiAllowed", "checkAiCommunityAllowed").contains(method.getName())) {
                     if ("usage-unavailable".equals(mode.get())) throw new IllegalStateException("private-usage-error");
-                    usageChecks.incrementAndGet(); return userEnabled.get() && (Objects.equals(args[0], 1L) || Set.of("calc-open-concurrency", "generate-held").contains(mode.get()) && Objects.equals(args[0], 2L));
+                    usageChecks.incrementAndGet(); return userEnabled.get() && (Objects.equals(args[0], 1L)
+                            || Objects.equals(args[0], 2L) && ("calc-open-concurrency".equals(mode.get()) || secondSqlActorModes.contains(mode.get())));
                 }
                 if (method.getName().equals("checkAiAuditAccess")) return Objects.equals(args[0], 1L);
                 if (method.getName().equals("aiAuditOrganizations"))
