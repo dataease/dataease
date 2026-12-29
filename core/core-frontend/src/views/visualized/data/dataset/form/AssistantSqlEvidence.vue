@@ -150,6 +150,8 @@ const sources = computed(() =>
   .empty {
     padding: 8px 0;
     color: #8f959e;
+    font-size: 14px;
+    line-height: 22px;
   }
 }
 

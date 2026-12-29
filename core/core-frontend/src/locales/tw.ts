@@ -195,7 +195,7 @@ export default {
     usage_partial: '用量不完整',
     answer_process: '執行過程',
     step_number: '步驟 {number}',
-    fields_count: '{count} 個欄位',
+    fields_count: '共{count}個欄位',
     find_historical_step: '尋找歷史步驟 {object}',
     read_named_fields: '讀取 {object} 的指定欄位',
     read_table_fields: '讀取 {object} 資料表結構',
