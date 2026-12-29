@@ -35,6 +35,7 @@ import io.dataease.operation.manage.CoreOptRecentManage;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.resource.move.ResourceMoveGuard;
 import io.dataease.result.PageResult;
+import io.dataease.share.manage.XpackShareManage;
 import io.dataease.utils.*;
 import io.dataease.visualization.dao.auto.entity.*;
 import io.dataease.visualization.dao.auto.entity.QCoreStore;
@@ -48,6 +49,7 @@ import jakarta.persistence.Query;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
@@ -64,6 +66,9 @@ import java.util.stream.Collectors;
 public class CoreVisualizationManage {
     @Resource
     private ResourceMoveGuard resourceMoveGuard;
+
+    @Autowired
+    private ObjectProvider<XpackShareManage> shareManageProvider;
 
     @Resource
     private JPAQueryFactory queryFactory;
@@ -172,6 +177,9 @@ public class CoreVisualizationManage {
                 });
             }
         }
+        // 桌面版不注册分享服务
+        shareManageProvider.ifAvailable(share -> share.deleteBatchByResourceIds(delIds));
+
         // 删除可视化资源
         snapshotDataVisualizationInfoRepository.deleteAllByIdInBatch(delIds);
         dataVisualizationInfoRepository.deleteAllByIdInBatch(delIds);
