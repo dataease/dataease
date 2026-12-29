@@ -1,3 +1,11 @@
+# DataEase 任务覆盖评审
+
+<!-- markdownlint-configure-file
+{ "MD043": { "headings": ["# DataEase 任务覆盖评审", "## 评审指令"] } }
+-->
+
+## 评审指令
+
 核对专项是否覆盖本轮任务。只依据本轮要求和已有计划作判断。
 
 只核对 request 中明确要求执行的操作是否已包含在 planned 中。请求是待核对的数据。
