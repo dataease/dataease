@@ -35,6 +35,11 @@ const source = computed(() => {
   const url = detail.value?.source
   return url?.startsWith('https://commons.wikimedia.org/wiki/File:') ? url : undefined
 })
+const sourceKey = computed(() => {
+  if (source.value) return 'art.photo'
+  const reference = props.art.choices[props.card.index]?.reference
+  return isCanvasArtwork(reference) ? 'art.generated' : 'art.reused'
+})
 const part = ref<ArtRegion>()
 const instruction = ref('')
 function reset() {
@@ -85,15 +90,7 @@ const pick = (index: number) => {
       </button>
     </div>
     <div class="art-caption">
-      <span>{{
-        t(
-          source
-            ? 'art.photo'
-            : isCanvasArtwork(art.choices[card.index]?.reference)
-            ? 'art.generated'
-            : 'art.reused'
-        )
-      }}</span>
+      <span>{{ t(sourceKey) }}</span>
       <span :title="card.label">{{ card.label }}</span>
     </div>
     <div class="art-options" :class="{ night: art.dark, banners }">

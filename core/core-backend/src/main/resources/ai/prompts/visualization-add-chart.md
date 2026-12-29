@@ -23,6 +23,7 @@ axes 中只写字段别名。时间粒度与排序写在 dimensions，聚合、�
 这三项均位于 /bindings 内，写法同标准图表。不要把 questions 放入绑定。不指定位置，不附加其他操作。
 
 选择扩展图型时要核对各轴的实际含义，仅使用 nativeCharts 中列出的类型。
+
 - scatter 用分类维度作横坐标，/extBubble 表示点的大小。作者要两个数值指标分别作横纵坐标、每个对象一个点时，
   使用 multi-scatter，/extColor 绑定对象维度，/xAxis 和 /yAxis 分别绑定横纵指标，两个指标都要在 metrics 中配置。
   不得用气泡大小替代任一坐标。没有符合要求的图型或字段时说明缺少什么。

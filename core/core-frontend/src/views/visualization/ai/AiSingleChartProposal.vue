@@ -166,19 +166,12 @@ function boundAxes(view: ChartObj) {
         date &&
         field.groupType === 'd' &&
         (axis === 'yAxis' || axis === 'yAxisExt')
-      const summary = rangeDate
-        ? view.aggregate
-          ? axis === 'yAxis'
-            ? 'min'
-            : 'max'
-          : ''
-        : !detail &&
-          (groupedPoints
-            ? field.groupType === 'q'
-            : measure && definition?.showSummary !== false) &&
-          field.summary !== 'none'
-        ? field.summary
-        : ''
+      const showSummary = groupedPoints
+        ? field.groupType === 'q'
+        : measure && definition?.showSummary !== false
+      const dateSummary = view.aggregate && (axis === 'yAxis' ? 'min' : 'max')
+      const measureSummary = !detail && showSummary && field.summary !== 'none' ? field.summary : ''
+      const summary = rangeDate ? dateSummary || '' : measureSummary
       const granularity =
         !detail && date && (grouping || (rangeDate && !view.aggregate)) && field.dateStyle
       const identifiers = [name, field.name, metadata?.name].map(value => value?.trim())

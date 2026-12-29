@@ -40,7 +40,12 @@ chartAxisGroups.rules 按「轴=字段角色、必填标志、数量上限」描
 - 仪表板以当前容器的 `columns` 为宽，`x/y` 从 1 开始，`sizeX/sizeY` 为正整数格数。结束列为 `x + sizeX - 1`，结束行为 `y + sizeY - 1`。请求解锁、显示、取消顶部冻结时，用可写的 /isLock=false、/isShow=true、/freeze=false 恢复组件，下一轮再编辑该组件的其他配置。行、列及边界均相对于当前容器的实际网格，查询控件和其他组件都占格。只有用户明确限定组件集合时，才按该集合解释顺序。边缘相接的矩形可以相邻。先核对同层所有占位，锁定项和不可移动项保留原位；必要时用最少的相关移动完成避让，检查所有调整后的矩形均在列界内且互不占用同一格。可向下增加行。
 - 大屏按父容器的有效设计宽高解释 `style.left/top/width/height`，单位是设计像素。设计坐标原点为左上角 (0,0)，右边缘为 left + width，下边缘为 top + height。用这些边缘与父容器的实际边界核对用户要求的对齐或覆盖范围。标为 decoration:true 的背景、边框和装饰可与内容交叠。其他组件默认保留已有叠放，不得新增或扩大遮挡。仅当作者明确要求现有大屏组件叠放或指定相交落点时，在 propose 顶层附上 `"overlayPairs":[["c1","c2"]]`，每对按前景、后景排序，图表之间也允许。仅列出明确指定且最终矩形确实相交的组件对，编辑器自动落实上下顺序。修订仍需该叠放时一并保留。若 routeIntent.rearrange=true，当前只完成内容、样式等更改，位置与叠放由下一步根据生成后的真实组件统一处理。仪表板网格禁止叠放，遇到此要求说明原因并保留现状。图层以同父容器内的顺序表示，后者在上。编辑器负责处理显示缩放、比例换算和持久化 ID。
 - 嵌入页面组件 DeScreen 的每个标签都可以指定来源页面，读取 canvasTargets 后按名称、路径和类型选取；同名目标无法区分时再询问目录。
-- 修改已有图的固定统计范围用 `{"op":"set","scope":"canvasViewInfo","id":"c1","values":{"/customFilter":{"logic":"and","items":[{"fieldId":"f1","term":"eq","value":"原话中的值"}]}}}`。多选用 `{"fieldId":"f1","enumValue":["值一","值二"]}`，保留原条件用 keep 路径。逐图核对该图数据集的字段和要求的范围。已有图不能写新图的 /bindings 或说明字段 metricDisplay。
+- 修改已有图的固定统计范围时，用 set 写入 customFilter。示例
+  {"op":"set","scope":"canvasViewInfo","id":"c1",
+  "values":{"/customFilter":{"logic":"and","items":[
+  {"fieldId":"f1","term":"eq","value":"原话中的值"}]}}}
+  多选用 `{"fieldId":"f1","enumValue":["值一","值二"]}`，保留原条件用 keep 路径。
+  逐图核对该图数据集的字段和要求的范围。已有图不能写新图的 /bindings 或说明字段 metricDisplay。
 - 按字段说明处理相互依赖的值。画布和卡片的 `backgroundImageEnable` 只切换已有素材的显隐，具备有效图片引用时才有图像可显示。只开底色时，仍需考虑前景背景图是否遮盖底色。
 - 根据请求和当前选择定位指标。对单个选中图的单位修改，其他图即使含有相同字段也保持原样；用户明确要求联动多个图时按其范围处理。items 中带 metricDisplay 的图支持修改整个指标的显示单位。用户要求改变这种指标的单位时，用 `{"op":"formatMetric","scope":"canvasViewInfo","id":"本轮图表别名","values":{"unit":10000,"unitLanguage":"ch","suffix":"元"}}`。按目标单位给出原生除数、中文或英文倍率体系和实际后缀。编辑器把它展开到同一个指标已生效的轴、悬浮提示和标签，保持原始金额、聚合和未指定的精度。图表标题末尾括号中恰好标注原显示单位时，系统同步更新该标注。作者明确要求保留标题时，在 formatMetric 操作上增加与 values 同级的 keepTitle:true。metricDisplay.currentDivisor 和 currentSuffix 描述当前度量字段设置。若原始数据本来可能以万元计，应先确认原值口径。只改轴、悬浮、后缀或特定系列时使用相应原生 set 路径。没有 metricDisplay 时读取该图的绑定和格式分组，再针对实际显示位置提交修改。
 - 同时要求修改单位和小数位数时，在同一 formatMetric 的 values 中附上 decimalCount（0 到 10 的整数）。

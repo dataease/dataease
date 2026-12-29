@@ -180,11 +180,10 @@ export function dashboardCreationLayout(
   const minimum = blocks.reduce((sum, block) => sum + block.min, 0)
   const slim = Math.max(Math.ceil(columns / 18), unit(66))
   // A wide illustration has a bounded height, leaving room for native charts.
-  const header = !bands.header
-    ? 0
-    : bands.panorama
-    ? Math.max(slim, Math.min(Math.round(columns / 6), unit(288)))
-    : slim
+  let header = bands.header ? slim : 0
+  if (bands.header && bands.panorama) {
+    header = Math.max(slim, Math.min(Math.round(columns / 6), unit(288)))
+  }
   const heights = distribute(
     Math.max(minimum, Math.floor(columns / 2) - header),
     blocks.map(block => block.min),

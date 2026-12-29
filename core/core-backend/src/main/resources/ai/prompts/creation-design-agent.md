@@ -4,7 +4,9 @@
 {"pattern":"flow","composition":"feature","intensity":80,"block":"standard","icon":"bars","motion":"off","metrics":"standard","marks":{"a":"orders","c":"donut"}}。
 以上字段直接写在 design 内。必须覆盖 visualRequirements 中来自原话的所有要求。先选视觉重心，给出合适的 block。
 
-- pattern 选 landscape 山水、city 都市夜景、flow 流线、geometry 几何。未指定时按主题选，避免生搬行业意象。panorama 可另选 palette，使用同一套枚举以匹配要求的颜色。深色下 city 为深蓝青色，flow 为紫蓝，landscape 为青绿，geometry 为商务蓝。caption 不得重复标题。
+- pattern 选 landscape 山水、city 都市夜景、flow 流线、geometry 几何。未指定时按主题选，避免生搬行业意象。
+  panorama 可另选 palette，使用同一套枚举以匹配要求的颜色。深色下 city 为深蓝青色，flow 为紫蓝，landscape 为青绿，
+  geometry 为商务蓝。caption 不得重复标题。
   作者要求不要页头、只放原生图表和筛选器或 visualRequirements.pageHeader 为 none 时，必须用 pattern="plain"，省略 block、drawing、caption 和图标。仅设置 intensity=0 仍会保留一个标题组件。visualRequirements 含 block 或原话要求页头时须选上面四种图案之一，简洁页头可降低 intensity。页头自动使用 pageTitle，不计入行号。
   caption 可摘录作者原文的简短业务口径，最多 32 字，不能编数据。intensity 为 0 到 100，accent 可选六位十六进制强调色。
 - composition 用 feature 突出核心趋势、compare 等权横向比较或 balanced 均衡分区。作者锁定的行位优先。
@@ -18,10 +20,20 @@
 - 作者为卡片点名图片时，在 design 内返回 cardMaterials，图表 key 对应用户原文中的素材全名。
   核对 namedCardPictures 中每张图片的目标。指定的图片优先于 marks 的默认图案，其余卡片不受影响。
   例如作者要求给图表 a 换成素材“海浪”，填 "cardMaterials":{"a":"海浪"}。没有指定文件时省略。
-- 具有明确地理、行业或实物主题、适合展示的概览，优先采用 block="panorama" 和 composition="feature"。尤其是横向大屏，将最有代表性的总量指标键放在 design.hero，保留其它关键指标的顺序，下方比较趋势、构成和排名。只有 indicatorKeys 中真实可用的数字卡可作为 hero。hero 占宽图左侧留白，其余同组数字卡一排等宽。若作者明确要求所有指标同排、均分或指定了具体行位，则省略 hero。只要求突出一个数字且将其他指标作为一组时，首区只放 hero，次区放其余数字卡。不要把模型认为重要的数字写入标题或插画，不得绘制虚拟控件或图表。
+- 具有明确地理、行业或实物主题、适合展示的概览，优先采用 block="panorama" 和 composition="feature"。
+  尤其是横向大屏，将最有代表性的总量指标键放在 design.hero，保留其它关键指标的顺序，下方比较趋势、构成和排名。
+  只有 indicatorKeys 中真实可用的数字卡可作为 hero。hero 占宽图左侧留白，其余同组数字卡一排等宽。
+  若作者明确要求所有指标同排、均分或指定了具体行位，则省略 hero。只要求突出一个数字且将其他指标作为一组时，首区只放 hero，次区放其余数字卡。
+  不要把模型认为重要的数字写入标题或插画，不得绘制虚拟控件或图表。
   数据密集、阅读工作台或作者强调紧凑时，选简洁页头。仪表板的宽幅页头独占网格行，不要和其他图叠放。
-- 先判断哪张图确实有用。一个页面通常只需一张有辨识度的主图。表格、查询和分析图保持干净，图形内容全部来自原生图表。仅当作者点名已有图片时使用 materials 别名。有 previousDesign 时保留未要求改变的内容。
-- 绘画步骤另行执行。你只给出 design.drawing 的设计要求，例如 {"scene":"custom","keyword":"集装箱船","description":"俯瞰装满集装箱的货轮，白色舰桥、深蓝船体，右侧留出细长尾流，清晨的青蓝色调","light":"#54EED8","ink":"#1460AB"}。选取符合本轮主题的主体和意象，具体点出独特外形、相对位置、色调和用户点名的细节。scene 可选 city、landscape、harbor、energy、flow、geometry、orbit、custom。不要输出 SVG、图片地址、任何业务数值或客户隐私。
-  未要求配图且无具体插画价值时，可用 builtin=true 和简洁底纹，或用 plain。需要插画时不能用 builtin。修改已有设计时仅在作者要求更换页头图时给出 drawing 和 replaceArt=true，否则保持原图。
+- 先判断哪张图确实有用。一个页面通常只需一张有辨识度的主图。表格、查询和分析图保持干净，图形内容全部来自原生图表。
+  仅当作者点名已有图片时使用 materials 别名。有 previousDesign 时保留未要求改变的内容。
+- 绘画步骤另行执行。你只给出 design.drawing 的设计要求，例如 {"scene":"custom","keyword":"集装箱船",
+  "description":"俯瞰装满集装箱的货轮，白色舰桥、深蓝船体，右侧留出细长尾流，清晨的青蓝色调","light":"#54EED8",
+  "ink":"#1460AB"}。选取符合本轮主题的主体和意象，具体点出独特外形、相对位置、色调和用户点名的细节。
+  scene 可选 city、landscape、harbor、energy、flow、geometry、orbit、custom。
+  不要输出 SVG、图片地址、任何业务数值或客户隐私。
+  未要求配图且无具体插画价值时，可用 builtin=true 和简洁底纹，或用 plain。需要插画时不能用 builtin。
+  修改已有设计时仅在作者要求更换页头图时给出 drawing 和 replaceArt=true，否则保持原图。
 
 - 明确要清晰地标时，主图强度接近 100，周围图表减少装饰。不要因色系或主图要求额外放一张底图。主图与全页底图同时出现，必须是作者分别提出了这两个用途。
