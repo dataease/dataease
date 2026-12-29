@@ -7,6 +7,7 @@ import { useCache } from '@/hooks/web/useCache'
 import { useEmbedded } from '@/store/modules/embedded'
 import { setTitle } from '@/utils/utils'
 import { mixColor } from '@/utils/color'
+import { setEmptyStateThemeColor } from '@/utils/emptyStateIcons'
 
 const basePath = import.meta.env.VITE_API_BASEPATH
 const baseUrl = basePath + '/appearance/image/'
@@ -245,6 +246,7 @@ export const useAppearanceStore = defineStore('appearanceStore', {
       this.loaded = true
       const resData = res.data
       if (!resData?.length) {
+        setEmptyStateThemeColor()
         if (!isDataEaseBi) {
           document.title = 'DataEase'
           setLinkIcon()
@@ -265,6 +267,7 @@ export const useAppearanceStore = defineStore('appearanceStore', {
         this.showDemoTips = data.showDemoTips
         this.demoTipsContent = data.demoTipsContent
         this.loaded = true
+        setEmptyStateThemeColor()
         setLinkIcon()
         return
       }
@@ -324,6 +327,9 @@ export const useAppearanceStore = defineStore('appearanceStore', {
         document.documentElement.style.removeProperty('--ed-color-primary-dark-2')
         document.documentElement.style.removeProperty('--ed-color-primary-dark-20')
       }
+      setEmptyStateThemeColor(
+        this.themeColor === 'custom' && this.customColor ? this.customColor : undefined
+      )
       this.bg = data.bg
       this.login = data.login
       this.showSlogan = data.showSlogan

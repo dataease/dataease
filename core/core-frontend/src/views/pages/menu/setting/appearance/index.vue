@@ -390,6 +390,7 @@ import {
 import { useI18n } from '@/hooks/web/useI18n'
 import request from '@/config/axios'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
+import { setEmptyStateThemeColor } from '@/utils/emptyStateIcons'
 import LoginPreview from '@/views/menu/setting/appearance/LoginPreview.vue'
 import TinymceEditor from '@/components/rich-text/TinymceEditor.vue'
 const appearanceStore = useAppearanceStoreWithOut()
@@ -693,6 +694,7 @@ const setPageCustomColor = val => {
   document
     .getElementsByClassName('appearance-table__content')[0]
     ?.style.setProperty('--ed-color-primary', val)
+  setEmptyStateThemeColor(val)
 }
 const resetLoginForm = (reset2Default?: boolean) => {
   for (const key in loginForm) {
