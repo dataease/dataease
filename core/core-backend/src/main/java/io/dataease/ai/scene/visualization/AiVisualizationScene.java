@@ -27,10 +27,12 @@ public class AiVisualizationScene implements AiConversationScene {
     private static final String INSTRUCTIONS = pageInstructions("visualization-design.md");
     private static final String ADD_CHART = pageInstructions("visualization-add-chart.md");
     private static final String CREATE_CONTENT = pageInstructions("visualization-create-content.md");
-    private static final String REPORT_RULES = AiPromptResources.read("visualization-screen.md");
-    private static final String COMPACT_REPORT_RULES = AiPromptResources.read("visualization-screen-compact.md");
+    private static final String REPORT_RULES = screenRules("分区组合大屏");
+    private static final String COMPACT_REPORT_RULES = screenRules("分区精简重试");
+    private static final String REPORT_REVIEW = screenRules("分区内容核对");
     private static final String LANDSCAPE_CONTENT = CREATE_CONTENT + "\n" + REPORT_RULES;
-    private static final String REPORT_CONTENT = pageInstructions("visualization-report-content.md") + "\n" + REPORT_RULES;
+    private static final String REPORT_CONTENT = bindPageFields(
+            AiPromptResources.section("visualization-screen.md", "分区内容规划")) + "\n" + REPORT_RULES;
     private static final String DASHBOARD_LAYOUT = AiPromptResources.read("dashboard-layout.md");
     private static final String PAGE_CHECK = AiPromptResources.read("visualization-page-check.md");
     private static final String ART_REVIEW = "\n" + AiPromptResources.section("visualization-render-review.md", "装饰与可读性");
@@ -84,8 +86,16 @@ public class AiVisualizationScene implements AiConversationScene {
         }
     }
 
+    private static String screenRules(String heading) {
+        return "## " + heading + "\n\n" + AiPromptResources.section("visualization-screen.md", heading);
+    }
+
     private static String pageInstructions(String resource) {
-        return AiPromptResources.read(resource).replace("{{chartBindings}}", CHART_BINDINGS).replace("{{pageQuery}}", PAGE_QUERY);
+        return bindPageFields(AiPromptResources.read(resource));
+    }
+
+    private static String bindPageFields(String instructions) {
+        return instructions.replace("{{chartBindings}}", CHART_BINDINGS).replace("{{pageQuery}}", PAGE_QUERY);
     }
 
     public AiVisualizationScene(VisualizationCatalog catalog) { this.catalog = catalog; }
@@ -1055,7 +1065,7 @@ public class AiVisualizationScene implements AiConversationScene {
         String instructions = VisualizationDataAgent.REVIEW;
         if (coverage != null) {
             input.put("coverage", coverage);
-            instructions += "\n" + ScreenCoverageReview.INSTRUCTION;
+            instructions += "\n" + REPORT_REVIEW;
         }
         return new DataReview(instructions, json(input), answer -> {
             var verdict = answerObject(answer);

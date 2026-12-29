@@ -43,8 +43,10 @@ export function rankBands(options: ViewSpec, chart: Chart, accent: string, track
   const colors = bar.scale.color.range
   if (!colors?.[0] || !label || label.position !== 'right' || bar.scale.y.domain) return options
   // A per-category palette from visual review is not a single series color.
-  const bodyColor = (value: number) =>
-    colors.length === values.length ? colors[values.indexOf(value)] ?? colors[0] : colors[0]
+  const bodyColor = (value: number) => {
+    if (colors.length !== values.length) return colors[0]
+    return colors[values.indexOf(value)] ?? colors[0]
+  }
   const size = bar.axis.x?.labelFontSize || 12
   const container =
     typeof chart.container === 'string'
