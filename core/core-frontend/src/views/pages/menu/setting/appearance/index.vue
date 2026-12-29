@@ -794,6 +794,11 @@ onMounted(() => {
 })
 onUnmounted(() => {
   window.removeEventListener('resize', getHeight)
+  setEmptyStateThemeColor(
+    appearanceStore.themeColor === 'custom' && appearanceStore.customColor
+      ? appearanceStore.customColor
+      : undefined
+  )
 })
 </script>
 

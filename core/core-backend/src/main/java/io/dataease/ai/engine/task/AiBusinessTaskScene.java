@@ -41,6 +41,11 @@ public interface AiBusinessTaskScene extends AiConversationScene {
 
     interface Execution {
         void check();
+        default void preview(String summary, String text) {}
+        default void tableProgress(java.util.List<io.dataease.api.ds.DatasourceMetadataAiApi.TableProgress> tables) {}
+        default <T> T stream(Prompt prompt, java.util.function.Consumer<String> delta, Function<String, T> validate) {
+            return call(prompt, validate);
+        }
         /** Project the in-flight item if the deadline prevents its normal write. No business I/O here. */
         void onItemTimeout(Supplier<BatchProgress> summary);
         /** Called before continuing past a failed item in a batch. */

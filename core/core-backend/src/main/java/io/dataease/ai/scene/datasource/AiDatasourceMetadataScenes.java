@@ -87,8 +87,12 @@ public class AiDatasourceMetadataScenes {
         return kind == Kind.RELATION ? "datasource-relations" : "datasource-semantics";
     }
 
-    private record Summary(int written, int skipped, int failed, String errorCode, String stackTrace, MetadataResult metadata)
+    private record Summary(int written, int skipped, int failed, String errorCode, String stackTrace, MetadataResult metadata, List<TableProgress> processed)
             implements AiBusinessTaskScene.BatchProgress {
+        Summary(int written, int skipped, int failed, String errorCode, String stackTrace, MetadataResult metadata) {
+            this(written, skipped, failed, errorCode, stackTrace, metadata, List.of());
+        }
+
         Summary(int written, int skipped, int failed) { this(written, skipped, failed, null, null, null); }
 
         Summary table(int writes, String error, String trace, List<MetadataDetail> details) {
@@ -101,8 +105,12 @@ public class AiDatasourceMetadataScenes {
                     metadata.partial() + (writes > 0 && error != null ? 1 : 0),
                     skipped + (writes == 0 && error == null && !changed ? 1 : 0), metadata.changed() + (changed ? 1 : 0),
                     failed + (writes == 0 && error != null ? 1 : 0), remaining.subList(1, remaining.size()), all);
+            var completed = new ArrayList<TableProgress>();
+            if (processed != null) completed.addAll(processed);
+            String status = writes > 0 ? error == null ? "SUCCESS" : "PARTIAL" : error == null ? "SKIPPED" : "FAILED";
+            completed.add(new TableProgress(remaining.getFirst(), status, null, null));
             return new Summary(next.written(), next.skipped(), next.failed(), error == null ? errorCode : error,
-                    trace == null ? stackTrace : trace, next);
+                    trace == null ? stackTrace : trace, next, completed);
         }
 
         Summary noWrite(String name, String reason, List<MetadataDetail> issues) {
@@ -137,9 +145,22 @@ public class AiDatasourceMetadataScenes {
             default -> summary.written() > 0 || summary.metadata() == null && summary.skipped() > 0 ? Status.PARTIAL : Status.FAILED;
         };
         String errorCode = task.errorCode() != null ? task.errorCode() : summary.errorCode();
+        var preview = tasks.getObject().businessPreview(task);
+        List<TableProgress> tables = preview == null ? List.of() : preview.tables();
+        if (task.owned() && tables.isEmpty() && summary.metadata() != null && summary.metadata().kind() == Kind.SEMANTIC) {
+            var saved = new ArrayList<TableProgress>();
+            if (summary.processed() != null) saved.addAll(summary.processed());
+            for (String name : summary.metadata().unprocessed()) {
+                saved.add(new TableProgress(name, status == Status.RUNNING || status == Status.QUEUED
+                        ? "QUEUED" : "CANCELLED", null, null));
+            }
+            tables = saved;
+        }
         return new Task(task.id(), status, summary.written(), summary.skipped(), summary.failed(), errorCode,
                 errorCode == null ? null : AiErrors.error(errorCode).getMessage(), null, task.owned(),
-                status == Status.SUCCESS ? null : task.diagnosticId(), task.refreshAt(), summary.metadata());
+                status == Status.SUCCESS ? null : task.diagnosticId(), task.refreshAt(), summary.metadata(),
+                preview == null ? null : preview.preview(), preview == null ? null : preview.summary(),
+                preview == null ? 0 : preview.revision(), tables);
     }
 
     private final class MetadataScene implements AiBusinessTaskScene {
@@ -270,7 +291,7 @@ public class AiDatasourceMetadataScenes {
             return;
         }
         var details = new TreeMap<Integer, MetadataDetail>();
-        var candidates = generate(execution, AiDatasourceMetadataPrompts.RELATIONS, snapshot.values(), result -> {
+        var candidates = generate(execution, AiDatasourceMetadataPrompts.RELATIONS, snapshot.values(), execution::preview, result -> {
             var rows = result.path("relations");
             if (!rows.isArray() || rows.size() > AiDatasourceMetadataPrompts.MAX_RELATIONS)
                 throw AiErrors.error("metadata_parse_failed");
@@ -372,8 +393,13 @@ public class AiDatasourceMetadataScenes {
                 new MetadataResult(Kind.SEMANTIC, 0, 0, 0, 0, 0, 0, selectedTables, List.of()));
         Map<String, TableSemantic> tables = metadataOperation("metadata_read_failed", () -> semantics.list(datasourceId)).tables().stream()
                 .filter(t -> t.active() && t.available()).collect(Collectors.toMap(TableSemantic::tableName, t -> t));
+        var progress = new LinkedHashMap<String, TableProgress>();
+        selectedTables.forEach(name -> progress.put(name, new TableProgress(name, "QUEUED", null, null)));
+        execution.tableProgress(List.copyOf(progress.values()));
         for (String name : selectedTables) {
             execution.check();
+            progress.put(name, new TableProgress(name, "RUNNING", null, null));
+            execution.tableProgress(List.copyOf(progress.values()));
             Summary previous = summary;
             List<MetadataDetail> issues = List.of();
             execution.onItemTimeout(() -> previous.failure(name, "execution_timeout", null, List.of()));
@@ -392,7 +418,10 @@ public class AiDatasourceMetadataScenes {
                     continue;
                 }
                 var input = new SemanticInput(snapshot, new TableTarget(description), fields);
-                var answer = generate(execution, AiDatasourceMetadataPrompts.SEMANTICS, input, result -> {
+                var answer = generate(execution, AiDatasourceMetadataPrompts.SEMANTICS, input, (analysis, text) -> {
+                    progress.put(name, new TableProgress(name, "RUNNING", analysis, text));
+                    execution.tableProgress(List.copyOf(progress.values()));
+                }, result -> {
                     var validated = semanticAnswer(input, result);
                     if (!validated.issues().isEmpty()) execution.itemFailed(name, AiErrors.error("metadata_invalid"));
                     return validated;
@@ -430,6 +459,11 @@ public class AiDatasourceMetadataScenes {
                 // A model send refused by the attempt's limit or deadline ends the run, including later tables.
                 if (Set.of("step_limit", "model_idle_timeout", "execution_timeout").contains(summary.errorCode())
                         || summary.failed() == selectedTables.size()) throw failure;
+            } finally {
+                var current = progress.get(name);
+                String status = summary == previous ? "FAILED" : summary.processed().getLast().status();
+                progress.put(name, new TableProgress(name, status, current.summary(), current.preview()));
+                execution.tableProgress(List.copyOf(progress.values()));
             }
         }
     }
@@ -483,6 +517,7 @@ public class AiDatasourceMetadataScenes {
     }
 
     private <T> T generate(AiBusinessTaskScene.Execution execution, String instructions, Object input,
+                           java.util.function.BiConsumer<String, String> publish,
                            java.util.function.Function<JsonNode, T> validate) {
         String data;
         try {
@@ -492,8 +527,12 @@ public class AiDatasourceMetadataScenes {
         }
         var options = new OpenAiChatOptions();
         options.setResponseFormat(ResponseFormat.builder().type(ResponseFormat.Type.JSON_OBJECT).build());
-        var prompt = new Prompt(List.of(new SystemMessage(instructions), new UserMessage(data)), options);
-        return execution.call(prompt, text -> {
+        var prompt = new Prompt(List.of(new SystemMessage(instructions + """
+                Add a top-level string "summary" first, briefly explaining the evidence for your suggestions
+                in the user's language. Use only the supplied metadata. Do not include private reasoning.
+                """), new UserMessage(data)), options);
+        var preview = new MetadataPreview(json, publish, input instanceof SemanticInput);
+        return execution.stream(prompt, preview, text -> {
             String output = text.strip();
             if (output.startsWith("```json") && output.endsWith("```")) {
                 output = output.substring(7, output.length() - 3).strip();

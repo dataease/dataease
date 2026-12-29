@@ -1,20 +1,7 @@
-import { createApp, h, ref } from 'vue'
+import { createApp } from 'vue'
 import ElementPlus from 'element-plus-secondary'
 import 'element-plus-secondary/dist/index.css'
-import UserForm from '../../src/views/menu/user-center/UserForm.vue'
-createApp({
-  setup() {
-    const form = ref()
-    const bound = ref(true)
-    return () => [
-      h('button', { onClick: () => form.value.edit() }, '打开个人信息'),
-      h(UserForm, {
-        ref: form,
-        userMfaBound: bound.value,
-        onRefreshMfa: value => (bound.value = value)
-      })
-    ]
-  }
-})
-  .use(ElementPlus)
-  .mount('#app')
+import UserCenter from '../../src/views/pages/menu/user-center/index.vue'
+export { personInfoApi } from '../../src/api/user'
+
+createApp(UserCenter).use(ElementPlus).mount('#app')

@@ -87,7 +87,7 @@ const { config } = toRefs(props)
 const fromTreeSelectConfirm = ref(false)
 const multiple = ref(false)
 const treeSelectConfirm = val => {
-  treeValue.value = val
+  treeValue.value = getLeafCheckedKeys(val)
   handleValueChange()
 }
 
@@ -251,6 +251,21 @@ const dfs = arr => {
     return { ...ele, value: ele.id, label, children }
   })
   return sortBy(mapped, node => (node.label ?? '').toLowerCase())
+}
+const getLeafCheckedKeys = checkedKeys => {
+  if (!Array.isArray(checkedKeys)) return checkedKeys
+  const leafKeys = new Set()
+  const collectLeafKeys = nodes => {
+    nodes?.forEach(node => {
+      if (node.children?.length) {
+        collectLeafKeys(node.children)
+      } else {
+        leafKeys.add(node.value)
+      }
+    })
+  }
+  collectLeafKeys(treeOptionList.value)
+  return checkedKeys.filter(key => leafKeys.has(key))
 }
 const cascade = computed(() => {
   return cascadeList() || []

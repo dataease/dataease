@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { uuid } from 'vue-uuid'
 import useClipboard from 'vue-clipboard3'
 import { isMetadataRunning, useMetadataAiTasks } from './metadataAiTasks'
+import { useMetadataAiResult } from './metadataAiResult'
 import { errorBody, isRequestError } from '@/config/axios/error'
 import { aiFailureKey, rejectedAdmission } from '@/api/aiService'
 import { ElMessage } from 'element-plus-secondary'
@@ -14,7 +15,6 @@ import {
   type MetadataAiTask
 } from '@/api/datasourceMetadataAi'
 import { useI18n } from '@/hooks/web/useI18n'
-import { useMetadataAiResult } from './metadataAiResult'
 
 const props = defineProps<{
   datasourceId: string
@@ -79,11 +79,12 @@ const toggleAll = () => {
 }
 const min = computed(() => (props.kind === 'RELATION' ? 2 : 1))
 const running = computed(() => isMetadataRunning(task.value))
+const reviewing = ref(false)
+const result = useMetadataAiResult()
 const refreshKey = ref(0)
 let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
-const result = useMetadataAiResult()
 const current = (key: number) => key === generation && tasks.sameIdentity()
 
 const explainFailure = (error: unknown) => {
@@ -132,6 +133,24 @@ const display = (data: MetadataAiTask | null, refresh = false) => {
   if (submitting.value) open.value = false
   submitting.value = false
   checking.value = false
+  reviewing.value = Boolean(
+    open.value &&
+      running.value &&
+      data?.owned &&
+      data.id === task.value?.id &&
+      !isMetadataRunning(data) &&
+      (props.kind === 'RELATION' || data.tables?.length)
+  )
+  if (reviewing.value && data && props.kind === 'RELATION') {
+    data.summary ??= task.value?.summary
+    data.preview ??= task.value?.preview
+  } else if (reviewing.value && data?.tables) {
+    const previous = task.value?.tables
+    data.tables = data.tables.map(table => {
+      const live = previous?.find(item => item.tableName === table.tableName)
+      return { ...table, summary: live?.summary, preview: live?.preview }
+    })
+  }
   task.value = data
   if (refresh) emit('refresh')
   if (data?.refreshAt && !running.value) {
@@ -186,6 +205,7 @@ const drawer = {
 const loadTask = async () => {
   const key = ++generation
   clearTimeout(timer)
+  reviewing.value = false
   task.value = null
   loadError.value = ''
   if (tasks.resume(props, drawer)) {
@@ -314,28 +334,43 @@ const submit = async () => {
           }}</el-button>
         </template>
       </div>
-      <div v-else-if="task" class="metadata-ai-result">
-        <strong>{{
-          running ? statusLabel(task.status) : tr('aiLatest') + ' · ' + statusLabel(task.status)
-        }}</strong>
-        <p v-if="!running">{{ result.message(kind, task) }}</p>
-        <ul
-          v-if="task.metadata && (task.metadata.details.length || task.metadata.unprocessed.length)"
-        >
-          <li v-for="(line, index) in result.details(task.metadata)" :key="index">{{ line }}</li>
-        </ul>
-        <template v-if="task.diagnosticId">
-          <span>{{ tr('aiDiagnosticExecution') }} {{ task.diagnosticId }}</span>
-          <el-button text @click="copyNumber(task.diagnosticId)">{{
-            t('ai_conversation.copy_number')
-          }}</el-button>
+      <div
+        v-else-if="task && (running || reviewing)"
+        class="metadata-ai-result metadata-ai-progress"
+      >
+        <strong>{{ statusLabel(task.status) }}</strong>
+        <template v-if="kind === 'SEMANTIC' && task.tables?.length">
+          <details
+            v-for="table in task.tables"
+            :key="table.tableName"
+            :open="table.status === 'RUNNING'"
+          >
+            <summary>
+              <span>{{ table.tableName }}</span>
+              <span>{{ tr('aiStatus' + table.status) }}</span>
+            </summary>
+            <p v-if="table.summary">{{ table.summary }}</p>
+            <p v-if="table.preview" class="metadata-ai-output">{{ table.preview }}</p>
+          </details>
+        </template>
+        <template v-else>
+          <p v-if="reviewing">{{ result.message(kind, task) }}</p>
+          <details v-if="running || task.summary">
+            <summary>{{ tr('aiAnalysis') }}</summary>
+            <p>
+              {{ task.summary || tr(kind === 'RELATION' ? 'aiRelationBasis' : 'aiSemanticBasis') }}
+            </p>
+          </details>
+          <p v-if="task.preview">
+            {{ task.preview }}
+          </p>
         </template>
       </div>
       <template v-if="loadError">
         <p v-if="submissionError?.reason !== loadError">{{ loadError }}</p>
         <el-button @click="refreshKey++">{{ tr('retry') }}</el-button>
       </template>
-      <section v-else-if="!busy && !running" class="metadata-ai-selection">
+      <section v-else-if="!busy && !running && !reviewing" class="metadata-ai-selection">
         <h3 class="metadata-ai-heading">{{ tr('aiSelectTables') }}</h3>
         <div class="metadata-ai-selection-bar">
           <p>
@@ -371,18 +406,14 @@ const submit = async () => {
           class="metadata-ai-search"
         />
         <div v-if="filteredOptions.length" class="metadata-ai-table-list">
-          <div class="metadata-ai-table-grid">
-            <label
+          <el-checkbox-group v-model="selected" class="metadata-ai-table-grid">
+            <el-checkbox
               v-for="table in filteredOptions"
               :key="table.tableName"
               class="metadata-ai-table"
+              :value="table.tableName"
+              :disabled="selected.length >= selectionLimit && !selected.includes(table.tableName)"
             >
-              <input
-                v-model="selected"
-                type="checkbox"
-                :value="table.tableName"
-                :disabled="selected.length >= selectionLimit && !selected.includes(table.tableName)"
-              />
               <span class="metadata-ai-table-copy">
                 <span class="metadata-ai-table-name" :title="table.tableName">
                   {{ table.tableName }}
@@ -391,8 +422,8 @@ const submit = async () => {
                   {{ tableComment(table) }}
                 </span>
               </span>
-            </label>
-          </div>
+            </el-checkbox>
+          </el-checkbox-group>
         </div>
         <el-empty
           v-else
@@ -403,8 +434,11 @@ const submit = async () => {
     </div>
     <template #footer>
       <el-button @click="open = false">{{ tr('aiClose') }}</el-button>
+      <el-button v-if="reviewing" type="primary" @click="reviewing = false">
+        {{ tr('aiSelectTables') }}
+      </el-button>
       <el-button
-        v-if="!loadError && !running"
+        v-else-if="!loadError && !running"
         type="primary"
         :loading="busy"
         :disabled="selected.length < min"
@@ -428,18 +462,55 @@ const submit = async () => {
   margin-bottom: 12px;
   overflow-y: auto;
   overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 22px;
 
-  ul {
-    margin: 6px 0;
-    padding-inline-start: 20px;
+  p {
+    margin: 8px 0 0;
+  }
+}
+
+.metadata-ai-progress {
+  max-height: none;
+  min-height: 0;
+  margin-bottom: 0;
+  flex: 1;
+
+  strong {
+    display: block;
+    font-weight: 600;
   }
 
-  li {
-    margin: 4px 0;
+  details {
+    padding: 10px 14px;
+    margin: 12px 0 16px;
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--ed-text-color-secondary);
+    background: var(--ed-fill-color-light);
+    border-radius: 6px;
+  }
+
+  .metadata-ai-output {
+    margin-top: 12px;
+    font-size: 14px;
+    line-height: 22px;
+    color: var(--ed-text-color-primary);
+  }
+
+  summary {
+    font-weight: 500;
+    cursor: pointer;
+
+    span:first-child {
+      margin-right: 12px;
+      font-weight: 600;
+      color: var(--ed-text-color-primary);
+    }
   }
 
   p {
-    margin: 6px 0;
+    white-space: pre-wrap;
   }
 }
 
@@ -451,6 +522,8 @@ const submit = async () => {
   display: flex;
   flex-direction: column;
   height: 100%;
+  font-size: 14px;
+  line-height: 22px;
 }
 
 .metadata-ai-selection {
@@ -473,21 +546,23 @@ const submit = async () => {
 
 .metadata-ai-table-comment,
 .metadata-ai-selection-bar {
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 20px;
   color: var(--ed-text-color-secondary);
 }
 
 .metadata-ai-subtitle {
   margin-top: 4px;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 400;
   line-height: 22px;
-  color: #646a73;
+  color: var(--ed-text-color-secondary);
 }
 
 .metadata-ai-heading {
-  margin: 0 0 8px;
-  font-size: 14px;
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
 }
 
 .metadata-ai-selection-bar,
@@ -500,7 +575,7 @@ const submit = async () => {
 
 .metadata-ai-selection-bar {
   justify-content: space-between;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 
   p {
     margin: 0;
@@ -515,13 +590,15 @@ const submit = async () => {
 
 .metadata-ai-table {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 52px;
-  padding: 8px 10px;
+  height: auto;
+  min-height: 62px;
+  padding: 9px 12px;
+  margin: 0;
   cursor: pointer;
   border: 1px solid var(--ed-border-color);
   border-radius: 4px;
+  box-sizing: border-box;
+  align-items: center;
 
   &:has(input:checked) {
     border-color: var(--ed-color-primary);
@@ -531,10 +608,11 @@ const submit = async () => {
     cursor: not-allowed;
   }
 
-  input {
-    flex: none;
-    margin: 0;
-    accent-color: var(--ed-color-primary);
+  /* stylelint-disable-next-line selector-class-pattern -- Element Plus checkbox label */
+  :deep(.ed-checkbox__label) {
+    min-width: 0;
+    padding-left: 12px;
+    color: var(--ed-text-color-primary);
   }
 }
 
@@ -553,7 +631,8 @@ const submit = async () => {
 
 .metadata-ai-table-name {
   font-family: var(--ed-font-family-monospace, monospace);
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
 }
 
 :global(.metadata-ai-drawer-header) {
@@ -561,6 +640,7 @@ const submit = async () => {
   height: auto;
   padding: 16px 24px;
   margin-bottom: 0;
+  flex: none;
   border-bottom: 1px solid var(--ed-border-color);
 }
 
@@ -571,11 +651,17 @@ const submit = async () => {
 }
 
 :global(.metadata-ai-drawer-body) {
+  display: flex;
+  flex-direction: column;
   min-height: 0;
+  padding: 20px 24px;
   overflow: hidden;
 }
 
 :global(.metadata-ai-drawer-footer) {
+  position: static;
+  height: auto;
+  flex: none;
   border-top: 1px solid var(--ed-border-color);
 }
 </style>

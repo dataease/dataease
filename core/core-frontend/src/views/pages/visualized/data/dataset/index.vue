@@ -84,7 +84,7 @@ import type { TabPaneName } from 'element-plus-secondary'
 import { timestampFormatDate } from '@/views/visualized/data/dataset/form/util'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { useCache } from '@/hooks/web/useCache'
-import { RefreshLeft } from '@element-plus/icons-vue'
+import icon_loading_outlined from '@/assets/svg/icon_loading_outlined.svg'
 import { iconFieldMap } from '@/components/icon-group/field-list'
 import { exportPermission, getHighlightSegments, isFreeFolder } from '@/utils/utils'
 const Pane = defineAsyncComponent(
@@ -421,7 +421,7 @@ onBeforeMount(() => {
 const columns = shallowRef([])
 const tableData = shallowRef([])
 const total = ref(null)
-const previewEmpty = computed(() => !dataPreviewLoading.value && !tableData.value.length)
+const previewEmpty = computed(() => !tableData.value.length)
 
 const selectionLoading = ref(false)
 let selectionSequence = 0
@@ -573,7 +573,7 @@ const openMessageLoading = cb => {
       t('data_set.progress_and_download')
     ]),
     iconClass,
-    icon: h(RefreshLeft),
+    icon: h(icon_loading_outlined),
     showClose: true,
     customClass
   })
@@ -1209,7 +1209,10 @@ const proxyAllowDrop = throttle((arg1, arg2) => {
           </div>
         </div>
         <div class="dataset-table-info">
-          <div v-if="activeName === 'dataPreview' && !previewEmpty" class="preview-num">
+          <div
+            v-if="activeName === 'dataPreview' && !previewEmpty && total !== null"
+            class="preview-num"
+          >
             {{ t('data_set.pieces_in_total', { msg: total }) }}
           </div>
           <template v-if="['dataPreview', 'structPreview'].includes(activeName)">
@@ -1221,6 +1224,7 @@ const proxyAllowDrop = throttle((arg1, arg2) => {
                   'preview-empty': activeName === 'dataPreview' && previewEmpty
                 }
               ]"
+              v-loading="activeName === 'dataPreview' && dataPreviewLoading"
             >
               <el-auto-resizer v-if="activeName === 'structPreview'">
                 <template #default="{ height, width }">
@@ -1242,14 +1246,8 @@ const proxyAllowDrop = throttle((arg1, arg2) => {
                 </template>
               </el-auto-resizer>
               <template v-if="activeName === 'dataPreview'">
-                <empty-background
-                  v-if="previewEmpty"
-                  :description="t('data_set.no_data')"
-                  img-type="noneWhite"
-                />
                 <el-table
-                  v-else
-                  v-loading="dataPreviewLoading"
+                  v-if="tableData.length"
                   class="dataset-preview_table"
                   :data="tableData"
                   @row-click="rowClick"
@@ -1282,10 +1280,12 @@ const proxyAllowDrop = throttle((arg1, arg2) => {
                       </div>
                     </template>
                   </el-table-column>
-                  <template #empty>
-                    <empty-background :description="t('data_set.no_data')" img-type="noneWhite" />
-                  </template>
                 </el-table>
+                <empty-background
+                  v-else-if="!dataPreviewLoading"
+                  :description="t('data_set.no_data')"
+                  img-type="noneWhite"
+                />
               </template>
             </div>
           </template>
