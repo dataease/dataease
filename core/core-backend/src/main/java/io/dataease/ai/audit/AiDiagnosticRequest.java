@@ -24,7 +24,7 @@ public class AiDiagnosticRequest extends OncePerRequestFilter {
     private static final String ISSUED = AiDiagnosticRequest.class.getName() + ".issued";
     private static final Pattern PATH = Pattern.compile(
             "(?:/(?:casbi/|oidcbi/)?de2api)?(?:/ai/(?:conversations|tasks)(?:/.*)?"
-                    + "|/datasource/metadata/[^/]+/ai/[^/]+)");
+                    + "|/ai/sql/generate|/datasource/metadata/[^/]+/ai/[^/]+)");
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {

@@ -39,10 +39,13 @@ public final class ConversationRegression {
     private static final ThreadLocal<AtomicInteger> settingSql = ThreadLocal.withInitial(AtomicInteger::new);
     private static final ThreadLocal<AtomicInteger> organizationSql = ThreadLocal.withInitial(AtomicInteger::new);
     private static final AtomicInteger scheduledSettingSql = new AtomicInteger();
+    static volatile Runnable delayedAudit;
     static int settingsReads() { return settingSql.get().get(); }
     static int organizationReads() { return organizationSql.get().get(); }
     static String inspectSettingSql(String sql) {
         String normalized = sql.toLowerCase(Locale.ROOT);
+        var delayed = delayedAudit;
+        if (delayed != null && normalized.startsWith("insert into core_ai_audit_execution ")) delayed.run();
         if (normalized.startsWith("select ") && normalized.contains(" from core_ai_setting ")) {
             settingSql.get().incrementAndGet();
             if ("de-ai-sessions".equals(Thread.currentThread().getName())) scheduledSettingSql.incrementAndGet();

@@ -89,6 +89,7 @@ public final class ToolConversationRegression {
         }
     }
     static final ObjectMapper JSON = new ObjectMapper();
+    static final ThreadLocal<DatasetSqlDeliveryRegression.BeforeModel> heldEditorRead = new ThreadLocal<>();
     static JsonNode open(MockMvc mvc) throws Exception {
         return JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                 .content(JSON.writeValueAsBytes(Map.of("scene", ToolSceneFixture.CODE, "resourceId", "11",
@@ -511,7 +512,8 @@ public final class ToolConversationRegression {
     }
 
     public static void run(AiConfigurationManage config, CoreAiOrgPolicyRepository policies, AiSecrets keys, AiAdmission admission, AiAccess access,
-            java.util.function.Function<AiAccess, io.dataease.ai.audit.AiAuditManage> audits) throws Exception {
+            jakarta.persistence.EntityManager em, org.springframework.transaction.PlatformTransactionManager manager,
+            org.springframework.jdbc.core.JdbcTemplate jdbc) throws Exception {
         DatasetSqlSemanticRegression.main(new String[0]);
         DatasetSqlPhysicalRegression.main(new String[0]);
         DatasetSqlProviderRegression.main(new String[0]);
@@ -531,6 +533,8 @@ public final class ToolConversationRegression {
         var holdBeforeModel = new AtomicReference<DatasetSqlDeliveryRegression.BeforeModel>();
         var readTargets = new CopyOnWriteArrayList<Long>();
         var sourceRevision = new AtomicLong(1);
+        var sources = new org.springframework.data.jpa.repository.support.JpaRepositoryFactory(em)
+                .getRepository(io.dataease.datasource.dao.auto.repository.CoreDatasourceRepository.class);
         var outputWorkspace = new AtomicReference<Long>();
         var toolEntered = new AtomicReference<CountDownLatch>(new CountDownLatch(1));
         var toolRelease = new AtomicReference<CountDownLatch>(new CountDownLatch(1));
@@ -644,6 +648,8 @@ public final class ToolConversationRegression {
                     content = DatasetSqlDiscoveryRegression.respond(body);
                 } else if (mode.get().startsWith("sql-parcels-")) {
                     content = DatasetSqlDiscoveryRegression.parcelReply(body, "sql-parcels-click".equals(mode.get()));
+                } else if (mode.get().startsWith("generate-")) {
+                    content = DatasetSqlGenerateRegression.reply(body, mode.get());
                 } else if (mode.get().startsWith("sql-delivery-")) {
                     if (mode.get().equals("sql-delivery-permission-conflict") && !releaseDeliveryReply.await(20, TimeUnit.SECONDS))
                         throw new AssertionError("The SQL delivery test did not release the model reply");
@@ -850,11 +856,18 @@ public final class ToolConversationRegression {
             finally { exchange.close(); }
         }); server.start();
         var datasource = (DatasourceApi) Proxy.newProxyInstance(ToolConversationRegression.class.getClassLoader(), new Class<?>[]{DatasourceApi.class}, (proxy, method, args) -> {
-            if (method.getName().equals("tree") && (!Objects.equals(V3UserUtil.getUid(), 1L) || V3UserUtil.getProxy().isProxy())) return List.of();
-            if (!Objects.equals(V3UserUtil.getUid(), 1L)) throw new AssertionError("metadata lost trusted actor");
+            boolean secondActor = "generate-held".equals(mode.get()) && Objects.equals(V3UserUtil.getUid(), 2L);
+            if (method.getName().equals("tree") && (!secondActor && !Objects.equals(V3UserUtil.getUid(), 1L) || V3UserUtil.getProxy().isProxy())) return List.of();
+            if (!secondActor && !Objects.equals(V3UserUtil.getUid(), 1L)) throw new AssertionError("metadata lost trusted actor");
             return switch (method.getName()) {
                 case "tree" -> { var nodes = new ArrayList<BusiNodeVO>(); for (long id : List.of(11L, 12L)) { var node = new BusiNodeVO(); node.setId(id); node.setLeaf(true); node.setName("Probe " + id); nodes.add(node); } yield nodes; }
-                case "getSimpleDs" -> { var ds = new DatasourceDTO(); ds.setId((Long) args[0]); ds.setName("Probe " + args[0]); ds.setType(mode.get().equals("unsupported-dialect") ? "unregistered-dialect" : calculated.connector); ds.setUpdateTime(sourceRevision.get()); yield ds; }
+                case "getSimpleDs" -> {
+                    var ds = new DatasourceDTO(); ds.setId((Long) args[0]); ds.setName("Probe " + args[0]);
+                    ds.setType(mode.get().equals("unsupported-dialect") ? "unregistered-dialect" : calculated.connector);
+                    ds.setUpdateTime("generate-persisted".equals(mode.get())
+                            ? sources.findById(ds.getId()).orElseThrow().getUpdateTime() : sourceRevision.get());
+                    yield ds;
+                }
                 case "getTables" -> { var request = (DatasetTableDTO) args[0]; if (!Set.of(11L, 12L).contains(request.getDatasourceId()) || request.getInfo() != null || request.getType() != null) throw new AssertionError("metadata request expanded scope"); reads.add("tables"); readTargets.add(request.getDatasourceId());
                     if (discoveryDatabase.get() != null && request.getDatasourceId() == 11L)
                         yield DatasetSqlDiscoveryRegression.tables(discoveryDatabase.get());
@@ -1019,18 +1032,21 @@ public final class ToolConversationRegression {
             beans.addBean("permission", (InteractiveAuthApi) Proxy.newProxyInstance(ToolConversationRegression.class.getClassLoader(), new Class<?>[]{InteractiveAuthApi.class}, (proxy, method, args) -> {
                 if (Set.of("checkAiAllowed", "checkAiCommunityAllowed").contains(method.getName())) {
                     if ("usage-unavailable".equals(mode.get())) throw new IllegalStateException("private-usage-error");
-                    usageChecks.incrementAndGet(); return userEnabled.get() && (Objects.equals(args[0], 1L) || "calc-open-concurrency".equals(mode.get()) && Objects.equals(args[0], 2L));
+                    usageChecks.incrementAndGet(); return userEnabled.get() && (Objects.equals(args[0], 1L) || Set.of("calc-open-concurrency", "generate-held").contains(mode.get()) && Objects.equals(args[0], 2L));
                 }
                 if (method.getName().equals("checkAiAuditAccess")) return Objects.equals(args[0], 1L);
                 if (method.getName().equals("aiAuditOrganizations"))
                     return Objects.equals(args[0], 1L) ? Collections.singleton(args[1]) : Collections.emptySet();
                 if (method.getName().equals("checkAuth")) {
                     var request = (BusiPerCheckDTO) args[0];
+                    if ("generate-held".equals(mode.get()) && !Objects.equals(request.getId(), V3UserUtil.getUid() + 10))
+                        throw AiErrors.error("forbidden");
                     if ("sql-field-history".equals(mode.get())) fieldHistory.authorizationChecks.incrementAndGet();
                     if ("read-denied".equals(mode.get())) throw new DEException(70001, "private-read-denial");
                     if ("editor-access-unavailable".equals(mode.get())) throw new IllegalStateException("private-read-error");
                     if (!operationAllowed.get() || !Set.of(11L, 12L).contains(request.getId()) || Objects.equals(request.getId(), 11L) && !firstResourceAllowed.get() || Objects.equals(request.getId(), 12L) && !secondResourceAllowed.get() || request.getBusiEnum() != BusiResourceEnum.DATASOURCE || request.getAuthEnum() != AuthEnum.READ) throw AiErrors.error("forbidden");
                     var gate = holdBeforeModel.get();
+                    if (heldEditorRead.get() != null) heldEditorRead.get().hold();
                     if (gate != null && gate.deniesCaller()) throw AiErrors.error("forbidden");
                     if (gate != null && "de-ai-http".equals(Thread.currentThread().getName())) gate.hold();
                     Integer conflicts = permissionConflicts.get();
@@ -1095,9 +1111,28 @@ public final class ToolConversationRegression {
             var editorMillis = new AtomicLong();
             manage = new AiConversationManage(beans.getBeanProvider(AiConversationScene.class),
                     beans.getBeanProvider(AiRuntimeManage.class), dialogueAccess, 1, editorMillis::get);
+            org.springframework.test.util.ReflectionTestUtils.setField(manage, "entityManagerFactory", em.getEntityManagerFactory());
             beans.addBean("conversation", manage);
-            var audit = audits.apply(dialogueAccess);
+            var audit = new io.dataease.ai.audit.AiAuditManage(em, manager, dialogueAccess, JSON);
             try {
+                // The one-shot suite shuts its service down while a generator is waiting.
+                var generating = new AiConversationManage(beans.getBeanProvider(AiConversationScene.class),
+                        beans.getBeanProvider(AiRuntimeManage.class), dialogueAccess);
+                beans.addBean("conversation", generating);
+                beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), config, policies, keys, transport, JSON, dialogueAccess, audit));
+                try {
+                    var osiv = new org.springframework.orm.jpa.support.OpenEntityManagerInViewInterceptor();
+                    osiv.setEntityManagerFactory(em.getEntityManagerFactory());
+                    org.springframework.test.util.ReflectionTestUtils.setField(generating, "entityManagerFactory", em.getEntityManagerFactory());
+                    var sqlMvc = MockMvcBuilders.standaloneSetup(new ConnectedEditor(generating), new io.dataease.ai.server.AiSqlGenerateServer(generating),
+                            new io.dataease.ai.server.AiAuditServer(audit))
+                            .addMappedInterceptors(new String[]{"/ai/sql/generate"}, new org.springframework.web.servlet.handler.WebRequestHandlerInterceptorAdapter(osiv))
+                            .setControllerAdvice(new GlobalExceptionHandler()).addFilters(new RequestIdFilter(), new AiDiagnosticRequest()).build();
+                    DatasetSqlGenerateRegression.verify(sqlMvc, mode, sent, generating, config, admission, firstResourceAllowed, jdbc);
+                } finally {
+                    generating.destroy();
+                    beans.addBean("conversation", manage);
+                }
                 beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), config, policies, keys, transport, JSON, dialogueAccess, audit));
                 var diagnosticMvc = MockMvcBuilders.standaloneSetup(new ConnectedEditor(manage), new io.dataease.ai.server.AiAuditServer(audit),
                         new io.dataease.ai.server.AiConfigurationServer(config, null))

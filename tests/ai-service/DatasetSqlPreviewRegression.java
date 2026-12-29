@@ -54,6 +54,7 @@ final class DatasetSqlPreviewRegression {
                 String sql = new String(Base64.getDecoder().decode(request.getSql()), StandardCharsets.UTF_8);
                 if (sql.contains("MISSING_COLUMN")) throw queryFailure("42S22", 1054);
                 if (sql.endsWith(" AS PREVIEW_ERROR")) throw new IllegalStateException(SECRET);
+                if (sql.endsWith("WHERE 1 = 0")) return new AssistantSqlPreview("NO_PREVIEW_ROWS", false);
                 if (INVALID_FUNCTION.equals(sql)) throw queryFailure(new SQLException(FUNCTION_ERROR, "XX000"));
                 boolean missing = sql.contains("$[minimum]");
                 if (missing && !sql.contains("$f2cde[123456789012345678]")) throw new AssertionError("Missing system ID for preview");
