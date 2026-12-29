@@ -332,6 +332,11 @@ public class AiConversationManage implements AiToolConversationFeature {
                         String fingerprint, AiErrors.Failure failure) {
         String reason = failure.admissionCode();
         if (reason == null || failure.getErrorData() != null || AiDiagnosticRequest.currentId() == null) return;
+        // One-shot generation has no editor operation to replay or serialize.
+        if (kind == null) {
+            runtime.getObject().reject(owner, scene, stage, reason).attach(failure);
+            return;
+        }
         synchronized (sessions) {
             if (key != null) {
                 if (operation(owner, kind, key, fingerprint) != null) return;

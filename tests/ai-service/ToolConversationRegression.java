@@ -89,6 +89,7 @@ public final class ToolConversationRegression {
         }
     }
     static final ObjectMapper JSON = new ObjectMapper();
+    static final ThreadLocal<DatasetSqlDeliveryRegression.BeforeModel> heldEditorRead = new ThreadLocal<>();
     static JsonNode open(MockMvc mvc) throws Exception {
         return JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
                 .content(JSON.writeValueAsBytes(Map.of("scene", ToolSceneFixture.CODE, "resourceId", "11",
@@ -1036,6 +1037,7 @@ public final class ToolConversationRegression {
                     if ("editor-access-unavailable".equals(mode.get())) throw new IllegalStateException("private-read-error");
                     if (!operationAllowed.get() || !Set.of(11L, 12L).contains(request.getId()) || Objects.equals(request.getId(), 11L) && !firstResourceAllowed.get() || Objects.equals(request.getId(), 12L) && !secondResourceAllowed.get() || request.getBusiEnum() != BusiResourceEnum.DATASOURCE || request.getAuthEnum() != AuthEnum.READ) throw AiErrors.error("forbidden");
                     var gate = holdBeforeModel.get();
+                    if (heldEditorRead.get() != null) heldEditorRead.get().hold();
                     if (gate != null && gate.deniesCaller()) throw AiErrors.error("forbidden");
                     if (gate != null && "de-ai-http".equals(Thread.currentThread().getName())) gate.hold();
                     Integer conflicts = permissionConflicts.get();
