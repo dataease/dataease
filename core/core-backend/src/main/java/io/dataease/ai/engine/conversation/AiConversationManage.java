@@ -224,6 +224,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         }
     }
     private static final int INLINE_TOOL_RESULT_BYTES = 2048;
+    private static final long QUEUE_POLL_MILLIS = 100;
     private static final long LEASE_MILLIS = 15000;
     private static final long EDITOR_GRACE_MILLIS = 30000;
     private static final class Run {
@@ -390,7 +391,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         this.scenes = scenes.stream().collect(Collectors.toUnmodifiableMap(AiConversationScene::code, scene -> scene));
         this.runtime = runtime; this.access = access;
         expiry.scheduleWithFixedDelay(this::expire, 1, 1, TimeUnit.SECONDS);
-        expiry.scheduleWithFixedDelay(this::promote, 100, 100, TimeUnit.MILLISECONDS);
+        expiry.scheduleWithFixedDelay(this::promote, QUEUE_POLL_MILLIS, QUEUE_POLL_MILLIS, TimeUnit.MILLISECONDS);
     }
     @Override public boolean supportsStreaming() { return true; }
     @Override public String code() { return "development-assistant"; }
@@ -899,9 +900,15 @@ public class AiConversationManage implements AiToolConversationFeature {
         synchronized (state) {
             try {
                 while (run.active()) {
+                    boolean poll = run.oneShot() && "QUEUED".equals(run.status);
+                    if (poll) {
+                        if (Thread.interrupted()) throw new InterruptedException();
+                        pollQueued(run);
+                        if (!"QUEUED".equals(run.status)) continue;
+                    }
                     long remaining = run.stream.deadline() - System.currentTimeMillis();
                     if (remaining <= 0) enforceDeadline(run, System.currentTimeMillis());
-                    else state.wait(remaining);
+                    else state.wait(poll ? Math.min(remaining, QUEUE_POLL_MILLIS) : remaining);
                 }
                 if (!run.oneShot()) authorized(state, () -> { check(state); return null; });
                 if (!"COMPLETED".equals(run.status)) throw AiErrors.error(run.failureCode);
@@ -1103,7 +1110,8 @@ public class AiConversationManage implements AiToolConversationFeature {
             };
             try {
                 if ("RUNNING".equals(run.status)) begin(run);
-                else waiting.add(run);
+                // Concurrent one-shot audit writes can finish out of admission order. Each caller polls its own ticket.
+                else if (!run.oneShot()) waiting.add(run);
             } catch (RuntimeException failure) {
                 fail(run, failure);
                 // Preserve immediate validation errors for synchronous callers.
@@ -1422,14 +1430,16 @@ public class AiConversationManage implements AiToolConversationFeature {
         for (Run run; (run = waiting.peek()) != null; ) {
             synchronized (run.state) {
                 if (!"QUEUED".equals(run.status)) { waiting.remove(run); continue; }
-                try {
-                    enforceDeadline(run, System.currentTimeMillis());
-                    if (!run.active()) continue;
-                    if (!run.ticket.tryStart()) return;
-                    begin(run);
-                } catch (RuntimeException failure) { fail(run, failure); }
+                pollQueued(run);
+                if ("QUEUED".equals(run.status)) return;
             }
         }
+    }
+    private void pollQueued(Run run) {
+        try {
+            enforceDeadline(run, System.currentTimeMillis());
+            if (run.active() && run.ticket.tryStart()) begin(run);
+        } catch (RuntimeException failure) { fail(run, failure); }
     }
     private void begin(Run run) {
         var work = run.begin;
@@ -2711,9 +2721,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     enforceDeadline(run, now);
                     if (run.active()) authorized(state, () -> { check(state); return null; });
                     if ("QUEUED".equals(run.status)) {
-                        enforceDeadline(run, System.currentTimeMillis());
-                        try { if (run.active() && run.ticket.tryStart()) begin(run); }
-                        catch (RuntimeException failure) { fail(run, failure); }
+                        if (!run.oneShot()) pollQueued(run);
                     } else if ("RUNNING".equals(run.status)) {
                         try { run.ticket.check(); } catch (RuntimeException failure) { fail(run, failure); }
                     }

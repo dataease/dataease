@@ -136,6 +136,9 @@ final class DatasetSqlGenerateRegression {
                 if (!"i18n_ai_interactive_queue_timeout".equals(timeout.path("messageKey").asText()) || !requests.isEmpty())
                     throw new AssertionError("A queued timeout must not dispatch: " + timeout);
             }
+            capacity(config, 1, 2, 10, 10);
+            verifyDelayedAudit(mvc, config, admission, requests);
+            requests.clear();
             capacity(config, 1, 30, 10, 10);
             try (var occupied = admission.enter(config.setting())) {
                 var pending = new ArrayList<Pending>();
@@ -185,6 +188,37 @@ final class DatasetSqlGenerateRegression {
             requests.clear();
         }
         System.out.println("PASS bounded SQL generation, promotion, interruption, disablement, timeout, shutdown and resource invalidation");
+    }
+
+    private static void verifyDelayedAudit(MockMvc mvc, AiConfigurationManage config, AiAdmission admission,
+                                           List<JsonNode> requests) throws Exception {
+        var editor = openEditor(mvc, "later-editor");
+        try (var occupied = admission.enter(config.setting())) {
+            // All four calls have a ticket before the editor, but finish their audit inserts after it.
+            var gate = new DatasetSqlDeliveryRegression.BeforeModel(new CountDownLatch(4), new CountDownLatch(1),
+                    Thread.currentThread(), new AtomicBoolean());
+            var pending = new ArrayList<Pending>();
+            String later;
+            try {
+                ConversationRegression.delayedAudit = gate::hold;
+                for (int i = 0; i < 4; i++) pending.add(submit(mvc, 1));
+                if (!gate.entered().await(5, TimeUnit.SECONDS)) throw new AssertionError("Missing queued audit inserts");
+                ConversationRegression.delayedAudit = null;
+                later = start(mvc, editor, "later question");
+            } finally {
+                ConversationRegression.delayedAudit = null;
+                gate.release().countDown();
+            }
+            occupied.close();
+            for (var run : pending) audited(mvc, run.response(), "COMPLETED");
+            awaitQueued(mvc, 0);
+            if (!"COMPLETED".equals(terminal(mvc, later).path("status").asText())
+                    || requests.size() != 5 || !requests.getLast().toString().contains("later question"))
+                throw new AssertionError("The editor must follow all earlier generations in admission order");
+        } finally {
+            mvc.perform(delete("/ai/conversations/" + editor.path("sessionId").asText()));
+        }
+        System.out.println("PASS delayed SQL generation audits preserve foreground queue order with a later editor");
     }
 
     private static JsonNode openEditor(MockMvc mvc, String editorId) throws Exception {
