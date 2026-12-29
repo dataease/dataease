@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { uuid } from 'vue-uuid'
 import useClipboard from 'vue-clipboard3'
 import { isMetadataRunning, useMetadataAiTasks } from './metadataAiTasks'
+import { useMetadataAiResult } from './metadataAiResult'
 import { errorBody, isRequestError } from '@/config/axios/error'
 import { aiFailureKey, rejectedAdmission } from '@/api/aiService'
 import { ElMessage } from 'element-plus-secondary'
@@ -79,6 +80,7 @@ const toggleAll = () => {
 const min = computed(() => (props.kind === 'RELATION' ? 2 : 1))
 const running = computed(() => isMetadataRunning(task.value))
 const reviewing = ref(false)
+const result = useMetadataAiResult()
 const refreshKey = ref(0)
 let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -133,14 +135,16 @@ const display = (data: MetadataAiTask | null, refresh = false) => {
   checking.value = false
   reviewing.value = Boolean(
     open.value &&
-      props.kind === 'SEMANTIC' &&
       running.value &&
       data?.owned &&
       data.id === task.value?.id &&
       !isMetadataRunning(data) &&
-      data.tables?.length
+      (props.kind === 'RELATION' || data.tables?.length)
   )
-  if (reviewing.value && data?.tables) {
+  if (reviewing.value && data && props.kind === 'RELATION') {
+    data.summary ??= task.value?.summary
+    data.preview ??= task.value?.preview
+  } else if (reviewing.value && data?.tables) {
     const previous = task.value?.tables
     data.tables = data.tables.map(table => {
       const live = previous?.find(item => item.tableName === table.tableName)
@@ -350,7 +354,8 @@ const submit = async () => {
           </details>
         </template>
         <template v-else>
-          <details>
+          <p v-if="reviewing">{{ result.message(kind, task) }}</p>
+          <details v-if="running || task.summary">
             <summary>{{ tr('aiAnalysis') }}</summary>
             <p>
               {{ task.summary || tr(kind === 'RELATION' ? 'aiRelationBasis' : 'aiSemanticBasis') }}

@@ -574,7 +574,7 @@ test('a running metadata task can be reopened without restarting the poll or sub
     available,
     async () => {
       submissions++
-      return { id: 'new', status: 'QUEUED', owned: true }
+      return { ...queued, summary: 'analysis', preview: 'A ↔ B' }
     }
   )
   await drawer.open()
@@ -588,6 +588,12 @@ test('a running metadata task can be reopened without restarting the poll or sub
   assert.deepEqual(ids, [undefined, undefined, 'new'])
   assert.deepEqual(drawer.events, ['refresh'])
   assert.equal(drawer.messages.length, 1)
+  assert.equal(drawer.state.reviewing, true)
+  assert.equal(drawer.state.task.summary, 'analysis')
+  assert.equal(drawer.state.task.preview, 'A ↔ B')
+  await drawer.submitButton().onClick()
+  await settle()
+  assert.equal(drawer.state.reviewing, false)
   assert.equal(drawer.submitButton().disabled, true)
   drawer.state.toggleAll()
   assert.equal(drawer.submitButton().disabled, false)
