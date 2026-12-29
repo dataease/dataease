@@ -17,6 +17,16 @@ final class VisualizationDataAgent {
 
     private VisualizationDataAgent() { }
 
+    /** Order the authorized projection only. Audit snapshots and their revisions
+     * retain catalog order, while the model sees the same ordinals as the picker. */
+    static List<Dataset> modelOrder(List<Dataset> available, List<String> selected) {
+        if (selected.isEmpty() || available.size() < 2) return available;
+        var positions = new HashMap<String, Integer>();
+        for (int i = 0; i < selected.size(); i++) positions.putIfAbsent(selected.get(i), i);
+        return available.stream().sorted(Comparator.comparingInt(ds ->
+                positions.getOrDefault(ds.id(), selected.size()))).toList();
+    }
+
     static String instruction(Open request) {
         if (!Set.of("create", "add").contains(request.action()) || request.filterChoice() != null
                 || request.chartChoice() != null || request.nativeEdit() != null) return "";
@@ -48,7 +58,7 @@ final class VisualizationDataAgent {
                 new DataPreparation(kind, dataset, purpose));
     }
 
-    static List<Map<String,Object>> bindings(Open request, Plan plan, List<Dataset> datasets) {
+    static List<Map<String,Object>> bindings(Open request, Plan plan, List<Dataset> datasets, CreationFindings findings) {
         if (instruction(request).isEmpty() || plan == null || !plan.questions().isEmpty() || plan.contextReads() != null)
             return List.of();
         var sources = new HashMap<String,Dataset>();
@@ -66,6 +76,7 @@ final class VisualizationDataAgent {
             for (var metric : chart.metrics())
                 binding.put("metric" + ++index, Map.of("fieldId", metric.fieldId(), "aggregation", Objects.toString(metric.aggregation(), ""),
                         "unit", Objects.toString(metric.unit(), "")));
+            if (findings != null && findings.singleRowPerGroup(plan, chart)) binding.put("singleRowPerGroup", true);
             add(result, used, selection, sources.get(chart.datasetId()), chart.title(), binding);
         }
         for (var change : items(plan.changes(), 384)) {

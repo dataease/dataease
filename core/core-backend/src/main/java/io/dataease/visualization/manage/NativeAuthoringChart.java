@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Chart;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Filter;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Metric;
+import io.dataease.chart.util.AuthoringDisplayUnit;
 import io.dataease.chart.util.PercentScale;
 import io.dataease.extensions.view.dto.ChartViewDTO;
 import io.dataease.extensions.view.dto.ChartViewFieldDTO;
@@ -152,15 +153,17 @@ final class NativeAuthoringChart {
         var f = new FormatterCfgDTO().setType("auto").setUnitLanguage("ch").setUnit(1).setSuffix("")
                 .setDecimalCount(2).setThousandSeparator(true);
         if (unit == null || unit.isBlank()) return f;
+        boolean alreadyScaled = AuthoringDisplayUnit.alreadyIn(source.getName(), unit, metric.aggregation());
         if ("%".equals(unit)) {
             var points = PercentScale.isPercentagePoints(source);
             if (points == null) points = metric.percentPoints();
+            if (points == null && alreadyScaled) points = true;
             if (points == null) return f;
             return points ? f.setType("value").setSuffix("%") : f.setType("percent");
         }
         var units = Map.of("千", 1000, "万", 10000, "百万", 1000000, "亿", 100000000, "K", 1000, "M", 1000000, "B", 1000000000);
         var scaled = java.util.regex.Pattern.compile("^(百万|亿|万|千|[KMB](?=$|[^a-zA-Z]))(.*)$").matcher(unit);
-        if (scaled.matches()) {
+        if (!alreadyScaled && scaled.matches()) {
             var prefix = scaled.group(1);
             return f.setType("value").setUnit(units.get(prefix)).setSuffix(scaled.group(2))
                     .setUnitLanguage(Set.of("K", "M", "B").contains(prefix) ? "en" : "ch")

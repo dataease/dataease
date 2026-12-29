@@ -145,6 +145,9 @@ const authoringDateStyles = new Set([
 ])
 function boundAxes(view: ChartObj) {
   const definition = chartViewManager.getChartView(view.render, view.type)
+  const scatter = view.type === 'multi-scatter'
+  const groupedPoints = scatter && view.customAttr?.misc?.scatterPointMode === 'grouped'
+  const detail = view.type === 'table-info' || (scatter && !groupedPoints)
   const allowed = definition ? editableAuthoringAxes(view) : authoringAxisNames
   return allowed.flatMap(axis => {
     const splitDimension = axis === 'extBubble' && definition?.axis.includes('xAxisExtRight')
@@ -153,7 +156,6 @@ function boundAxes(view: ChartObj) {
       measureAxes.has(axis) || (axis === 'extBubble' && !splitDimension) || colorMeasure
     const grouping =
       groupingAxes.has(axis) || splitDimension || (axis === 'extColor' && !colorMeasure)
-    const detail = ['table-info', 'multi-scatter'].includes(view.type)
     const fields = (view[axis] || []).map(field => {
       const metadata = dataset.value?.fields.find(f => f.id === String(field.id))
       const name = field.chartShowName || metadata?.name || field.name
@@ -170,7 +172,11 @@ function boundAxes(view: ChartObj) {
             ? 'min'
             : 'max'
           : ''
-        : !detail && measure && definition?.showSummary !== false && field.summary !== 'none'
+        : !detail &&
+          (groupedPoints
+            ? field.groupType === 'q'
+            : measure && definition?.showSummary !== false) &&
+          field.summary !== 'none'
         ? field.summary
         : ''
       const granularity =
@@ -197,6 +203,14 @@ function boundAxes(view: ChartObj) {
   })
 }
 const axes = computed(() => boundAxes(props.view))
+const pointMeaning = computed(() => {
+  if (props.view.type !== 'multi-scatter') return ''
+  const group = axes.value.find(a => a.axis === 'extColor')?.fields[0]?.name
+  if (props.view.customAttr?.misc?.scatterPointMode === 'grouped') {
+    return group ? t('editor.point_group', { name: group }) : ''
+  }
+  return t('editor.point_detail')
+})
 const names = (values: string[]) =>
   [...new Set(values.filter(Boolean))].join(t('editor.list_separator'))
 const summaries = computed(() =>
@@ -296,6 +310,7 @@ const config = computed(() => {
   return [
     [tr('chart.title'), title.value],
     [t('editor.proposal_type'), typeLabel.value],
+    [t('editor.point_meaning'), pointMeaning.value],
     [t('dataset'), dataset.value?.name],
     ...axes.value.map(a => [a.name, names(a.fields.map(({ name }) => name))]),
     [t('aggregate'), summaries.value],
@@ -582,6 +597,10 @@ watch([() => props.plan, () => props.fresh], () => {
             <p>{{ sourceBasis }}</p>
             <details v-if="axes.length || appliedFilters">
               <summary>{{ t('editor.match_evidence') }}</summary>
+              <dl v-if="pointMeaning">
+                <dt>{{ t('editor.point_meaning') }}</dt>
+                <dd>{{ pointMeaning }}</dd>
+              </dl>
               <dl v-for="a in axes" :key="a.axis">
                 <dt>{{ a.name }}</dt>
                 <dd v-for="({ name, summary, grain, description }, i) in a.fields" :key="i">

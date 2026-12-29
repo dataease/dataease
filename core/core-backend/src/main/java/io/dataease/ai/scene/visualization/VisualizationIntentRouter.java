@@ -40,7 +40,7 @@ final class VisualizationIntentRouter {
         return instruction + "\n仪表板复合编辑中，若只要求把整页排好、紧凑对齐，未指定位置、侧重或结构，"
                 + "在 batch 中保留 arrange 并附 \"placementIntent\":\"balanced\"，允许编辑器核对标准布局。"
                 + "只有所有位置和尺寸已与标准布局一致时才保留现状。作者要求换一种排布、突出主图、"
-                + "指定行列、大小或限制移动范围时不能使用 balanced。";
+                + "指定行列、大小或限制移动范围时不能使用 balanced。仅排版和检查用 arrange、review=true，省略 balanced。";
     }
 
     static Map<String, Object> context(Open open, List<Dataset> sources) {
@@ -152,7 +152,7 @@ final class VisualizationIntentRouter {
                     if (!question.isEmpty() && question.length() <= 1000)
                         return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(question), List.of(), null);
                 }
-                normalizeSingleOperation((ObjectNode) result, open.purpose());
+                normalizeOperations((ObjectNode) result, open);
                 boolean positioned = result.has("placementIntent");
                 String placement = result.path("placementIntent").textValue();
                 boolean balanced = "balanced".equals(placement) && "dashboard".equals(open.canvasType())
@@ -321,22 +321,23 @@ final class VisualizationIntentRouter {
         return chart.datasetId() != null && !chart.datasetId().isBlank() && !"VQuery".equals(chart.type());
     }
 
-    // A query already present on the source canvas cannot, by itself, cover a new chart.
-    // Force a decision before composing the draft. Never infer permission to widen a binding
-    // from a chart title, an earlier turn or the mere presence of the query component.
+    // A compound chart edit cannot update the query bar in its content step. Require
+    // an explicit decision before the editor builds a partial but otherwise valid draft.
     private static void verifyQueryPlan(boolean hasQuery, boolean hasQueryScope, TaskPlan plan,
                                         boolean addAndArrange, JsonNode keep) {
         boolean adding = addAndArrange || plan != null && plan.operations().contains("add");
+        boolean editing = plan != null && plan.operations().contains("edit");
         boolean filters = plan != null && plan.steps().stream().anyMatch(step -> "filters".equals(step.kind()));
-        if (hasQueryScope && adding && !filters) {
+        if (hasQueryScope && (adding || editing) && !filters) {
             if (keep == null || !keep.isBoolean() || !keep.booleanValue())
-                throw new InvalidAnswer("新增组件后原查询不会自动控制新图。请复核本轮完整要求。需要查询功能时保留 add 等任务并列出 filters，"
-                        + "只追加原栏条件用 appendFilters。只有本轮不涉及交互筛选或明确要求不改绑定时，才在 tasks 同级写 keepQueryScope:true。");
+                throw new InvalidAnswer("请核对整条指令。edit 不能更改查询栏，新增图也不会自动绑定查询栏。"
+                        + "保留其他任务，往原栏增加字段用 appendFilters，新建、替换或调整绑定用 filters。"
+                        + "本轮不改查询栏时在 tasks 同级写 keepQueryScope:true。图表固定统计口径属于 edit。");
         } else if (keep != null) {
             // There are no old bindings to preserve when adding the first query. An unavailable
             // query still exists, so never infer absence from hasQueryScope alone.
             if (filters && keep.isBoolean() && (!keep.booleanValue() || (adding && !hasQuery))) return;
-            throw new InvalidAnswer("仅在本层同时有图表、查询栏且复合新增不操作筛选时才填 keepQueryScope:true。涉及查询时保留筛选任务并省略此标记。");
+            throw new InvalidAnswer("仅在本层同时有图表、查询栏且复合新增或编辑不改查询栏时才填 keepQueryScope:true。涉及查询时保留筛选任务并省略此标记。");
         }
     }
 
@@ -353,7 +354,7 @@ final class VisualizationIntentRouter {
         var operations = plan == null ? List.<String>of() : plan.operations();
         boolean mixed = operations.contains("add") && operations.contains("edit");
         if (quote == null && !(mixed && operations.contains("filters"))) return;
-        if (mixed && quoted(quote, request)) return;
+        if (operations.contains("edit") && quoted(quote, request)) return;
         throw new InvalidAnswer("请重新核对本轮原话。新增图表、增加信息量、配置查询或给新内容腾位置无需 edit。"
                 + "仅当还要改动原组件内容时保留 edit，在 tasks 同级用 editQuote 逐字摘录修改要求。"
                 + "保留其他明确的操作。当前层无查询栏时用 filters 新建。");
@@ -370,6 +371,13 @@ final class VisualizationIntentRouter {
         if (separateFilters || actions.contains("create")) allowed.add("query");
         if (actions.contains("link")) allowed.add("click");
         if (actions.contains("drill")) allowed.add("drill");
+        // A fixed chart predicate and a switchable query have different reset semantics.
+        // A request for the former must not silently introduce an interactive control.
+        if (actions.contains("edit") && actions.contains("filters") && !actions.contains("add")
+                && (triggers == null || !quoted(triggers.get("query"), request)))
+            throw new InvalidAnswer("编辑已有图并配置查询栏时，在 triggers.query 逐字摘录新增或修改交互查询的要求。"
+                    + "只追加字段用 appendFilters。仅限定图表统计范围、保留原查询栏时去掉 filters 和 triggers.query，"
+                    + "保留其他操作。仅剩编辑用 action=editProperties，省略 tasks 和 keepQueryScope。");
         boolean mixed = separateFilters && allowed.contains("click");
         if (!mixed && triggers == null) return;
         // An amended plan may retain evidence for an operation it still performs.
@@ -392,14 +400,38 @@ final class VisualizationIntentRouter {
 
     // Removing a redundant batch wrapper must preserve the same capability. For example,
     // a lone "style" cannot become an unrestricted edit, or turn a preview into a write.
-    private static void normalizeSingleOperation(ObjectNode result, String request) {
+    private static void normalizeOperations(ObjectNode result, Open open) {
         String action = result.path("action").asText("");
+        String request = open.purpose();
+        boolean batch = "batch".equals(action);
+        if (batch) {
+            var names = VisualizationTaskPlanner.taskNames(result.get("tasks"));
+            // Arrangement already accepts a review on its final draft. Neither
+            // operation needs a separate content writer to start the chain.
+            if (names.equals(Set.of("arrange", "check")) && !result.has("specialist")
+                    && !result.has("target") && !result.has("review") && !result.has("rearrange")) {
+                result.put("review", true);
+                result.put("action", "arrange");
+                result.remove("tasks");
+                if (!result.has("delivery") || "apply".equals(result.path("delivery").textValue()))
+                    result.put("delivery", "preview");
+                normalizeLayoutHints(result, open, true);
+                return;
+            }
+            if (names.size() == 1) result.putArray("tasks").add(names.iterator().next());
+        }
         String operation = singleOperation(action, result.get("tasks"));
         if (operation == null || result.has("review") || result.has("rearrange")) return;
-        boolean batch = "batch".equals(action);
         if ("style".equals(operation)) {
             if (result.has("specialist") && !"style".equals(result.path("specialist").textValue())) return;
             result.put("action", "editProperties").put("specialist", "style");
+        } else if (batch && "edit".equals(operation)) {
+            // Multiple changes to existing charts use the native batch property
+            // editor. Never turn a chart target or a specialist into a wider edit.
+            if (result.has("target") || result.has("specialist") || items(open.components(), 128).isEmpty())
+                throw new InvalidAnswer("批量修改已有属性用 editProperties，单图用 modify 并指定 target。");
+            result.put("action", "editProperties");
+            if (quoted(result.get("editQuote"), request)) result.remove("editQuote");
         } else if (batch) {
             if (result.has("specialist") || !(Set.of("arrange", "check", "add").contains(operation)
                     || "modify".equals(operation) && result.has("target"))) return;
@@ -412,10 +444,20 @@ final class VisualizationIntentRouter {
         boolean style = "editProperties".equals(result.path("action").textValue())
                 && "style".equals(result.path("specialist").textValue());
         if (style && quoted(result.get("styleQuote"), request)) result.remove("styleQuote");
+        if (style || Set.of("arrange", "check").contains(operation))
+            normalizeLayoutHints(result, open, "arrange".equals(operation));
+    }
+
+    private static void normalizeLayoutHints(ObjectNode result, Open open, boolean arrange) {
         // A style, position or read-only check cannot change query bindings.
-        if ((style || Set.of("arrange", "check").contains(operation))
-                && result.path("keepQueryScope").isBoolean() && result.get("keepQueryScope").booleanValue())
+        if (result.path("keepQueryScope").isBoolean() && result.get("keepQueryScope").booleanValue())
             result.remove("keepQueryScope");
+        // The standard-layout shortcut belongs to batches with a content step.
+        // A plain arrangement still runs the layout agent with the original request.
+        if (arrange && "dashboard".equals(open.canvasType()) && !items(open.components(), 128).isEmpty()
+                && "balanced".equals(result.path("placementIntent").textValue())
+                && !result.has("moveOnly") && !result.has("placementQuote"))
+            result.remove("placementIntent");
     }
 
     // A single operation may be returned in the action slot or as a one-item batch.

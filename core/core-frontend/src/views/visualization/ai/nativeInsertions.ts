@@ -1,3 +1,4 @@
+import { isCanvasArtwork } from './artworkReference'
 import { cloneDeep, escape, isEqual } from 'lodash-es'
 import { useI18n } from '@/hooks/web/useI18n'
 import {
@@ -44,8 +45,10 @@ import { changeComponentSizeWithScale } from '@/utils/changeComponentsSizeWithSc
 import { forEachCanvasComponent } from '@/utils/canvasComponentTree'
 import { guid } from '@/views/visualized/data/dataset/form/util'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
+import { copyNativeChartFilter } from './nativeChartFilterTree'
 import {
   initializeChartPresentation,
+  initializeQueryActions,
   creationAppearance,
   materialBackground
 } from './creationAppearance'
@@ -239,6 +242,7 @@ async function validateMaterial(values: NativeInsertionValues) {
 export async function validateMaterialAsset(
   material: NonNullable<NativeInsertionValues['/material']>
 ) {
+  if (isCanvasArtwork(material.reference)) return
   if (
     !isMaterialReference(material.reference) ||
     !MATERIAL_LIBRARY_ENTRY_ENABLED ||
@@ -396,6 +400,38 @@ function invalidBinding(view: ChartObj): never {
   throw new Error(t('invalid_binding', { chart: view.title || view.type }))
 }
 
+function initializeNumericScale(view: ChartObj, range?: NativeInsertionBindings['range']) {
+  const gauge = view.type === 'gauge'
+  const liquid = view.type === 'liquid'
+  if (range) {
+    const { min = 0, max } = range
+    if (
+      (!gauge && !liquid) ||
+      !Number.isFinite(max) ||
+      max <= 0 ||
+      !Number.isFinite(min) ||
+      min >= max ||
+      (liquid && min !== 0)
+    )
+      return invalidBinding(view)
+    const misc = view.customAttr.misc
+    if (gauge) {
+      misc.gaugeMinType = misc.gaugeMaxType = 'fix'
+      misc.gaugeMin = min
+      misc.gaugeMax = max
+    } else {
+      misc.liquidMaxType = 'fix'
+      misc.liquidMax = max
+    }
+  }
+  if (liquid) {
+    // The native automatic upper bound can be the metric itself. Without an
+    // actual target a "100%" caption would not describe a business result.
+    view.customAttr.label.showQuota = true
+    view.customAttr.label.showProportion = !!range
+  }
+}
+
 export function configureChartBinding(
   view: ChartObj,
   binding: NativeInsertionBindings,
@@ -448,6 +484,13 @@ export function configureChartBinding(
   if ([...dimensions, ...metrics].some(field => !used.has(field))) return invalid()
   if (binding.filters?.length)
     Object.assign(view, { customFilter: buildFilters(binding.filters, dataset) })
+  if (!existingChart) {
+    initializeNumericScale(view, binding.range)
+    if (binding.pointMode) {
+      if (view.type !== 'multi-scatter') return invalidBinding(view)
+      Object.assign(view.customAttr.misc, { scatterPointMode: binding.pointMode })
+    }
+  }
   if (!existingChart && metrics.some(metric => metric.unit)) applyMetricFormats(view)
   const populated = axes.some(([, ids]) => ids.length)
   if (populated && !validAuthoringAxisCombination(view)) return invalidBinding(view)
@@ -458,7 +501,8 @@ export function createNativeInsertion(
   values: NativeInsertionValues,
   canvas: NativeCanvasSnapshot,
   canvasId: string,
-  sources: NativeInsertionSources
+  sources: NativeInsertionSources,
+  originalViews: NativeCanvasSnapshot['canvasViewInfo'] = canvas.canvasViewInfo
 ) {
   const { type, definitions } = sources.catalog
   const kind = values['/component']
@@ -488,11 +532,13 @@ export function createNativeInsertion(
   if (!header) initializeMedia(component, values)
   if (kind === 'VQuery') {
     component.propValue = []
-    canvas.canvasViewInfo[component.id] = createQueryView(
+    const queryView = createQueryView(
       component,
       canvas.canvasStyleData.component.filterStyle,
       component.name
-    ) as unknown as ChartObj
+    )
+    initializeQueryActions(queryView.customStyle.component)
+    canvas.canvasViewInfo[component.id] = queryView as unknown as ChartObj
   }
   if (kind === 'UserView') {
     const font = useAppearanceStoreWithOut().fontList.find(f => f.isDefault)
@@ -502,6 +548,16 @@ export function createNativeInsertion(
       const fields = sources.fields.get(key(binding.datasetId, innerType))
       if (!fields) return invalid()
       if (configureChartBinding(view, binding, fields)) component.state = 'ready'
+      if (binding.filterSource != null) {
+        const source = originalViews[binding.filterSource]
+        if (!source || String(source.tableId) !== binding.datasetId || binding.filters?.length)
+          return invalid()
+        view.customFilter =
+          copyNativeChartFilter(
+            source.customFilter,
+            new Set(fields.map(field => String(field.id)))
+          ) ?? invalid()
+      }
     }
     canvas.canvasViewInfo[component.id] = view
   }

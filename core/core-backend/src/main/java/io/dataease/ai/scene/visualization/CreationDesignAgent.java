@@ -27,10 +27,10 @@ import java.util.Set;
  */
 final class CreationDesignAgent {
     private static final Logger LOG = LoggerFactory.getLogger(CreationDesignAgent.class);
-    static final String INSTRUCTION = AiPromptResources.read("creation-design-agent.md") + "\n" + IllustrationAgent.DRAWING;
+    static final String INSTRUCTION = AiPromptResources.read("creation-design-agent.md");
     private static final Set<String> PATTERNS = Set.of("landscape", "city", "flow", "geometry", "plain");
     private static final Set<String> COMPOSITIONS = Set.of("feature", "compare", "balanced");
-    private static final Set<String> ICONS = Set.of("amount", "orders", "rate", "people", "target", "pulse", "stock", "time");
+    private static final Set<String> ICONS = Set.of("amount", "orders", "rate", "people", "target", "pulse", "stock", "time", "hero");
     private static final Set<String> FORMATS = Set.of("png", "webp", "jpg", "jpeg", "svg");
     // Preset categories are localized labels. A frame or logo cropped to a banner
     // loses its edges, so unknown categories are opt-in only (by explicit name).
@@ -68,7 +68,13 @@ final class CreationDesignAgent {
 
     static CreationDesignAgent forPage(MaterialApi materials, String resource, String type, boolean folder, String request,
                                        String named, PageDesign previous) {
+        return directory(materials, resource, type, folder, request, named, previous, false);
+    }
+
+    private static CreationDesignAgent directory(MaterialApi materials, String resource, String type, boolean folder,
+                                                   String request, String named, PageDesign previous, boolean presets) {
         var agent = new CreationDesignAgent(request, previous);
+        if (!presets && !agent.quoted(named, 128)) return agent;
         if (materials == null) return agent;
         try {
             if (!materials.capabilities().isAvailable()) return agent;
@@ -113,7 +119,7 @@ final class CreationDesignAgent {
 
     /** Use the same small preset directory in an existing editor, without exposing user uploads or storage ids. */
     static List<String> editorBackgrounds(MaterialApi materials, String resource, String type) {
-        var presets = forPage(materials, resource, type, false, "", null, null);
+        var presets = directory(materials, resource, type, false, "", null, null, true);
         return presets.directory.values().stream().map(DesignAsset::materialName).toList();
     }
 
@@ -242,6 +248,7 @@ final class CreationDesignAgent {
         if (accent == null || !accent.matches("#[0-9a-fA-F]{6}")) accent = null;
         String caption = design.path("caption").textValue();
         if (!quoted(caption, 32) && (previous == null || !Objects.equals(previous.caption(), caption))) caption = null;
+        if (caption != null && caption.strip().equalsIgnoreCase(plan.name())) caption = null;
         int intensity = design.path("intensity").isIntegralNumber() && design.path("intensity").canConvertToInt()
                 ? Math.clamp(design.get("intensity").intValue(), 0, 100) : 82;
         var marks = new LinkedHashMap<String, String>();
@@ -249,13 +256,45 @@ final class CreationDesignAgent {
             String mark = design.path("marks").path(chart.key()).textValue();
             if (compatible(chart, mark)) marks.put(chart.key(), mark);
         }
+        String hero = design.path("hero").textValue();
+        if (hero != null && plan.charts().stream().anyMatch(c -> hero.equals(c.key()) && "indicator".equals(c.type())))
+            marks.put(hero, "hero");
         String alias = design.path("material").textValue();
         var asset = requested != null ? requested : "keep".equals(alias) && previous != null
                 ? previous.asset() : directory.get(alias);
         if ("plain".equals(pattern)) asset = null;
         String source = keepPalette && previous != null ? previous.paletteKey() : pattern;
-        return plan.withDesign(new PageDesign(1, pattern, composition, intensity, accent, caption, Map.copyOf(marks),
-                asset, pattern.equals(source) ? null : source, Map.of(), IllustrationDirection.effects(design, previous)));
+        if (!keepPalette && "panorama".equals(design.path("block").asText()) && design.path("drawing").isObject()) {
+            String palette = design.path("palette").asText("");
+            String subject = design.path("drawing").path("scene").asText("");
+            if (headerPattern(palette)) source = palette;
+            else if ("city".equals(subject) || "harbor".equals(subject)) source = "city";
+            else if ("landscape".equals(subject)) source = "landscape";
+        }
+        var effects = IllustrationDirection.effects(design, previous);
+        var content = previous == null && effects != null && "panorama".equals(effects.block())
+                ? simplifyTitles(plan) : plan;
+        return content.withDesign(new PageDesign(1, pattern, composition, intensity, accent, caption, Map.copyOf(marks),
+                asset, pattern.equals(source) ? null : source, Map.of(), effects));
+    }
+
+    // The native indicator already prints the metric unit. Keep titles from the
+    // author verbatim and never collapse distinct cards to the same name.
+    private Plan simplifyTitles(Plan plan) {
+        var titles = new java.util.HashSet<String>();
+        for (var chart : plan.charts()) titles.add(chart.title());
+        var charts = plan.charts().stream().map(chart -> {
+            if (!"indicator".equals(chart.type()) || chart.metrics().size() != 1 || quoted(chart.title(), 100)) return chart;
+            String unit = chart.metrics().getFirst().unit();
+            if (unit == null || unit.isBlank()) return chart;
+            String title = chart.title();
+            if (!title.endsWith("（" + unit + "）") && !title.endsWith("(" + unit + ")")) return chart;
+            title = title.substring(0, title.length() - unit.length() - 2).stripTrailing();
+            if (title.isEmpty() || !titles.add(title)) return chart;
+            return new Chart(chart.key(), title, chart.type(), chart.datasetId(), chart.dimensions(), chart.metrics(),
+                    chart.filters(), chart.basis(), chart.questions(), chart.slot(), chart.limit());
+        }).toList();
+        return charts.equals(plan.charts()) ? plan : plan.withCharts(charts);
     }
 
     static Plan inherit(Plan plan, PageDesign previous) {

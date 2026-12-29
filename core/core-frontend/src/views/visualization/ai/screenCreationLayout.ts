@@ -47,7 +47,164 @@ function focalColumns(primary: Tile, others: Tile[]) {
     : { columns: [[primary], others], weights: [emphasis, 1] }
 }
 
+// A panoramic illustration reserves a quiet left side. Only the chosen native
+// KPI can occupy that space. All other cards and charts stay in disjoint rows.
+function panoramaLayout(bands: CreationBands, width: number, height: number) {
+  if (
+    !bands.panorama ||
+    bands.floating.size ||
+    width < 960 ||
+    width / height < 1.35 ||
+    width / height > 2.25
+  )
+    return
+  // Keep a filter in its own native full-width row. A filter between
+  // analysis charts or within a pinned group needs the regular layout.
+  const queryIndex = bands.rows.findIndex(row => row[0].type === 'query')
+  const query = bands.rows[queryIndex]?.[0]
+  const content = bands.rows.filter(row => row[0].type !== 'query')
+  const free = content.flat()
+  const beforeQuery = query ? content.slice(0, queryIndex).flat() : []
+  const trailingQuery = !!query && queryIndex === content.length
+  if (!trailingQuery && beforeQuery.some(tile => tile.type !== 'indicator')) return
+  const indicators = free.filter(tile => tile.type === 'indicator')
+  const hero =
+    indicators.find(tile => tile.key === bands.hero) ??
+    indicators.find(tile => tile.focus) ??
+    indicators[0]
+  const support = indicators.filter(tile => tile !== hero)
+  const analysis = free.filter(tile => tile.type !== 'indicator')
+  if (!hero || !analysis.length || analysis.length > 6 || support.length > 6) return
+  const queryAfterCards = beforeQuery.length === indicators.length
+  if (
+    beforeQuery.length &&
+    !trailingQuery &&
+    !queryAfterCards &&
+    (beforeQuery.length !== 1 || beforeQuery[0] !== hero)
+  )
+    return
+
+  const scale = Math.min(width / 1920, height / 1080)
+  const px = (n: number, floor = 1) => Math.max(floor, Math.round(n * scale))
+  const gap = px(20, 10)
+  const margin = px(54, 18)
+  const inner = width - margin * 2
+  const capacity = Math.min(3, Math.floor((inner + gap) / (px(420, 288) + gap)))
+  if (!capacity || support.length * (px(260, 166) + gap) > inner + gap) return
+  const rows = balancedRows(analysis, capacity)
+  // The design specialist can explicitly group a leading KPI and its peers
+  // into one summary zone. Never promote an arbitrary member of a pinned row.
+  const summary =
+    (bands.hero === hero.key || hero.focus) && content[0].length === indicators.length
+      ? [[hero, ...support]]
+      : [[hero], ...(support.length ? [support] : [])]
+  const arranged = [...summary, ...rows]
+  if (
+    content.some(
+      (row, i) =>
+        row.some(tile => tile.fixedRow) &&
+        (row.length !== arranged[i]?.length ||
+          row.some((tile, j) => tile.key !== arranged[i][j].key))
+    )
+  )
+    return
+  // Keep the authored row intact. Resolve column anchors *inside*
+  // that row, preserving the order of all unconstrained neighbours.
+  for (const row of rows) {
+    const pinned = new Map<number, Tile>()
+    for (const tile of row) {
+      if (!tile.anchor) continue
+      const index =
+        tile.anchor === 'center'
+          ? (row.length - 1) / 2
+          : tile.anchor === 'left'
+          ? 0
+          : row.length - 1
+      if (!Number.isInteger(index) || pinned.has(index)) return
+      pinned.set(index, tile)
+    }
+    const movable = row.filter(tile => !tile.anchor)
+    for (let i = 0; i < row.length; i++) row[i] = pinned.get(i) ?? movable.shift()!
+  }
+  const stripe = support.length ? px(148, 100) : 0
+  const queryHeight = query ? queryBand(inner, bands.queryWidths, false).height : 0
+  if (query && !queryHeight) return
+  const reserved = (stripe ? stripe + gap : 0) + (queryHeight ? queryHeight + gap : 0)
+  const lower = height - px(36, 14) - reserved - gap * rows.length
+  const available = lower - rows.length * px(296, 194)
+  const band = Math.min(
+    available,
+    Math.round(width / 4),
+    Math.round(height * (queryHeight ? 0.38 : 0.46))
+  )
+  if (band < Math.max(px(304, 196), width / 5.7)) return
+  const heroHeight = Math.round(band * 0.52)
+  const result: Position[] = [
+    { key: pageHeaderKey, left: 0, top: 0, width, height: band },
+    {
+      key: hero.key,
+      left: margin,
+      top: Math.round(band * 0.3),
+      width: Math.round(width * 0.32),
+      height: heroHeight,
+      hero: true
+    }
+  ]
+  let top = band + gap
+  const placeQuery = () => {
+    if (!query) return
+    result.push({ key: query.key, left: margin, top, width: inner, height: queryHeight })
+    top += queryHeight + gap
+  }
+  if (!trailingQuery && !queryAfterCards) placeQuery()
+  if (stripe) {
+    const w = Math.floor((inner - gap * (support.length - 1)) / support.length)
+    support.forEach((tile, i) =>
+      result.push({
+        key: tile.key,
+        left:
+          margin +
+          (support.length === 1 ? 0 : Math.round((i * (inner - w)) / (support.length - 1))),
+        top,
+        width: w,
+        height: stripe
+      })
+    )
+    top += stripe + gap
+  }
+  if (queryAfterCards) placeQuery()
+  const heights = distribute(
+    lower - band,
+    rows.map(() => px(296, 194)),
+    rows.map(() => 1)
+  )
+  if (!heights) return
+  for (const [i, row] of rows.entries()) {
+    const ratios = row.map(tile => {
+      if (tile.type === 'pie') return 0.96
+      if (tile.type === 'table' || tile.type === 'detail') return 1.3
+      return tile.focus || tile.type === 'line' ? 1.22 : 1
+    })
+    const widths = distribute(
+      inner - gap * (row.length - 1),
+      row.map(() => px(420, 288)),
+      ratios
+    )
+    if (!widths) return
+    let left = margin
+    for (const [j, tile] of row.entries()) {
+      result.push({ key: tile.key, left, top, width: widths[j], height: heights[i] })
+      left += widths[j] + gap
+    }
+    top += heights[i] + gap
+  }
+  if (trailingQuery) placeQuery()
+  return result
+}
+
 export function screenCreationLayout(bands: CreationBands, width: number, height: number) {
+  const panorama = panoramaLayout(bands, width, height)
+  if (panorama) return panorama
   const scale = Math.min(2, width / 1920, height / 1080)
   const px = (design: number, min: number) => Math.max(min, Math.round(design * scale))
   const gap = px(16, 8)
@@ -131,7 +288,7 @@ export function screenCreationLayout(bands: CreationBands, width: number, height
   }
   // Reserve space only after every data column has a usable minimum. Compress
   // the illustration first and drop it entirely on crowded fixed resolutions.
-  const available = Math.min(free - gap, px(158, 76))
+  const available = Math.min(free - gap, px(bands.panorama ? 245 : 158, 76))
   const header = bands.header && available >= px(70, 48) ? available : 0
   const heights = distribute(
     usable - gap * (zones.length - 1) - (header ? header + gap : 0),

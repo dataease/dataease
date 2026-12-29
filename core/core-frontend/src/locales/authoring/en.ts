@@ -49,13 +49,13 @@ export default {
     none: 'Aggregated'
   },
   art: {
-    noLayers:
-      'This image has no editable layers. Regenerate an illustration to edit individual layers.',
+    noLayers: 'This image has no editable layers. You can generate a new one.',
     block: 'Heading layout',
     icon: 'Icon',
     motionPaused: 'Pause animation',
     motion: 'Motion',
     standard: 'Standard',
+    panorama: 'Panoramic header',
     ribbon: 'Ribbon',
     centered: 'Centered',
     bars: 'Bars',
@@ -83,7 +83,7 @@ export default {
     undo: 'Undo',
     canvas: 'Canvas background',
     useCanvas: 'Set as canvas background',
-    photo: 'Library photo',
+    photo: 'Licensed photo',
     redraw: 'Redraw a layer',
     sky: 'Sky',
     subject: 'Subject',
@@ -92,15 +92,16 @@ export default {
     partHint: 'Describe the change or leave blank to redesign this layer.',
     changePart: 'Redraw only the {part} of “{name}”. Keep all other layers and colors. ',
     library: 'Library image',
-    generated: 'Saved to library',
-    reused: 'From library',
+    generated: 'AI-generated illustration',
+    reused: 'Selected image',
     swap: 'Switch image',
     again: 'Regenerate',
     option: 'Use illustration {n}',
     setBackground: 'Set as background',
     addPicture: 'Add as image',
-    loadFailed:
-      'Unable to load this image. The canvas is unchanged. Check material access or choose another image.',
+    unchanged:
+      'Neither redraw changed the visible image. The original is unchanged. Try another layer or regenerate the image.',
+    loadFailed: 'The image did not load. Your canvas is unchanged. Retry or choose another image.',
     changed: 'Image changed. Choose another component or add as an image.',
     regenerate:
       'Redraw the illustration for “{name}” in a new composition with the same subject and tone.',
@@ -179,11 +180,16 @@ export default {
     measured: 'Measured {count} components with {choices} possible adjustments',
     choices: 'Reviewing {count} adjustments',
     visionStatus: {
-      disabled: 'Image review is disabled. Using text review.',
-      unconfirmed: 'Image recognition could not be verified. Using text review.',
+      disabled: 'Image review is disabled. The layout check uses measured dimensions.',
+      unconfirmed:
+        'Image recognition could not be verified. The layout check uses measured dimensions.',
       verified: 'The current model passed the image recognition check.',
-      unavailable: 'A masked preview was unavailable. Using text review.'
+      unavailable:
+        'The image capability check was unavailable. The layout check uses measured dimensions.'
     },
+    maskReady: 'A masked preview is ready for image review.',
+    maskSkipped:
+      'No masked preview was available. The layout check used component sizes and chart boundaries.',
     reviewMode: {
       image: 'Review with a masked preview and measured bounds.',
       text: 'Review with measured component, text and chart bounds.',
@@ -214,6 +220,14 @@ export default {
       splitSide: 'Rearrange main and supporting charts',
       fitControls: 'Adjust filter spacing'
     },
+    reviewPass: 'Pass {n}',
+    reviewStop: {
+      measured: 'No further automatic adjustments are available for these measurements.',
+      retained: 'The review kept the remaining settings.',
+      stable: 'Additional changes did not improve the result.',
+      limit: 'Review limit reached. Kept the last verified version.',
+      unavailable: 'Model review was incomplete. Kept the measured version.'
+    },
     outcome: {
       unmeasured: 'Incomplete measurements. Kept the original.',
       unchanged: 'No adjustment selected. Kept the original.',
@@ -232,8 +246,9 @@ export default {
       mask: 'Create a masked preview thumbnail',
       recheck: 'Try adjustments and recheck',
       restore: 'Restore original design',
-      illustrate: 'Match assets and draw illustration',
+      illustrate: 'Design and draw the illustration',
       route: 'Understand the request and canvas',
+      intentReview: 'Check for missing steps',
       catalog: 'Read available datasets',
       create: 'Match data and plan charts',
       analysisPlan: 'Plan the analysis',
@@ -257,6 +272,9 @@ export default {
       queue: 'Wait for the model',
       reconnect: 'Reconnect and check progress',
       serviceRetry: 'Retry the interrupted model request',
+      artReview: 'Check silhouettes and visual hierarchy',
+      artwork: 'Draw the illustration and accents',
+      redraw: 'Refine the silhouettes and composition',
       verifiedLayout: 'Use the verified native layout',
       retry: 'Correct the current step using validation feedback'
     }
@@ -580,6 +598,9 @@ export default {
     match_hint: 'Match from the datasets you can access, or choose one.',
     proposal_ready: 'Your suggestion is ready. Refine it or review the preview and apply.',
     proposal_type: 'Chart type',
+    point_meaning: 'Point meaning',
+    point_group: 'One point per {name} group',
+    point_detail: 'One point per row',
     stop_generation: 'Stop generating',
     new_chart: 'Add component',
     modify_chart: 'Modify chart',

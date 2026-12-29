@@ -172,75 +172,170 @@ async function selectRepairs<T extends NativeCanvasSnapshot>(
   }
 }
 
+// A failed combined trial can hide a useful fix on another chart. Try the
+// high-impact actions separately, always against the same verified snapshot.
+const urgent = new Set<AuthoringRenderOption['action']>([
+  'fitTitle',
+  'fitNumber',
+  'fitPieLabels',
+  'fitControls',
+  'protectText',
+  'restoreContrast',
+  'rotateTicks',
+  'fitArtwork'
+])
+
+function trials(selection: string[], options: AuthoringRenderOption[]) {
+  const valid = selection.filter(id => /^v[1-9]\d*$/.test(id) && options[Number(id.slice(1)) - 1])
+  if (!valid.length || valid.length !== selection.length || new Set(valid).size !== valid.length)
+    return []
+  if (valid.length === 1) return [valid]
+  const first = valid.filter(id => urgent.has(options[Number(id.slice(1)) - 1].action))
+  const other = valid.filter(id => !first.includes(id))
+  return [valid, ...first.map(id => [id]), ...other.map(id => [id])]
+}
+
+// The renderer supplies a fresh cancellation signal and capture for every pass.
+// A trial may only replace the best snapshot after remeasuring all components.
+// No intermediate change is applied to the editor or recorded in undo history.
 export async function reviewGeneratedPage<T extends NativeCanvasSnapshot>(task: PageReview<T>) {
-  const { base, boxes, current, progress } = task
-  const choices = (withImage: boolean) =>
-    prepareRenderRepairs(base, boxes, task.grid, task.fixedFont, task.fixedLayoutIds, withImage)
-  // A repeated generation may share the turn's usage history, never its old findings.
+  const { current, progress } = task
+  const accepted: AuthoringRenderOption[] = []
+  const deadline = Date.now() + 120_000
+  const maxPasses = 6
+  let remainingTrials = 12
+  let restored = false
+  let unavailable = false
+  let replay = task.previous
+  let useImage = true
   progress.imageFindings = undefined
   progress.reviewMode = undefined
   progress.visionStatus = undefined
-  progress.measured = boxes.length
-  progress.empty = boxes.filter(box => box.metrics.empty).length
-  if (!boxes.length || boxes.length !== base.componentData.length) {
+  progress.adjustments = undefined
+  progress.outcome = undefined
+  progress.reviewRound = 0
+  progress.reviewStop = undefined
+  progress.measured = task.boxes.length
+  progress.empty = task.boxes.filter(box => box.metrics.empty).length
+  if (!task.boxes.length || task.boxes.length !== task.base.componentData.length) {
     progress.outcome = 'unmeasured'
     return
   }
-  const deadline = Date.now() + 15_000
-  const previewId = await prepareImage(task)
-  if (!current()) return
-  let repairs = choices(!!previewId)
-  progress.choices = repairs?.options.length || 0
-  if (!repairs && !previewId) {
-    progress.outcome = 'unchanged'
-    return
-  }
-  let adopted: string[] | undefined
-  if (previewId) {
-    progress.reviewMode = 'image'
-    // Leave time for the original text specialist if the provider rejects the image.
-    const imageDeadline = repairs ? deadline - 3500 : deadline
-    adopted = await selectRepairs(task, repairs?.options || [], imageDeadline, previewId)
+  for (let pass = 1; pass <= maxPasses; pass++) {
     if (!current()) return
-    if (!adopted) {
-      progress.reviewMode = 'fallback'
-      repairs = choices(false)
-      progress.choices = repairs?.options.length || 0
+    if (Date.now() >= deadline || remainingTrials < 1) break
+    progress.reviewRound = pass
+    const choices = (withImage: boolean) =>
+      prepareRenderRepairs(
+        task.base,
+        task.boxes,
+        task.grid,
+        task.fixedFont,
+        task.fixedLayoutIds,
+        withImage
+      )
+    const previewId = useImage && !replay?.length ? await prepareImage(task) : undefined
+    if (!current()) return
+    if (!previewId && !replay?.length) useImage = false
+    let repairs = choices(!!previewId)
+    progress.choices = repairs?.options.length ?? 0
+    let selected: string[] | undefined
+    if (previewId) {
+      progress.reviewMode = 'image'
+      selected = await selectRepairs(
+        task,
+        repairs?.options ?? [],
+        Math.min(deadline, Date.now() + 45000),
+        previewId
+      )
+      if (!current()) return
+      if (!selected) {
+        // If a provider rejects a verified thumbnail, do not resend images in this run.
+        useImage = false
+        progress.reviewMode = 'fallback'
+        repairs = choices(false)
+        progress.choices = repairs?.options.length ?? 0
+      }
     }
-  }
-  if (!adopted && repairs) {
-    if (task.previous) adopted = repairs.match(task.previous)
-    else {
-      progress.reviewMode = previewId ? 'fallback' : 'text'
-      adopted = await selectRepairs(task, repairs.options, deadline)
+    if (!selected && repairs) {
+      if (replay?.length) {
+        const matched = repairs.match(replay)
+        if (matched.length) selected = matched
+      }
+      if (!selected) {
+        if (progress.reviewMode !== 'fallback') progress.reviewMode = 'text'
+        selected = await selectRepairs(
+          task,
+          repairs.options,
+          Math.min(deadline, Date.now() + 45000)
+        )
+      }
+    }
+    replay = undefined
+    if (!current()) return
+    if (!repairs) {
+      if (previewId && !selected) unavailable = true
+      progress.reviewStop = unavailable ? 'unavailable' : 'measured'
+      break
+    }
+    if (!selected) {
+      unavailable = true
+      // The server may be unavailable. Only try objective, already measured
+      // defects locally. An explicit veto (an empty array) always wins.
+      selected = repairs.options.flatMap((o, i) => (urgent.has(o.action) ? ['v' + (i + 1)] : []))
+    }
+    if (!selected.length) {
+      progress.reviewStop = unavailable ? 'unavailable' : 'retained'
+      break
+    }
+    let changed = false
+    for (const ids of trials(selected, repairs.options)) {
+      if (!current()) return
+      if (remainingTrials < 1 || Date.now() >= deadline) break
+      const repair = repairs.apply(ids)
+      if (!repair || isEqual(repair.draft, task.base)) continue
+      remainingTrials--
+      const after = await task.render(repair.draft, 'recheck')
+      if (!current()) return
+      if (!after || !repair.improves(after)) {
+        // No trial that loses evidence can become the next pass's starting point.
+        restored = true
+        const original = await task.render(task.base, 'restore')
+        if (!current()) return
+        if (!original) {
+          progress.outcome = 'unmeasured'
+          return
+        }
+        continue
+      }
+      task.base = repair.draft
+      task.boxes = after
+      accepted.push(...repair.accepted)
+      progress.adjustments = accepted.map(o => o.action)
+      const fixed = new Set(
+        repair.accepted
+          .filter(c => c.action === 'restoreContrast' || c.action === 'protectText')
+          .flatMap(c => c.targets)
+      )
+      progress.imageFindings = progress.imageFindings?.filter(
+        f => f.issue !== 'contrast' || !fixed.has(f.componentId)
+      )
+      changed = true
+      break
+    }
+    if (!changed) {
+      progress.reviewStop = remainingTrials && Date.now() < deadline ? 'stable' : 'limit'
+      break
     }
   }
   if (!current()) return
-  if (!repairs || !adopted?.length) {
-    progress.outcome = adopted || !repairs ? 'unchanged' : 'unavailable'
-    return adopted ? [] : undefined
-  }
-  const repair = repairs.apply(adopted)
-  if (!repair) {
-    progress.outcome = 'discarded'
-    return
-  }
-  progress.adjustments = repair.actions
-  const after = await task.render(repair.draft, 'recheck')
-  if (!current()) return
-  if (after && repair.improves(after)) {
-    progress.outcome = 'improved'
-    const recolored = new Set(
-      repair.accepted
-        .filter(choice => choice.action === 'restoreContrast' || choice.action === 'protectText')
-        .flatMap(choice => choice.targets)
-    )
-    progress.imageFindings = progress.imageFindings?.filter(
-      item => item.issue !== 'contrast' || !recolored.has(item.componentId)
-    )
-    return repair.accepted
-  }
-  progress.outcome = 'discarded'
-  // Never commit a failed trial. Restore the same verified snapshot and its query handoff.
-  await task.render(base, 'restore')
+  progress.reviewStop ??= 'limit'
+  progress.outcome = accepted.length
+    ? 'improved'
+    : restored
+    ? 'discarded'
+    : unavailable
+    ? 'unavailable'
+    : 'unchanged'
+  return accepted.length || !unavailable ? accepted : undefined
 }

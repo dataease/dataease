@@ -68,6 +68,16 @@ watch(
   },
   { flush: 'sync' }
 )
+// The drawer displays one answer for the current question. Invalidate an old
+// request before it can finish under a different question, even in the same tick.
+watch(
+  () => question.value.trim(),
+  () => {
+    stop()
+    result.value = feedback.value = ''
+  },
+  { flush: 'sync' }
+)
 watch(opened, open => {
   stop()
   result.value = feedback.value = ''

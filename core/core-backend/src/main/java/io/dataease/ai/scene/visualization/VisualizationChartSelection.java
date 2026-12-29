@@ -53,11 +53,10 @@ final class VisualizationChartSelection {
         var next = new LinkedHashMap<>(values);
         next.put("/innerType", binding.type());
         next.put(NativeComponentAdditions.BINDINGS, binding.values());
-        if (next.get("/material") instanceof Map<?, ?> picture)
-            next.put("/material", Map.of("materialName", picture.get("materialName")));
-        var change = additions.fromModel(new NativeChange(op.op(), op.scope(), op.id(), next, op.relativeTo(), op.place()),
-                id -> id, id -> id);
-        check(Objects.equals(change.values().get("/material"), values.get("/material")));
+        // The previous proposal and the picker both use native IDs. Revalidate
+        // the complete receipt, including opaque filter sources and materials.
+        var change = new NativeChange(op.op(), op.scope(), op.id(), next, op.relativeTo(), op.place());
+        additions.validateReceipt(change);
         return new Plan(original.name(), original.layout(), original.theme(), List.of(), List.of(), List.of(),
                 List.of(), null, null, List.of(change), null);
     }
@@ -110,6 +109,12 @@ final class VisualizationChartSelection {
         binding.put("dimensions", options(spec.dimensions(), prior.get("dimensions"), retained));
         binding.put("metrics", options(spec.metrics(), prior.get("metrics"), retained));
         if (sameSource && prior.containsKey("filters")) binding.put("filters", prior.get("filters"));
+        if (sameSource && prior.containsKey("filterSource")) binding.put("filterSource", prior.get("filterSource"));
+        if (sameSource && actual.equals(oldType) && prior.containsKey("range")
+                && Objects.equals(axes.get("/yAxis"), oldAxes.get("/yAxis")))
+            binding.put("range", prior.get("range"));
+        if ("multi-scatter".equals(actual) && actual.equals(oldType) && prior.containsKey("pointMode"))
+            binding.put("pointMode", prior.get("pointMode"));
         if (sameSource && prior.containsKey("limit") && !"indicator".equals(actual)
                 && (!"metric-board".equals(actual) || !dims.isEmpty())) binding.put("limit", prior.get("limit"));
         return new Binding(actual, binding);

@@ -75,7 +75,11 @@ const buttonLabels = {
           v-for="button in config.btnList"
           :key="button"
           :type="button === 'sure' ? 'primary' : undefined"
-          :color="config.btnColor"
+          :style="{
+            borderColor: config.btnColor,
+            backgroundColor: button === 'sure' ? config.btnColor : 'transparent',
+            color: button === 'sure' ? config.labelColorBtn : config.btnColor
+          }"
           :plain="button !== 'sure'"
         >
           {{ t(buttonLabels[button]) }}

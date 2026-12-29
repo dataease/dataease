@@ -293,6 +293,13 @@ final class NativeVisualEdit {
             expanded.add(read);
         }
         for (var item : items.values()) {
+            if (additions != null && "compose".equals(specialist()) && VisualizationTaskPlanner.requested(open, "add")
+                    && !denied.contains(item.id()) && "UserView".equals(item.kind())
+                    && Boolean.TRUE.equals(components.get(item.id()).hasFixedFilters())) {
+                var filter = catalog.getOrDefault(new Target(VIEW, item.id()), Map.of()).get("/customFilter");
+                if (filter != null) additions.registerFilterSource(item.id(), modelIds.get(item.id()),
+                        components.get(item.id()).datasetId(), NativeFilterTree.fixedFields(filter.current()));
+            }
             if (!writable(item.id()) || !seriesNames.containsKey(item.id())) continue;
             var display = NativeMetricDisplay.from(item, components.get(item.id()), sources, formatValues(item.id()));
             if (display != null) metricDisplays.put(item.id(), display);
@@ -1224,6 +1231,10 @@ final class NativeVisualEdit {
                 response(path != null && path.startsWith("/") && path.length() <= 160, "Use a declared field path.");
                 var cell = allowed.get(path);
                 if (cell == null && writePaletteIndex(target, allowed, path, entry.getValue(), next, indexedPalettes)) continue;
+                if (cell == null && modelOutput && (path.startsWith("/bindings") || path.startsWith("/metricDisplay")))
+                    throw new InvalidAnswer("已有图不能直接 set /bindings 或 /metricDisplay。已有图固定条件用 "
+                            + "canvasViewInfo 的 /customFilter，按 logic、items、fieldId、term、value 逐图配置。"
+                            + "已有图指标单位用独立的 formatMetric 操作。其他属性按目录读取后再写。修正所有同类操作。");
                 response(cell != null, "Field is unavailable on this target. Read its declared sections.");
                 if (NativeSubjectTemplates.PATH.equals(path)) subjects.convert(entry.getValue(), true);
                 if (NativeOuterParameters.PATH.equals(path)) NativeOuterParameters.validateSnapshot(outerParams,entry.getValue());

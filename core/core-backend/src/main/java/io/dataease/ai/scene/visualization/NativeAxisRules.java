@@ -15,6 +15,21 @@ import java.util.function.Function;
 final class NativeAxisRules {
     private NativeAxisRules() { }
 
+    static void groupedPoints(Map<String, List<String>> axes, Function<String, Field> lookup) {
+        if (axes.getOrDefault("/extColor", List.of()).size() != 1
+                || axes.getOrDefault("/xAxis", List.of()).size() != 1
+                || axes.getOrDefault("/yAxis", List.of()).size() != 1)
+            throw new InvalidAnswer("按对象分组的多维散点图需要一个 /extColor 对象维度、一个 /xAxis 指标和一个 /yAxis 指标。");
+        for (var entry : axes.entrySet()) {
+            boolean category = "/extColor".equals(entry.getKey());
+            for (var id : entry.getValue()) {
+                var field = lookup.apply(id);
+                if (field == null || !(category ? "d" : "q").equals(field.groupType()))
+                    throw new InvalidAnswer("按对象分组时，只有 /extColor 是维度，坐标和其他轴都要用指标。按时间或明细逐行绘制时用 detail。");
+            }
+        }
+    }
+
     static void checkDirectory(AddableComponent chart) {
         if (chart.axisRules() == null) return;
         if (chart.axes() == null || !chart.axes().containsAll(chart.axisRules().keySet())) throw invalid();

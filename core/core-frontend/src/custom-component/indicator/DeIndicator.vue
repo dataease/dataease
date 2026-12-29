@@ -18,7 +18,6 @@ import { valueFormatter } from '@/views/chart/components/js/formatter'
 import { storeToRefs } from 'pinia'
 import { isDashboard, isTabCanvas, trackBarStyleCheck } from '@/utils/canvasUtils'
 import ViewTrackBar from '@/components/visualization/ViewTrackBar.vue'
-import { hasNextDrillLevel } from '@/views/chart/components/views/util/drill'
 import { ElMessage } from 'element-plus-secondary'
 import ChartError from '@/views/chart/components/views/components/ChartError.vue'
 
@@ -264,6 +263,27 @@ const showSuffix = ref<boolean>(DEFAULT_INDICATOR_STYLE.suffixEnable)
 
 const suffixContent = ref('')
 
+// Keep the formatter as the single source of the unit for edits, exports and
+// filters. Only opt-in cards use the native suffix style for its final text.
+const displayValue = computed(() => {
+  const value = formattedResult.value
+  const suffix = suffixContent.value
+  const format = view.value.yAxis?.[0]?.formatterCfg
+  if (
+    showSuffix.value &&
+    !suffix &&
+    view.value.customAttr?.indicator?.formatUnitAsSuffix &&
+    format?.type === 'value' &&
+    format.suffix &&
+    format.suffix !== '%' &&
+    typeof value === 'string' &&
+    value.endsWith(format.suffix)
+  ) {
+    return { value: value.slice(0, -format.suffix.length), suffix: format.suffix, separate: true }
+  }
+  return { value, suffix, separate: false }
+})
+
 const indicatorNameShow = ref(false)
 const indicatorNamePositionBottom = ref(true)
 
@@ -394,7 +414,7 @@ const renderChart = async view => {
 }
 
 const chartRuntime = provideChartRuntimeCache(
-  () => props.view as Chart,
+  () => props.view as ChartObj & Chart,
   () => props.showPosition
 )
 const failure = useChartQueryFailure(chartRuntime, () => props.showPosition)
@@ -666,11 +686,12 @@ defineExpose({
     </div>
     <div
       class="indicator-value-line"
+      :class="{ 'separate-unit': displayValue.separate }"
       :title="mobileResponsive ? `${formattedResult}${showSuffix ? suffixContent : ''}` : undefined"
     >
-      <span class="indicator-value" :style="indicatorClass">{{ formattedResult }}</span>
+      <span class="indicator-value" :style="indicatorClass">{{ displayValue.value }}</span>
       <span class="indicator-suffix" :style="indicatorSuffixClass" v-if="showSuffix">{{
-        suffixContent
+        displayValue.suffix
       }}</span>
     </div>
     <div class="indicator-name-line" v-if="indicatorNameShow && indicatorNamePositionBottom">
@@ -688,6 +709,10 @@ defineExpose({
 <style scoped lang="less">
 .menu-point {
   cursor: pointer;
+}
+
+.indicator-value-line.separate-unit .indicator-suffix {
+  margin-inline-start: 6px;
 }
 
 .mobile-indicator {

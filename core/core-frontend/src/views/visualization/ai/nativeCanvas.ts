@@ -49,6 +49,7 @@ import {
 } from './nativeInsertions'
 import {
   initializeChartPresentation,
+  initializeQueryActions,
   creationAppearance,
   materialBackground,
   sizeDashboardChart
@@ -587,7 +588,11 @@ export function materializePage(
       value: canvasStyleData.dashboard.themeColor
     })
     header.id = id(pageHeaderKey)
-    appearance.header(header, plan.name)
+    appearance.header(
+      header,
+      plan.name,
+      positions.some(position => position.hero)
+    )
     componentData.unshift(header)
   }
   const byId = new Map(componentData.map(c => [c.id, c]))
@@ -600,7 +605,7 @@ export function materializePage(
       layer.corner
     )
   }
-  const ordered = positions.map(({ key, left, top, width, height, ...grid }) => {
+  const ordered = positions.map(({ key, left, top, width, height, hero, ...grid }) => {
     const c = byId.get(componentIds[key])!
     Object.assign(c.style, { left, top, width, height })
     Object.assign(c, grid)
@@ -609,16 +614,21 @@ export function materializePage(
       if (target === 'dashboard' && options.gridCell && options.columns && grid.sizeY) {
         sizeDashboardChart(view, width, height, canvasStyleData.scale, grid.sizeY, options.columns)
         if (view.type === 'indicator') {
+          const lead =
+            plan.design?.effects?.block === 'panorama' &&
+            grid.y === 1 &&
+            positions.some(p => p.key === pageHeaderKey && p.height === height)
           c.commonBackground.innerPadding = {
             mode: 'per_edge',
-            top: 6,
-            bottom: 2,
+            top: lead ? Math.min(60, Math.round(height * 0.16)) : 6,
+            bottom: lead ? Math.min(40, Math.round(height * 0.1)) : 2,
             left: 12,
             right: 12
           }
         }
       }
-      if (target === 'dataV' && view.type === 'indicator')
+      if (hero) appearance.headlineMetric(view, c.commonBackground, height, width)
+      else if (target === 'dataV' && view.type === 'indicator')
         appearance.sizeScreenIndicator(view, c.commonBackground, height)
       else if (target === 'dataV' && width < 320) appearance.narrowChart(view, width)
     }
@@ -1464,13 +1474,19 @@ export function prepareEditorChange(
               rootStyle.component.filterStyle,
               component.name
             )
-            Object.assign(queryView.customStyle.component, { alignActions: true })
+            initializeQueryActions(queryView.customStyle.component)
             result.canvasViewInfo[component.id] = queryView as unknown as ChartObj
             adaptComponentTheme(component, rootStyle, result.canvasViewInfo, target)
           } else {
             component =
               copied?.get(change.values) ||
-              createNativeInsertion(change.values, result, canvasId, sources!)
+              createNativeInsertion(
+                change.values,
+                result,
+                canvasId,
+                sources!,
+                current.canvasViewInfo
+              )
             const binding = change.values['/bindings']
             const view = result.canvasViewInfo[component.id]
             if (change.values['/material'] && view?.type === 'indicator') matchNewCard(view)

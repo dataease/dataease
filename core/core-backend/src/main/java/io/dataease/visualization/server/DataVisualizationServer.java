@@ -1162,6 +1162,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
                 staticResource = request.getStaticResource();
                 name = request.getName();
                 dvType = request.getType();
+                // Preserve the exported grid density. Only legacy files without a version or at v2 need rescaling.
+                version = request.getVersion();
             } else if (DataVisualizationConstants.NEW_PANEL_FROM.NEW_MARKET_TEMPLATE.equals(newFrom)) {
                 TemplateManageFileDTO templateFileInfo = templateCenterManage.getTemplateFromMarketV2(request.getResourceName());
                 if (templateFileInfo == null) {

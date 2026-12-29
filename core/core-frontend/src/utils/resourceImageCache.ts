@@ -88,6 +88,18 @@ export const resourceImage = (
   return entry.url
 }
 
+// Imperative consumers need the final URL, never the loading or failure icon.
+// The caller resolves identity first through authenticatedImageUrl. Abort when
+// navigation, a different organisation or another canvas replaces this entry.
+export async function readyResourceImage(path: string, initial: string): Promise<string> {
+  const entry = images.get(path)
+  if (!entry) return initial // A native import preview is already a data URL.
+  await entry.ready
+  if (entry.failed || entry.controller.signal.aborted || images.get(path) !== entry)
+    throw new Error('Image unavailable')
+  return entry.url
+}
+
 // Only wait for images used by this export. A failed preview elsewhere must not block it.
 export const waitForResourceImages = async (root: HTMLElement) => {
   await nextTick()

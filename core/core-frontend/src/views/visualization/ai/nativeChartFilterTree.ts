@@ -10,6 +10,30 @@ interface Branch {
   }[]
 }
 
+// A scope can be offered only if the entire fixed tree has field references.
+// Never include filter values, drill paths or effective query selections.
+export function nativeChartFilterFields(source?: Branch) {
+  const ids = new Set<string>()
+  let remaining = 128
+  function valid(group: Branch, depth: number): boolean {
+    if (depth > 8 || !Array.isArray(group?.items) || !group.items.length) return false
+    return group.items.every(item => {
+      if (--remaining <= 0) return false
+      if (item?.subTree) return valid(item.subTree, depth + 1)
+      if (depth === 8 || !item?.fieldId) return false
+      ids.add(String(item.fieldId))
+      return true
+    })
+  }
+  return source && valid(source, 0) ? [...ids] : undefined
+}
+
+// Recheck the live field catalog before using an opaque receipt.
+export function copyNativeChartFilter(source: Branch, fields: Set<string>) {
+  const ids = nativeChartFilterFields(source)
+  return ids?.every(id => fields.has(id)) ? cloneDeep(source) : undefined
+}
+
 // Only the structure and authorized field references are sent. Existing predicate values stay local.
 export function projectNativeChartFilter(source: Branch = {}, parent: number[] = []): unknown {
   return {

@@ -23,8 +23,10 @@ import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.*;
 final class IllustrationAgent {
     private static final Logger LOG = LoggerFactory.getLogger(IllustrationAgent.class);
     static final String DRAWING = AiPromptResources.section("illustration-agent.md", "构图");
-    static final String INSTRUCTION = AiPromptResources.section("illustration-agent.md", "单独作图") + "\n" + DRAWING
-            + "\n" + AiPromptResources.section("illustration-agent.md", "自绘主体");
+    private static final String INSTRUCTION = AiPromptResources.section("illustration-agent.md", "单独作图");
+    private static final String PATCH = AiPromptResources.section("illustration-agent.md", "局部重绘");
+    private static final String SUBJECT = DRAWING + "\n" + AiPromptResources.section("illustration-agent.md", "自绘主体")
+            + "\n" + PATCH;
     private static final Set<String> PLACEMENTS = Set.of("picture", "background", "replace", "canvas");
     private final Map<String, Component> targets = new LinkedHashMap<>();
     private final Open open;
@@ -66,6 +68,12 @@ final class IllustrationAgent {
         return items(open.components(), 128).stream().filter(item -> !targets.containsValue(item)).map(Component::id).toList();
     }
 
+    String instruction() {
+        var region = open.illustration() == null ? null : open.illustration().region();
+        if (region == null) return INSTRUCTION;
+        return "subject".equals(region) ? SUBJECT : PATCH;
+    }
+
     Map<String, Object> context() {
         var command = open.illustration();
         IllustrationDirection.validate(open);
@@ -91,6 +99,9 @@ final class IllustrationAgent {
         }
         IllustrationDirection.describe(context, command);
         context.put("components", directory);
+        var mentioned = targets.entrySet().stream().filter(e -> mentioned(e.getValue().title()))
+                .map(Map.Entry::getKey).toList();
+        if (!mentioned.isEmpty()) context.put("mentioned", mentioned);
         return context;
     }
 
@@ -98,18 +109,50 @@ final class IllustrationAgent {
         return "background".equals(placement) || "replace".equals(placement);
     }
 
-    Plan answer(JsonNode reply, String name, Previous previous) {
+    private boolean mentioned(String title) {
+        return title != null && !title.isBlank() && open.purpose() != null && open.purpose().contains(title);
+    }
+
+    record Destination(String placement, Component target) { }
+
+    // Resolve only within the unlocked, authorized directory. A button is already bound to
+    // a component. For conversational edits a copied title survives model alias transpositions.
+    Destination destination(JsonNode reply) {
         var command = open.illustration();
         boolean button = command != null && command.placement() != null;
         String placement = button ? command.placement() : reply.path("placement").asText("");
         if (!PLACEMENTS.contains(placement)) throw new InvalidAnswer("placement 只能为 picture、background、replace 或 canvas。");
-        Component target = null;
-        if (needsTarget(placement)) {
-            target = button ? targets.values().stream().filter(c -> c.id().equals(open.targetId())).findFirst().orElse(null)
-                    : targets.get(reply.path("target").asText(""));
-            if (target == null || "replace".equals(placement) && !"Picture".equals(target.type()))
-                throw new InvalidAnswer("必须从当前组件目录选定目标。独立新增使用 picture，不需要目标。");
+        if (!needsTarget(placement)) return new Destination(placement, null);
+        var selected = targets.values().stream().filter(c -> c.id().equals(open.targetId())).findFirst().orElse(null);
+        var target = button ? selected : namedTarget(reply, selected);
+        if (target == null || "replace".equals(placement) && !"Picture".equals(target.type()))
+            throw new InvalidAnswer("必须从当前组件目录选定目标。独立新增使用 picture，不需要目标。");
+        return new Destination(placement, target);
+    }
+
+    private Component namedTarget(JsonNode reply, Component selected) {
+        String key = reply.path("target").asText("");
+        var alias = "selected".equals(key) ? selected : targets.get(key);
+        String title = reply.path("targetTitle").asText(alias == null ? key : "").strip();
+        if (!title.isBlank()) {
+            var matches = targets.values().stream().filter(c -> title.equals(optional(c.title(), 100))).toList();
+            if (matches.size() == 1 && (alias == null || alias == matches.getFirst() || mentioned(title))) return matches.getFirst();
+            if (alias != null && matches.contains(alias)) return alias;
+            if (alias == null && selected != null && matches.contains(selected)) return selected;
+            throw new InvalidAnswer("targetTitle 与组件目录不一致或有重名。逐字复制目标完整标题，重名时用 target 区分别名。");
         }
+        if (alias != null && !"selected".equals(key) && !mentioned(alias.title())
+                && targets.values().stream().anyMatch(c -> mentioned(c.title())))
+            throw new InvalidAnswer("请核对本轮提及的组件。用 targetTitle 逐字返回要修改的完整组件标题，勿借用示例编号。");
+        return alias;
+    }
+
+    Plan answer(JsonNode reply, String name, Previous previous) {
+        var command = open.illustration();
+        boolean button = command != null && command.placement() != null;
+        var destination = destination(reply);
+        var placement = destination.placement();
+        var target = destination.target();
         String id = target == null ? null : target.id();
         if (library == null) return message(name, "unavailable");
         var region = command != null && command.region() != null ? command.region() : reply.path("region").textValue();
@@ -120,7 +163,7 @@ final class IllustrationAgent {
             var prior = previous.illustration();
             try {
                 var asset = prior.choices().get(selected - 1);
-                if (!asset.equals(library.named(asset.materialName()))) return message(name, "missing");
+                if (!library.available(asset)) return message(name, "missing");
                 return offer(name, new Illustration(placement, id, prior.scene(), prior.dark(), false,
                         prior.choices(), selected));
             } catch (InvalidAnswer missing) {
@@ -129,6 +172,10 @@ final class IllustrationAgent {
         }
         var format = "canvas".equals(placement) ? Format.SCENE : "background".equals(placement) ? "DePageHeader".equals(target.type()) ? Format.BANNER : Format.BACKGROUND
                 : Format.PICTURE;
+        if (format == Format.BANNER && previous != null && previous.choice() > 0
+                && previous.choice() <= previous.illustration().choices().size()
+                && previous.illustration().choices().get(previous.choice() - 1).reference()
+                .startsWith("/static-resource/ai-art-panorama-")) format = Format.PANORAMA;
         boolean dark = !button && reply.path("dark").isBoolean() ? reply.path("dark").asBoolean() : "dark".equals(open.theme());
         boolean fresh = command != null && command.regenerate() || regenerate(reply);
         var drawing = reply.path("drawing");
@@ -148,19 +195,18 @@ final class IllustrationAgent {
         String scene = drawing.path("scene").asText("");
         if (!IllustrationSpec.SCENES.contains(scene) || button && command.scene() != null && !command.scene().equals(scene))
             throw new InvalidAnswer("请提供 drawing.scene 和具体构图。重新生成须沿用 button.scene。");
-        if ("custom".equals(scene) && IllustrationSpec.read(drawing, scene, dark) == null)
-            throw new InvalidAnswer("请重画完整的 drawing.shapes。每层只用六位色、绝对路径 M L H V C Q Z 或四数椭圆，不超过 24 层，坐标在 200×100 内。");
+        IllustrationSpec.validateLayers(drawing, IllustrationSpec.read(drawing, scene, dark));
         if (wantsOnline(drawing)) {
-            var photo = reviewed(placement, id, scene, dark, drawing);
+            var photo = reviewed(placement, id, scene, dark, drawing, format);
             if (photo != null) return offer(name, photo);
-            return message(name, !library.online() ? "offline" : library.writable() ? "no_photo" : "readonly");
+            return message(name, !library.online() ? "offline" : "no_photo");
         }
         try {
-            var proposal = propose(placement, id, format, dark, drawing, scene, fresh);
+            var proposal = propose(placement, id, format, dark, drawing, scene);
             if (proposal != null) return offer(name, proposal);
-            return message(name, library.writable() ? "failed" : "readonly");
+            return message(name, "failed");
         } catch (RuntimeException failure) {
-            LOG.warn("Illustration selection or upload failed ({})", failure.getClass().getSimpleName());
+            LOG.warn("Illustration generation failed ({})", failure.getClass().getSimpleName());
             return message(name, "failed");
         }
     }
@@ -168,14 +214,16 @@ final class IllustrationAgent {
     private Plan redraw(JsonNode request, String name, Previous previous, String placement, String id, String region) {
         if (previous == null || previous.choice() < 1 || previous.choice() > previous.illustration().choices().size())
             return message(name, "no_recipe");
-        if (!library.writable()) return message(name, "readonly");
         var asset = previous.illustration().choices().get(previous.choice() - 1);
         try {
             var base = library.original(asset);
-            if (base == null) return message(name, "no_recipe");
-            var next = base.redraw(region, IllustrationSpec.readPatch(request, region, base.dark()));
+            if (base == null || !base.spec().regions().contains(region)) return message(name, "no_recipe");
+            var patch = IllustrationSpec.readPatch(request, region, base.dark());
+            if (patch == null && "sky".equals(region))
+                throw new InvalidAnswer("天空重绘不能涂改地面和水面。只给日月、云鸟等 features，或 y 坐标不超过 66 的天空轮廓。");
+            var next = base.redraw(region, patch);
             if (next == null) throw new InvalidAnswer("请为指定的局部图层返回不同的图元。天空可用云、星、鸟或日月，前景可用帆船、松树或货轮，主体可用自绘轮廓或建筑。");
-            var result = library.store(next, request.path("keyword").textValue());
+            var result = library.redraw(next, request.path("keyword").textValue());
             return offer(name, new Illustration(placement, id, base.spec().scene(), base.dark(), true,
                     List.of(result, asset)));
         } catch (InvalidAnswer retry) {
@@ -194,10 +242,10 @@ final class IllustrationAgent {
         return true;
     }
 
-    private Illustration reviewed(String placement, String id, String scene, boolean dark, JsonNode drawing) {
+    private Illustration reviewed(String placement, String id, String scene, boolean dark, JsonNode drawing, Format format) {
         var source = ReviewedImageSource.select(scene, drawing.path("photo").asText(""), dark);
         try {
-            var asset = library.reviewed(source);
+            var asset = library.reviewed(source, format);
             if (asset != null) return new Illustration(placement, id, scene, dark, false, List.of(asset));
         } catch (InterruptedException cancelled) {
             Thread.currentThread().interrupt();
@@ -228,8 +276,7 @@ final class IllustrationAgent {
         if (backdrop.isObject() && (!previous || backdrop.path("regenerate").asBoolean(false)
                 || design.path("replaceBackdrop").asBoolean(false))) {
             try {
-                var proposal = propose("canvas", null, Format.SCENE, dark, backdrop, "flow",
-                        backdrop.path("regenerate").asBoolean(false));
+                var proposal = propose("canvas", null, Format.SCENE, dark, backdrop, "flow");
                 if (proposal != null) {
                     var offer = library.describe(proposal);
                     boolean canvasOnly = plan.illustration() == null;
@@ -252,12 +299,14 @@ final class IllustrationAgent {
         if (named) return style.asset() == null ? plan : plan.withIllustration(
                 library.describe(new Illustration("background", null, style.pattern(), dark, false, List.of(style.asset()))));
         var drawing = design.path("drawing");
+        if (!drawing.isObject() && !design.path("regenerate").asBoolean()) return plan;
         boolean fresh = regenerate(design);
         boolean restyle = previous && (fresh || drawing.isObject() && design.path("replaceArt").asBoolean(false));
         if (previous && !restyle) return plan;
         if ("none".equals(design.path("material").asText()) && !fresh && !drawing.isObject()) return plan;
         try {
-            var proposal = propose("background", null, Format.BANNER, dark, drawing, style.pattern(), fresh);
+            var format = style.effects() != null && "panorama".equals(style.effects().block()) ? Format.PANORAMA : Format.BANNER;
+            var proposal = propose("background", null, format, dark, drawing, style.pattern());
             if (proposal == null) return plan;
             var updated = new PageDesign(style.version(), style.pattern(), style.composition(), style.intensity(),
                     style.accent(), style.caption(), style.marks(), proposal.choices().getFirst(), style.palettePattern(), style.cardImages(), style.effects());
@@ -270,26 +319,28 @@ final class IllustrationAgent {
     }
 
     private Illustration propose(String placement, String target, Format format, boolean dark, JsonNode drawing,
-                                 String fallback, boolean fresh) {
+                                 String fallback) {
         var spec = IllustrationSpec.read(drawing, fallback, dark);
         if (spec == null) return null;
-        if (wantsOnline(drawing)) return reviewed(placement, target, spec.scene(), dark, drawing);
+        IllustrationSpec.validateLayers(drawing, spec);
+        if (wantsOnline(drawing)) return reviewed(placement, target, spec.scene(), dark, drawing, format);
         var keyword = drawing.path("keyword").asText(Translator.get("i18n_ai_art_" + spec.scene()));
-        var available = library.candidates(spec.scene(), format, dark, keyword, open.illustration());
-        if (!fresh && !available.isEmpty())
-            return new Illustration(placement, target, spec.scene(), dark, false, available);
-        if (!library.writable()) return null;
         var choices = new ArrayList<DesignAsset>();
         choices.add(library.store(spec, format, dark, keyword));
-        if (available.isEmpty()) {
-            // A second composition in the same inference gives the author an immediate, model-free swap.
-            var alternative = spec.alternate(drawing.path("alternate"), dark);
-            try {
-                choices.add(library.store(alternative, format, dark, keyword));
-            } catch (RuntimeException failure) {
-                LOG.warn("Only the first illustration was saved ({})", failure.getClass().getSimpleName());
+        // Offer an extra choice only for an actual second drawing. Never mirror
+        // an identifiable landmark or substitute an unrelated library image.
+        var variant = drawing.path("alternate");
+        if (variant.isObject()) {
+            var alternative = IllustrationSpec.read(variant, spec.scene(), dark);
+            if (alternative != null && alternative.scene().equals(spec.scene()) && !alternative.equals(spec)) {
+                try {
+                    IllustrationSpec.validateLayers(variant, alternative);
+                    choices.add(library.store(alternative, format, dark, keyword));
+                } catch (RuntimeException failure) {
+                    LOG.warn("Keeping only the primary drawing ({})", failure.getClass().getSimpleName());
+                }
             }
-        } else choices.addAll(available.subList(0, Math.min(2, available.size())));
+        }
         return new Illustration(placement, target, spec.scene(), dark, true, choices);
     }
 }

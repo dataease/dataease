@@ -1,4 +1,5 @@
 import { cloneDeep, mergeWith } from 'lodash-es'
+import { useI18n } from '@/hooks/web/useI18n'
 import type {
   AuthoringCanvasType,
   AuthoringChart,
@@ -57,6 +58,15 @@ export const materialBackground = (reference: string) => ({
   outerImage: reference
 })
 
+// New controls on an existing page should offer the same actions as a generated
+// page, without replacing the page's own filter theme or an existing bar's settings.
+export function initializeQueryActions(controls: object) {
+  Object.assign(controls, {
+    btnList: [...style.query.btnList],
+    alignActions: style.query.alignActions
+  })
+}
+
 // The native inspector normalizes labels on mount. Do it in the isolated preview
 // so selecting the new chart cannot trigger a second, delayed history entry.
 export function initializeChartPresentation(view: ChartObj) {
@@ -77,7 +87,11 @@ export function initializeChartPresentation(view: ChartObj) {
 
 export function bannerTreatment(asset: { materialName: string; reference: string }) {
   // Only generated wide banners have a right-aligned subject and an open title area.
-  if (/ · AI-[a-z]+-B[DL]-[a-f0-9]{8}$/.test(asset.materialName))
+  if (
+    asset.reference.startsWith('/static-resource/ai-art-panorama-') ||
+    asset.reference.startsWith('/static-resource/ai-art-banner-') ||
+    / · AI-[a-z]+-B[DL]-[a-f0-9]{8}$/.test(asset.materialName)
+  )
     return { reference: asset.reference, treatment: 'banner' as const }
 }
 
@@ -113,7 +127,7 @@ export function creationAppearance(target: AuthoringCanvasType, theme: string, p
     )
   return {
     dark,
-    header(component: object, name: string) {
+    header(component: object, name: string, shared = false) {
       if (!design) return
       const background = design.asset
         ? {
@@ -130,6 +144,7 @@ export function creationAppearance(target: AuthoringCanvasType, theme: string, p
           title: name,
           caption: design.caption ?? '',
           intensity: design.intensity,
+          ...(shared && { shared: true }),
           night: dark,
           titleSize: 100,
           ...(design.effects && {
@@ -138,11 +153,21 @@ export function creationAppearance(target: AuthoringCanvasType, theme: string, p
             motion: design.effects.motion ?? 'off'
           })
         },
-        commonBackground: background
+        commonBackground:
+          design.effects?.block === 'panorama'
+            ? {
+                ...background,
+                backgroundColor: dark ? '#071931' : '#edf6ff',
+                ...(shared && { borderRadius: { mode: 'uniform', topLeft: 0 } })
+              }
+            : background
       })
     },
     canvas(destination: object) {
       apply(destination, sheet.canvas)
+      if (design?.effects?.block === 'panorama' && design.asset && !design.effects.backdrop) {
+        apply(destination, { backgroundColor: dark ? '#071931' : '#edf6ff' })
+      }
       if (design?.effects?.backdrop) {
         apply(destination, {
           backgroundImageEnable: true,
@@ -173,6 +198,34 @@ export function creationAppearance(target: AuthoringCanvasType, theme: string, p
       metric.fontSize = maxSize
       apply(background, { innerPadding: { mode: 'uniform', top: 8 } })
     },
+    headlineMetric(view: ChartObj, background: object, height: number, width: number) {
+      // No decorative numbers. This is still the regular data-bound UserView.
+      const size = Math.max(24, Math.min(84, Math.round(Math.min(height * 0.34, width / 8))))
+      apply(view, {
+        customStyle: {
+          text: {
+            fontSize: Math.max(15, Math.round(size * 0.3)),
+            color: dark ? '#8beeea' : palette.metric,
+            hPosition: 'left'
+          }
+        },
+        customAttr: {
+          indicator: {
+            hPosition: 'left',
+            vPosition: 'center',
+            fontSize: size,
+            color: palette.ink,
+            suffixFontSize: Math.max(16, Math.round(size * 0.32)),
+            suffixColor: palette.secondary
+          }
+        }
+      })
+      apply(background, {
+        backgroundColorSelect: false,
+        backgroundColor: 'rgba(0,0,0,0)',
+        innerPadding: { mode: 'uniform', top: 10 }
+      })
+    },
     inset(card: object, host: object, corner: string) {
       apply(card, sheet.insetCard)
       const edge = corner.startsWith('top') ? 'top' : 'bottom'
@@ -198,6 +251,120 @@ export function creationAppearance(target: AuthoringCanvasType, theme: string, p
           apply(background, sheet.primaryCard)
           apply(view, sheet.primaryChart)
           if (spec.type === 'line') apply(view, sheet.primaryLine)
+        }
+      }
+      if (design?.effects?.block === 'panorama' && design.asset && !spec.slot?.overlay) {
+        const screen = target === 'dataV'
+        const line = view.type === 'line'
+        const field = view.yAxis?.[0]
+        if (
+          (line || view.type === 'bar-horizontal') &&
+          field &&
+          spec.metrics.length === 1 &&
+          spec.dimensions.length === 1
+        ) {
+          // G2 reads seriesLabelFormatter for both colour and numeric formatting.
+          // Without a series row the native line uses small black labels, even in dark mode.
+          const format = cloneDeep(field.formatterCfg)
+          if (line && format?.unit === 1 && format.type === 'value' && format.suffix !== '%')
+            format.suffix = ''
+          const position = line ? 'top' : 'right'
+          // Let integral ticks use compact native formatting. Keep all precision
+          // in data labels and tooltips and preserve any explicit scale.
+          const tick = (line ? view.customStyle.yAxis : view.customStyle.xAxis)?.axisLabelFormatter
+          if (tick?.type === 'value' && tick.unit === 1) tick.type = 'auto'
+          apply(view, {
+            customAttr: {
+              label: {
+                position,
+                outsideGap: line ? 14 : 7,
+                ...(line && { labelShadow: true, labelShadowColor: palette.surface }),
+                show: true,
+                color: palette.ink,
+                seriesLabelFormatter: [
+                  {
+                    ...cloneDeep(field),
+                    seriesId: field.id,
+                    axisType: 'yAxis',
+                    show: true,
+                    showExtremum: false,
+                    position,
+                    color: palette.ink,
+                    fontSize: screen ? 15 : 13,
+                    formatterCfg: format
+                  }
+                ]
+              }
+            }
+          })
+        }
+        if (spec.type === 'indicator') {
+          apply(background, { backgroundColor: palette.primarySurface })
+          const emphasis = !screen && (design.marks?.[spec.key] === 'hero' || spec.slot?.focus)
+          apply(view, {
+            customStyle: {
+              text: {
+                color: emphasis ? palette.metric : palette.secondary,
+                fontSize: screen || emphasis ? 18 : 16
+              }
+            },
+            customAttr: {
+              indicator: {
+                color: palette.ink,
+                fontSize: screen ? 38 : 32,
+                formatUnitAsSuffix: true,
+                suffixEnable: true,
+                suffixColor: palette.secondary,
+                suffixIsBolder: false,
+                suffixFontSize: screen ? 17 : 14
+              }
+            }
+          })
+        } else {
+          apply(background, {
+            innerPadding: { mode: 'uniform', top: screen ? 20 : 14 },
+            backgroundColor: palette.surface
+          })
+          apply(view, {
+            customStyle: { text: { fontSize: screen ? 20 : 16, color: palette.ink } }
+          })
+          if (spec.type === 'line' && spec.metrics.length === 1 && spec.dimensions.length === 1)
+            apply(view, {
+              customAttr: {
+                basicStyle: { colors: [palette.metric], lineWidth: 3, lineSymbolSize: 6 }
+              }
+            })
+          if (view.type === 'bar-horizontal')
+            apply(view, { customAttr: { basicStyle: { gradient: true } } })
+          if (view.type === 'pie-donut') {
+            apply(view, { customAttr: { basicStyle: { innerRadius: 66, radius: 82 } } })
+            // A native, filter-aware total is meaningful only for an additive
+            // series across all categories. Never add rates, averages or Top N.
+            const metric = spec.metrics[0]
+            if (
+              spec.metrics.length === 1 &&
+              spec.dimensions.length === 1 &&
+              metric.aggregation === 'sum' &&
+              !spec.limit &&
+              field?.formatterCfg?.type !== 'percent' &&
+              metric.unit &&
+              !metric.unit.includes('%') &&
+              !metric.unit.includes('％')
+            ) {
+              apply(view, {
+                customAttr: {
+                  centerContent: {
+                    show: true,
+                    title: useI18n().t('chart.waterfall_total'),
+                    titleStyle: { color: palette.secondary, fontSize: screen ? 15 : 14 },
+                    contentType: 'sum',
+                    formatterMode: 'quota',
+                    contentStyle: { color: palette.ink, fontSize: screen ? 18 : 16 }
+                  }
+                }
+              })
+            }
+          }
         }
       }
       if (spec.slot?.overlay) apply(view, sheet.insetChart)

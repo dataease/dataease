@@ -9,6 +9,7 @@ export type Tile = Pick<AuthoringChart, 'key'> &
   }
 
 export interface Position {
+  hero?: boolean
   key: string
   left: number
   top: number
@@ -21,6 +22,8 @@ export interface Position {
 }
 
 export interface CreationBands {
+  panorama?: boolean
+  hero?: string
   header?: boolean
   composition?: PageDesign['composition']
   rows: Tile[][]

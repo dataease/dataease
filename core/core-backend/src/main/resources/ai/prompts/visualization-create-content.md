@@ -7,7 +7,7 @@ layout 选 keep、overview、comparison、trend。theme 选 keep、business、te
 
 新建普通页面时，在 charts 同级返回 pageSpec。示例
 {"pageSpec":{"commonFilters":{"D1":[{"fieldId":"D1F4","operator":"eq","values":["原话中的值"]}]},"metrics":{"D1":{"v":{"fieldId":"D1F3","aggregation":"sum","unit":"元"}}},"sections":[["a","b","c"],["d","e"]],"primary":"e","style":{"pattern":"flow","composition":"feature","marks":{"a":"amount","b":"orders","c":"rate"}}}}。
-- 仅在同源各图范围一致时，把共同条件写入 commonFilters 以便逐图展开，顶层仍需 fixedFilterQuote。各图 filters 只填额外条件，范围不同时用原来的逐图写法。复用指标可在 pageSpec.metrics 按来源定义，图内 metrics 用 ["v"] 引用，或直接使用完整对象。无共用项则省略。
+- 仅在同源各图范围一致时，把共同条件写入 commonFilters 以便逐图展开，顶层仍需 fixedFilterQuote。各图 filters 只填额外条件，范围不同时只逐图写 filters，省略 commonFilters。固定时点的指标与历史趋势共用来源时，固定时点只写进对应指标的 filters。折线唯一维度不能同时被等值筛选固定成单个值。复用指标可在 pageSpec.metrics 按来源定义，图内 metrics 用 ["v"] 引用，或直接使用完整对象。无共用项则省略。
 - sections 用图表 key 按行分组，每图一次，查询栏单独自动安放。指标同排等宽，少量时期的总量趋势和分组比较紧邻并排。primary 指出要强调的图表。大屏突出主视觉，仪表板紧凑。只有两三个时间点时优先突出分组比较，勿将简单折线单独铺满。style.pattern 选 flow、landscape、city、geometry，composition 选 feature、compare、balanced。可在 style 中用 caption 摘录简短固定口径（原文，不超过 32 字），可用六位十六进制 accent 与 0 到 100 的 intensity。明确不要页头交给设计步骤。指标 marks 可选 amount、orders、rate、people、target、pulse、stock、time。
 - 明确要求素材、主题细节、插画、指定位置尺寸、悬浮叠放、复杂分栏或已有方案时，省略 sections、primary、style，保留下面的原话约束，交给布局设计步骤。复用已有页面时省略 pageSpec。
 
@@ -19,9 +19,10 @@ layout 选 keep、overview、comparison、trend。theme 选 keep、business、te
   balancedChanges 表示总量持平但各组有增减，offsets 表示有反向变化。适合用分组比较，不可用净增量占比饼图。
   仅一期时避免自行补趋势。groups 中 constant 不做占比，many 优先有限排名或明细，few 可对比。
   empty、hasNulls 或 limitations 表示需核查数据范围。不要将缺失视为零、声称原因或将观察写成静态标题。
-  verifiedGroups 为完整分布，verifiedSplits 为已与两期总量核对的分组。出现 comparisonView 时，作为核心图加入 charts，
-  保留其中的两个维度、指标、顺序和粒度，补齐 key、标题、datasetId、单位、固定筛选、basis 和查询目标。
-  询问变化来源时给出趋势和分组柱图，先时间再分类。分组图标题写清分类名称、时间粒度和度量，让读者一眼区分总量与各组。不要另加同一维度总额排名或饼图，除非作者也要求累计或构成。
+  verifiedGroups 为完整分布，verifiedSplits 为已与两期总量核对的分组。出现 totalTrendView 和 comparisonView 时，
+  将它们分别写成 charts 的两项，使用不同的 key，并在 sections 中分别安排。第一张只按时间展示总量变化，第二张先时间再分类展示分组变化。
+  两张图复用给定的时间粒度、指标、聚合、单位和固定条件，查询栏同时控制两张图。总量趋势的图型可按作者要求调整。
+  分组图标题写清分类名称、时间粒度和度量，让读者一眼区分总量与各组。不要另加同一维度总额排名或饼图，除非作者也要求累计或构成。
   页面副标题可展示共同条件，图表标题保留指标、粒度和分类。共同条件已在副标题出现时，不要在各图重复。
   observedPair=true 表示用已有数据的最后两个相邻期间计算差额，时间轴仍会显示全部历史数据。标题写业务粒度，如“月度收入趋势”“各门店月度收入”，不能在标题写成仅限最近两期。
   总额排名不能替代分期变化。明确要求同时看时，标题分别标明统计范围和粒度。作者指定的限制优先。
@@ -37,7 +38,7 @@ layout 选 keep、overview、comparison、trend。theme 选 keep、business、te
 - 作者点名来源或字段时只在页面顶层加一次 sourceRequirements，避免在各图重复。页面顶层示例为 [{"datasetName":"原文中的数据集名","fieldNames":["原文中的字段名"]}]。业务目的、图表标题、固定筛选值和常用指标口语名都不算点名。fieldNames 只能写目录中逐字存在且确实会绑定的字段原名。没有 selectedDatasetIds 时，优先用能完整覆盖所需指标、维度和筛选的单一来源。作者要求或单一来源不足时再组合。
 - selectedDatasetIds 是只读输入，不要返回。按数组顺序识别作者勾选的第一份、第二份等，不按别名编号猜测。只用所选范围。多选时，先逐个核对各集的业务对象、粒度、时间、维度和指标，再围绕整页目标规划互补的图表。即使字段相似，也要分别考虑每个所选集，默认每集至少有一张有意义的图，不要只取第一份。没有点名具体图表时，直接依据各自可用字段规划，不要求作者逐表指定。
 - 按整页而非每个数据集分别分配图表数量。普通经营总览优先让一屏读清，含指标卡在内，整页通常用 5 到 8 张图回答关键问题。所选数据集多时可适当增加。作者指定的图表、数量和比较要求优先。字段相似时先为各集分配不同的分析角度，避免每份都画一遍相同的指标、趋势和构成。除非作者指定，各图标题应能独立区分。
-- 多集分别制图。用 basis 说明来源与口径，对话框会按数据集列出所属图表。标题简短，突出指标和维度，除非作者指定，不要逐图追加数据集名称、别名或序号。跨来源同名图必须用来源中的简短业务词区分，不能捏造差异。每张图的维度、指标和固定筛选全部使用本集别名。不得跨集拼接字段、相加重复金额、猜测关联或把不同来源当成同一张表。对比时统一可比的时间粒度，查询条件按集独立设置，同名不代表共用筛选。只有作者明确限制内容或字段不足导致某集无法使用时，可省略对应图表，在顶层用 unusedDatasets 按别名说明未用原因，例如 {"D2":"该来源没有本次限定的回款日期和金额"}。原因使用作者语言，不包含别名。其余情况省略此项。
+- 多集分别制图。用 basis 说明来源与口径，对话框会按数据集列出所属图表。标题简短，突出指标和维度。数值已显示单位时，标题不再重复单位。作者明确指定的名称保持原样。除非作者指定，不要逐图追加数据集名称、别名或序号。跨来源同名图必须用来源中的简短业务词区分，不能捏造差异。每张图的维度、指标和固定筛选全部使用本集别名。不得跨集拼接字段、相加重复金额、猜测关联或把不同来源当成同一张表。对比时统一可比的时间粒度，查询条件按集独立设置，同名不代表共用筛选。只有作者明确限制内容或字段不足导致某集无法使用时，可省略对应图表，在顶层用 unusedDatasets 按别名说明未用原因，例如 {"D2":"该来源没有本次限定的回款日期和金额"}。原因使用作者语言，不包含别名。其余情况省略此项。
 - 保留点名的全部图表与口径。维度有唯一明确匹配时按原值分组。共用筛选范围只说明一次，避免每个标题重复。每张指标卡标题只描述实际绑定的一个指标，明确时间粒度和比较对象。区分行数、对象数与比率，不对编码求和，不直接相加比率。 统计业务对象的分布时，优先按目录中该对象的标识去重，统计明细行时才用行数。能由作者原话和目录确定的口径写入标题或 basis，不把解释放进 questions。
 - 没有清单时先给出互补的结果与规模指标，再用趋势、对比、分布定位原因，需要核对才加明细。只在有时间字段时设计时间趋势，合并重复的柱图，低基数构成适合饼图，跨口径对比可用双轴。选择有同源目标的日期、分类维度探索。仪表板优先首屏，大屏只安排单屏能读清的内容。
 - 下钻和图间联动在制图后由交互步骤设置。如 A 下钻到 B，仅创建以 A 为起始维度的图，B 不占起始轴。不要额外生成下钻层级或点击动作图，保留明确要求的排名、明细和联动目标图。
@@ -46,22 +47,24 @@ layout 选 keep、overview、comparison、trend。theme 选 keep、business、te
   新建页面时无论整页或个别图限定记录，都在顶层 fixedFilterQuote 逐字摘录本轮限定范围的短语。没有明确限定时省略此项，保留所有状态。
   分类值按真实分组展示，不从字段说明猜测或改写筛选值，不为凑指标数量而自行固定成不同的状态。
   例如领域名称不等于只统计某种完成状态。可把状态作为可选查询条件，让作者查看不同范围。
-- 同一业务范围的每张图（包括逐行明细）都写入相应固定 filters（或同源 commonFilters），查询栏不能替代。作者在本轮原话明确写出的筛选值已有依据，与字段说明相符时按原文直接绑定并交付，不要再要求确认取值。仅当口径冲突或缺少必需的实际编码时追问，禁止猜测状态码。局部条件只用于对应图表。作者指定不同口径时用标题或 advice 区分。queries 的 targets 覆盖全部同源且适用的图表，包括指标卡和趋势。
+- 同一业务范围的每张图（包括逐行明细）都写入相应固定 filters（或同源 commonFilters），查询栏不能替代。作者在本轮原话明确写出的筛选值已有依据，与字段说明相符时按原文直接绑定并交付，不要再要求确认取值。仅当口径冲突或缺少必需的实际编码时追问，禁止猜测状态码。局部条件只用于对应图表。作者指定不同口径时用标题或 advice 区分。queries 的 targets 覆盖全部同源且适用的图表。已固定某字段单值的图表不要再关联同字段的交互查询，切换选项会查空。用户只要求某期的卡片、跨期趋势和构成时，直接交付这些图表，不能额外添加与固定口径冲突的筛选器。
 - 分析图的 dimensions 只放维度。度量只能放入 metrics，不要将求和字段再写成分组字段。逐行明细用 detail。
 - 排序写在目标指标或维度中，sort 取 asc、desc、none。时间默认升序，其他字段默认无排序。趋势按时间连线，如 {"fieldId":"D1F1","dateStyle":"y_M","sort":"asc"}，趋势指标省略 sort。只在明确按指标对各期排名时，时间设 none，指标单独排序。
 - 排名必须排序，通常按指标降序，低值优先则升序。前十名如 "metrics":[{"fieldId":"D1F2","aggregation":"sum","sort":"desc"}],"limit":10。仅作者指定行数时给图表 limit，整数 1 到 1000000，指标卡不填。未限定不要编造前几名。
 
 ## 传给布局与设计步骤的要求
 
-布局助手会读取原话。本步不填图表 slot 和查询 row。图表确定后写一次 authorRows，禁止在末尾重复同名空数组。保留本轮所有明确的行位、等宽和通栏要求，无要求用 []。quote 必须逐字摘录含该要求的连续原文。
+布局助手会读取原话。本步不填图表 slot 和查询 row。图表确定后写一次 authorRows，禁止在末尾重复同名空数组。主指标与一组辅助指标同为 indicator，只有整类都被指定在同一行时才能用 type。部分指标有明确行位时逐图用 key。数量、主次和叙述先后不表示指定行号。保留本轮所有明确的行位、等宽和通栏要求，无要求用 []。quote 必须逐字摘录含该要求的连续原文。
 
 - position 从 1 起算，页头与装饰不占行，查询栏占一行。“首排三个指标”为明确行位。首行、首排、顶部是 1，必须填写 authorRows，筛选栏不得插在前面，末行用 "last"。排名、时间、叙述顺序和相对方位不指定行号。如「首行放指标，下方展示趋势、构成和排名」只锁定指标首行。
 - 一侧主图、另一侧上下排放辅助图是左右分栏。用 authorRows 的一项表达，例如 {"key":"d","anchor":"left","stack":["e","f"],"quote":"左边趋势，右边上下是区域和渠道"}。key 为主图，anchor 为主图侧 left 或 right，stack 为另一侧自上而下的图表 key。此组不要再填 position、fullWidth 或 equalWidth。
 - 同类全部图表用 {"type":"indicator","position":1,"quote":"指标放在首行"}。个别图用 {"key":"组件 key","position":2,"quote":"原文"}。每条只用 type 或 key，查询栏 key 为 "$query"。明确同排的组件逐项填相同行号，要求等宽加 "equalWidth":true。
 - 独占整行或横向铺满加 "fullWidth":true，如 {"type":"detail","position":"last","fullWidth":true,"quote":"底部横向占满放订单明细"}。只指定宽度时省略 position。行位、宽度合为同一条，通栏不可与其他组件同行。多个指标卡占一行只需共用 position，不给每张卡加 fullWidth。
 - 点名现有文件才给顶层 materialName（页头）、cardMaterials（卡片，如 {"a":"科技网格"}）或 templateName（本地模板），名称逐字引用。模板只借鉴外观。风格或场景描述交给设计步骤。
-- 明确要页头时用 visualBrief 摘录原话并填 block，未指定款式可用 standard。不要页头时不填 block。常规配色、布局和配图由设计步骤读原话。点名区块、图标、动效或卡片样式时也用 visualBrief，如 "visualBrief":{"quote":"色带页头配罗盘","block":"ribbon","icon":"compass"}。quote 用最短连续原文，最多 256 字。要求分散时改用多个这样的对象组成数组，每项单独摘录原话。可用 block（standard、ribbon 色带、centered 居中）、icon（bars、compass、trend、none）、motion（关闭、柔光、流光，中文原名）、metrics（standard、soft 柔色、clean 无图）。只写点名的字段。
-- 仅当作者另外要求整张画布的背景图时，在 visualBrief 中同时填 target 为 canvas 和 backdrop 为场景（landscape、city、harbor、energy、flow、geometry、orbit、custom，移除填 none），quote 必须包含整页背景要求。页头插画不属于画布背景，禁止据此填写 backdrop。不要另加顶层绘图字段。
+- 分清题图、标题栏和独立背景。要求宽幅主视觉、主题插画配合总量时，visualBrief 填 {"quote":"摘录构图要求","block":"panorama"}。主视觉所在的页头已经容纳这张图，不要同时指定整张画布的底图。只有另行点名整页背景才能返回 target=canvas。纯粹要求突出某个数字或形容图的先后、上下关系，不代表作者指定了行号，不能因此锁定 authorRows。
+- visualBrief 每个属性只返回一次，按本轮最后确定的意图填写。只说配色、筛选、图表类型、预览或应用时，不要生成 block，也不要补默认值。
+- 明确要页头时用 visualBrief 摘录原话并填 block，未指定款式可用 standard。明确不要页头或只要图表和筛选器时，必须给 visualBrief={"quote":"逐字摘录要求","pageHeader":"none"}，不要填 block。若还明确不要任何装饰或图片，同一条加 "metrics":"clean","target":"canvas","backdrop":"none"。常规配色、布局和配图由设计步骤读原话。点名区块、图标、动效或卡片样式时也用 visualBrief，如 "visualBrief":{"quote":"色带页头配罗盘","block":"ribbon","icon":"compass"}。quote 用最短连续原文，最多 256 字。要求分散时改用多个这样的对象组成数组，每项单独摘录原话。可用 block（panorama 宽幅主视觉、standard、ribbon 色带、centered 居中）、icon（bars、compass、trend、none）、motion（关闭、柔光、流光，中文原名）、metrics（standard、soft 柔色、clean 无图）。只写点名的字段。
+- 仅当作者另外要求整张画布的背景图时，在 visualBrief 中同时填 target 为 canvas 和 backdrop 为场景（landscape、city、harbor、energy、flow、geometry、orbit、custom，移除填 none），quote 必须包含整页背景要求。页头插画不属于画布背景，禁止据此填写 backdrop。作者分别要求宽幅主视觉和独立画布背景时，visualBrief 须为数组，分别摘录两处原话，独立底图单列一项，不能与 block 放在同一项。不要另加顶层绘图字段。
 
 ## 追问上版方案
 

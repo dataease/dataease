@@ -20,6 +20,7 @@ import {
   offeredArt,
   imageReference,
   prepareIllustration,
+  sameArtwork,
   type ArtCard,
   type IllustrationUse
 } from './illustration'
@@ -156,6 +157,7 @@ import {
   insertionDatasetFields,
   nativeInsertionsStillAvailable
 } from './nativeInsertions'
+import { nativeChartFilterFields } from './nativeChartFilterTree'
 import { captureGridContents, type GridPreviewContent } from './dashboardPreviewContents'
 import AiDashboardLayoutPreview from './AiDashboardLayoutPreview.vue'
 import AiPageCheckResults from './AiPageCheckResults.vue'
@@ -862,6 +864,15 @@ function scope(
     id,
     detachQueryTargets
   )
+  if (task === 'add') {
+    for (const component of components) {
+      if (!component.hasFixedFilters) continue
+      const fields = nativeChartFilterFields(draft.canvasViewInfo[component.id]?.customFilter)
+      const refs = new Set([...component.fieldIds, ...(fields || [])])
+      if (fields && refs.size <= 64) component.fieldIds = [...refs]
+      else delete component.hasFixedFilters
+    }
+  }
   return {
     resourceId: props.resourceId,
     canvasType: props.canvasType,
@@ -1215,9 +1226,13 @@ async function previewGeneratedPage(turn: Turn, current: () => boolean) {
     base,
     boxes,
     proof: turn.proof,
-    capture,
+    get capture() {
+      return capture
+    },
     tasks: turn.tasks,
-    signal: generation.signal(),
+    get signal() {
+      return generation.signal()
+    },
     previous: turn.visualRepairs,
     context: turn.ctx,
     input: turn.input,
@@ -1567,7 +1582,13 @@ async function prepareArt(turn: Turn, use: IllustrationUse, index: number) {
   turn.artChanges = prepared.changes
   turn.scope = prepared.card.label
 }
-async function illustrate(turn: Turn, current: () => boolean, redraw?: Turn, region?: ArtRegion) {
+async function illustrate(
+  turn: Turn,
+  current: () => boolean,
+  redraw?: Turn,
+  region?: ArtRegion,
+  retried = false
+): Promise<void> {
   explicitAction.value = undefined
   action.value = turn.action = 'layout'
   const previous = offeredArt(redraw?.plan, redraw?.artBackdrop)
@@ -1620,6 +1641,19 @@ async function illustrate(turn: Turn, current: () => boolean, redraw?: Turn, reg
     offer.choice == null
       ? offer.choices.findIndex(asset => asset.reference !== prior)
       : offer.choice - 1
+  // Retry a hidden layer edit once. Never mark a no-op as applied or
+  // record a new undo step for an unchanged image.
+  const replacing =
+    redraw ||
+    (offer.choice == null && offer.generated && offer.choices.some(a => a.reference === prior))
+  if (replacing && (await sameArtwork(prior, offer.choices[index]?.reference))) {
+    void conversation.release(proof.sessionId)
+    turn.proof = undefined
+    turn.plan = undefined
+    if (!current() || !fresh(turn)) throw Error(t('outdated'))
+    if (retried) throw Error(t('art.unchanged'))
+    return illustrate(turn, current, redraw, region, true)
+  }
   if (index < 0 || offer.choices[index]?.reference === prior) {
     const verified = await conversation.verify(ctx, plan, proof)
     if (
@@ -3599,7 +3633,15 @@ async function apply(turn: Turn, copy = false) {
     const id = addedId ?? (turn.ctx.action === 'add' ? next.affectedIds[0] : wasSelected)
     const list = canvasItems(store.componentData, selectionScope) || []
     const index = list.findIndex(c => String(c.id) === id)
-    if (index >= 0) store.setCurComponent({ component: list[index], index })
+    // Mounting the inspector can copy the previous dataset into a query or
+    // replace a numeric chart's automatic range and record extra undo steps.
+    // Leave these insertions unselected until the author opens the inspector.
+    if (
+      addedId &&
+      (list[index]?.component === 'VQuery' || ['gauge', 'liquid'].includes(list[index]?.innerType))
+    )
+      store.setCurComponent({ component: null, index: null })
+    else if (index >= 0) store.setCurComponent({ component: list[index], index })
     else if (removed.includes(wasSelected)) store.setCurComponent({ component: null, index: null })
     for (const id of removed) {
       if (store.curBatchOptComponents.includes(id)) store.removeCurBatchComponentWithId(id)

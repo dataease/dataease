@@ -2,6 +2,7 @@ package io.dataease.ai.scene.visualization;
 
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
+import io.dataease.chart.util.AuthoringDisplayUnit;
 
 import java.math.BigDecimal;
 import java.util.*;
@@ -19,6 +20,22 @@ record CreationFindings(List<CreationObservations> observations, int queries, lo
         if (page.queries().stream().anyMatch(q -> !q.defaults().isEmpty() && q.targets().contains(chart.key()))) return false;
         return chart.metrics().stream().anyMatch(m -> m.fieldId().equals(observed.fieldId())
                 && m.aggregation().equals(observed.aggregation()));
+    }
+
+    /** The checked distribution and the native chart must describe the same population
+     * and grouping. No samples, labels, amounts or exact counts leave the query layer. */
+    boolean singleRowPerGroup(Plan page, Chart chart) {
+        if (chart.dimensions().size() != 1) return false;
+        var dimension = chart.dimensions().getFirst();
+        if (dimension.dateStyle() != null && !dimension.dateStyle().isBlank()) return false;
+        var id = dimension.fieldId();
+        for (var obs : observations) {
+            if (obs.rows == null || obs.rows < 2 || !obs.leaders.containsKey(id)
+                    || !obs.rows.equals(obs.distinct.get(id)) || !Long.valueOf(0).equals(obs.missing.get(id))
+                    || obs.limitations.contains("changed") || obs.limitations.contains("unavailable")) continue;
+            if (matches(obs.plan, obs.plan.primary(), page, chart)) return true;
+        }
+        return false;
     }
 
     /** A local chart condition must never become the subtitle of the whole page. */
@@ -236,10 +253,13 @@ record CreationFindings(List<CreationObservations> observations, int queries, lo
     private record Scale(String unit, int exponent) {
         static Scale forMetric(Field field, Metric metric) {
             String unit = Objects.toString(metric.unit(), "");
+            boolean sourceUnit = AuthoringDisplayUnit.alreadyIn(field.name(), unit, metric.aggregation());
             if ("%".equals(unit)) {
                 Boolean points = field.percentPoints() != null ? field.percentPoints() : metric.percentPoints();
+                if (points == null && sourceUnit) points = true;
                 return points == null ? new Scale("", 0) : new Scale(unit, points ? 0 : -2);
             }
+            if (sourceUnit) return new Scale(unit, 0);
             for (var entry : UNITS.entrySet()) {
                 if (!unit.startsWith(entry.getKey())) continue;
                 if (entry.getKey().matches("[KMB]") && unit.length() > 1 && Character.isLetter(unit.charAt(1))

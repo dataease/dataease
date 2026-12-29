@@ -90,6 +90,8 @@ export function creationLayout(
   const design = plan.design?.version === 1 ? plan.design : undefined
   const bands: CreationBands = {
     header: !!design && design.pattern !== 'plain',
+    panorama: design?.effects?.block === 'panorama' && !!design.asset && design.pattern !== 'plain',
+    hero: plan.charts.find(c => c.type === 'indicator' && design?.marks?.[c.key] === 'hero')?.key,
     composition: design?.composition,
     rows: [...rows.entries()].sort(([a], [b]) => a - b).map(([, tiles]) => tiles),
     queryWidths: plan.queries.map(q => queryFieldWidth(q.title, q.control === 'date-range')),

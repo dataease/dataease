@@ -7,7 +7,7 @@ import type {
 import type { NativeCanvasSnapshot } from './nativeCanvas'
 import { dashboardNumberLimit, dashboardReading, numberRatio } from './creationGeometry'
 import { headerInk } from '@/custom-component/de-decoration/page-header/headerInk'
-import { isMaterialReference } from '@/components/material/useMaterialLibrary'
+import { isArtworkReference } from './artworkReference'
 import { framedArtwork } from './creationAppearance'
 import { contrastRepair } from './renderContrast'
 import {
@@ -138,7 +138,7 @@ function artworkOptions(
   if (
     item.component === 'Picture' &&
     m.imageLoss >= 35 &&
-    isMaterialReference(item.propValue?.url)
+    isArtworkReference(item.propValue?.url)
   ) {
     add('fitArtwork', (_, next) => {
       next.style.adaptation = 'equiratio'
@@ -149,7 +149,7 @@ function artworkOptions(
   if (
     !bg?.backgroundImageEnable ||
     bg.backgroundType !== 'outerImage' ||
-    !isMaterialReference(bg.outerImage)
+    !isArtworkReference(bg.outerImage)
   )
     return
   if (heading && m.imageLoss >= 35) {
@@ -196,7 +196,10 @@ export function prepareRenderRepairs<T extends NativeCanvasSnapshot>(
   const grouped = new Map<Action, { id: string; change: Change }[]>()
   for (const c of page.componentData) {
     const id = String(c.id)
-    if (c.isLock || c.freeze || pinned.has(id)) continue
+    // An intentionally layered screen may still need font and contrast repairs.
+    // Geometry trials continue to exclude overlapping components.
+    if (c.isLock || c.freeze || (pinned.has(id) && (grid || measured.get(id)?.metrics.empty)))
+      continue
     const box = measured.get(id)!
     const m = box.metrics
     const view = page.canvasViewInfo[id]

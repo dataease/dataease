@@ -87,9 +87,6 @@ final class CreationContentReview {
                 break;
             }
         }
-        if (frozenDefault(plan))
-            issues.add("查询默认值同时被写成了同一字段的固定筛选，用户切换选项后可能没有结果。"
-                    + "若只要求初始选中值，保留 queries.defaults 并移除对应的 charts.filters。仅保留作者独立要求的固定范围。");
         if (!quotedScope && unconfirmedScope(charts, Objects.toString(request, "")))
             issues.add("同一固定 filters 条件限制了整页数据，原话中未找到对应取值。字段说明和枚举只说明有哪些值。"
                     + "请移除自行添加的限制，同步修正标题、basis 和建议，保留交互查询。"
@@ -133,6 +130,42 @@ final class CreationContentReview {
                         + "在页面顶层 fixedFilterQuote 逐字摘录限定要求，不能用整页主题代替。");
             }
         }
+    }
+
+    // Validate the expanded plan, including inherited pageSpec conditions. Run
+    // this after each correction. A retry can otherwise reintroduce a frozen
+    // selector, or turn the only axis of a trend into a single point.
+    static void checkScopes(Plan plan) {
+        var issues = new ArrayList<String>();
+        for (int i = 0; i < plan.charts().size(); i++) {
+            var chart = plan.charts().get(i);
+            if (!Set.of("line", "area").contains(chart.type()) || chart.dimensions().size() != 1) continue;
+            if (fixedValue(chart, chart.dimensions().getFirst().fieldId())) {
+                issues.add("charts[" + i + "] 把唯一趋势维度固定成单个值，最多只能画一个点。"
+                        + "检查 pageSpec.commonFilters 以及各图 filters。若指标卡限定单期而趋势跨期，"
+                        + "去掉该公共条件，只给相应指标卡保留局部筛选，趋势保留完整的分析范围。"
+                        + "若作者要求全页固定范围，保留限定，用范围内可变化的维度或合适的其他图型。");
+                break;
+            }
+        }
+        if (frozenDefault(plan))
+            issues.add("查询默认值同时被写成了同一字段的固定筛选，用户切换选项后可能没有结果。"
+                    + "若只要求初始选中值，保留 queries.defaults 并移除对应的 charts.filters。仅保留作者独立要求的固定范围。");
+        else if (plan.queries().stream().anyMatch(query -> plan.charts().stream().anyMatch(chart ->
+                query.targets().contains(chart.key()) && query.datasetId().equals(chart.datasetId())
+                        && fixedValue(chart, query.fieldId()))))
+            issues.add("查询目标把同一字段固定成了单个值，其他选项会把图表查空。保留作者要求的固定指标和标题，"
+                    + "从 queries.targets 排除这些固定图，只关联范围可变化的图表。未要求交互查询则移除该查询组件，设 queries=[]。"
+                    + "若作者只要求初始选中，改用 queries.defaults，移除重复的固定条件。");
+        if (!issues.isEmpty()) throw new InvalidAnswer(String.join(" ", issues));
+    }
+
+    // Ranges, including a selected year of a finer-grained date field, can
+    // contain several distinct values and remain eligible for interaction.
+    static boolean fixedValue(Chart chart, String field) {
+        return chart.filters() != null && chart.filters().stream().anyMatch(filter ->
+                field.equals(filter.fieldId()) && Set.of("eq", "in").contains(filter.operator())
+                        && filter.values().size() == 1);
     }
 
     private static boolean frozenDefault(Plan plan) {

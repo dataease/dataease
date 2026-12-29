@@ -388,6 +388,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         private final Runnable delivery;
         private AiTransport.Stream stream;
         private boolean exploring, dataReviewed, delegated, closed;
+        private int drawingAttempts;
         private final ModelSnapshot model;
         private final AiRecovery recovery;
         private Streaming(Context context, Prompt prompt, AiConfigurationManage.Connection connection, CoreAiSetting settings, Runnable verify, Runnable delivery, ModelSnapshot model, Integer maxRequests) {
@@ -427,10 +428,20 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             startDelegate(input, context.deadline(), progress, delta, completed, failed);
         }
 
-        // A visualization plan is consumed only after the complete JSON has arrived.
-        public synchronized void startPlan(Runnable progress, java.util.function.Consumer<String> delta, Runnable completed,
+        // Limit only the relevant JSON contract. A short art brief should never
+        // consume the space reserved for an entire page of native components.
+        private static final int BRIEF_CHARS = 4096;
+        private static final int DRAWING_CHARS = 24576;
+
+        public synchronized void startPlan(AiVisualizationDtos.Open open, Runnable progress,
+                                           java.util.function.Consumer<String> delta, Runnable completed,
                                            java.util.function.Consumer<Throwable> failed) {
-            start(null, context.deadline(), progress, delta, completed, failed, true);
+            int limit = AiTransport.PlanBuffer.DEFAULT_LIMIT;
+            if (open != null && "illustrate".equals(open.action())) {
+                boolean patch = open.illustration() != null && open.illustration().region() != null;
+                limit = patch ? DRAWING_CHARS : BRIEF_CHARS;
+            }
+            start(null, context.deadline(), progress, delta, completed, failed, limit);
         }
 
         public synchronized void startReview(String resource, AiVisualizationDtos.Open open, Runnable progress,
@@ -446,11 +457,11 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         }
         synchronized void start(AiReviewImages.Image image, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
                                 Runnable completed, java.util.function.Consumer<Throwable> failed) {
-            start(image, deadline, progress, delta, completed, failed, false);
+            start(image, deadline, progress, delta, completed, failed, 0);
         }
 
         private void start(AiReviewImages.Image image, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
-                           Runnable completed, java.util.function.Consumer<Throwable> failed, boolean plan) {
+                           Runnable completed, java.util.function.Consumer<Throwable> failed, int planLimit) {
             if (connection == null) throw AiErrors.error("cancelled");
             try {
                 var text = new ConversationText(connection.key(), delta);
@@ -460,7 +471,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                     if (!permitsImage(context, model)) throw AiErrors.error("scope_changed");
                 };
                 stream.start(connection, settings, prompt, deadline, guard, progress,
-                        context.background() ? delta : text::append, () -> { text.finish(); completed.run(); }, failed, recovery, image, plan);
+                        context.background() ? delta : text::append, () -> { text.finish(); completed.run(); }, failed, recovery, image, planLimit);
             } finally { connection = null; prompt = null; verify = null; }
         }
         /** A bounded read-only review may precede the existing layout stage of a multi-source draft. */
@@ -479,8 +490,24 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             startDelegate(input, deadline, progress, delta, completed, failed);
         }
 
+        /** At most two artwork placements. Each gets a draft, a format retry, optional layer assignment and two reviews.
+         * The existing total request, deadline, authorisation and cancellation limits still apply. */
+        public synchronized void illustrate(Prompt input, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
+                                            Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            // A standalone picture has one slot; a page can have a header and a backdrop.
+            if (drawingAttempts >= (delegated ? 10 : 5) || !"development-assistant".equals(context.feature()))
+                throw AiErrors.error("cancelled");
+            drawingAttempts++;
+            startDelegate(input, deadline, progress, delta, completed, failed, DRAWING_CHARS);
+        }
+
         private void startDelegate(Prompt input, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
                                    Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            startDelegate(input, deadline, progress, delta, completed, failed, AiTransport.PlanBuffer.DEFAULT_LIMIT);
+        }
+
+        private void startDelegate(Prompt input, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
+                                   Runnable completed, java.util.function.Consumer<Throwable> failed, int planLimit) {
             if (closed || context.background() || context.snapshot() == null) throw AiErrors.error("cancelled");
             progress.run();
             recovery.usage().requireRemaining();
@@ -498,7 +525,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             var childConnection = new AiConfigurationManage.Connection(accepted.getId(), accepted.getConfigRevision(), accepted.getProvider(),
                     accepted.getBaseUrl(), secrets.decrypt(accepted.getKeyEnvelope(), accepted.getId()), accepted.getModelIdentifier());
             stream = transport.stream(true);
-            stream.start(childConnection, settings, child, stageDeadline, recheck, progress, delta, completed, failed, recovery, null, true);
+            stream.start(childConnection, settings, child, stageDeadline, recheck, progress, delta, completed, failed, recovery, null, planLimit);
         }
         @Override public synchronized void close() {
             closed = true;

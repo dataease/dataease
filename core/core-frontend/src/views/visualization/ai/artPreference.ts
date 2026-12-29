@@ -16,7 +16,7 @@ function preference(candidate: Partial<ArtPreference>): ArtPreference {
     saved.pattern = candidate.pattern
   if (candidate.composition && ['balanced', 'compare', 'feature'].includes(candidate.composition))
     saved.composition = candidate.composition
-  if (candidate.block && ['standard', 'ribbon', 'centered'].includes(candidate.block))
+  if (candidate.block && ['standard', 'ribbon', 'centered', 'panorama'].includes(candidate.block))
     saved.block = candidate.block
   if (candidate.icon && ['bars', 'trend', 'compass', 'none'].includes(candidate.icon))
     saved.icon = candidate.icon

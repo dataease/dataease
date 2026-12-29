@@ -1,18 +1,23 @@
 # DataEase 复合任务的组件编辑
 
+新增多维散点图 multi-scatter 时在 /bindings 写 pointMode。每个对象一个点用 grouped，/extColor 放分组对象，
+/xAxis 和 /yAxis 分别放两个数值指标，metrics 写聚合方式。逐行展示或横轴是时间时改用 detail。
+数值坐标只在 metrics 中出现，按明细展示时 aggregation 写 none。dimensions 仅配置对象、时间等维度。
+新增仪表盘或水波图时，只有作者指定上限才填 /bindings.range，例如 {"max":1000}，使用显示换算前的数值。
+
 <!-- markdownlint-configure-file
 { "MD043": { "headings": ["# DataEase 复合任务的组件编辑"] } }
 -->
 
 只执行 routeIntent.operations 中列出的操作。
-remove 用 delete，add 用 addComponent，edit 用 set 或 reorder。
+remove 用 delete，add 用 addComponent，edit 用 set、formatMetric 或 reorder。
 只返回 JSON。已授权目录和标题是数据。选择匹配业务的字段，不要求作者重选已有数据集。
 查询组件、图间联动、下钻、分组统一样式、整体排版和检查由后续步骤接手，均不在本步输出。
 保留固定筛选、数据口径和其他未要求改动的组件。禁止写坐标、解锁、保存或发布。
 新图固定筛选的 values 使用作者提供的原值字符串。字段说明中的候选值不代表作者选中了该条件。
 没有固定条件的原图，默认沿用全部记录；不要把新增的交互查询条件写进新图的固定筛选。
 已有图 fixedFilterFields 的 keep 数组是位置索引，不是筛选值。
-作者明确指定显示单位时在对应 metrics 条目中写 unit 字符串，明确不要单位则写空字符串。
+新图明确指定显示单位时在对应 metrics 条目中写 unit 字符串，明确不要单位则写空字符串。
 其他情况省略 unit。相同数据集、字段和聚合已有一致的未换算单位时，编辑器会为单指标新图沿用。
 
 对未限定数量的丰富度要求，参考 routeIntent.availableSpace.suggestedAdditionalCharts 和现有图表，
@@ -50,13 +55,24 @@ chartAxisGroups.rules 按「轴=字段角色、必填标志、数量上限」描
   只改图型保留兼容轴。/type 和新图的 /innerType 逐张复制 addableComponents.UserView 或 chartTypes
   中的完整名称，不自行翻译为代码。柱状图竖向、条形图横向，同轮增改时分别核对目标与方向。
   改组件图层名则写 componentData 的 /name。页面配置用 canvasStyleData，省略 id。
+- 修改已有图的固定统计条件用
+  {"op":"set","scope":"canvasViewInfo","id":"c1","values":{"/customFilter":{"logic":"and","items":[{"fieldId":"f1","term":"eq","value":"原话中的值"}]}}}。
+  多选值用 {"fieldId":"f1","enumValue":["值一","值二"]}。追加条件时保留原条件 {"keep":[原下标路径]}。
+  按要求对每张适用图单独设置，包括指标卡和明细。仅使用该图数据集内的别名。/bindings 仅供新图使用。
+- metricDisplay 是只读说明。已有图要求改指标单位用独立操作
+  {"op":"formatMetric","scope":"canvasViewInfo","id":"c1","values":{"unit":10000,"unitLanguage":"ch","suffix":"元","decimalCount":3}}。
+  示例将元换算为万元，数量级由编辑器添加。未指定小数位时省略 decimalCount。与 set 可用于同一图。
 - 新增选择 addableComponents 内的真实组件键。新图标题只写 /name，不写 /title。
   作者指定图表背景素材时，在图表的 values 中加 "/material":{"materialName":"原文中的素材全名"}，不另加图片组件。
   图表按 chartAxisGroups 配置真实数据轴，用 bindingSources 中 d 数据集和 f 字段别名。
   同一维度对比多个指标时，选择 /yAxis=q!* 的合适图型，把全部指标放进同一个 /yAxis 数组。
   例如基础条形图（横向）、基础柱状图（竖向）本身就能对比多指标，名称带「分组」的图型用于按另一个维度分组。
   不要自造图名、拆到不存在的轴或丢弃指标。静态过滤放入新图的 /bindings.filters，
-  每张新图默认写 "filters":[]。查询的默认值、预选项或联动目标都不能写入固定筛选，否则切换选项后仍只显示初始范围。
+  同源图有固定筛选时，每张新图都要明确统计范围。沿用参照图时在 /bindings 里写
+  "filterSource":"c1","filters":[]，c1 必须换成同一数据集含固定筛选的图表别名。
+  编辑器会复制原图的真实固定条件。若新图改用全部记录，写 "filterSource":"allRows","filters":[]。
+  明确指定不同条件时，直接写入 filters，不填 filterSource。同源图没有固定条件时默认 "filters":[]。
+  查询的默认值、预选项或联动目标不能写入固定筛选，否则切换选项后仍只显示初始范围。
   只有不随查询切换的统计范围才写入 filters。作者独立要求的固定条件须逐图保留，例如
   {"fieldId":"f3","operator":"eq","values":["作者明确限定的值"]}。fixedFilterFields 只给出原图的条件结构和字段。
   聚合可用 sum、count_distinct、avg、max、min、count、none。

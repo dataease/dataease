@@ -9,35 +9,35 @@
     "jade": {
       "page": "#EAF2EF", "primarySurface": "#F6FCFA", "surface": "#FFFFFF",
       "ink": "#113E3B", "secondary": "#4C6A67", "grid": "#DDEBE7",
-      "piePosition": "outer", "pieLabelColor": "#365955", "metric": "#006D60", "button": "#00796D",
+      "piePosition": "outer", "pieLabelColor": "#365955", "metric": "#006D60", "button": "#00796D", "buttonText": "#FFFFFF",
       "colors": ["#008979", "#E6A253", "#599DD0", "#856ABC", "#4FB99D", "#C55C5B", "#3E73B1", "#9BAA58", "#8C5772"],
       "subColors": ["#C97538", "#377CBC", "#8B629F", "#BD514B", "#307C79", "#5C8F6D", "#A66547", "#897B39", "#9B507A"]
     },
     "pine": {
       "page": "#051E23", "primarySurface": "#0B393D", "surface": "#0C2C32",
       "ink": "#F0FBF9", "secondary": "#ADCAC7", "grid": "#265054",
-      "piePosition": "inner", "pieLabelColor": "#082B31", "metric": "#6AF3C0", "button": "#109279",
+      "piePosition": "inner", "pieLabelColor": "#082B31", "metric": "#6AF3C0", "button": "#4DD1BA", "buttonText": "#051E23",
       "colors": ["#4DD1BA", "#FFC679", "#7AB9EB", "#C0AEFA", "#A6DC8B", "#F29D9D", "#77BDDB", "#C6C079", "#F4ADCE"],
       "subColors": ["#FFC679", "#7AB9EB", "#C0AEFA", "#F29D9D", "#A6DC8B", "#C6C079", "#F4ADCE", "#77BDDB", "#4DD1BA"]
     },
     "harbor": {
       "page": "#061629", "primarySurface": "#0D2C4A", "surface": "#0C233E",
       "ink": "#F0F8FF", "secondary": "#B8D3E9", "grid": "#234561",
-      "piePosition": "inner", "pieLabelColor": "#07213C", "metric": "#5AEBDE", "button": "#347EE6",
+      "piePosition": "inner", "pieLabelColor": "#07213C", "metric": "#5AEBDE", "button": "#4BB8FF", "buttonText": "#061629",
       "colors": ["#4BB8FF", "#51E3CD", "#FFC26C", "#A29AFF", "#F48491", "#6CE3FA", "#AAD67E", "#FEB37F", "#E791DC"],
       "subColors": ["#FFC26C", "#51E3CD", "#A29AFF", "#F48491", "#6CE3FA", "#AAD67E", "#FEB37F", "#E791DC", "#4BB8FF"]
     },
     "iris": {
       "page": "#EEF1FA", "primarySurface": "#F6F8FF", "surface": "#FFFFFF",
       "ink": "#262F53", "secondary": "#515D81", "grid": "#DFE5F3",
-      "piePosition": "outer", "pieLabelColor": "#515D81", "metric": "#4A52BB", "button": "#5653C2",
+      "piePosition": "outer", "pieLabelColor": "#515D81", "metric": "#4A52BB", "button": "#5653C2", "buttonText": "#FFFFFF",
       "colors": ["#625BE2", "#1BA39A", "#EA9959", "#498DD7", "#DA647F", "#A476CC", "#408793", "#8AB54A", "#E68E8A"],
       "subColors": ["#B76C28", "#397CB9", "#AF568D", "#348277", "#7859A3", "#36729F", "#6C8A49", "#99612C", "#925789"]
     },
     "nightfall": {
       "page": "#10152D", "primarySurface": "#232952", "surface": "#1B2040",
       "ink": "#F4F3FF", "secondary": "#C3C6E7", "grid": "#3A4269",
-      "piePosition": "inner", "pieLabelColor": "#141937", "metric": "#B6ADFF", "button": "#816FDE",
+      "piePosition": "inner", "pieLabelColor": "#141937", "metric": "#B6ADFF", "button": "#A5A2FF", "buttonText": "#10152D",
       "colors": ["#A5A2FF", "#54D6DF", "#FBAE77", "#65B8FF", "#EB87AC", "#C487F1", "#6DE1BC", "#A9D970", "#F39C8F"],
       "subColors": ["#FBAE77", "#54D6DF", "#EB87AC", "#C487F1", "#65B8FF", "#6DE1BC", "#A9D970", "#F39C8F", "#A5A2FF"]
     },
@@ -52,6 +52,7 @@
       "pieLabelColor": "#516784",
       "metric": "#174EB8",
       "button": "#225FCB",
+      "buttonText": "#FFFFFF",
       "colors": ["#2966DE", "#099787", "#E49036", "#8360D5", "#D55876", "#299EC6", "#72974A", "#CC6B3B", "#5865A8"],
       "subColors": ["#C45A16", "#7048BB", "#037F76", "#AD3A65", "#3077BA", "#477939", "#814E32", "#A26C14", "#575FAA"]
     },
@@ -66,6 +67,7 @@
       "pieLabelColor": "#426872",
       "metric": "#00756F",
       "button": "#00756F",
+      "buttonText": "#FFFFFF",
       "colors": ["#008C89", "#3675D6", "#E49736", "#765BC3", "#CC5D75", "#1B9FBA", "#77983C", "#D5773A", "#566799"],
       "subColors": ["#B85019", "#4658B6", "#9D3466", "#26753F", "#0D6C9B", "#7C439C", "#8D5616", "#59659A", "#B73A43"]
     },
@@ -79,7 +81,8 @@
       "piePosition": "inner",
       "pieLabelColor": "#0A2242",
       "metric": "#50E5D0",
-      "button": "#2668DB",
+      "button": "#55B7FF",
+      "buttonText": "#081324",
       "colors": ["#55B7FF", "#41D8BD", "#FFBC65", "#AF96FB", "#FF879A", "#52D9F7", "#B2DB73", "#FF9567", "#7794FF"],
       "subColors": ["#FFBD63", "#FF879A", "#AF96FB", "#B2DB73", "#52D9F7", "#FF9567", "#A9B8FF", "#57E2C7", "#E9E787"]
     }
@@ -144,7 +147,7 @@
       "customAttr": { "indicator": { "fontSize": 26 } },
       "customStyle": { "text": { "fontSize": 15 } }
     },
-    "query": { "btnList": ["sure", "reset"], "btnColor": "$button", "alignActions": true, "queryConditionWidth": 200 },
+    "query": { "btnList": ["sure", "reset"], "btnColor": "$button", "labelColorBtn": "$buttonText", "alignActions": true, "queryConditionWidth": 200 },
     "chart": {
       "customAttr": {
         "basicStyle": { "colors": "$colors" },

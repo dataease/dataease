@@ -3,9 +3,9 @@ package io.dataease.ai.scene.visualization;
 import java.nio.charset.StandardCharsets;
 import java.util.SplittableRandom;
 
-/** Paint once at upload time. Preview, export and undo reuse the exact material bytes. */
+/** Compile once from validated values. The same canvas resource is used in preview and after apply. */
 final class IllustrationSvg {
-    enum Format { BANNER, BACKGROUND, PICTURE, SCENE }
+    enum Format { PANORAMA, BANNER, BACKGROUND, PICTURE, SCENE }
     private final StringBuilder svg = new StringBuilder(24000);
     private final IllustrationSpec art;
     private final long seed;
@@ -22,10 +22,16 @@ final class IllustrationSvg {
         this.format = format;
         this.night = night;
         this.random = new SplittableRandom(seed);
-        width = format == Format.BANNER ? 2160 : 480;
+        width = switch (format) {
+            case BANNER -> 2160;
+            case PANORAMA -> 720;
+            case PICTURE -> art.painted() ? 360 : 480;
+            default -> 480;
+        };
         start = switch (format) {
+            case PANORAMA -> 244;
             case BANNER -> 900;
-            case BACKGROUND -> 224;
+            case BACKGROUND -> art.painted() ? 120 : 224;
             case PICTURE, SCENE -> 0;
         };
         focus = position(art.focus());
@@ -36,6 +42,8 @@ final class IllustrationSvg {
     }
 
     static byte[] draw(IllustrationSpec art, Format format, boolean night, long seed) {
+        if (!art.painted() && ("city".equals(art.scene()) || "harbor".equals(art.scene())))
+            return SkylineIllustration.render(art.defaults(night), format, night, seed);
         return new IllustrationSvg(art, format, night, seed).paint().getBytes(StandardCharsets.UTF_8);
     }
 
@@ -65,6 +73,7 @@ final class IllustrationSvg {
         gradient("water", ink, base, .92);
         gradient("glass", ink, base, 1);
         gradient("glint", light, ink, .1);
+        if (art.painted() && format == Format.SCENE) gradient("topFade", base, base, 0);
         svg.append("<radialGradient id='bloom'><stop stop-color='").append(light)
                 .append("' stop-opacity='.92'/><stop offset='1' stop-color='").append(light)
                 .append("' stop-opacity='0'/></radialGradient>")
@@ -82,6 +91,7 @@ final class IllustrationSvg {
                     .append("' ry='133' fill='url(#bloom)' opacity='").append(night ? ".48" : ".24").append("'/>");
             if (night) stars(start, width, art.density() * 2);
         }
+        if (art.painted()) motif("ground");
         String scene = art.scene();
         boolean city = "city".equals(scene) || "harbor".equals(scene);
         boolean coast = city || "landscape".equals(scene) || "energy".equals(scene);
@@ -90,11 +100,11 @@ final class IllustrationSvg {
                 sun(Math.clamp(position(feature.x()), 32, width - 32), 34 + Math.floorMod(seed + feature.x(), 11),
                         11 + feature.size() / 8, "moon".equals(feature.kind()));
         }
-        if (coast) {
+        if (coast && !art.painted()) {
             ridges(city);
             if (city) skyline();
             water();
-        } else if (!"custom".equals(scene)) {
+        } else if (!art.painted()) {
             ribbons();
             if ("geometry".equals(scene) || "orbit".equals(scene)) geometry();
         }
@@ -105,13 +115,15 @@ final class IllustrationSvg {
                 if (!IllustrationSpec.layer(feature).equals(layer) || "moon".equals(feature.kind()) || "sun".equals(feature.kind())) continue;
                 landmark(position(feature.x()), feature.size(), feature.kind());
             }
-            if ("subject".equals(layer) && !art.shapes().isEmpty()) motif();
+            if (!art.shapes().isEmpty()) motif(layer);
         }
+        if (art.painted() && format != Format.PICTURE) blendEdges();
         if (format == Format.SCENE) {
             svg.append("</g>");
             rect(0, 0, width, height, base, night ? .58 : .68);
         }
-        if (format == Format.BANNER) rect(0, 0, start + 330, 180, "url(#soft)", 1);
+        if (format == Format.BANNER || format == Format.PANORAMA)
+            rect(0, 0, start + (format == Format.BANNER ? 330 : 115), 180, "url(#soft)", 1);
         return svg.append("</svg>").toString();
     }
 
@@ -130,7 +142,14 @@ final class IllustrationSvg {
 
     private void sun(int x, int y, int r, boolean moon) {
         circle(x, y, r * 3, "url(#bloom)", .8);
-        String face = moon ? paper : light;
+        if (moon) {
+            // The unlit side stays transparent on both bright and dark scenes.
+            circle(x, y, r, paper, .14);
+            fill("M" + x + " " + (y - r) + "a" + r + " " + r + " 0 0 0 0 " + (2 * r)
+                    + "q" + (-r) + " -" + r + " 0 -" + (2 * r) + "Z", paper, .98);
+            return;
+        }
+        String face = light;
         circle(x, y, r, face, .96);
         ring(x, y, r + 5, face, .56);
         ring(x, y, r + 10, face, .26);
@@ -200,6 +219,14 @@ final class IllustrationSvg {
             int dip = random.nextInt(8, 49);
             line("M" + x0 + " 182Q" + focus + " " + (y - dip) + " " + width + " " + y, i == 0 ? light : paper, 1, .57);
         }
+    }
+
+    // The waterfront renderer uses the same vocabulary for optional cranes,
+    // bridges and other foreground objects. Coordinates are local to the shore.
+    static CharSequence detail(IllustrationSpec spec, IllustrationSpec.Feature feature, boolean dark, long seed) {
+        var part = new IllustrationSvg(spec, Format.PICTURE, dark, seed);
+        part.landmark(0, feature.size(), feature.kind());
+        return part.svg;
     }
 
     private void landmark(int x, int size, String kind) {
@@ -330,15 +357,34 @@ final class IllustrationSvg {
         if (orbit) landmark(focus, 108, "orb");
     }
 
-    private void motif() {
-        // Keep the subject's aspect ratio even on a panoramic banner.
-        double scale = Math.min(1.8, (width - start) / 200.0);
-        int radius = (int) Math.ceil(100 * scale);
-        int middle = Math.clamp(focus, start + radius, width - radius);
-        svg.append("<g transform='translate(").append(middle + (art.mirror() ? radius : -radius))
-                .append(' ').append(90 - radius / 2).append(") scale(")
-                .append(art.mirror() ? -scale : scale).append(' ').append(scale).append(")'>");
+    // The 200 x 100 artboard fills the available height. Additional width is a
+    // quiet area for native text, not a second copy of the picture's ground.
+    private int artLeft() {
+        return Math.clamp(focus - 180, start, width - 360);
+    }
+
+    private void blendEdges() {
+        int left = artLeft();
+        int right = left + 360;
+        if (left > 0) {
+            rect(0, 0, left, 180, base, 1);
+            rect(left, 0, format == Format.BACKGROUND ? 130 : 58, 180, "url(#soft)", 1);
+        }
+        if (right < width) {
+            rect(right, 0, width - right, 180, base, 1);
+            svg.append("<g transform='translate(").append(right).append(" 0) scale(-1 1)'>");
+            rect(0, 0, 58, 180, "url(#soft)", 1);
+            svg.append("</g>");
+        }
+        if (format == Format.SCENE) rect(0, 0, width, 54, "url(#topFade)", 1);
+    }
+
+    private void motif(String region) {
+        if (art.shapes().stream().noneMatch(s -> region.equals(s.layer()))) return;
+        svg.append("<g transform='translate(").append(artLeft() + (art.mirror() ? 360 : 0))
+                .append(" 0) scale(").append(art.mirror() ? -1.8 : 1.8).append(" 1.8)'>");
         for (var shape : art.shapes()) {
+            if (!region.equals(shape.layer())) continue;
             if (shape.stroke() > 0) line(shape.path(), shape.color(), shape.stroke(), shape.opacity() / 100.0);
             else fill(shape.path(), shape.color(), shape.opacity() / 100.0);
         }

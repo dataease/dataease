@@ -22,7 +22,7 @@
   每种操作只记一次。新图的标题、图型、取数和固定筛选都由 add 完成。
   只有作者明确要求单独修改原有内容时才列 edit。已有图仅作为数据参考、筛选对象、下钻来源或联动目标时，
   对应的专项负责绑定，不能附加 edit 或 modify。
-  同时新增、筛选、编辑已有内容时，用 tasks 同级的 editQuote 逐字摘录独立编辑要求。
+  复合任务含 edit 时可在 tasks 同级用 editQuote 逐字摘录编辑要求。同时新增、配置查询栏和编辑已有内容时必须摘录。
   丰富信息、完善页面时根据已有图补充缺少的分析角度，增加信息无需改写原图。安排 add 和 arrange，
   要求同时筛选时还要列 filters。题注、配色、背景装饰的修改交给 style，不用堆叠相似图表。
 - 往原有查询栏追加筛选条件、保留之前的条件，用 appendFilters。在复合任务中同时新建独立查询栏、替换条件、
@@ -30,10 +30,13 @@
   图表的静态筛选属于制图。筛选影响其他图不代表图间点击联动。
   以本轮图层 hasQuery 为准。为 false 时用 filters 建立第一个查询栏，不能追加到不存在的组件。
   新增图表且要整页可筛选时，已有查询条件也用 filters，复用合适的条件并扩展作用范围，不另建同名控件。
-  当本层 hasQuery=true、hasData=true 且复合任务包括 add 时，必须核对新增内容和原查询的关系。已有查询栏不能自动控制新图。
+  当本层 hasQuery=true、hasData=true 且复合任务包括 add 或 edit 时，必须核对整条指令中对查询栏的要求。
+  已有查询栏不能自动控制新图，edit 也不会为原查询栏增加条件。要求保留旧条件再加新字段时仍需 appendFilters。
   本轮同时需要查询功能，即使没点名字段也要安排 filters，优先复用原条件。只有明确要求追加字段时才用 appendFilters。
   以上两种情况都省略 keepQueryScope。
-  仅当本轮不涉及交互查询或明确保留原绑定时，在 tasks 同级写 "keepQueryScope":true，省略筛选任务。
+  上述复合任务不改查询栏时，必须在 tasks 同级写 "keepQueryScope":true，省略筛选任务。其余情况省略此标记。
+  只有 edit 和 filters 同时出现且没有 add 时，还须在 triggers.query 逐字摘录交互查询的要求。
+  固定统计范围要写在图表上，不能据此新增查询栏。没有要求修改查询栏时，不要把它列作任务。
   例如扩充页面信息且要求能筛选，用 ["add","filters","arrange"]。只补充图表并排版时才保留原查询范围。
   增加信息量、丰富分析维度或调整位置默认保留当前配色和单位，不需要 style。
   新增图表并且修改全页风格时，才额外列 style，并在 tasks 同级用 styleQuote 逐字摘录本轮的样式要求。
@@ -42,7 +45,7 @@
 - drill 只改变当前图的明细层级。chartClick 表示作者要求操作一张来源图后触发其他目标图变化。
   查询控件影响整页、新图也能筛选、从字段下钻到另一字段都不属于 chartClick。
   例如“产品图可下钻到门店，原查询栏追加地区多选控制所有图”只用 ["appendFilters","drill"]。
-  只有查询栏（filters 或 appendFilters）与 chartClick 同时出现时，才在 tasks 同级附加 triggers。
+  查询栏（filters 或 appendFilters）与 chartClick 同时出现时，在 tasks 同级附加 triggers。
   分别逐字摘录短语，例如 "triggers":{"query":"追加地区筛选","click":"点击渠道图联动趋势图"}。
   此时如另有下钻，triggers 中还要摘录独立的 drill 短语。禁止把同一个动作写成两个触发来源。
 - style 和 arrange 分别执行样式修改和布局调整。check 只检查问题，覆盖样式、布局等检查范围。
@@ -53,7 +56,9 @@
 {"action":"batch","layer":"L0","delivery":"preview","tasks":["remove","add","edit","appendFilters","arrange"],"editQuote":"把原柱图改为饼图"}。
 新增图表并为它配置下钻、检查，tasks 为 ["add","drill","check"]。同类操作只列一次。
 新增一张图，点击它联动已有图并整理位置，tasks 为 ["add","chartClick","arrange"]。
-仅有多个同类增删改时沿用单项编辑批量处理。批量中不填 specialist、target。
+同一操作涉及多个组件时只执行一次，具体目标由编辑步骤逐一核对。仅修改多个原有组件的属性、固定筛选或指标格式时，
+用 {"action":"editProperties","layer":"L0","delivery":"preview"}，省略 tasks 和 editQuote。
+批量中不填 specialist、target，已有组件的属性修改只列 edit，不在 tasks 中使用 editProperties。
 整页换数据源、移动端和跨页跳转等独立专项沿用下方操作，不能冒充本页点击联动。
 
 ## 单项任务
@@ -72,7 +77,8 @@
   {"action":"remove","layer":"L0","delivery":"preview"}，替换为实际图层键。
   删除对象在下一步核对，不填 target、specialist 或 tasks。保留其他内容、先预览都不增加任务。
 - add 新增组件，包括单图、单独添加查询栏或仅需单张图回答的问题。
-  如果只新增一张基础图表或指标卡，优先 {"action":"add","specialist":"chart","layer":"L0","delivery":"preview"}。
+  如果只新增一张图表或指标卡，优先 {"action":"add","specialist":"chart","layer":"L0","delivery":"preview"}。
+  按所选数据集分别加一张图属于多图新增，用 add 和 preview，省略 specialist，不回传 selectedDatasetCount。
   可同时指定指标、维度、时间、图内过滤和统计口径。要求素材、摆放、联动、非标准图型、原生属性、多图或继续修改待确认提案时，保留原来的完整流程。
   新组件的标题、内容和配色由 add 完成。单独寻找或生成图片用 illustrate。仅新增并让原有组件腾出位置时，使用 action=add、rearrange=true，
   位置有要求时加 placementIntent=specified。保留旧内容无需再列 edit 或 style。
@@ -90,6 +96,8 @@
   target 必须是本层实际 ref，点名优先于 selected。只在 modify 中写 target。
   不添加 specialist、instruction 或图表配置。外框宽高归 arrange。
 - editProperties 编辑页面、属性和批量修改。按需给一个 specialist：
+  先核对是否修改已有图的统计范围或取数条件。即使同时调整指标显示单位或精度，也要用普通 editProperties，
+  省略 specialist。style 只改变外观和显示格式，无权改动统计记录。filters 只修改可交互的查询栏。
   style 统一样式，filters 配置已有查询栏的筛选条件或作用范围，interactions 图间联动、下钻或跳转传参，
   mobile 仪表板手机布局，rebind 复用当前页面更换数据源。
 - appendFilters 只往已有查询栏追加条件并保留原有条件，取 preview。
