@@ -9,6 +9,7 @@ import io.dataease.constant.AuthConstant;
 import io.dataease.exception.ErrorResponses;
 import io.dataease.permission.util.V3UserUtil;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -22,7 +23,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static io.dataease.ai.ToolConversationRegression.*;
@@ -44,7 +44,7 @@ final class DatasetSqlGenerateRegression {
             if (!release.await(20, TimeUnit.SECONDS)) throw new AssertionError("Model response was never released");
             return call("selected", "propose_sql", JSON.writeValueAsString(Map.of("sql", "SELECT " + target + " AS id")));
         }
-        if ("generate-empty".equals(mode)) return call("empty", "propose_sql", JSON.writeValueAsString(Map.of("sql", EMPTY_SQL)));
+        if ("generate-persisted".equals(mode)) return call("empty", "propose_sql", JSON.writeValueAsString(Map.of("sql", EMPTY_SQL)));
         return switch (body.path("messages").findValues("tool_call_id").size()) {
             case 0 -> call("first", "propose_sql", "{\"sql\":\"SELECT 1 AS id\",\"followUp\":true}");
             case 1 -> call("invalid", "propose_sql", "{\"sql\":\"SELECT 1; SELECT 2\"}");
@@ -82,19 +82,48 @@ final class DatasetSqlGenerateRegression {
         return body;
     }
 
+    public static final class ReviseOnCompletion extends org.h2.tools.TriggerAdapter {
+        @Override public void fire(java.sql.Connection connection, java.sql.ResultSet before, java.sql.ResultSet after) throws java.sql.SQLException {
+            if (!"COMPLETED".equals(after.getString("status"))) return;
+            try (var update = connection.createStatement()) {
+                update.executeUpdate("update core_datasource set update_time=2 where id=11");
+            }
+        }
+    }
+
     static void verify(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, AiConversationManage conversations,
-                       AiConfigurationManage config, AiAdmission admission, AtomicBoolean canRead, AtomicLong revision) throws Exception {
+                       AiConfigurationManage config, AiAdmission admission, AtomicBoolean canRead, JdbcTemplate jdbc) throws Exception {
         mode.set("sql-delivery-accepted");
         var result = audited(mvc, mvc.perform(request("11", QUESTION)).andReturn().getResponse(), "COMPLETED");
         if (!"SUCCESS".equals(result.path("status").asText()) || result.path("executionId").asText().isBlank()
                 || !"SELECT `ID` FROM `AI_PROBE`".equals(result.path("sql").asText())
                 || !"PREVIEW_PASS".equals(result.path("sqlValidation").asText()))
             throw new AssertionError("Expected the previewed primary SQL only, got " + result);
-        mode.set("generate-empty");
+        jdbc.execute("create table core_datasource (id bigint primary key,name varchar,description varchar,type varchar,pid bigint,"
+                + "edit_type varchar,configuration varchar,create_time bigint,update_time bigint,update_by bigint,create_by varchar,"
+                + "status varchar,qrtz_instance varchar,task_status varchar,enable_data_fill boolean)");
+        jdbc.update("insert into core_datasource(id,update_time) values (11,1)");
+        mode.set("generate-persisted");
         var empty = audited(mvc, mvc.perform(request("11", "返回空样本")).andReturn().getResponse(), "COMPLETED");
         if (!"SUCCESS".equals(empty.path("status").asText()) || !EMPTY_SQL.equals(empty.path("sql").asText())
                 || !"NO_PREVIEW_ROWS".equals(empty.path("sqlValidation").asText()))
             throw new AssertionError("Empty samples preserve the validated SQL, got " + empty);
+        // Change the resource after the worker's final authorization, before the HTTP thread delivers its SQL.
+        jdbc.execute("create trigger revise_source after update on core_ai_audit_execution for each row call \"" + ReviseOnCompletion.class.getName() + "\"");
+        try {
+            var response = mvc.perform(request("11", QUESTION)).andReturn().getResponse();
+            var body = JSON.readTree(response.getContentAsByteArray());
+            if (response.getStatus() < 400 || !"i18n_ai_scope_changed".equals(body.path("messageKey").asText()) || body.has("sql"))
+                throw new AssertionError("Datasource changed before HTTP delivery: " + body);
+            var records = JSON.readTree(mvc.perform(get("/ai/audit/lookup").param("number", response.getHeader(ErrorResponses.REQUEST_ID)))
+                    .andReturn().getResponse().getContentAsByteArray());
+            if (records.size() != 1 || !"COMPLETED".equals(records.at("/0/status").asText())
+                    || !records.at("/0/executionId").equals(body.at("/data/diagnosticId")))
+                throw new AssertionError("A denied delivery must still identify the completed execution");
+        } finally {
+            jdbc.execute("drop trigger revise_source");
+        }
+        System.out.println("PASS SQL generation rechecks the datasource version at delivery with Open EntityManager in View");
         for (String scenario : List.of("sql-delivery-text", "sql-delivery-ambiguous", "generate-clarify")) {
             mode.set(scenario);
             requests.clear();
@@ -165,21 +194,21 @@ final class DatasetSqlGenerateRegression {
                 enableService(config, true);
             }
             requests.clear();
-            for (String reason : List.of("revoke", "revision", "shutdown")) {
+            mode.set("generate-persisted");
+            for (String reason : List.of("revoke", "revision", "revision-while-waiting", "shutdown")) {
                 try (var occupied = admission.enter(config.setting())) {
                     var pending = submit(mvc, 1);
                     awaitQueued(mvc, 1);
                     if ("revoke".equals(reason)) canRead.set(false);
-                    if ("revision".equals(reason)) revision.incrementAndGet();
+                    if (reason.startsWith("revision")) jdbc.update("update core_datasource set update_time=update_time+1 where id=11");
                     if ("shutdown".equals(reason)) conversations.destroy();
-                    occupied.close();
-                    var response = pending.response();
+                    if (!"revision-while-waiting".equals(reason)) occupied.close();
+                    var response = pending.result().get(5, TimeUnit.SECONDS);
                     audited(mvc, response, "CANCELLED");
                     if ("revoke".equals(reason) && response.getStatus() != 403)
                         throw new AssertionError("READ revoked while queued must retain the permission refusal");
                 } finally {
                     canRead.set(true);
-                    if ("revision".equals(reason)) revision.decrementAndGet();
                 }
             }
             if (!requests.isEmpty()) throw new AssertionError("Cancelled and invalidated attempts must not run later");

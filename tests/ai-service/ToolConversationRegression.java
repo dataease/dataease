@@ -512,7 +512,8 @@ public final class ToolConversationRegression {
     }
 
     public static void run(AiConfigurationManage config, CoreAiOrgPolicyRepository policies, AiSecrets keys, AiAdmission admission, AiAccess access,
-            java.util.function.Function<AiAccess, io.dataease.ai.audit.AiAuditManage> audits) throws Exception {
+            jakarta.persistence.EntityManager em, org.springframework.transaction.PlatformTransactionManager manager,
+            org.springframework.jdbc.core.JdbcTemplate jdbc) throws Exception {
         DatasetSqlSemanticRegression.main(new String[0]);
         DatasetSqlPhysicalRegression.main(new String[0]);
         DatasetSqlProviderRegression.main(new String[0]);
@@ -532,6 +533,8 @@ public final class ToolConversationRegression {
         var holdBeforeModel = new AtomicReference<DatasetSqlDeliveryRegression.BeforeModel>();
         var readTargets = new CopyOnWriteArrayList<Long>();
         var sourceRevision = new AtomicLong(1);
+        var sources = new org.springframework.data.jpa.repository.support.JpaRepositoryFactory(em)
+                .getRepository(io.dataease.datasource.dao.auto.repository.CoreDatasourceRepository.class);
         var outputWorkspace = new AtomicReference<Long>();
         var toolEntered = new AtomicReference<CountDownLatch>(new CountDownLatch(1));
         var toolRelease = new AtomicReference<CountDownLatch>(new CountDownLatch(1));
@@ -858,7 +861,13 @@ public final class ToolConversationRegression {
             if (!secondActor && !Objects.equals(V3UserUtil.getUid(), 1L)) throw new AssertionError("metadata lost trusted actor");
             return switch (method.getName()) {
                 case "tree" -> { var nodes = new ArrayList<BusiNodeVO>(); for (long id : List.of(11L, 12L)) { var node = new BusiNodeVO(); node.setId(id); node.setLeaf(true); node.setName("Probe " + id); nodes.add(node); } yield nodes; }
-                case "getSimpleDs" -> { var ds = new DatasourceDTO(); ds.setId((Long) args[0]); ds.setName("Probe " + args[0]); ds.setType(mode.get().equals("unsupported-dialect") ? "unregistered-dialect" : calculated.connector); ds.setUpdateTime(sourceRevision.get()); yield ds; }
+                case "getSimpleDs" -> {
+                    var ds = new DatasourceDTO(); ds.setId((Long) args[0]); ds.setName("Probe " + args[0]);
+                    ds.setType(mode.get().equals("unsupported-dialect") ? "unregistered-dialect" : calculated.connector);
+                    ds.setUpdateTime("generate-persisted".equals(mode.get())
+                            ? sources.findById(ds.getId()).orElseThrow().getUpdateTime() : sourceRevision.get());
+                    yield ds;
+                }
                 case "getTables" -> { var request = (DatasetTableDTO) args[0]; if (!Set.of(11L, 12L).contains(request.getDatasourceId()) || request.getInfo() != null || request.getType() != null) throw new AssertionError("metadata request expanded scope"); reads.add("tables"); readTargets.add(request.getDatasourceId());
                     if (discoveryDatabase.get() != null && request.getDatasourceId() == 11L)
                         yield DatasetSqlDiscoveryRegression.tables(discoveryDatabase.get());
@@ -1102,8 +1111,9 @@ public final class ToolConversationRegression {
             var editorMillis = new AtomicLong();
             manage = new AiConversationManage(beans.getBeanProvider(AiConversationScene.class),
                     beans.getBeanProvider(AiRuntimeManage.class), dialogueAccess, 1, editorMillis::get);
+            org.springframework.test.util.ReflectionTestUtils.setField(manage, "entityManagerFactory", em.getEntityManagerFactory());
             beans.addBean("conversation", manage);
-            var audit = audits.apply(dialogueAccess);
+            var audit = new io.dataease.ai.audit.AiAuditManage(em, manager, dialogueAccess, JSON);
             try {
                 // The one-shot suite shuts its service down while a generator is waiting.
                 var generating = new AiConversationManage(beans.getBeanProvider(AiConversationScene.class),
@@ -1111,10 +1121,14 @@ public final class ToolConversationRegression {
                 beans.addBean("conversation", generating);
                 beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), config, policies, keys, transport, JSON, dialogueAccess, audit));
                 try {
+                    var osiv = new org.springframework.orm.jpa.support.OpenEntityManagerInViewInterceptor();
+                    osiv.setEntityManagerFactory(em.getEntityManagerFactory());
+                    org.springframework.test.util.ReflectionTestUtils.setField(generating, "entityManagerFactory", em.getEntityManagerFactory());
                     var sqlMvc = MockMvcBuilders.standaloneSetup(new ConnectedEditor(generating), new io.dataease.ai.server.AiSqlGenerateServer(generating),
                             new io.dataease.ai.server.AiAuditServer(audit))
+                            .addMappedInterceptors(new String[]{"/ai/sql/generate"}, new org.springframework.web.servlet.handler.WebRequestHandlerInterceptorAdapter(osiv))
                             .setControllerAdvice(new GlobalExceptionHandler()).addFilters(new RequestIdFilter(), new AiDiagnosticRequest()).build();
-                    DatasetSqlGenerateRegression.verify(sqlMvc, mode, sent, generating, config, admission, firstResourceAllowed, sourceRevision);
+                    DatasetSqlGenerateRegression.verify(sqlMvc, mode, sent, generating, config, admission, firstResourceAllowed, jdbc);
                 } finally {
                     generating.destroy();
                     beans.addBean("conversation", manage);
