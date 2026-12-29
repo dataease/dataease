@@ -140,6 +140,8 @@ final class DatasetSqlGenerateRegression {
             verifyDelayedAudit(mvc, config, admission, requests);
             requests.clear();
             capacity(config, 1, 30, 10, 10);
+            verifyEditorPromotion(mvc, config, admission, requests);
+            requests.clear();
             try (var occupied = admission.enter(config.setting())) {
                 var pending = new ArrayList<Pending>();
                 for (int i = 0; i < 8; i++) pending.add(submit(mvc, 1));
@@ -219,6 +221,37 @@ final class DatasetSqlGenerateRegression {
             mvc.perform(delete("/ai/conversations/" + editor.path("sessionId").asText()));
         }
         System.out.println("PASS delayed SQL generation audits preserve foreground queue order with a later editor");
+    }
+
+    private static void verifyEditorPromotion(MockMvc mvc, AiConfigurationManage config, AiAdmission admission,
+                                              List<JsonNode> requests) throws Exception {
+        var editor = openEditor(mvc, "earlier-editor");
+        try (var occupied = admission.enter(config.setting())) {
+            var earlier = start(mvc, editor, "earlier question");
+            awaitQueued(mvc, 1);
+            var gate = new DatasetSqlDeliveryRegression.BeforeModel();
+            Pending later;
+            try {
+                ConversationRegression.delayedAudit = gate::hold;
+                later = submit(mvc, 1);
+                if (!gate.entered().await(5, TimeUnit.SECONDS)) throw new AssertionError("Missing later audit insert");
+                ConversationRegression.delayedAudit = null;
+                // Keep the later insert blocked across a full session expiry scan.
+                Thread.sleep(1200);
+                occupied.close();
+                awaitQueued(mvc, 0);
+                if (!"COMPLETED".equals(terminal(mvc, earlier).path("status").asText())
+                        || requests.size() != 1 || !requests.getFirst().toString().contains("earlier question"))
+                    throw new AssertionError("A delayed SQL generation audit must not block an earlier editor");
+            } finally {
+                ConversationRegression.delayedAudit = null;
+                gate.release().countDown();
+            }
+            audited(mvc, later.response(), "COMPLETED");
+        } finally {
+            mvc.perform(delete("/ai/conversations/" + editor.path("sessionId").asText()));
+        }
+        System.out.println("PASS earlier editor completes while a later SQL generation audit is blocked");
     }
 
     private static JsonNode openEditor(MockMvc mvc, String editorId) throws Exception {

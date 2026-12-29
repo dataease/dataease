@@ -225,6 +225,7 @@ public class AiConversationManage implements AiToolConversationFeature {
     }
     private static final int INLINE_TOOL_RESULT_BYTES = 2048;
     private static final long QUEUE_POLL_MILLIS = 100;
+    private static final long RECHECK_MILLIS = 1000;
     private static final long LEASE_MILLIS = 15000;
     private static final long EDITOR_GRACE_MILLIS = 30000;
     private static final class Run {
@@ -390,7 +391,7 @@ public class AiConversationManage implements AiToolConversationFeature {
         this.editorMillis = editorMillis;
         this.scenes = scenes.stream().collect(Collectors.toUnmodifiableMap(AiConversationScene::code, scene -> scene));
         this.runtime = runtime; this.access = access;
-        expiry.scheduleWithFixedDelay(this::expire, 1, 1, TimeUnit.SECONDS);
+        expiry.scheduleWithFixedDelay(this::expire, RECHECK_MILLIS, RECHECK_MILLIS, TimeUnit.MILLISECONDS);
         expiry.scheduleWithFixedDelay(this::promote, QUEUE_POLL_MILLIS, QUEUE_POLL_MILLIS, TimeUnit.MILLISECONDS);
     }
     @Override public boolean supportsStreaming() { return true; }
@@ -899,14 +900,22 @@ public class AiConversationManage implements AiToolConversationFeature {
         State state = run.state;
         synchronized (state) {
             try {
+                // A one-shot state may be locked during audit writes. Keep it off the editor scheduler.
+                long recheckAt = run.oneShot() ? System.currentTimeMillis() + RECHECK_MILLIS : Long.MAX_VALUE;
                 while (run.active()) {
+                    if (run.oneShot() && Thread.interrupted()) throw new InterruptedException();
+                    long now = System.currentTimeMillis();
+                    if (now >= recheckAt) {
+                        recheck(run, now);
+                        recheckAt = System.currentTimeMillis() + RECHECK_MILLIS;
+                        continue;
+                    }
                     boolean poll = run.oneShot() && "QUEUED".equals(run.status);
                     if (poll) {
-                        if (Thread.interrupted()) throw new InterruptedException();
                         pollQueued(run);
                         if (!"QUEUED".equals(run.status)) continue;
                     }
-                    long remaining = run.stream.deadline() - System.currentTimeMillis();
+                    long remaining = Math.min(run.stream.deadline(), recheckAt) - System.currentTimeMillis();
                     if (remaining <= 0) enforceDeadline(run, System.currentTimeMillis());
                     else state.wait(poll ? Math.min(remaining, QUEUE_POLL_MILLIS) : remaining);
                 }
@@ -2711,25 +2720,27 @@ public class AiConversationManage implements AiToolConversationFeature {
         long now = System.currentTimeMillis();
         operations.entrySet().removeIf(entry -> entry.getValue().expired(now));
         refusals.entrySet().removeIf(entry -> entry.getValue().expired(now));
-        for (var registry : List.of(sessions, generations)) registry.forEach((id, state) -> {
+        sessions.forEach((id, state) -> {
             synchronized (state) {
                 if (state.expired()) { invalidate(state); return; }
                 // Idle conversations and retained results are reauthorized on use, not polled in storage.
-                Run run = state.active;
-                if (run == null) return;
-                try {
-                    enforceDeadline(run, now);
-                    if (run.active()) authorized(state, () -> { check(state); return null; });
-                    if ("QUEUED".equals(run.status)) {
-                        if (!run.oneShot()) pollQueued(run);
-                    } else if ("RUNNING".equals(run.status)) {
-                        try { run.ticket.check(); } catch (RuntimeException failure) { fail(run, failure); }
-                    }
-                }
-                catch (AiErrors.Failure revoked) { invalidate(state); return; }
-                catch (RuntimeException unavailable) { return; }
+                if (state.active != null) recheck(state.active, now);
             }
         });
+    }
+    private void recheck(Run run, long now) {
+        try {
+            enforceDeadline(run, now);
+            if (!run.active()) return;
+            authorized(run.state, () -> { check(run.state); return null; });
+            if ("QUEUED".equals(run.status)) {
+                if (!run.oneShot()) pollQueued(run);
+            } else if ("RUNNING".equals(run.status)) {
+                try { run.ticket.check(); } catch (RuntimeException failure) { fail(run, failure); }
+            }
+        }
+        catch (AiErrors.Failure revoked) { invalidate(run.state); }
+        catch (RuntimeException unavailable) { /* Retry transient failures on the next check. */ }
     }
     @PreDestroy public void destroy() {
         synchronized (generations) { expiry.shutdownNow(); }
