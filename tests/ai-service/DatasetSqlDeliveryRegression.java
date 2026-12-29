@@ -1,6 +1,7 @@
 package io.dataease.ai;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.ai.engine.conversation.AiConversationManage;
 import io.dataease.ai.engine.conversation.AiConversationScene;
 import io.dataease.ai.engine.runtime.AiAdmission;
@@ -661,8 +662,61 @@ final class DatasetSqlDeliveryRegression {
         } finally { RequestContextHolder.setRequestAttributes(previousRequest); }
     }
 
+    private static List<JsonNode> modelInputs(List<JsonNode> requests) {
+        return requests.stream().map(request -> {
+            // The two independent first turns may straddle midnight.
+            JsonNode copy = request.deepCopy();
+            var system = (ObjectNode) copy.at("/messages/0");
+            system.put("content", system.path("content").asText().replaceAll(
+                    "\"serverDate\":\"[0-9]{4}-[0-9]{2}-[0-9]{2}\"", "\"serverDate\":\"today\""));
+            return copy;
+        }).toList();
+    }
+
+    private static void verifyGeneration(AiConversationManage conversations, AtomicReference<String> mode,
+                                         List<JsonNode> requests) throws Exception {
+        var service = ConversationSocketRegression.editorServer(conversations);
+        try (var http = new ConversationSocketRegression.ConnectedEditorHttp()) {
+            service.start();
+            String base = "http://127.0.0.1:" + service.getPort() + "/de2api/ai";
+            record Example(String mode, String question, int cards) {}
+            for (var example : List.of(
+                    new Example("sql-delivery-business-label", "Show ID from the Probe table", 1),
+                    new Example("sql-delivery-new-output", "查询 AI_PROBE 的订单说明字段", 1),
+                    new Example("batch-proposal-return", "按月汇总并说明结果", 2))) {
+                mode.set(example.mode());
+                var session = http.ok("POST", base + "/conversations", Map.of("scene", "dataset-sql", "resourceId", "11",
+                        "editorId", "blank", "isCross", false, "sql", "", "sqlVariableDetails", "[]", "systemVariableNames", List.of()));
+                String path = base + "/conversations/" + session.path("sessionId").asText();
+                int first = requests.size();
+                var run = http.ok("POST", path + "/executions", Map.of("contextVersion", session.path("contextVersion").asText(),
+                        "text", example.question(), "generationBasis", Map.of("kind", "NONE", "matchesDraft", true)));
+                var editor = http.follow(path, session, run.path("executionId").asText());
+                if (!"COMPLETED".equals(editor.path("status").asText()) || editor.path("suggestions").size() != example.cards()
+                        || !editor.at("/suggestions/0/sql").equals(editor.at("/result/sql"))
+                        || !"PREVIEW_PASS".equals(editor.at("/result/sqlValidation").asText()))
+                    throw new AssertionError("Blank editor did not deliver its first previewed suggestion for " + example.mode());
+                int second = requests.size();
+                var generated = http.ok("POST", base + "/sql/generate", Map.of("datasourceId", "11", "question", example.question()));
+                if (!"SUCCESS".equals(generated.path("status").asText()) || !editor.at("/result/sql").equals(generated.path("sql"))
+                        || !editor.at("/result/sqlValidation").equals(generated.path("sqlValidation"))
+                        || generated.path("executionId").asText().isBlank() || editor.path("executionId").equals(generated.path("executionId")))
+                    throw new AssertionError("Generation must independently deliver the editor's selected SQL and validation for " + example.mode());
+                if (first == second || !modelInputs(requests.subList(first, second)).equals(modelInputs(requests.subList(second, requests.size()))))
+                    throw new AssertionError("Generation changed the editor's model requests for " + example.mode());
+                http.ok("DELETE", path, null);
+            }
+            System.out.println("PASS blank HTTP/STOMP editor and SQL generation agree on model inputs, discovery, correction and earlier proposal");
+        } finally {
+            mode.set("general");
+            service.stop();
+            service.destroy();
+        }
+    }
+
     static void verify(MockMvc mvc, AiConversationManage conversations, AtomicReference<String> mode,
                        List<JsonNode> requests) throws Exception {
+        verifyGeneration(conversations, mode, requests);
         verifyTaskOrigin(conversations);
         verifyArgumentValues(mvc, mode, requests);
         verifyValidationFailures(mvc, mode, requests);

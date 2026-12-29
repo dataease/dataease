@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.engine.conversation.AiConversationManage;
 import io.dataease.ai.server.AiConversationServer;
+import io.dataease.ai.server.AiSqlGenerateServer;
 import io.dataease.auth.interceptor.CorsConfig;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.websocket.WebSocketAuthService;
@@ -117,6 +118,17 @@ public final class ConversationSocketRegression {
                 body = request.put("subscription", editor.challenge);
             }
             return super.ok(method, path, body);
+        }
+
+        JsonNode follow(String session, JsonNode opened, String executionId) throws Exception {
+            String run = session + "/executions/" + executionId;
+            try (var delivery = Tab.open(URI.create(session).getPort(), sockets, "writer", true)) {
+                var accepted = new Accepted(session, run, opened.path("editorId").asText(), opened.path("contextVersion").asText());
+                var first = bindAndRead(accepted, delivery, 0);
+                if (!executionId.equals(first.path("executionId").asText()))
+                    throw new AssertionError("Execution subscription delivered a different answer");
+                return finish(run);
+            }
         }
 
         @Override public void close() {
@@ -680,7 +692,7 @@ public final class ConversationSocketRegression {
             var context = new GenericWebApplicationContext(servlet);
             context.getBeanFactory().registerSingleton("conversation", manage);
             context.getBeanFactory().registerSingleton("socketIdentity", (WebSocketAuthService) ConversationSocketRegression::actor);
-            new AnnotatedBeanDefinitionReader(context).register(WebConfiguration.class, CorsConfig.class, io.dataease.exception.GlobalExceptionHandler.class, WsConfig.class, AiConversationServer.class, io.dataease.ai.server.AiConversationSocket.class);
+            new AnnotatedBeanDefinitionReader(context).register(WebConfiguration.class, CorsConfig.class, io.dataease.exception.GlobalExceptionHandler.class, WsConfig.class, AiConversationServer.class, AiSqlGenerateServer.class, io.dataease.ai.server.AiConversationSocket.class);
             var mvc = servlet.addServlet("editor", new DispatcherServlet(context));
             mvc.setAsyncSupported(true);
             mvc.setLoadOnStartup(1); mvc.addMapping("/");
