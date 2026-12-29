@@ -31,9 +31,14 @@ const filedList = computed(() => {
   )
 })
 
+const unsafeKeys = ['__proto__', 'prototype', 'constructor']
+
 const updatePluginConfig = (key: string, value: any) => {
-  if (key.includes('.')) {
-    const keys = key.split('.')
+  const keys = key.split('.')
+  if (keys.some(item => unsafeKeys.includes(item))) {
+    return
+  }
+  if (keys.length > 1) {
     let target: any = pluginConfig.value
     for (let i = 0; i < keys.length - 1; i++) {
       if (!target[keys[i]]) {

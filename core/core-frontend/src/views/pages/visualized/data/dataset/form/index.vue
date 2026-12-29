@@ -3850,7 +3850,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
         .canvas-fullscreen {
           position: absolute;
           top: 16px;
-          right: 16px;
+          right: 24px;
           z-index: 5;
         }
       }
