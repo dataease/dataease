@@ -52,7 +52,7 @@ export function useVisualizationConversation(
     page?: AiConversationEvents,
     recovery?: VisualizationRecovery
   ) => void,
-  beforeExecution?: () => void
+  beforeExecution?: (context: VisualizationContext) => void
 ) {
   const { t } = useI18n('ai_authoring')
   const { t: editorText } = useI18n('ai_conversation')
@@ -317,7 +317,7 @@ export function useVisualizationConversation(
           return terminal
         }
         // A transport reconnect reuses the submission key. Count only a new model execution.
-        beforeExecution?.()
+        beforeExecution?.(context)
         let execution = await submit((submissionKey, subscription) =>
           startConversationExecution(
             session.sessionId,
@@ -337,7 +337,7 @@ export function useVisualizationConversation(
         ) {
           const recovery = recoverableProposal(terminal, retries)
           if (!recovery) break
-          beforeExecution?.()
+          beforeExecution?.(context)
           recovering(recovery)
           if (recovery === 'serviceRetry') await waitForRecovery(1000, read.signal)
           await ensureBound()

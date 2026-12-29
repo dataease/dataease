@@ -456,11 +456,18 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                                              java.util.function.Consumer<Throwable> failed) {
             var mode = reviewMode(context, model);
             if (!"check".equals(open.action()) || mode == ReviewMode.DISABLED) throw AiErrors.error("scope_changed");
-            var image = reviewImages.take(reviewScope(context, model, resource, open, mode), open.checkLayout().render().previewId());
+            var scope = reviewScope(context, model, resource, open, mode);
+            var render = open.checkLayout().render();
+            String before = render.designer() == null ? null : render.designer().beforeId();
+            var image = before == null ? reviewImages.take(scope, render.previewId())
+                    : reviewImages.compare(scope, before, render.previewId());
             // Both capture modes use the same execution and idle limits as text.
             start(image, context.deadline(), progress, delta, completed, failure -> {
-                if (!(failure instanceof AiErrors.Failure known && "cancelled".equals(known.safeCode())))
-                    reviewImages.coolDown(model);
+                // An oversized answer does not invalidate a verified model's vision capability.
+                // The designer may request one smaller revision using fresh, authorized frames.
+                String code = AiErrors.taskCode(failure);
+                boolean retryDesign = render.designer() != null && ("response_limit".equals(code) || "output_limit".equals(code));
+                if (!"cancelled".equals(code) && !retryDesign) reviewImages.coolDown(model);
                 failed.accept(failure);
             });
         }

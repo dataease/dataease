@@ -36,6 +36,8 @@ public class AiVisualizationScene implements AiConversationScene {
             AiPromptResources.section("visualization-render-review.md", "图片评审无候选"));
     private static final String IMAGE_REPAIR = IMAGE_REVIEW.replace("{{decision}}",
             AiPromptResources.section("visualization-render-review.md", "图片评审候选") + ART_REVIEW);
+    private static final String DESIGN_PROPOSAL = AiPromptResources.section("visualization-render-review.md", "整页自主设计");
+    private static final String DESIGN_COMPARISON = AiPromptResources.section("visualization-render-review.md", "前后对比");
     private static final String PAGE_REVIEW = AiPromptResources.read("visualization-page-review.md");
     private static final String ARRANGEMENT_PRESET = AiPromptResources.read("canvas-arrangement-preset.md");
     private static final String ARRANGEMENT = AiPromptResources.read("canvas-arrangement.md");
@@ -157,8 +159,11 @@ public class AiVisualizationScene implements AiConversationScene {
             var layout = initial.checkLayout();
             String prompt = layout != null && layout.render() != null ? RENDER_REVIEW
                     : layout != null && Boolean.TRUE.equals(layout.modelFirst()) ? PAGE_REVIEW : PAGE_CHECK;
-            if (layout != null && layout.render() != null && layout.render().previewId() != null)
-                prompt = items(layout.render().options(), 64).isEmpty() ? IMAGE_OBSERVE : IMAGE_REPAIR;
+            if (layout != null && layout.render() != null && layout.render().previewId() != null) {
+                var designer = layout.render().designer();
+                if (designer == null) prompt = items(layout.render().options(), 64).isEmpty() ? IMAGE_OBSERVE : IMAGE_REPAIR;
+                else prompt = designer.beforeId() == null ? DESIGN_PROPOSAL : DESIGN_COMPARISON;
+            }
             return new Context(request.resourceId(), destination.name(), revision, prompt, null, false, null,
                     new Input(state, metadata, null, null));
         }
@@ -406,7 +411,15 @@ public class AiVisualizationScene implements AiConversationScene {
         // Previous plans and component summaries use native IDs; rewrite these for this request's catalog.
         var state = new Draft(initial, destination, snapshot, Map.copyOf(aliases), List.copyOf(unresolved));
         ObjectNode authorData = JSON.valueToTree(data);
-        if ("create".equals(action)) CreationPlanRevision.describeChartTypes(authorData, initial.plan());
+        if ("create".equals(action)) {
+            CreationPlanRevision.describeChartTypes(authorData, initial.plan());
+            // A blank editor has no prior composition to preserve. The wire defaults
+            // are not author preferences and must not override the visual brief.
+            if (initial.plan() == null) {
+                if ("keep".equals(authorData.path("layout").asText())) authorData.remove("layout");
+                if ("keep".equals(authorData.path("theme").asText())) authorData.remove("theme");
+            }
+        }
         encode(authorData, aliases);
         if (!dashboardLayout) authorData.set("datasets", JSON.valueToTree(compact));
         // The catalog is ordered by native ID for revision checks. Preserve the author's
@@ -1215,13 +1228,17 @@ public class AiVisualizationScene implements AiConversationScene {
             return response(context,selected,editorId,draftVersion);
         }
         try {
+            if ("check".equals(scope.opening().action())) {
+                var inspector = new VisualizationPageCheck(scope.opening(), scope.snapshot().datasets());
+                var layout = scope.opening().checkLayout();
+                var render = layout == null ? null : layout.render();
+                var answer = render != null && render.designer() != null ? VisualizationDesigner.decode(JSON, text)
+                        : VisualizationRepair.scopeEvidence(answerObject(text));
+                return response(context, inspector.answer(answer, context.resourceName()), editorId, draftVersion);
+            }
             var decoded = decodeAnswer(text, "arrange".equals(scope.opening().action()));
             var object = VisualizationRepair.scopeEvidence(decoded.object());
             if ("create".equals(scope.opening().action())) PageSpecCompiler.expand(object, scope.aliases());
-            if ("check".equals(scope.opening().action())) {
-                var inspector = new VisualizationPageCheck(scope.opening(), scope.snapshot().datasets());
-                return response(context, inspector.answer(object, context.resourceName()), editorId, draftVersion);
-            }
             if (object.has("illustration")) throw new InvalidAnswer("插画候选只由插画设计步骤提供。");
             if (object.has("readingSuggestions") || object.has("checkFocus") || object.has("layoutSuggestions") || object.has("stylePeerGroups"))
                 throw new InvalidAnswer("Only the read-only page check can return editorial findings.");
@@ -1552,7 +1569,7 @@ public class AiVisualizationScene implements AiConversationScene {
         Draft scope = ((Input) context.sceneState()).draft();
         if ("route".equals(scope.opening().action()) || plan != null && (plan.route() != null || plan.dataPreparation() != null))
             throw AiErrors.error("scope_changed");
-        if (plan != null && (plan.visualRepairs() != null || plan.imageFindings() != null) && !"check".equals(action))
+        if (plan != null && (plan.visualRepairs() != null || plan.imageFindings() != null || plan.visualDecision() != null) && !"check".equals(action))
             throw AiErrors.error("scope_changed");
         if (!Objects.equals(plan == null ? null : plan.deletionMovableIds(), delivered == null ? null : delivered.deletionMovableIds()))
             throw AiErrors.error("scope_changed");

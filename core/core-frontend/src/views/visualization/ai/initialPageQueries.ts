@@ -13,6 +13,7 @@ interface Handoff {
   connect: (canvas: NativeCanvasSnapshot) => MessagePort | undefined
   commit: (canvas: NativeCanvasSnapshot) => void
   clear: () => void
+  discard: (canvas: NativeCanvasSnapshot) => void
 }
 
 export const initialPageQueries: InjectionKey<Handoff> = Symbol('authoring-first-render')
@@ -68,7 +69,12 @@ export function provideInitialPageQueries(editorKey: Readonly<Ref<string>>) {
     expiration = window.setTimeout(clear, 3000)
   }
 
-  provide(initialPageQueries, { connect, commit, clear })
+  // A dismissed dialog must release only its own pending result. An unmount
+  // after commit must not clear the matching editor's one-shot handoff.
+  function discard(canvas: NativeCanvasSnapshot) {
+    if (candidate === canvas) clear()
+  }
+  provide(initialPageQueries, { connect, commit, clear, discard })
   provide(chartDataLoaderKey, (view, request) => {
     const id = String(view.id)
     const query = committed && initial.get(id)

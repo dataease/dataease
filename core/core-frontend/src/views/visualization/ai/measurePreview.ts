@@ -22,6 +22,22 @@ function collisions(boxes: Bounds[]) {
   return count
 }
 
+// Compare the native marker disk to the nearest visible axis label. Measuring
+// only tick-vs-tick collisions misses a marker sitting on the lowest date.
+// Exclude line leading so a padded text box is not counted as visible ink.
+function pointOverlap(mark: Bounds, ticks: Bounds[]) {
+  const x = (mark.left + mark.right) / 2
+  const y = (mark.top + mark.bottom) / 2
+  const radius = Math.min(mark.right - x, mark.bottom - y)
+  let overlap = 0
+  for (const t of ticks) {
+    const dx = Math.max(0, t.left - x, x - t.right)
+    const dy = Math.max(0, t.top - y, y - t.bottom)
+    overlap = Math.max(overlap, radius - Math.hypot(dx, dy))
+  }
+  return Math.round(overlap)
+}
+
 // Canvas text has no DOM nodes. Read G2's final display list, without serializing any
 // label, category, query result or screenshot. Unsupported renderers leave metrics absent.
 function plotMeasurements(chart: G2Chart): Metrics {
@@ -39,6 +55,7 @@ function plotMeasurements(chart: G2Chart): Metrics {
     metrics.legendHeight = Math.round(legend.max[1] - legend.min[1])
   }
   const sizes: number[] = []
+  const ticks: Bounds[] = []
   function measure(group: string) {
     const bounds: Bounds[] = []
     let broken = 0
@@ -59,6 +76,10 @@ function plotMeasurements(chart: G2Chart): Metrics {
       if (!(max[0] > min[0] && max[1] > min[1])) continue
       const size = Math.round(Number(text.style.fontSize))
       if (size > 0) sizes.push(size)
+      if (group === 'axis-label-item' && size > 0) {
+        const leading = Math.max(0, Math.min(size / 4, (max[1] - min[1] - size) / 2))
+        ticks.push({ left: min[0], top: min[1] + leading, right: max[0], bottom: max[1] - leading })
+      }
       if (group === 'label') {
         const displayed = String(text.style.text ?? '')
         if (displayed.includes('\n') || displayed.endsWith('...') || displayed.endsWith('…'))
@@ -74,6 +95,23 @@ function plotMeasurements(chart: G2Chart): Metrics {
     if (bounds.length) return collisions(bounds)
   }
   metrics.tickCollisions = measure('axis-label-item')
+  if (ticks.length) {
+    const marks = doc.getElementsByClassName('element')
+    if (marks.length <= 256) {
+      for (const mark of marks) {
+        if (
+          mark.nodeName !== 'circle' ||
+          mark.style.visibility === 'hidden' ||
+          Number(mark.style.opacity) === 0
+        )
+          continue
+        const { min, max } = mark.getBounds()
+        if (!(max[0] > min[0] && max[1] > min[1])) continue
+        const disk = { left: min[0], top: min[1], right: max[0], bottom: max[1] }
+        metrics.pointOverlap = Math.max(metrics.pointOverlap ?? 0, pointOverlap(disk, ticks))
+      }
+    }
+  }
   metrics.labelCollisions = measure('label')
   measure('legend-category-item-label')
   if (sizes.length) metrics.labelPx = Math.min(...sizes)

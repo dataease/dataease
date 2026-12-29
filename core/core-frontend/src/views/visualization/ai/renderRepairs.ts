@@ -2,7 +2,8 @@ import { cloneDeep, isEqual } from 'lodash-es'
 import type {
   AuthoringRenderBox as Box,
   AuthoringRenderOption,
-  RenderMetric
+  RenderMetric,
+  DesignFeedback
 } from '@/api/visualization/authoringTypes'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
 import { dashboardNumberLimit, dashboardReading, numberRatio } from './creationGeometry'
@@ -22,7 +23,7 @@ interface ReadingSize {
   titleSize: number
   labelSize: number
 }
-function readingSize(page: NativeCanvasSnapshot, grid?: ReviewGrid): ReadingSize {
+export function readingSize(page: NativeCanvasSnapshot, grid?: ReviewGrid): ReadingSize {
   if (grid) return dashboardReading
   const width = page.canvasStyleData.width
   return {
@@ -339,15 +340,73 @@ const defects: RenderMetric[] = [
   'controlOffset'
 ]
 
-// Missing evidence is not a pass. Reject any new clipping or collision, even if
-// a different chart improved. A purely cosmetic change with no measured gain is discarded.
+// Local repairs require a measurable gain. For a design trial the model judges
+// aesthetic gains from the two renders, but it cannot waive a readability regression.
+export function designRegression(
+  page: NativeCanvasSnapshot,
+  boxes: Box[],
+  draft: NativeCanvasSnapshot,
+  after: Box[],
+  actions: AuthoringRenderOption[],
+  grid?: ReviewGrid
+): { feedback: DesignFeedback; affected?: string[] } | undefined {
+  const previous = collect(page, boxes)
+  const next = collect(draft, after)
+  if (!previous || !next) return { feedback: 'unmeasured' }
+  const sizing = readingSize(page, grid)
+  for (const [id, box] of previous) {
+    const a = box.metrics
+    const b = next.get(id)!.metrics
+    const affected = [id]
+    if ((b.pointOverlap || 0) > (a.pointOverlap || 0)) return { feedback: 'points', affected }
+    if (
+      (b.visibleLabels || 0) < (a.visibleLabels || 0) ||
+      (b.brokenLabels || 0) > (a.brokenLabels || 0) ||
+      (b.tickCollisions || 0) > (a.tickCollisions || 0) ||
+      (b.labelCollisions || 0) > (a.labelCollisions || 0)
+    )
+      return { feedback: 'labels', affected }
+    for (const key of ['numberContrast', 'titleContrast', 'artContrast'] as const) {
+      const first = a[key]
+      if (first && (b[key] || 0) < Math.min(first, 450) - 5)
+        return { feedback: 'contrast', affected }
+    }
+    if (defects.some(k => (b[k] || 0) > (a[k] || 0))) return { feedback: 'clipped', affected }
+    if (
+      (a.plotWidth && !b.plotWidth) ||
+      (a.plotHeight && !b.plotHeight) ||
+      (a.legendWidth && (!b.legendWidth || !b.legendHeight))
+    )
+      return { feedback: 'readability', affected }
+    if (
+      !a.titleOverflow &&
+      !a.numberOverflow &&
+      readingTargets(box, sizing).some(
+        ([key, target]) => (b[key] || 0) < Math.min(a[key] || 0, target)
+      )
+    )
+      return { feedback: 'small', affected }
+  }
+  if (!improves(page, previous, after, sizing, draft, actions, true))
+    return { feedback: 'readability' }
+}
+
+function readingTargets(box: Box, { titleSize, labelSize }: ReadingSize) {
+  return [
+    ['titlePx', titleSize],
+    ['labelPx', labelSize],
+    ['numberPx', box.height * numberRatio]
+  ] as const
+}
+
 function improves(
   page: NativeCanvasSnapshot,
   before: Map<string, Box>,
   after: Box[],
-  { titleSize, labelSize }: ReadingSize,
+  sizing: ReadingSize,
   draft: NativeCanvasSnapshot,
-  repairs: Adjustment[]
+  repairs: AuthoringRenderOption[],
+  comparing = false
 ) {
   const next = collect(page, after)
   if (!next) return false
@@ -422,20 +481,20 @@ function improves(
     ] as const) {
       if (!updated) continue
       const measured = b.metrics[key]
-      if (!measured || measured < 450 || measured <= (a.metrics[key] || 0)) return false
+      if (comparing && !applied('restoreContrast')) {
+        // A different ink on a different surface may be equally legible.
+        if (measured != null && measured < 450) return false
+      } else if (!measured || measured < 450 || measured <= (a.metrics[key] || 0)) return false
       gain++
     }
+    if ((b.metrics.pointOverlap || 0) > (a.metrics.pointOverlap || 0)) return false
     for (const metric of defects) {
       const previous = a.metrics[metric],
         current = b.metrics[metric]
       if ((previous != null && current == null) || (current || 0) > (previous || 0)) return false
       if ((previous || 0) > (current || 0)) gain++
     }
-    for (const [key, target] of [
-      ['titlePx', titleSize],
-      ['labelPx', labelSize],
-      ['numberPx', a.height * numberRatio]
-    ] as const) {
+    for (const [key, target] of readingTargets(a, sizing)) {
       const previous = a.metrics[key],
         current = b.metrics[key]
       if (!previous) continue
@@ -465,5 +524,5 @@ function improves(
     )
       gain++
   }
-  return gain > 0.1
+  return comparing || gain > 0.1
 }

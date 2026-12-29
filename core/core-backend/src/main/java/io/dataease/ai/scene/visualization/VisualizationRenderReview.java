@@ -9,11 +9,11 @@ import java.util.*;
 import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.check;
 import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.items;
 
-/** Read-only selection among measured display adjustments. No arbitrary style paths or data changes. */
+/** Measured repair selection, native presentation proposals and independent image comparisons. */
 final class VisualizationRenderReview {
     private static final Set<String> METRICS = Set.of("titlePx", "titleOverflow", "numberPx", "numberWidth", "titleContrast", "numberContrast",
             "numberHeight", "numberOverflow", "labelPx", "plotWidth", "plotHeight", "tickCollisions",
-            "labelCollisions", "visibleLabels", "brokenLabels", "legendWidth", "legendHeight", "clipped",
+            "labelCollisions", "pointOverlap", "visibleLabels", "brokenLabels", "legendWidth", "legendHeight", "clipped",
             "controlHeight", "controlOverflow", "controlOffset", "empty",
             "headingPx", "headingOverflow", "headingRatio", "artContrast", "artEdges", "artHues", "imageLoss", "wrappedPercent");
     private static final Set<String> ACTIONS = Set.of("readableText", "fitTitle", "fitNumber", "emphasizeNumber", "restoreContrast",
@@ -27,6 +27,7 @@ final class VisualizationRenderReview {
     private final Map<String, String> imageTargets = new HashMap<>();
     private final Set<String> readableIndicators = new HashSet<>();
     private final boolean hasImage;
+    private final VisualizationDesigner designer;
 
     VisualizationRenderReview(Open open, Map<String, String> aliases, Map<String, Component> components) {
         CheckLayout layout = open.checkLayout();
@@ -37,7 +38,7 @@ final class VisualizationRenderReview {
         hasImage = review.previewId() != null;
         if (hasImage) check(review.previewId().matches("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"));
         var candidates = items(review.options(), 64);
-        boolean observationsOnly = hasImage && candidates.isEmpty();
+        boolean observationsOnly = hasImage && candidates.isEmpty() && review.designer() == null;
         var boxes = new ArrayList<Map<String, Object>>();
         var seen = new HashSet<String>();
         var lowContrast = new HashSet<String>();
@@ -139,15 +140,59 @@ final class VisualizationRenderReview {
             options.add(suggestion);
         }
         check(hasImage || !options.isEmpty());
-        context = Map.of("canvasType", open.canvasType(), "boxes", boxes, "options", options);
+        designer = review.designer() == null ? null : new VisualizationDesigner(review, aliases, components);
+        context = designer == null ? Map.of("canvasType", open.canvasType(), "boxes", boxes, "options", options)
+                : Map.of("canvasType", open.canvasType(), "boxes", boxes, "options", options, "design", designer.context());
     }
 
     Map<String, Object> context() { return context; }
 
     Plan answer(JsonNode model, String name) {
+        if (designer == null)
+            return result(name, selection(model), hasImage ? findings(model.path("findings")) : null, null);
+        if (designer.comparison())
+            return result(name, List.of(), null, designer.decision(model, List.of()));
+        if (!model.isObject()) return revision(name, "syntax");
+
+        // A proposal is all-or-nothing. Only the next proposal sees a controlled
+        // revision reason. A malformed comparison can never select a winner.
+        List<String> accepted;
+        try {
+            accepted = selection(model);
+        } catch (InvalidAnswer invalid) {
+            return revision(name, "option");
+        }
+        DesignDecision decision;
+        try {
+            decision = designer.decision(model, accepted);
+        } catch (InvalidAnswer invalid) {
+            return revision(name, "structure");
+        }
+        if (decision.revision() != null) return result(name, List.of(), List.of(), decision);
+        try {
+            var observations = model.has("findings") ? findings(model.path("findings")) : List.<ImageFinding>of();
+            return result(name, accepted, observations, decision);
+        } catch (InvalidAnswer invalid) {
+            return revision(name, "observation");
+        }
+    }
+
+    private Plan revision(String name, String reason) {
+        return result(name, List.of(), List.of(), new DesignDecision("revise", false, "readability", List.of(),
+                Map.of(), new DesignRevision(reason, null, null)));
+    }
+
+    private Plan result(String name, List<String> accepted, List<ImageFinding> observations, DesignDecision decision) {
+        return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(), List.of(), null,
+                null, null, null, null, null, null, null, "layout", null, null, null, null, null, accepted,
+                observations, null, null, decision);
+    }
+
+    private List<String> selection(JsonNode model) {
+        if (designer != null && !model.has("adopt")) return List.of();
         var selected = model.path("adopt");
         boolean all = selected.isTextual() && "all".equals(selected.textValue());
-        if (!model.isObject() || model.size() != (hasImage ? 2 : 1)
+        if (!model.isObject() || designer == null && model.size() != (hasImage ? 2 : 1)
                 || (!all && (!selected.isArray() || selected.size() > choices.size())))
             throw new InvalidAnswer(hasImage ? "仅返回 adopt 和 findings。" : "仅返回 adopt，值为 all 或选项编号数组。");
         var accepted = new LinkedHashSet<String>();
@@ -156,9 +201,7 @@ final class VisualizationRenderReview {
             if (!entry.isTextual() || !choices.contains(entry.textValue()) || !accepted.add(entry.textValue()))
                 throw new InvalidAnswer("adopt 中每个选项必须来自本次 options，且不得重复。");
         }
-        return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(), List.of(), null,
-                null, null, null, null, null, null, null, "layout", null, null, null, null, null, List.copyOf(accepted),
-                hasImage ? findings(model.path("findings")) : null);
+        return List.copyOf(accepted);
     }
 
     private List<ImageFinding> findings(JsonNode entries) {
