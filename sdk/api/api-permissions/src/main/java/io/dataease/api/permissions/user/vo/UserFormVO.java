@@ -1,5 +1,6 @@
 package io.dataease.api.permissions.user.vo;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import io.dataease.api.permissions.variable.dto.SysVariableValueItem;
@@ -25,6 +26,10 @@ public class UserFormVO implements Serializable {
 
     @Schema(description = "角色ID集合")
     private List<String> roleIds;
+
+    @Schema(description = "个人信息按需返回的当前组织角色名称")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private List<String> roleNames;
 
     @Schema(description = "邮箱")
     private String email;
