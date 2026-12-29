@@ -406,18 +406,14 @@ const submit = async () => {
           class="metadata-ai-search"
         />
         <div v-if="filteredOptions.length" class="metadata-ai-table-list">
-          <div class="metadata-ai-table-grid">
-            <label
+          <el-checkbox-group v-model="selected" class="metadata-ai-table-grid">
+            <el-checkbox
               v-for="table in filteredOptions"
               :key="table.tableName"
               class="metadata-ai-table"
+              :value="table.tableName"
+              :disabled="selected.length >= selectionLimit && !selected.includes(table.tableName)"
             >
-              <input
-                v-model="selected"
-                type="checkbox"
-                :value="table.tableName"
-                :disabled="selected.length >= selectionLimit && !selected.includes(table.tableName)"
-              />
               <span class="metadata-ai-table-copy">
                 <span class="metadata-ai-table-name" :title="table.tableName">
                   {{ table.tableName }}
@@ -426,8 +422,8 @@ const submit = async () => {
                   {{ tableComment(table) }}
                 </span>
               </span>
-            </label>
-          </div>
+            </el-checkbox>
+          </el-checkbox-group>
         </div>
         <el-empty
           v-else
@@ -594,13 +590,15 @@ const submit = async () => {
 
 .metadata-ai-table {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  height: auto;
   min-height: 62px;
   padding: 9px 12px;
+  margin: 0;
   cursor: pointer;
   border: 1px solid var(--ed-border-color);
   border-radius: 4px;
+  box-sizing: border-box;
+  align-items: center;
 
   &:has(input:checked) {
     border-color: var(--ed-color-primary);
@@ -610,12 +608,11 @@ const submit = async () => {
     cursor: not-allowed;
   }
 
-  input {
-    flex: none;
-    width: 16px;
-    height: 16px;
-    margin: 0;
-    accent-color: var(--ed-color-primary);
+  /* stylelint-disable-next-line selector-class-pattern -- Element Plus checkbox label */
+  :deep(.ed-checkbox__label) {
+    min-width: 0;
+    padding-left: 12px;
+    color: var(--ed-text-color-primary);
   }
 }
 
