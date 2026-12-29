@@ -1739,12 +1739,18 @@ span {
       .m-row {
         width: 100%;
         display: flex;
+        align-items: flex-end;
+
+        .icon-center {
+          margin-bottom: 18px;
+        }
       }
 
       .icon-center {
+        flex: none;
+        height: 32px;
         padding: 0 8px;
         display: flex;
-        flex-direction: column;
         align-items: center;
         justify-content: center;
         font-size: 16px;

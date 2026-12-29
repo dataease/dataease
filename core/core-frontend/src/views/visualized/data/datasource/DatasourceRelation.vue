@@ -2,6 +2,7 @@
 import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_delete_trash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
+import icon_add_outlined from '@/assets/svg/icon_add_outlined.svg'
 import { computed, h, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus-secondary'
 import { timestampFormatDate } from '@/views/visualized/data/dataset/form/util'
@@ -292,7 +293,7 @@ const fieldLabel = (field: PhysicalField) =>
           <el-option :label="tr('pending')" value="pending" />
         </el-select>
         <div v-if="canManage" class="metadata-actions">
-          <el-button :disabled="saving" :loading="loadingTables" @click="openRelation()">
+          <el-button secondary :disabled="saving" :loading="loadingTables" @click="openRelation()">
             {{ tr('addRelation') }}
           </el-button>
           <DatasourceMetadataAi
@@ -502,20 +503,30 @@ const fieldLabel = (field: PhysicalField) =>
                 :label="fieldLabel(field)"
               />
             </el-select>
-            <el-button
-              link
-              :disabled="relation.conditions.length === 1"
-              @click="relation.conditions.splice(index, 1)"
-              >{{ tr('remove') }}</el-button
-            >
+            <el-tooltip effect="dark" :content="tr('remove')" placement="top">
+              <el-button
+                text
+                :disabled="relation.conditions.length === 1"
+                :aria-label="tr('remove')"
+                @click="relation.conditions.splice(index, 1)"
+                ><template #icon
+                  ><Icon name="icon_delete-trash_outlined"
+                    ><icon_delete_trash_outlined class="svg-icon" /></Icon
+                ></template>
+              </el-button>
+            </el-tooltip>
           </div>
           <el-button
-            link
+            text
             type="primary"
             :disabled="relation.conditions.length >= 100"
             @click="relation.conditions.push({ leftField: '', rightField: '' })"
-            >{{ tr('addCondition') }}</el-button
           >
+            <template #icon>
+              <Icon name="icon_add_outlined"><icon_add_outlined class="svg-icon" /></Icon>
+            </template>
+            {{ tr('addCondition') }}
+          </el-button>
         </el-form-item>
         <el-alert
           v-for="(hint, index) in containmentHints"
@@ -578,11 +589,28 @@ const fieldLabel = (field: PhysicalField) =>
 <style scoped lang="less">
 @import './datasource-metadata.less';
 
-.metadata-toolbar,
-.metadata-condition {
+.metadata-toolbar {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.metadata-condition {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  > span {
+    flex: none;
+    color: var(--N600, #646a73);
+    font-size: 14px;
+    line-height: 22px;
+  }
+
+  :deep(.ed-select) {
+    flex: 1 1 0;
+    min-width: 0;
+  }
 }
 
 .metadata-toolbar {
