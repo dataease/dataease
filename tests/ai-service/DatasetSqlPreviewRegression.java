@@ -99,6 +99,7 @@ final class DatasetSqlPreviewRegression {
         var request = new DatasourceRequest();
         request.setDsList(Map.of(11L, source));
         request.setIsCross(true);
+        request.setQuery(CROSS_DRAFT);
         request.setRetainSqlFailureCause(true);
         try (var rows = new SimpleResultSet() {
             @Override public boolean next() throws SQLException {

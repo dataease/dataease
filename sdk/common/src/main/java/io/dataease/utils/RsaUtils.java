@@ -292,46 +292,4 @@ public class RsaUtils {
         return RandomStringUtils.randomAlphanumeric(16);
     }
 
-    private static final String ALGORITHM = "AES";
-
-    public static String symmetricEncrypt(String data) {
-        try {
-            byte[] iv = new byte[16];
-            new SecureRandom().nextBytes(iv);
-            IvParameterSpec ivParameterSpec = new IvParameterSpec(iv);
-            Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
-            SecretKeySpec secretKeySpec = new SecretKeySpec(staticAesKey.getBytes(StandardCharsets.UTF_8), ALGORITHM);
-            cipher.init(Cipher.ENCRYPT_MODE, secretKeySpec, ivParameterSpec);
-            byte[] ciphertext = cipher.doFinal(data.getBytes("UTF-8"));
-
-            byte[] ivAndCipher = new byte[iv.length + ciphertext.length];
-            System.arraycopy(iv, 0, ivAndCipher, 0, iv.length);
-            System.arraycopy(ciphertext, 0, ivAndCipher, iv.length, ciphertext.length);
-
-            return Base64.getEncoder().encodeToString(ivAndCipher);
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
-    }
-
-    public static String symmetricDecrypt(String data) {
-        try {
-            byte[] decoded = Base64.getDecoder().decode(data);
-
-            byte[] ivBytes = new byte[16];
-            System.arraycopy(decoded, 0, ivBytes, 0, 16);
-            IvParameterSpec ivParameterSpec = new IvParameterSpec(ivBytes);
-
-            byte[] ciphertext = new byte[decoded.length - 16];
-            System.arraycopy(decoded, 16, ciphertext, 0, ciphertext.length);
-
-            SecretKeySpec secretKeySpec = new SecretKeySpec(staticAesKey.getBytes(StandardCharsets.UTF_8), ALGORITHM);
-            Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
-            cipher.init(Cipher.DECRYPT_MODE, secretKeySpec, ivParameterSpec);
-            byte[] decryptedText = cipher.doFinal(ciphertext);
-            return new String(decryptedText, "UTF-8");
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
-    }
 }

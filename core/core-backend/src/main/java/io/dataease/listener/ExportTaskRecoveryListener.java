@@ -4,6 +4,7 @@ import io.dataease.dao.auto.entity.CoreExportTask;
 import io.dataease.datasource.dao.auto.repository.QrtzSchedulerStateRepository;
 import io.dataease.exportCenter.dao.auto.mapper.CoreExportTaskRepository;
 import io.dataease.exportCenter.manage.ExportNodeIdentity;
+import io.dataease.i18n.Translator;
 import io.dataease.qrtz.dao.auto.repo.entity.QrtzSchedulerState;
 import io.dataease.utils.LogUtil;
 import jakarta.annotation.Resource;
@@ -54,6 +55,7 @@ public class ExportTaskRecoveryListener implements ApplicationListener<Applicati
             }
             task.setExportStatus("FAILED");
             task.setExportProgress("0");
+            task.setMsg(Translator.get("i18n_export_interrupted_retry"));
             coreExportTaskRepository.saveAndFlush(task);
             LogUtil.warn("Recovered export task " + task.getId() + " owned by " + owner + ", marked FAILED for manual retry");
         }

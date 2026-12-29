@@ -1,4 +1,5 @@
 package io.dataease.datasource.server;
+
 import io.dataease.exception.ErrorCategory;
 import io.dataease.resource.CoreResourceMoveStore;
 import io.dataease.resource.move.DatasourceDeletePermissionProvider;
@@ -238,7 +239,7 @@ public class DatasourceServer implements DatasourceApi {
         }
         if (!syncImport) {
             dataSourceDTO.setConfiguration(restoreConfiguration(dataSourceDTO.getConfiguration(),
-                    credentialSourceId(dataSourceDTO), dataSourceDTO.getType()));
+                credentialSourceId(dataSourceDTO), dataSourceDTO.getType()));
         }
         DatasourceConfiguration configuration = JsonUtil.parseObject(dataSourceDTO.getConfiguration(), DatasourceConfiguration.class);
         boolean hasRepeat = false;
@@ -358,7 +359,7 @@ public class DatasourceServer implements DatasourceApi {
         Long destinationOrg = resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASOURCE, dataSourceDTO.getPid());
         if (!syncImport && StringUtils.isNotEmpty(dataSourceDTO.getConfiguration())) {
             dataSourceDTO.setConfiguration(restoreConfiguration(dataSourceDTO.getConfiguration(),
-                    credentialSourceId(busiDsRequest), busiDsRequest.getType()));
+                credentialSourceId(busiDsRequest), busiDsRequest.getType()));
         }
         validateSyncSetting(dataSourceDTO.getSyncSetting());
         validateExcelFiles(dataSourceDTO, null);
@@ -373,8 +374,8 @@ public class DatasourceServer implements DatasourceApi {
         dataSourceDTO.setUpdateBy(V3UserUtil.getUid());
 
         if (!dataSourceDTO.getType().equals(DatasourceConfiguration.DatasourceType.Excel.name())
-                && !dataSourceDTO.getType().contains(DatasourceConfiguration.DatasourceType.API.name())
-                && !dataSourceDTO.getType().contains(DatasourceConfiguration.DatasourceType.ExcelRemote.name())) {
+            && !dataSourceDTO.getType().contains(DatasourceConfiguration.DatasourceType.API.name())
+            && !dataSourceDTO.getType().contains(DatasourceConfiguration.DatasourceType.ExcelRemote.name())) {
             checkParams(dataSourceDTO.getConfiguration());
         }
 
@@ -432,7 +433,7 @@ public class DatasourceServer implements DatasourceApi {
         DatasourceDTO sourceData = dataSourceManage.getDs(pk);
         var expectedSource = DatasourceSaveOrchestrator.EditSource.of(sourceData);
         dataSourceDTO.setConfiguration(restoreConfiguration(dataSourceDTO.getConfiguration(),
-                credentialSourceId(busiDsRequest), busiDsRequest.getType()));
+            credentialSourceId(busiDsRequest), busiDsRequest.getType()));
         dataSourceDTO.setPid(sourceData.getPid());
         validateSyncSetting(dataSourceDTO.getSyncSetting());
         normalizeExcelAppendRule(dataSourceDTO, sourceData.getConfiguration());
@@ -469,13 +470,13 @@ public class DatasourceServer implements DatasourceApi {
         String step = "EXECUTE";
         try {
             datasourceSaveOrchestrator.executePlannedEdit(expectedSource, requestDatasource, execution,
-                    dataSourceDTO.getNodeType(), () -> {
-                        dataSourceDTO.setPid(requestDatasource.getPid());
-                        strategyFor(dataSourceDTO.getType()).executeUpdate(dataSourceDTO, sourceData, requestDatasource, execution);
-                        if (dataSourceDTO.getType().equals(DatasourceConfiguration.DatasourceType.Excel.name())) {
-                            ExcelUtils.mergeSheets(requestDatasource, sourceData);
-                        }
-                    });
+                dataSourceDTO.getNodeType(), () -> {
+                    dataSourceDTO.setPid(requestDatasource.getPid());
+                    strategyFor(dataSourceDTO.getType()).executeUpdate(dataSourceDTO, sourceData, requestDatasource, execution);
+                    if (dataSourceDTO.getType().equals(DatasourceConfiguration.DatasourceType.Excel.name())) {
+                        ExcelUtils.mergeSheets(requestDatasource, sourceData);
+                    }
+                });
         } catch (Exception failure) {
             Throwable error = failure;
             boolean updateStatus = false;
@@ -544,7 +545,7 @@ public class DatasourceServer implements DatasourceApi {
         DatasourceDTO dataSourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(dataSourceDTO, busiDsRequest);
         dataSourceDTO.setConfiguration(restoreConfiguration(dataSourceDTO.getConfiguration(),
-                credentialSourceId(busiDsRequest), busiDsRequest.getType()));
+            credentialSourceId(busiDsRequest), busiDsRequest.getType()));
         preCheckDs(dataSourceDTO);
         CoreDatasource coreDatasource = new CoreDatasource();
         BeanUtils.copyBean(coreDatasource, dataSourceDTO);
@@ -561,7 +562,7 @@ public class DatasourceServer implements DatasourceApi {
         DatasourceDTO dataSourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(dataSourceDTO, busiDsRequest);
         dataSourceDTO.setConfiguration(restoreConfiguration(dataSourceDTO.getConfiguration(),
-                credentialSourceId(busiDsRequest), busiDsRequest.getType()));
+            credentialSourceId(busiDsRequest), busiDsRequest.getType()));
         preCheckDs(dataSourceDTO);
         CoreDatasource coreDatasource = new CoreDatasource();
         BeanUtils.copyBean(coreDatasource, dataSourceDTO);
@@ -716,7 +717,7 @@ public class DatasourceServer implements DatasourceApi {
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     @DeLog(id = "#p0.id", ot = LogOT.DELETE, st = LogST.DATASOURCE)
     @Override
-    public void delete(ResourceDeleteRequest request) throws DEException {
+    public void deleteDs(ResourceDeleteRequest request) throws DEException {
         Long id = request.getId();
         if (id == null || id <= 0) throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         boolean organizationRoot = Boolean.TRUE.equals(request.getRootOrgNode());
@@ -743,13 +744,13 @@ public class DatasourceServer implements DatasourceApi {
     private void deleteAuthorizedDatasources(List<DatasourceDeletePermissionProvider.Node> scope) {
         var source = scope.getFirst();
         var virtualRoots = scope.stream().filter(DatasourceDeletePermissionProvider.Node::organizationRoot)
-                .map(DatasourceDeletePermissionProvider.Node::id).toList();
+            .map(DatasourceDeletePermissionProvider.Node::id).toList();
         for (int start = 0; start < virtualRoots.size(); start += 500) {
             if (coreDatasourceRepository.findAllById(virtualRoots.subList(start, Math.min(start + 500, virtualRoots.size())))
-                    .iterator().hasNext()) throw deleteScopeConflict();
+                .iterator().hasNext()) throw deleteScopeConflict();
         }
         CoreDatasource root = source.organizationRoot() ? null
-                : coreDatasourceRepository.findById(source.id()).orElseThrow(DatasourceServer::deleteScopeConflict);
+            : coreDatasourceRepository.findById(source.id()).orElseThrow(DatasourceServer::deleteScopeConflict);
         var business = datasourceDeleteTree(root, virtualRoots);
         if (business.size() != scope.size() - virtualRoots.size()) throw deleteScopeConflict();
         for (var node : scope) {
@@ -848,7 +849,7 @@ public class DatasourceServer implements DatasourceApi {
         BeanUtils.copyBean(datasourceDTO, coreDatasource);
         datasourceDTO.setConfiguration(configuration);
         if (coreDatasource.getType().equals(DatasourceConfiguration.DatasourceType.Excel.name())
-                || coreDatasource.getType().equals(DatasourceConfiguration.DatasourceType.ExcelRemote.name())) {
+            || coreDatasource.getType().equals(DatasourceConfiguration.DatasourceType.ExcelRemote.name())) {
             DatasourceRequest datasourceRequest = new DatasourceRequest();
             datasourceRequest.setDatasource(datasourceDTO);
             List<DatasetTableDTO> tables = ExcelUtils.getTables(datasourceRequest);
@@ -1043,13 +1044,13 @@ public class DatasourceServer implements DatasourceApi {
         CoreDatasourceTask coreDatasourceTask = datasourceTaskServer.selectByDSId(datasourceId);
         CoreDatasource coreDatasource = dataSourceManage.getCoreDatasource(datasourceId);
         String updateTypeStr = StringUtils.defaultIfBlank(coreDatasourceTask.getUpdateType(),
-                DatasourceServer.UpdateType.add_scope.name());
+            DatasourceServer.UpdateType.add_scope.name());
         DatasourceServer.UpdateType updateType = DatasourceServer.UpdateType.valueOf(updateTypeStr);
         boolean force = Boolean.parseBoolean(req.get("force"));
         if (coreDatasource.getType().equalsIgnoreCase("ExcelRemote")) {
             ExcelConfiguration config = JsonUtil.parseObject(coreDatasource.getConfiguration(), ExcelConfiguration.class);
             if (DatasourceServer.UpdateType.add_scope.equals(updateType)
-                    && config != null && StringUtils.isNotBlank(config.getExcelAppendRule())) {
+                && config != null && StringUtils.isNotBlank(config.getExcelAppendRule())) {
                 datasourceSyncManage.appendRemoteExcelScheduled(null, coreDatasource, config, MANUAL.toString(), force);
             } else {
                 datasourceSyncManage.extractedExcelData(null, coreDatasource, updateType, MANUAL.toString());
@@ -1062,9 +1063,9 @@ public class DatasourceServer implements DatasourceApi {
 
     private void checkSyncDatasourcePermission(Long datasourceId) {
         if (datasourceId == null || datasourceId <= 0
-                || V3UserUtil.getUid() == null || V3UserUtil.getLink() != null
-                || !corePermissionManage.checkAuth(
-                        new BusiPerCheckDTO(datasourceId, BusiResourceEnum.DATASOURCE, AuthEnum.MANAGE))) {
+            || V3UserUtil.getUid() == null || V3UserUtil.getLink() != null
+            || !corePermissionManage.checkAuth(
+            new BusiPerCheckDTO(datasourceId, BusiResourceEnum.DATASOURCE, AuthEnum.MANAGE))) {
             throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
         }
     }
@@ -1115,6 +1116,15 @@ public class DatasourceServer implements DatasourceApi {
                 }
             }
         }
+        if (coreDatasource != null) {
+            boolean allDataEmpty = excelFileData.getSheets().stream().allMatch(sheet ->
+                sheet != null && (sheet.getData() == null || CollectionUtils.isEmpty(sheet.getData()))
+            );
+            if (allDataEmpty) {
+                DEException.throwException(Translator.get("i18n_excel_empty_file_append"));
+            }
+        }
+
         return excelFileData;
     }
 
@@ -1125,14 +1135,14 @@ public class DatasourceServer implements DatasourceApi {
         checkLoadRemoteFilePermission(remoteExcelRequest);
         try {
             remoteExcelRequest.setUserName(new String(Base64.getDecoder().decode(
-                    java.util.Objects.toString(remoteExcelRequest.getUserName(), "")), java.nio.charset.StandardCharsets.UTF_8));
+                java.util.Objects.toString(remoteExcelRequest.getUserName(), "")), java.nio.charset.StandardCharsets.UTF_8));
             remoteExcelRequest.setPasswd(new String(Base64.getDecoder().decode(
-                    java.util.Objects.toString(remoteExcelRequest.getPasswd(), "")), java.nio.charset.StandardCharsets.UTF_8));
+                java.util.Objects.toString(remoteExcelRequest.getPasswd(), "")), java.nio.charset.StandardCharsets.UTF_8));
         } catch (IllegalArgumentException e) {
             throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter").causedBy(e);
         }
         String restored = restorePlainConfiguration(JsonUtil.toJSONString(remoteExcelRequest).toString(),
-                remoteExcelRequest.getDatasourceId(), "ExcelRemote");
+            remoteExcelRequest.getDatasourceId(), "ExcelRemote");
         RemoteExcelRequest resolved = JsonUtil.parseObject(restored, RemoteExcelRequest.class);
         remoteExcelRequest.setPasswd(resolved.getPasswd());
         remoteExcelRequest.setUrl(resolved.getUrl());
@@ -1165,7 +1175,7 @@ public class DatasourceServer implements DatasourceApi {
             return;
         }
         if (!corePermissionManage.checkAuth(
-                new BusiPerCheckDTO(datasourceId, BusiResourceEnum.DATASOURCE, AuthEnum.MANAGE))) {
+            new BusiPerCheckDTO(datasourceId, BusiResourceEnum.DATASOURCE, AuthEnum.MANAGE))) {
             throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
         }
     }
@@ -1181,7 +1191,7 @@ public class DatasourceServer implements DatasourceApi {
             return;
         }
         if (!corePermissionManage.checkAuth(
-                new BusiPerCheckDTO(datasourceId, BusiResourceEnum.DATASOURCE, AuthEnum.MANAGE))) {
+            new BusiPerCheckDTO(datasourceId, BusiResourceEnum.DATASOURCE, AuthEnum.MANAGE))) {
             throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
         }
     }
@@ -1192,13 +1202,13 @@ public class DatasourceServer implements DatasourceApi {
         }
         CoreDatasource ds = dataSourceManage.getCoreDatasource(request.getDatasourceId());
         if (ds == null || (!DatasourceConfiguration.DatasourceType.Excel.name().equals(ds.getType())
-                && !DatasourceConfiguration.DatasourceType.ExcelRemote.name().equals(ds.getType()))) {
+            && !DatasourceConfiguration.DatasourceType.ExcelRemote.name().equals(ds.getType()))) {
             throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
         String fileKey = request.getFileKey();
         String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
         ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName,
-                StringUtils.defaultIfBlank(request.getFileName(), fileName));
+            StringUtils.defaultIfBlank(request.getFileName(), fileName));
         DatasourceRequest targetRequest = new DatasourceRequest();
         targetRequest.setDatasource(transDTO(ds));
         List<DatasetTableDTO> targetTables = ExcelUtils.getTables(targetRequest);
@@ -1262,16 +1272,16 @@ public class DatasourceServer implements DatasourceApi {
         }
         preview.setSheetName(sourceSheet.getExcelLabel());
         List<String> sourceColumns = sourceSheet.getFields().stream()
-                .map(TableField::getName).collect(Collectors.toList());
+            .map(TableField::getName).collect(Collectors.toList());
         preview.setSourceColumns(sourceColumns);
         List<String> duplicateColumns = sourceColumns.stream()
-                .collect(Collectors.groupingBy(this::normalizeExcelField, Collectors.counting()))
-                .entrySet().stream().filter(e -> e.getValue() > 1)
-                .map(Map.Entry::getKey).collect(Collectors.toList());
+            .collect(Collectors.groupingBy(this::normalizeExcelField, Collectors.counting()))
+            .entrySet().stream().filter(e -> e.getValue() > 1)
+            .map(Map.Entry::getKey).collect(Collectors.toList());
         preview.setDuplicateColumns(duplicateColumns);
         preview.setEstimatedRows(sourceSheet.getData() == null ? 0 : sourceSheet.getData().size());
         preview.setData(sourceSheet.getData() == null ? new ArrayList<>()
-                : sourceSheet.getData().stream().limit(9).collect(Collectors.toList()));
+            : sourceSheet.getData().stream().limit(9).collect(Collectors.toList()));
         if (!duplicateColumns.isEmpty()) {
             fillMatchedPreview(preview, sourceColumns, target, targetRequest, confirmedMappings);
             preview.setStatus("DUPLICATE_COLUMN");
@@ -1291,20 +1301,20 @@ public class DatasourceServer implements DatasourceApi {
         ExcelSheetAppendPreview preview = new ExcelSheetAppendPreview();
         preview.setSheetName(sourceSheet.getExcelLabel());
         List<String> sourceColumns = sourceSheet.getFields().stream()
-                .map(TableField::getName).collect(Collectors.toList());
+            .map(TableField::getName).collect(Collectors.toList());
         preview.setSourceColumns(sourceColumns);
         List<String> duplicateColumns = sourceColumns.stream()
-                .collect(Collectors.groupingBy(this::normalizeExcelField, Collectors.counting()))
-                .entrySet().stream().filter(e -> e.getValue() > 1)
-                .map(Map.Entry::getKey).collect(Collectors.toList());
+            .collect(Collectors.groupingBy(this::normalizeExcelField, Collectors.counting()))
+            .entrySet().stream().filter(e -> e.getValue() > 1)
+            .map(Map.Entry::getKey).collect(Collectors.toList());
         preview.setDuplicateColumns(duplicateColumns);
         preview.setEstimatedRows(sourceSheet.getData() == null ? 0 : sourceSheet.getData().size());
         preview.setData(sourceSheet.getData() == null ? new ArrayList<>()
-                : sourceSheet.getData().stream().limit(9).collect(Collectors.toList()));
+            : sourceSheet.getData().stream().limit(9).collect(Collectors.toList()));
         DatasetTableDTO matched = null;
         for (DatasetTableDTO target : targetTables) {
             boolean singleCsvTable = fileData.getSheets().size() == 1
-                    && targetTables.size() == 1 && isCsv(sourceSheet.getFileName());
+                && targetTables.size() == 1 && isCsv(sourceSheet.getFileName());
             if (singleCsvTable || excelDataTableName(target.getTableName()).equals(sourceSheet.getTableName())) {
                 matched = target;
                 break;
@@ -1342,10 +1352,10 @@ public class DatasourceServer implements DatasourceApi {
         preview.setTargetSheetName(excelDataTableName(matched.getTableName()));
         targetRequest.setTable(matched.getTableName());
         List<TableField> targetTableFields = ExcelUtils.getTableFields(targetRequest).stream()
-                .filter(TableField::isChecked)
-                .toList();
+            .filter(TableField::isChecked)
+            .toList();
         List<String> targetFields = targetTableFields.stream()
-                .map(TableField::getName).collect(Collectors.toList());
+            .map(TableField::getName).collect(Collectors.toList());
         preview.setTargetFields(targetFields);
         Map<String, String> targetFieldTypes = new HashMap<>();
         for (TableField field : targetTableFields) {
@@ -1353,9 +1363,9 @@ public class DatasourceServer implements DatasourceApi {
         }
         preview.setTargetFieldTypes(targetFieldTypes);
         preview.setPrimaryKeys(targetTableFields.stream()
-                .filter(TableField::isPrimaryKey)
-                .map(TableField::getName)
-                .collect(Collectors.toList()));
+            .filter(TableField::isPrimaryKey)
+            .map(TableField::getName)
+            .collect(Collectors.toList()));
         List<String> missingFields = new ArrayList<>();
         List<String> newColumns = new ArrayList<>();
         List<ExcelFieldMapping> mappings = new ArrayList<>();
@@ -1374,13 +1384,13 @@ public class DatasourceServer implements DatasourceApi {
             String confirmed = confirmedByTarget.get(target);
             if (StringUtils.isNotBlank(confirmed)) {
                 source = sourceColumns.stream()
-                        .filter(s -> normalizeExcelField(s).equals(normalizeExcelField(confirmed)))
-                        .findFirst().orElse(null);
+                    .filter(s -> normalizeExcelField(s).equals(normalizeExcelField(confirmed)))
+                    .findFirst().orElse(null);
             }
             if (source == null) {
                 source = sourceColumns.stream()
-                        .filter(s -> normalizeExcelField(s).equals(normalizeExcelField(target)))
-                        .findFirst().orElse(null);
+                    .filter(s -> normalizeExcelField(s).equals(normalizeExcelField(target)))
+                    .findFirst().orElse(null);
             }
             if (source == null) {
                 missingFields.add(target);
@@ -1393,8 +1403,8 @@ public class DatasourceServer implements DatasourceApi {
         }
         for (String source : sourceColumns) {
             boolean known = targetFields.stream()
-                    .anyMatch(t -> normalizeExcelField(t).equals(normalizeExcelField(source)))
-                    || mappings.stream().anyMatch(m -> normalizeExcelField(m.getSourceColumn()).equals(normalizeExcelField(source)));
+                .anyMatch(t -> normalizeExcelField(t).equals(normalizeExcelField(source)))
+                || mappings.stream().anyMatch(m -> normalizeExcelField(m.getSourceColumn()).equals(normalizeExcelField(source)));
             if (!known) {
                 newColumns.add(source);
             }
@@ -1434,7 +1444,7 @@ public class DatasourceServer implements DatasourceApi {
         }
         CoreDatasource ds = dataSourceManage.getCoreDatasource(request.getDatasourceId());
         if (ds == null || (!DatasourceConfiguration.DatasourceType.Excel.name().equals(ds.getType())
-                && !DatasourceConfiguration.DatasourceType.ExcelRemote.name().equals(ds.getType()))) {
+            && !DatasourceConfiguration.DatasourceType.ExcelRemote.name().equals(ds.getType()))) {
             throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
         Long batchId = IDUtils.snowID();
@@ -1443,7 +1453,7 @@ public class DatasourceServer implements DatasourceApi {
                 String fileKey = request.getFileKey();
                 String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
                 ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName,
-                        StringUtils.defaultIfBlank(request.getFileName(), fileName));
+                    StringUtils.defaultIfBlank(request.getFileName(), fileName));
                 datasourceSyncManage.appendUploadedExcel(ds, fileData, request, MANUAL.toString(), false);
             } catch (IllegalStateException e) {
                 LogUtil.error("async append failed: " + e.getMessage(), e);
@@ -1465,13 +1475,13 @@ public class DatasourceServer implements DatasourceApi {
         }
         CoreDatasource ds = dataSourceManage.getCoreDatasource(request.getDatasourceId());
         if (ds == null || (!DatasourceConfiguration.DatasourceType.Excel.name().equals(ds.getType())
-                && !DatasourceConfiguration.DatasourceType.ExcelRemote.name().equals(ds.getType()))) {
+            && !DatasourceConfiguration.DatasourceType.ExcelRemote.name().equals(ds.getType()))) {
             throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
         String fileKey = request.getFileKey();
         String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
         ExcelFileData fileData = new ExcelUtils().parseSavedExcel(fileKey, fileName,
-                StringUtils.defaultIfBlank(request.getFileName(), fileName));
+            StringUtils.defaultIfBlank(request.getFileName(), fileName));
         try {
             ExcelAppendBatchResult batch = datasourceSyncManage.appendUploadedExcel(
                 ds, fileData, request, MANUAL.toString(), true);
@@ -1500,8 +1510,8 @@ public class DatasourceServer implements DatasourceApi {
         String fileName = StringUtils.substringAfterLast(fileKey.replace('\\', '/'), '/');
         String originalFileName = StringUtils.defaultIfBlank(request.getFileName(), fileName);
         if (StringUtils.isBlank(request.getFileName()) && request.getSheets() != null
-                && !request.getSheets().isEmpty()
-                && StringUtils.isNotBlank(request.getSheets().get(0).getSheetName())) {
+            && !request.getSheets().isEmpty()
+            && StringUtils.isNotBlank(request.getSheets().get(0).getSheetName())) {
             // CSV 的 excelLabel 来自文件名；重读时若没有原文件名，使用选中表名作为稳定标识。
             originalFileName = request.getSheets().get(0).getSheetName();
         }
@@ -1511,7 +1521,7 @@ public class DatasourceServer implements DatasourceApi {
             for (ExcelSheetAppendResult sheet : batch.getSheets()) {
                 if (sheet.getErrors() != null && sheet.getErrors().size() > APPEND_VALIDATE_MAX_ERRORS_PER_SHEET) {
                     sheet.setErrors(new ArrayList<>(
-                            sheet.getErrors().subList(0, APPEND_VALIDATE_MAX_ERRORS_PER_SHEET)));
+                        sheet.getErrors().subList(0, APPEND_VALIDATE_MAX_ERRORS_PER_SHEET)));
                 }
             }
         }
@@ -1531,7 +1541,7 @@ public class DatasourceServer implements DatasourceApi {
                 if (sheet.getErrors() == null) continue;
                 for (ExcelAppendError error : sheet.getErrors()) {
                     writer.println(csvCell(sheet.getSheetName()) + "," + error.getRowNumber() + ","
-                            + csvCell(error.getField()) + "," + csvCell(error.getErrorType()) + "," + csvCell(error.getMessage()));
+                        + csvCell(error.getField()) + "," + csvCell(error.getErrorType()) + "," + csvCell(error.getMessage()));
                 }
             }
         }
@@ -1555,7 +1565,7 @@ public class DatasourceServer implements DatasourceApi {
             config = new ExcelConfiguration();
         }
         ExcelAppendRuleSaveRequest existing = StringUtils.isBlank(config.getExcelAppendRule()) ? null
-                : JsonUtil.parseObject(config.getExcelAppendRule(), ExcelAppendRuleSaveRequest.class);
+            : JsonUtil.parseObject(config.getExcelAppendRule(), ExcelAppendRuleSaveRequest.class);
         int existingVersion = existing == null || existing.getVersion() == null ? 0 : existing.getVersion();
         int requestVersion = request.getVersion() == null ? 0 : request.getVersion();
         if (existing != null && requestVersion < existingVersion) {
@@ -1607,7 +1617,7 @@ public class DatasourceServer implements DatasourceApi {
                 for (DatasetTableDTO datasetTableDTO : datasetTableDTOS) {
                     // CSV has no sheet name; match a unique target by fields rather than filename.
                     boolean singleCsvTable = excelFileData.getSheets().size() == 1
-                            && datasetTableDTOS.size() == 1 && isCsv(sheet.getFileName());
+                        && datasetTableDTOS.size() == 1 && isCsv(sheet.getFileName());
                     if (singleCsvTable || excelDataTableName(datasetTableDTO.getTableName()).equals(sheet.getTableName())) {
                         List<TableField> newTableFields = sheet.getFields();
                         datasourceRequest.setTable(datasetTableDTO.getTableName());
@@ -1690,7 +1700,7 @@ public class DatasourceServer implements DatasourceApi {
         if (sourceId != null && !sourceId.isBlank() && !"0".equals(sourceId)) {
             Long id = Long.valueOf(sourceId);
             if (V3UserUtil.getLink() != null || !corePermissionManage.checkAuth(
-                    new BusiPerCheckDTO(id, BusiResourceEnum.DATASOURCE, AuthEnum.MANAGE))) {
+                new BusiPerCheckDTO(id, BusiResourceEnum.DATASOURCE, AuthEnum.MANAGE))) {
                 throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
             }
             DatasourceDTO stored = dataSourceManage.getDs(id);
@@ -1735,11 +1745,11 @@ public class DatasourceServer implements DatasourceApi {
 
     private ApiDefinition restoreApiDefinition(ApiDefinition requested, List<ApiDefinition> originals) {
         List<ApiDefinition> matches = originals.stream().filter(item ->
-                Objects.equals(item.getSerialNumber(), requested.getSerialNumber())
-                        && Objects.equals(item.getName(), requested.getName())).toList();
+            Objects.equals(item.getSerialNumber(), requested.getSerialNumber())
+                && Objects.equals(item.getName(), requested.getName())).toList();
         String stored = matches.size() == 1 ? JsonUtil.toJSONString(matches.getFirst()).toString() : null;
         return JsonUtil.parseObject(ConfigurationCredentials.restore(
-                JsonUtil.toJSONString(requested).toString(), stored), ApiDefinition.class);
+            JsonUtil.toJSONString(requested).toString(), stored), ApiDefinition.class);
     }
 
     private Map<String, Object> buildAccessTokenResult(String json) {
@@ -1763,7 +1773,9 @@ public class DatasourceServer implements DatasourceApi {
     @Resource
     private CorePermissionManage corePermissionManage;
 
-    /** Use the same representation for form output and credential-preservation checks. */
+    /**
+     * Use the same representation for form output and credential-preservation checks.
+     */
     private String configurationForEdit(String type, String configuration) {
         Configuration editable = switch (type) {
             case "mysql" -> JsonUtil.parseObject(configuration, Mysql.class);
@@ -1785,17 +1797,19 @@ public class DatasourceServer implements DatasourceApi {
         return request.getId() != null && request.getId() > 0 ? request.getId() : null;
     }
 
-    /** Only this explicit import path may copy a separately authorized sync target's credentials. */
+    /**
+     * Only this explicit import path may copy a separately authorized sync target's credentials.
+     */
     private BusiDsRequest syncImportRequest(BusiDsRequest request) {
         if (StringUtils.isBlank(request.getSyncSourceId()) || request.getId() != null
-                || request.getCopySourceId() != null || request.getType() != null
-                || request.getConfiguration() != null || request.getApiConfigurationStr() != null
-                || request.getParamsStr() != null || request.getSyncSetting() != null
-                || request.getPid() == null || request.getPid() < 0) {
+            || request.getCopySourceId() != null || request.getType() != null
+            || request.getConfiguration() != null || request.getApiConfigurationStr() != null
+            || request.getParamsStr() != null || request.getSyncSetting() != null
+            || request.getPid() == null || request.getPid() < 0) {
             throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
         if (V3UserUtil.getUid() == null || V3UserUtil.getLink() != null
-                || !LicenseUtil.licenseValid() || syncDatasourceImportProvider == null) {
+            || !LicenseUtil.licenseValid() || syncDatasourceImportProvider == null) {
             throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
         }
         // Use the current organization's directory tree, including the root's own permission.
@@ -1809,7 +1823,7 @@ public class DatasourceServer implements DatasourceApi {
         }
         var source = syncDatasourceImportProvider.loadAuthorized(request.getSyncSourceId());
         if (source == null || StringUtils.isBlank(source.getType())
-                || StringUtils.isBlank(source.getConfiguration())) {
+            || StringUtils.isBlank(source.getConfiguration())) {
             throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
         }
         // Do not copy client connection fields or metadata into this server-built request.
@@ -1825,9 +1839,9 @@ public class DatasourceServer implements DatasourceApi {
     private boolean writableImportDirectory(List<BusiNodeVO> nodes, Long pid) {
         if (nodes == null) return false;
         return nodes.stream().filter(Objects::nonNull).anyMatch(node ->
-                (Objects.equals(node.getId(), pid) && Boolean.FALSE.equals(node.getLeaf())
-                        && node.getWeight() != null && node.getWeight() >= AuthEnum.MANAGE.getWeight())
-                        || writableImportDirectory(node.getChildren(), pid));
+            (Objects.equals(node.getId(), pid) && Boolean.FALSE.equals(node.getLeaf())
+                && node.getWeight() != null && node.getWeight() >= AuthEnum.MANAGE.getWeight())
+                || writableImportDirectory(node.getChildren(), pid));
     }
 
     private String restoreConfiguration(String encoded, Long id, String type) {
@@ -1838,14 +1852,14 @@ public class DatasourceServer implements DatasourceApi {
     private String restorePlainConfiguration(String requested, Long id, String type) {
         DatasourceDTO stored = null;
         if ((id == null || id <= 0)
-                && ConfigurationCredentials.containsMask(JsonUtil.parseObject(requested, JsonNode.class))) {
+            && ConfigurationCredentials.containsMask(JsonUtil.parseObject(requested, JsonNode.class))) {
             throw new DEException(ResultCode.PARAM_IS_INVALID.code(), Translator.get("i18n_configuration_credentials_reenter"));
         }
         if (id != null && id > 0) {
             if (V3UserUtil.getLink() != null || !corePermissionManage.checkAuth(
-                    new BusiPerCheckDTO(id, BusiResourceEnum.DATASOURCE, AuthEnum.MANAGE))) {
+                new BusiPerCheckDTO(id, BusiResourceEnum.DATASOURCE, AuthEnum.MANAGE))) {
                 throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(),
-                        ResultCode.PERMISSION_NO_ACCESS.message());
+                    ResultCode.PERMISSION_NO_ACCESS.message());
             }
             stored = dataSourceManage.getDs(id);
             if (stored == null || !Objects.equals(stored.getType(), type)) {
@@ -1853,7 +1867,7 @@ public class DatasourceServer implements DatasourceApi {
             }
         }
         return ConfigurationCredentials.restore(requested, stored == null ? null
-                : configurationForEdit(type, stored.getConfiguration()));
+            : configurationForEdit(type, stored.getConfiguration()));
     }
 
     private void validateSyncSetting(TaskDTO syncSetting) {
@@ -1867,6 +1881,9 @@ public class DatasourceServer implements DatasourceApi {
         if (syncSetting.getEndTime() > 0 && syncSetting.getStartTime() > syncSetting.getEndTime()) {
             throw DEException.of(ErrorCategory.VALIDATION, "i18n_sync_start_after_end");
         }
+        if (CollectionUtils.isEmpty(CronUtils.getNextTriggerTimes(syncSetting.getCron(), syncSetting.getStartTime(), syncSetting.getEndTime(), 5))) {
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_cron_no_future_fire");
+        }
     }
 
     private void validateExcelFiles(DatasourceDTO requested, DatasourceDTO stored) {
@@ -1875,14 +1892,14 @@ public class DatasourceServer implements DatasourceApi {
             DEException.throwException(Translator.get("i18n_excel_file_forbidden"));
         }
         if (stored != null && !corePermissionManage.checkAuth(
-                new BusiPerCheckDTO(stored.getId(), BusiResourceEnum.DATASOURCE, AuthEnum.MANAGE))) {
+            new BusiPerCheckDTO(stored.getId(), BusiResourceEnum.DATASOURCE, AuthEnum.MANAGE))) {
             DEException.throwException(Translator.get("i18n_excel_file_forbidden"));
         }
         try {
             ExcelFileGuard.validateConfiguration(java.nio.file.Path.of(ExcelUtils.getExcelPath()),
-                    requested.getConfiguration(), stored != null && "Excel".equalsIgnoreCase(stored.getType())
-                            ? stored.getConfiguration() : null,
-                    V3UserUtil.getUid().toString());
+                requested.getConfiguration(), stored != null && "Excel".equalsIgnoreCase(stored.getType())
+                    ? stored.getConfiguration() : null,
+                V3UserUtil.getUid().toString());
         } catch (IOException e) {
             DEException.throwException(Translator.get("i18n_excel_file_forbidden"));
         }
@@ -1917,8 +1934,8 @@ public class DatasourceServer implements DatasourceApi {
 
     private boolean isNonJdbcDatasource(String type) {
         return StringUtils.contains(type, DatasourceConfiguration.DatasourceType.API.name())
-                || StringUtils.contains(type, DatasourceConfiguration.DatasourceType.Excel.name())
-                || StringUtils.equals(type, DatasourceConfiguration.DatasourceType.folder.name());
+            || StringUtils.contains(type, DatasourceConfiguration.DatasourceType.Excel.name())
+            || StringUtils.equals(type, DatasourceConfiguration.DatasourceType.folder.name());
     }
 
     /**
@@ -1927,14 +1944,14 @@ public class DatasourceServer implements DatasourceApi {
      */
     private void normalizeExcelAppendRule(DatasourceDTO dto, String storedConfiguration) {
         if (!DatasourceConfiguration.DatasourceType.ExcelRemote.name().equals(dto.getType())
-                || StringUtils.isBlank(dto.getConfiguration())) {
+            || StringUtils.isBlank(dto.getConfiguration())) {
             return;
         }
         try {
             JsonNode root = JsonUtil.parseObject(dto.getConfiguration(), JsonNode.class);
             JsonNode ruleNode = root.get("excelAppendRule");
             if (ruleNode == null || ruleNode.isNull() || !ruleNode.isTextual()
-                    || StringUtils.isBlank(ruleNode.asText())) {
+                || StringUtils.isBlank(ruleNode.asText())) {
                 return;
             }
             ExcelAppendRuleSaveRequest incoming = JsonUtil.parseObject(ruleNode.asText(), ExcelAppendRuleSaveRequest.class);
@@ -2001,7 +2018,7 @@ public class DatasourceServer implements DatasourceApi {
                 }
                 String name = fieldNode.path("name").asText(fieldNode.path("originName").asText(null));
                 fieldObj.put("checked", StringUtils.isNotBlank(name)
-                        && mappedFields.contains(normalizeExcelAppendField(name)));
+                    && mappedFields.contains(normalizeExcelAppendField(name)));
             }
         }
     }
@@ -2086,7 +2103,7 @@ public class DatasourceServer implements DatasourceApi {
             DEException.throwException(Translator.get("i18n_dataset_ds_error") + ",ID:" + id);
         }
         boolean sharedEngineDs = authorizedDs.getType().contains(DatasourceConfiguration.DatasourceType.API.name())
-                || authorizedDs.getType().contains(DatasourceConfiguration.DatasourceType.Excel.name());
+            || authorizedDs.getType().contains(DatasourceConfiguration.DatasourceType.Excel.name());
         if (sharedEngineDs) {
             datasetCacheManage.validateTable(id, tableName);
         }
@@ -2099,8 +2116,8 @@ public class DatasourceServer implements DatasourceApi {
         dsMap.put(datasourceSchemaDTO.getId(), datasourceSchemaDTO);
         DsTypeDTO datasourceType = datasetSQLManage.getDatasourceType(dsMap, datasourceSchemaDTO.getId());
         String schema = StringUtils.isNotEmpty(configuration.getSchema())
-                ? quoteIdentifier(configuration.getSchema(), datasourceType.getPrefix(), datasourceType.getSuffix()) + "."
-                : "";
+            ? quoteIdentifier(configuration.getSchema(), datasourceType.getPrefix(), datasourceType.getSuffix()) + "."
+            : "";
         String quotedTable = quoteIdentifier(tableName, datasourceType.getPrefix(), datasourceType.getSuffix());
         String sql = "SELECT * FROM " + schema + quotedTable;
         Provider provider = ProviderFactory.getProvider(datasourceSchemaDTO.getType());
@@ -2491,7 +2508,7 @@ public class DatasourceServer implements DatasourceApi {
         if (sourceId != null && !sourceId.isBlank() && !"0".equals(sourceId)) {
             Long id = Long.valueOf(sourceId);
             if (V3UserUtil.getLink() != null || !corePermissionManage.checkAuth(
-                    new BusiPerCheckDTO(id, BusiResourceEnum.DATASOURCE, AuthEnum.MANAGE))) {
+                new BusiPerCheckDTO(id, BusiResourceEnum.DATASOURCE, AuthEnum.MANAGE))) {
                 throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
             }
             DatasourceDTO stored = dataSourceManage.getDs(id);
@@ -2552,11 +2569,11 @@ public class DatasourceServer implements DatasourceApi {
 
     private DatasourceWriteStrategy strategyFor(String type) {
         return datasourceWriteStrategies.stream()
-                .filter(strategy -> strategy.supports(type))
-                .findFirst()
-                .orElseGet(() -> {
-                    DEException.throwException("未找到数据源写入策略: " + type);
-                    return null;
-                });
+            .filter(strategy -> strategy.supports(type))
+            .findFirst()
+            .orElseGet(() -> {
+                DEException.throwException("未找到数据源写入策略: " + type);
+                return null;
+            });
     }
 }

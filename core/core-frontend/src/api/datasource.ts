@@ -71,7 +71,7 @@ export const getSchema = (data = {}) => {
 
 export const previewCronNextTimes = (data = {}) => {
   return request.post({ url: '/datasource/cronNextTimes', data }).then(res => {
-    return res?.data || []
+    return res?.data
   })
 }
 
@@ -166,7 +166,7 @@ export const getDsTree = async (data = {}): Promise<IResponse> => {
 }
 
 export const deleteById = (data: { id: number; rootOrgNode?: boolean }) =>
-  request.post({ url: '/datasource/delete', data })
+  request.post({ url: '/datasource/deleteDs', data })
 
 export const getById = (id: number) => request.get({ url: '/datasource/get/' + id })
 

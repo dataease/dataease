@@ -49,7 +49,7 @@ public final class TaskClusterRegression {
         return TaskNode.JSON.readTree(response.body());
     }
     private static String body(String key) throws Exception {
-        return TaskNode.JSON.writeValueAsString(Map.of("submissionKey", key, "capability", "sql.assist", "scene", "sql", "resourceId", "11", "editorId", "cluster", "sql", "select 1", "text", key));
+        return TaskNode.JSON.writeValueAsString(Map.of("submissionKey", key, "capability", "dataset-sql.assist", "scene", "dataset-sql", "resourceId", "11", "editorId", "cluster", "sql", "select 1", "text", key));
     }
     private static String settingsBody(JsonNode current, int running, int queued, int perUser, int wait) throws Exception {
         var value = (com.fasterxml.jackson.databind.node.ObjectNode) current.deepCopy();
@@ -108,7 +108,7 @@ public final class TaskClusterRegression {
         for (String reason : List.of("disabled", "organization_disabled")) {
             boolean organization = "organization_disabled".equals(reason);
             String proxy = organization ? "777" : null;
-            var session = TaskNode.JSON.readTree(call(port, "/ai/conversations", "POST", "{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"disabled-errors\",\"sql\":\"select 1\"}", "1", proxy).body());
+            var session = TaskNode.JSON.readTree(call(port, "/ai/conversations", "POST", "{\"scene\":\"dataset-sql\",\"resourceId\":\"11\",\"editorId\":\"disabled-errors\",\"sql\":\"select 1\"}", "1", proxy).body());
             var task = TaskNode.JSON.readTree(call(port, "/ai/tasks", "POST", body(reason + "-existing"), "1", proxy).body());
             String taskPath = "/ai/tasks/" + task.path("taskId").asText();
             if (organization) call(port, "/ai/org-policies/batch", "POST", "{\"organizations\":[{\"id\":\"777\",\"expectedVersion\":null}],\"mode\":\"DISABLED\"}");
@@ -148,11 +148,11 @@ public final class TaskClusterRegression {
             } else enabled(port, true);
             var terminal = TaskNode.JSON.readTree(call(port, taskPath, "GET", "", "1", proxy).body());
             check("CANCELLED".equals(terminal.path("status").asText()) && reason.equals(terminal.path("errorCode").asText()), "re-enable preserves cancellation safeCode " + reason);
-            var continued = call(port, "/ai/conversations", "POST", TaskNode.JSON.writeValueAsString(Map.of("scene", "sql", "resourceId", "11",
+            var continued = call(port, "/ai/conversations", "POST", TaskNode.JSON.writeValueAsString(Map.of("scene", "dataset-sql", "resourceId", "11",
                     "editorId", "disabled-errors", "sql", "select 1", "previousSessionId", session.path("sessionId").asText())), "1", proxy);
             check(continued.statusCode() == 200, "AI policy changes preserve foreground context after " + reason);
         }
-        var session = call(port, "/ai/conversations", "POST", "{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"model-disabled\",\"sql\":\"select 1\"}");
+        var session = call(port, "/ai/conversations", "POST", "{\"scene\":\"dataset-sql\",\"resourceId\":\"11\",\"editorId\":\"model-disabled\",\"sql\":\"select 1\"}");
         var model = call(port, "/ai/models/42", "GET", "");
         var impact = call(port, "/ai/models/42/impact?action=DISABLE", "GET", "");
         call(port, "/ai/models/42/enabled", "POST", TaskNode.JSON.writeValueAsString(Map.of(
@@ -216,7 +216,7 @@ public final class TaskClusterRegression {
         conflictResponse(port, "/ai/tasks", mutexBody("resource-conflict", "A"), "1", "task_resource_busy", failures);
         call(port, "/ai/tasks/" + queued.path("taskId").asText() + "/cancel", "POST", "");
         node("import-worker", true);
-        var session = call(port, "/ai/conversations", "POST", "{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"cluster\",\"sql\":\"select 1\"}");
+        var session = call(port, "/ai/conversations", "POST", "{\"scene\":\"dataset-sql\",\"resourceId\":\"11\",\"editorId\":\"cluster\",\"sql\":\"select 1\"}");
         var origin = Map.of("sessionId", session.path("sessionId").asText(), "contextVersion", session.path("contextVersion").asText());
         var input = (com.fasterxml.jackson.databind.node.ObjectNode) TaskNode.JSON.readTree(body("import-result")); input.set("origin", TaskNode.JSON.valueToTree(origin));
         var linked = call(port, "/ai/tasks", "POST", TaskNode.JSON.writeValueAsString(input));
@@ -242,7 +242,7 @@ public final class TaskClusterRegression {
     private static void policy(int accepting) throws Exception {
         settings(accepting, 1, 20, 20, 120);
         var policyA = node("policy-a", true); int a = port("policy-a"); node("policy-b", true); int b = port("policy-b");
-        var oldSession = call(a, "/ai/conversations", "POST", "{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"old-policy-editor\",\"sql\":\"select 1\"}");
+        var oldSession = call(a, "/ai/conversations", "POST", "{\"scene\":\"dataset-sql\",\"resourceId\":\"11\",\"editorId\":\"old-policy-editor\",\"sql\":\"select 1\"}");
         var running = call(a, "/ai/tasks", "POST", mutexBody("slow-policy-running", "POLICY"));
         String runningPath = "/ai/tasks/" + running.path("taskId").asText(); awaitSend(b, runningPath, "slow-policy-running");
         var queued = call(b, "/ai/tasks", "POST", mutexBody("policy-queued", "QUEUED"));
@@ -290,8 +290,8 @@ public final class TaskClusterRegression {
         check(Files.exists(output.resolve("tool-started-1")), "actual controlled tool is running before shutdown");
         enabled(b, false); enabled(b, true); Files.createFile(output.resolve("release-tools")); Thread.sleep(500);
         check(sends.get("read-slot-policy") == 1 && "CANCELLED".equals(call(a, toolPath, "GET", "").path("status").asText()), "off during tool prevents next model and final result commit");
-        var scopeA = TaskNode.JSON.readTree(call(a, "/ai/conversations", "POST", "{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"scope-a\",\"sql\":\"select 1\"}", "1", "777").body());
-        var scopeB = TaskNode.JSON.readTree(call(b, "/ai/conversations", "POST", "{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"scope-b\",\"sql\":\"select 1\"}", "1", "888").body());
+        var scopeA = TaskNode.JSON.readTree(call(a, "/ai/conversations", "POST", "{\"scene\":\"dataset-sql\",\"resourceId\":\"11\",\"editorId\":\"scope-a\",\"sql\":\"select 1\"}", "1", "777").body());
+        var scopeB = TaskNode.JSON.readTree(call(b, "/ai/conversations", "POST", "{\"scene\":\"dataset-sql\",\"resourceId\":\"11\",\"editorId\":\"scope-b\",\"sql\":\"select 1\"}", "1", "888").body());
         var scopedTask = TaskNode.JSON.readTree(call(b, "/ai/tasks", "POST", mutexBody("slow-policy-org", "ORG"), "1", "777").body());
         String scopedPath = "/ai/tasks/" + scopedTask.path("taskId").asText();
         for (int i=0; i<300 && !sends.containsKey("slow-policy-org"); i++) Thread.sleep(20);
@@ -914,7 +914,7 @@ public final class TaskClusterRegression {
             Thread.sleep(500);
             check("QUEUED".equals(call(a, "/ai/tasks/" + duringRead.path("taskId").asText(), "GET", "").path("status").asText()) && !sends.containsKey("queued-during-read"),
                     "external data read retains the running task slot between model requests");
-            var frontSession = call(a, "/ai/conversations", "POST", "{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"front-independent\",\"sql\":\"select 1\"}");
+            var frontSession = call(a, "/ai/conversations", "POST", "{\"scene\":\"dataset-sql\",\"resourceId\":\"11\",\"editorId\":\"front-independent\",\"sql\":\"select 1\"}");
             String frontPath = "/ai/conversations/" + frontSession.path("sessionId").asText();
             var front = call(a, frontPath + "/executions", "POST", TaskNode.JSON.writeValueAsString(Map.of("contextVersion", frontSession.path("contextVersion").asText(), "text", "foreground-during-tool-wait")));
             String eventPath = frontPath + "/executions/" + front.path("executionId").asText() + "/events";

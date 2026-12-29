@@ -1,12 +1,11 @@
+import { original, renewed, snapshot } from '@/config/axios/session'
+import { settleFailure } from '@/config/axios/refreshCoordinator'
+import { isRequestError } from '@/config/axios/error'
 import request from '@/config/axios'
 import type { VisualizationOpen, VisualizationRead } from '@/api/aiVisualization'
 import type { AuthoringAnalysis, AuthoringPlan } from '@/api/visualization/authoringTypes'
 import type { SqlOutputEvidence } from '@/api/dataset'
 
-export interface AiConversationResource {
-  id: string
-  name: string
-}
 export interface AiSqlPreview {
   resourceId: string
   isCross: boolean
@@ -71,29 +70,15 @@ export interface AiSuggestionReference {
   executionId: string
   candidateId?: string
 }
-export interface AiConversationAnswer {
-  sessionId: string
-  executionId: string
-  contextVersion: string
-  status: 'COMPLETED'
-  text: string
-}
 const data = <T>(promise: Promise<{ data: T }>) => promise.then(result => result.data)
 export type AiAvailabilityReason = 'disabled' | 'organization_disabled'
 export const getAiAvailability = (signal?: AbortSignal) =>
   data<{ available: boolean; revision?: string | null; reason?: AiAvailabilityReason | null }>(
     request.get({ url: '/ai/availability', signal, handleErrorLocally: true })
   )
-export const getConversationResources = () =>
-  data<AiConversationResource[]>(request.get({ url: '/ai/conversations/resources' }))
 export const openConversation = (
   value: {
-    scene:
-      | 'sql'
-      | 'dataset-sql'
-      | 'dataset-calc-field'
-      | 'visualization-design'
-      | 'visualization-read'
+    scene: 'dataset-sql' | 'dataset-calc-field' | 'visualization-design' | 'visualization-read'
     interpretation?: Omit<VisualizationRead, 'resourceId'>
     visualization?: VisualizationOpen
     datasetId?: string
@@ -124,16 +109,7 @@ export const openConversation = (
       url: '/ai/conversations',
       data: value,
       signal,
-      handleErrorLocally: value.scene !== 'sql'
-    })
-  )
-export const sendConversationTurn = (id: string, contextVersion: string, text: string) =>
-  data<AiConversationAnswer>(
-    request.post({
-      url: `/ai/conversations/${id}/turns`,
-      data: { contextVersion, text },
-      // Admission can wait up to 10 minutes before a two-hour run. Allow time for delivery.
-      timeout: (10 + 120 + 1) * 60_000
+      handleErrorLocally: true
     })
   )
 export const cancelConversationOpening = (openKey: string) =>
@@ -162,7 +138,6 @@ export interface AiConversationExecution extends AiConversationTiming {
   contextVersion: string
   status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'CANCELLED' | 'FAILED'
   deadline: number
-  context?: AiConversationSession
   taskId?: string
   attemptId?: string
   attemptNumber?: number
@@ -176,17 +151,6 @@ export interface AiRecoveryProgress {
   technicalRetries: number
   corrections: number
   reason: string | null
-}
-export const aiRecoveryReasonKey = (reason: string) => {
-  switch (reason) {
-    case 'connection_failed':
-    case 'provider_rate_limit':
-    case 'provider_unavailable':
-    case 'model_correction':
-      return `ai_conversation.recovery_reason_${reason}`
-    default:
-      return 'ai_conversation.recovery_reason_retry'
-  }
 }
 export interface AiConversationTool {
   stepNumber?: number
@@ -304,35 +268,59 @@ export const startConversationExecution = (
       handleErrorLocally: true
     })
   )
-export const invokeSqlAssistance = (value: {
-  scene: 'sql'
-  resourceId: string
-  editorId: string
-  sql: string
-  text: string
-  submissionKey?: string
-}) =>
-  data<AiConversationExecution>(
-    request.post({
-      url: '/ai/conversations/capabilities/sql.assist',
-      data: value,
-      handleErrorLocally: true
-    })
+
+// Only recovery reads can be repeated. Subscription challenges belong to one socket.
+async function recoveryRead<T>(signal: AbortSignal, read: () => Promise<T>) {
+  try {
+    return await read()
+  } catch (error) {
+    if (signal.aborted) throw error
+    const retry = await obsoleteAuthentication(error, signal)
+    signal.throwIfAborted()
+    if (!retry) throw error
+    return read()
+  }
+}
+export async function obsoleteAuthentication(error: unknown, signal: AbortSignal) {
+  if (!isRequestError(error) || signal.aborted) return false
+  const source = original(error.config)
+  const reason =
+    error.response?.headers?.['x-de-error-reason'] || ('category' in error && error.category)
+  const legacy =
+    error.response?.status === 200 && 'code' in error && error.code === 80001 && !reason
+  if (
+    !source?.token ||
+    (!legacy &&
+      (error.response?.status !== 401 ||
+        !(reason === 'UNAUTHENTICATED' || error.response.headers?.['de-gateway-flag'])))
   )
+    return false
+  if ('messageKey' in error && error.messageKey === 'i18n_ai_scope_changed') return false
+  try {
+    await settleFailure(source, undefined, signal)
+    return !signal.aborted && renewed(source, snapshot())
+  } catch {
+    // Preserve the original authentication failure when coordination storage is unavailable.
+    return false
+  }
+}
 export const getConversationEvents = (
   id: string,
   execution: string,
   after: number,
   signal: AbortSignal
 ) =>
-  data<AiConversationEvents>(
-    request.get({
-      url: `/ai/conversations/${id}/executions/${execution}/events`,
-      params: { after },
-      signal,
-      handleErrorLocally: true
-    })
+  recoveryRead(signal, () =>
+    data<AiConversationEvents>(
+      request.get({
+        url: `/ai/conversations/${id}/executions/${execution}/events`,
+        params: { after },
+        signal,
+        handleErrorLocally: true
+      })
+    )
   )
+
 export const getConversationToolDetail = (
   id: string,
   execution: string,
@@ -347,12 +335,14 @@ export const getConversationToolDetail = (
     })
   )
 export const checkEditorSession = (session: AiConversationSession, signal: AbortSignal) =>
-  request.get({
-    url: `/ai/conversations/${session.sessionId}/status`,
-    params: { editorId: session.editorId },
-    signal,
-    handleErrorLocally: true
-  })
+  recoveryRead(signal, () =>
+    request.get({
+      url: `/ai/conversations/${session.sessionId}/status`,
+      params: { editorId: session.editorId },
+      signal,
+      handleErrorLocally: true
+    })
+  )
 
 export const bindEditorSubscription = (
   session: AiConversationSession,

@@ -1,8 +1,13 @@
 package io.dataease.job.schedule;
 
+import io.dataease.commons.utils.CronUtils;
 import io.dataease.license.config.XpackInteract;
 import jakarta.annotation.Resource;
+import org.quartz.CronScheduleBuilder;
+import org.quartz.JobBuilder;
 import org.quartz.JobDataMap;
+import org.quartz.Scheduler;
+import org.quartz.TriggerBuilder;
 import org.quartz.JobKey;
 import org.quartz.SchedulerException;
 import org.quartz.TriggerKey;
@@ -10,6 +15,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.Date;
 import java.util.Map;
+import java.util.Set;
 
 @Component("deXpackDataSyncTaskExecutor")
 public class DeXpackDataSyncTaskExecutor {
@@ -19,6 +25,8 @@ public class DeXpackDataSyncTaskExecutor {
 
     @Resource
     private ScheduleManager scheduleManager;
+    @Resource
+    private Scheduler scheduler;
 
     @XpackInteract(value = "dataSyncTaskExecutor", replace = true)
     public boolean execute(Map<String, Object> taskData) {
@@ -39,6 +47,18 @@ public class DeXpackDataSyncTaskExecutor {
      * @param jobData   任务数据
      */
     public void addOrUpdateSyncTask(String taskId, String cron, Long startTime, Long endTime, Map<String, Object> jobData) {
+        scheduleSyncCron(taskId, cron, startTime, endTime, jobData);
+    }
+
+    /**
+     * 同步任务严格遵守截止时间，返回本次注册的首个触发点
+     */
+    public long scheduleSyncCron(String taskId, String cron, Long startTime, Long endTime, Map<String, Object> jobData) {
+        var times = CronUtils.getNextTriggerTimes(cron, startTime, endTime, 1);
+        if (times.isEmpty()) {
+            removeSyncTask(taskId, false);
+            return -1L;
+        }
         JobKey jobKey = new JobKey(taskId, SYNC_JOB_GROUP);
         TriggerKey triggerKey = new TriggerKey(taskId, SYNC_JOB_GROUP);
 
@@ -49,8 +69,18 @@ public class DeXpackDataSyncTaskExecutor {
         jobDataMap.put("startTime", startTime);
         jobDataMap.put("endTime", endTime);
         jobDataMap.put("executeOnce", Boolean.FALSE);
-        scheduleManager.addOrUpdateCronJob(jobKey, triggerKey, DeXpackDataSyncTaskScheduleJob.class,
-                cron, new Date(startTime), endTime != null ? new Date(endTime) : null, jobDataMap);
+        var job = JobBuilder.newJob(DeXpackDataSyncTaskScheduleJob.class)
+                .withIdentity(jobKey).usingJobData(jobDataMap).build();
+        var trigger = TriggerBuilder.newTrigger().withIdentity(triggerKey).forJob(job)
+                .startAt(new Date(times.getFirst()))
+                .endAt(endTime != null && endTime > 0 ? new Date(endTime) : null)
+                .withSchedule(CronScheduleBuilder.cronSchedule(cron)).build();
+        try {
+            scheduler.scheduleJob(job, Set.of(trigger), true);
+            return times.getFirst();
+        } catch (SchedulerException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /**

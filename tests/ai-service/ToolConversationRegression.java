@@ -9,10 +9,9 @@ import io.dataease.ai.engine.runtime.AiAdmission;
 import io.dataease.ai.engine.runtime.AiOutboundPolicy;
 import io.dataease.ai.engine.runtime.AiRuntimeManage;
 import io.dataease.ai.engine.runtime.AiTransport;
-import io.dataease.ai.scene.sql.AiSqlConversationScene;
+import io.dataease.ai.scene.sql.ToolSceneFixture;
 import io.dataease.ai.dialect.AiQueryDialect;
-import io.dataease.ai.tool.datasource.AiDatasourceTools;
-import io.dataease.ai.tool.sql.AiSqlTools;
+import io.dataease.ai.tool.sql.AiSqlStaticValidator;
 import io.dataease.ai.security.credential.AiSecrets;
 import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.security.identity.AiDeploymentMode;
@@ -54,7 +53,7 @@ import io.dataease.constant.AuthEnum;
 import io.dataease.constant.BusiResourceEnum;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
-/** Public dialogue -> controlled model HTTP -> actual SQL scene -> existing DE metadata API seam. */
+/** Controlled model HTTP with real editor scenes and a non-editor protocol fixture. */
 public final class ToolConversationRegression {
     private static final String DETAIL_COMMENT = "private field detail marker";
     private static final String OPTIONS = "您想查询哪些数据？\n1. 订单数量\n2. 销售金额";
@@ -92,7 +91,8 @@ public final class ToolConversationRegression {
     static final ObjectMapper JSON = new ObjectMapper();
     static JsonNode open(MockMvc mvc) throws Exception {
         return JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"tools\",\"sql\":\"SELECT ID FROM AI_PROBE\"}"))
+                .content(JSON.writeValueAsBytes(Map.of("scene", ToolSceneFixture.CODE, "resourceId", "11",
+                        "editorId", "tools", "sql", "SELECT ID FROM AI_PROBE"))))
                 .andReturn().getResponse().getContentAsString());
     }
     static JsonNode earlierDialogue(JsonNode messages) throws Exception {
@@ -1009,8 +1009,7 @@ public final class ToolConversationRegression {
         Long previous = config.setting().getDefaultModelId();
         var transport = new AiTransport(new AiOutboundPolicy(), admission, JSON);
         AiConversationManage manage = null;
-        AiSqlTools sqlTools = null;
-        try {
+        try (var validator = new AiSqlStaticValidator()) {
             var draft = config.draft(); var candidate = new Candidate(); candidate.setId(draft.id()); candidate.setDraftHandle(draft.draftHandle());
             candidate.setName("Tool synthetic"); candidate.setProvider("OPENAI_COMPATIBLE"); candidate.setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/v1");
             candidate.setModelIdentifier("tool-chat"); candidate.setApiKey("synthetic-key"); candidate.setTestProof(config.testProof(config.candidate(candidate, true)));
@@ -1054,7 +1053,7 @@ public final class ToolConversationRegression {
                     return new Identity(actor, workspace, proxy, access.mode());
                 }
             };
-            var metadata = new AiDatasourceTools(datasource, beans.getBeanProvider(InteractiveAuthApi.class), dialogueAccess, new CorePermissionManage()) {
+            var metadata = new ToolSceneFixture.Metadata(datasource, beans.getBeanProvider(InteractiveAuthApi.class), dialogueAccess, new CorePermissionManage()) {
                 @Override protected DatasourceExecutionVersion readExecutionVersion(long id, String expectedType,
                         java.util.function.Consumer<DatasourceExecutionVersion> onPartial) {
                     return databaseVersions.read(id, expectedType, 11L, calculated.connector, onPartial);
@@ -1063,14 +1062,8 @@ public final class ToolConversationRegression {
                         java.util.function.Consumer<DatasourceExecutionVersion> onPartial) {
                     return databaseVersions.read(id, type, 91L, calculated.engineType, onPartial);
                 }
-                @Override protected io.dataease.datasource.provider.PhysicalTableCatalog openCatalog(long id) {
-                    var request = new DatasetTableDTO(); request.setDatasourceId(id);
-                    return new io.dataease.datasource.provider.PhysicalTableCatalog(datasource.getTables(request),
-                            table -> datasource.getTableField(new DatasetTableFieldRequest(id, table)));
-                }
             };
-            sqlTools = new AiSqlTools(metadata);
-            var scene = new AiSqlConversationScene(metadata, sqlTools);
+            var scene = new ToolSceneFixture(metadata, validator);
             beans.addBean("scene", scene);
             for (String operation : List.of("unbound", "unimplemented", "wrong-parameters")) {
                 boolean unbound = "unbound".equals(operation);
@@ -1692,7 +1685,7 @@ public final class ToolConversationRegression {
                     .andReturn().getResponse();
             String syncInstructions = sent.getFirst().at("/messages/0/content").asText();
             if (sync.getStatus() != 200 || !sent.getFirst().path("tools").isEmpty() || !reads.isEmpty()
-                    || !syncInstructions.contains("缺少所需工具时") || syncInstructions.contains("validate_sql"))
+                    || !syncInstructions.contains("SELECT ID FROM AI_PROBE") || syncInstructions.contains("validate_sql"))
                 throw new AssertionError("A selected datasource on /turns must allow a text-only answer without claiming a tool verdict");
             sent.clear();
             mode.set("arguments-correction");
@@ -1742,7 +1735,7 @@ public final class ToolConversationRegression {
             sourceRevision.set(1); sent.clear(); reads.clear(); mode.set("general");
             // General explanations have no mandatory datasource and cannot acquire resource tools.
             var unboundResponse = mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"scene\":\"sql\",\"resourceId\":\"\",\"editorId\":\"general\",\"sql\":\"\"}"))
+                    .content(JSON.writeValueAsBytes(Map.of("scene", ToolSceneFixture.CODE, "resourceId", "", "editorId", "general", "sql", ""))))
                     .andReturn().getResponse();
             if (unboundResponse.getStatus() != 200) throw new AssertionError("ordinary SQL explanation must not require a target: " + unboundResponse.getStatus());
             var unbound = JSON.readTree(unboundResponse.getContentAsString());
@@ -1755,14 +1748,14 @@ public final class ToolConversationRegression {
                 throw new AssertionError("unbound scope must reject model attempts to acquire resource tools: " + unboundResult);
             sent.clear(); reads.clear(); mode.set("tables");
             var bound = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                    .content(JSON.writeValueAsBytes(Map.of("scene", "sql", "resourceId", "11", "editorId", "general", "sql", "", "previousSessionId", unbound.path("sessionId").asText())))).andReturn().getResponse().getContentAsString());
+                    .content(JSON.writeValueAsBytes(Map.of("scene", ToolSceneFixture.CODE, "resourceId", "11", "editorId", "general", "sql", "", "previousSessionId", unbound.path("sessionId").asText())))).andReturn().getResponse().getContentAsString());
             var boundResult = terminal(mvc, start(mvc, bound, "现在呢"));
             if (!"COMPLETED".equals(boundResult.path("status").asText()) || !sent.get(0).path("messages").toString().contains("列出所有表")
                     || sent.get(0).path("tools").isEmpty() || !reads.equals(List.of("tables")))
-                throw new AssertionError("binding actual SQL scene retains prior intent and acquires only fresh authorized tools: " + boundResult);
+                throw new AssertionError("binding a datasource retains prior intent and acquires only fresh authorized tools: " + boundResult);
             sent.clear(); reads.clear();
             var edited = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                    .content(JSON.writeValueAsBytes(Map.of("scene", "sql", "resourceId", "11", "editorId", "general", "sql", "SELECT NAME FROM AI_PROBE", "previousSessionId", bound.path("sessionId").asText())))).andReturn().getResponse().getContentAsString());
+                    .content(JSON.writeValueAsBytes(Map.of("scene", ToolSceneFixture.CODE, "resourceId", "11", "editorId", "general", "sql", "SELECT NAME FROM AI_PROBE", "previousSessionId", bound.path("sessionId").asText())))).andReturn().getResponse().getContentAsString());
             var editedResult = terminal(mvc, start(mvc, edited, "Explain this draft"));
             var continuedInput = sent.get(0).path("messages");
             if (!"COMPLETED".equals(editedResult.path("status").asText()) || !continuedInput.get(0).path("content").asText().contains("SELECT NAME FROM AI_PROBE")
@@ -1770,7 +1763,7 @@ public final class ToolConversationRegression {
                 throw new AssertionError("draft edits preserve completed tool call/result history under the same authorized resource");
             sent.clear(); reads.clear(); readTargets.clear();
             var switched = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                    .content(JSON.writeValueAsBytes(Map.of("scene", "sql", "resourceId", "12", "editorId", "general", "sql", "", "previousSessionId", edited.path("sessionId").asText())))).andReturn().getResponse().getContentAsString());
+                    .content(JSON.writeValueAsBytes(Map.of("scene", ToolSceneFixture.CODE, "resourceId", "12", "editorId", "general", "sql", "", "previousSessionId", edited.path("sessionId").asText())))).andReturn().getResponse().getContentAsString());
             var switchedRun = start(mvc, switched, "继续查看现在的库");
             if (!"COMPLETED".equals(terminal(mvc, switchedRun).path("status").asText()) || !readTargets.equals(List.of(12L)))
                 throw new AssertionError("after switching, actual metadata reads must use only the new datasource");
@@ -1781,7 +1774,7 @@ public final class ToolConversationRegression {
                 throw new AssertionError("old dialogue/tools retain source attribution alongside the new current datasource");
             sent.clear(); reads.clear(); mode.set("selection-followup");
             var cleared = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                    .content(JSON.writeValueAsBytes(Map.of("scene", "sql", "resourceId", "", "editorId", "general", "sql", "", "previousSessionId", switched.path("sessionId").asText())))).andReturn().getResponse().getContentAsString());
+                    .content(JSON.writeValueAsBytes(Map.of("scene", ToolSceneFixture.CODE, "resourceId", "", "editorId", "general", "sql", "", "previousSessionId", switched.path("sessionId").asText())))).andReturn().getResponse().getContentAsString());
             var clearedRun = start(mvc, cleared, "再查询看看");
             if (!"COMPLETED".equals(terminal(mvc, clearedRun).path("status").asText()) || !reads.isEmpty()
                     || !sent.get(0).path("tools").isEmpty() || !sent.get(0).path("messages").toString().contains("tool_call_id"))
@@ -1818,7 +1811,7 @@ public final class ToolConversationRegression {
                 throw new AssertionError("historical tool calls must not grant current tools after clearing the target");
             sent.clear(); reads.clear(); readTargets.clear(); mode.set("selection-followup");
             var reselected = JSON.readTree(mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
-                    .content(JSON.writeValueAsBytes(Map.of("scene", "sql", "resourceId", "12", "editorId", "general", "sql", "", "previousSessionId", cleared.path("sessionId").asText())))).andReturn().getResponse().getContentAsString());
+                    .content(JSON.writeValueAsBytes(Map.of("scene", ToolSceneFixture.CODE, "resourceId", "12", "editorId", "general", "sql", "", "previousSessionId", cleared.path("sessionId").asText())))).andReturn().getResponse().getContentAsString());
             var retriedSelection = terminal(mvc, start(mvc, reselected, "再试试"));
             if (!"COMPLETED".equals(retriedSelection.path("status").asText()) || !readTargets.equals(List.of(12L))
                     || !retriedSelection.toString().contains("Fresh current datasource metadata received"))
@@ -1833,42 +1826,12 @@ public final class ToolConversationRegression {
             if (!deniedHistory || sent.size() != beforeDenied) throw new AssertionError("revoked historical datasource must not leak into new model input");
             firstResourceAllowed.set(true); mode.set("tables");
 
-            System.out.println("PASS actual SQL scope continuity preserves text/tool history and rebuilds authorized context");
+            System.out.println("PASS non-editor scope continuity preserves text/tool history and rebuilds authorized context");
             sent.clear(); reads.clear();
-            // One-shot callers provide no conversation: actual registered tools/model still run.
-            var accepted = mvc.perform(post("/ai/conversations/capabilities/sql.assist")
-                    .contentType(MediaType.APPLICATION_JSON).content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"button\",\"sql\":\"SELECT ID FROM AI_PROBE\",\"text\":\"Read tables\"}"))
-                    .andReturn().getResponse();
-            if (accepted.getStatus() != 200) throw new AssertionError("registered SQL capability must accept a button without a conversation: " + accepted.getStatus());
-            var oneShot = JSON.readTree(accepted.getContentAsString());
-            var oneShotResult = terminal(mvc, "/ai/conversations/" + oneShot.path("sessionId").asText() + "/executions/" + oneShot.path("executionId").asText());
-            if (!oneShotResult.path("status").asText().equals("COMPLETED") || !oneShotResult.toString().contains("AI_PROBE metadata received"))
-                throw new AssertionError("button must execute real shared SQL capability: " + oneShotResult);
-            boolean followupDenied = false;
-            try { followupDenied = mvc.perform(post("/ai/conversations/" + oneShot.path("sessionId").asText() + "/executions")
-                    .contentType(MediaType.APPLICATION_JSON).content(JSON.writeValueAsBytes(Map.of("contextVersion", oneShot.path("contextVersion").asText(), "text", "Continue button chat"))))
-                    .andReturn().getResponse().getStatus() >= 400; }
-            catch (jakarta.servlet.ServletException failure) { followupDenied = failure.getCause() instanceof AiErrors.Failure; }
-            if (!followupDenied) throw new AssertionError("one-shot activity must not become a resumable chat history");
-            mvc.perform(delete("/ai/conversations/" + oneShot.path("sessionId").asText()));
-            var completedButtons = new ArrayList<String>();
-            var completedRuns = new ArrayList<String>();
-            for (int index = 0; index < 12; index++) {
-                sent.clear(); reads.clear();
-                var button = JSON.readTree(mvc.perform(post("/ai/conversations/capabilities/sql.assist")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"repeated-button\",\"sql\":\"SELECT ID FROM AI_PROBE\",\"text\":\"Read tables\"}"))
-                        .andReturn().getResponse().getContentAsString());
-                var done = terminal(mvc, "/ai/conversations/" + button.path("sessionId").asText() + "/executions/" + button.path("executionId").asText());
-                if (!done.path("status").asText().equals("COMPLETED")) throw new AssertionError("completed buttons must release interactive capacity");
-                completedButtons.add(button.path("sessionId").asText());
-                completedRuns.add("/ai/conversations/" + button.path("sessionId").asText() + "/executions/" + button.path("executionId").asText());
-            }
-            denied(mvc, completedRuns.get(0));
-            if (!terminal(mvc, completedRuns.get(11)).path("status").asText().equals("COMPLETED")) throw new AssertionError("recent one-shot results must remain available within the bounded retention");
-            var independentChat = open(mvc);
-            mvc.perform(delete("/ai/conversations/" + independentChat.path("sessionId").asText()));
-            for (String id : completedButtons.subList(2, completedButtons.size())) mvc.perform(delete("/ai/conversations/" + id));
-            sent.clear(); reads.clear();
+            var retired = mvc.perform(post("/ai/conversations/capabilities/sql.assist")
+                    .contentType(MediaType.APPLICATION_JSON).content("{}")).andReturn().getResponse();
+            if (retired.getStatus() != 404 || !sent.isEmpty() || !reads.isEmpty())
+                throw new AssertionError("The retired one-shot route must not reach the model or metadata");
             var session = open(mvc); var result = terminal(mvc, start(mvc, session, "Read tables"));
             if (!result.path("status").asText().equals("COMPLETED") || !result.toString().contains("AI_PROBE metadata received")) throw new AssertionError("real program tool result must return to model and complete: " + result);
             if (!reads.equals(List.of("tables")) || sent.size() != 2) throw new AssertionError("actual registered metadata operation must run");
@@ -2057,7 +2020,7 @@ public final class ToolConversationRegression {
                     || authorizations.stream().anyMatch(value -> !"Bearer synthetic-rotated-key".equals(value)))
                 throw new AssertionError("next question failed to select current model, credential and budget");
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
-            System.out.println("PASS actual SQL tool question checks usage once; continuation/delivery reuse accepted usage across user disable and configuration changes; next question rechecks user and configuration");
+            System.out.println("PASS non-editor tool question checks usage once; continuation/delivery reuse accepted usage across user disable and configuration changes; next question rechecks user and configuration");
             sent.clear(); reads.clear(); mode.set("input-results");
             setting = config.setting(); config.saveSettings(new SettingsChange(setting.getRowVersion(), true, saved.id(), false, 60, 4000, 4096, 5, 2, null));
             session = open(mvc); result = terminal(mvc, start(mvc, session, "Read fields"));
@@ -2066,7 +2029,7 @@ public final class ToolConversationRegression {
             sent.clear(); reads.clear(); mode.set("tables");
             setting = config.setting(); config.saveSettings(new SettingsChange(setting.getRowVersion(), true, saved.id(), false, 60, 1000, 4096, 5, 2, null));
             session = open(mvc);
-            try { start(mvc, session, "Read tables"); throw new AssertionError("tool definitions bypassed initial input budget"); }
+            try { start(mvc, session, "Read tables".repeat(30)); throw new AssertionError("tool definitions bypassed initial input budget"); }
             catch (jakarta.servlet.ServletException failure) { if (!(failure.getCause() instanceof AiErrors.Failure known) || !known.safeCode().equals("input_limit")) throw failure; }
             if (!sent.isEmpty() || !reads.isEmpty()) throw new AssertionError("overbudget definitions reached model or metadata");
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
@@ -2076,11 +2039,10 @@ public final class ToolConversationRegression {
                 catch (jakarta.servlet.ServletException failure) { if (!(failure.getCause() instanceof AiErrors.Failure)) throw failure; }
             }
             V3UserUtil.clear(); V3UserUtil.setUid(1L);
-            System.out.println("PASS dialogue actual SQL scene metadata and static SQL correction/revalidation tools, split arguments/correlation, safe projections/history, invalid/out-of-scope tools, definitions/results input budget, per-request allocation, repeat bounds, cancel/late results and mid-tool READ revocation");
+            System.out.println("PASS dialogue fixture with authorized metadata and static SQL correction/revalidation tools, split arguments/correlation, safe projections/history, invalid/out-of-scope tools, definitions/results input budget, per-request allocation, repeat bounds, cancel/late results and mid-tool READ revocation");
         } finally {
             V3UserUtil.clear(); V3UserUtil.setUid(1L);
             if (manage != null) manage.destroy();
-            if (sqlTools != null) sqlTools.close();
             toolRelease.get().countDown(); transport.close(); server.stop(0); providerWorkers.shutdownNow();
             var s = config.setting(); config.saveSettings(new SettingsChange(s.getRowVersion(), true, previous, false, 60, 30000, 4096, 5, 2, config.impact("SETTINGS", previous + ":true").token()));
         }

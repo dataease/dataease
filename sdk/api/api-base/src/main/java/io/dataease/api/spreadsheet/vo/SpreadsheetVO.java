@@ -39,6 +39,10 @@ public class SpreadsheetVO implements Serializable {
     @Schema(description = "Univer数据模型JSON")
     private String sheetData;
 
+    @JsonSerialize(using = ToStringSerializer.class)
+    @Schema(implementation = String.class, description = "预览工作簿的发布时间，提交预览导出时原样传回")
+    private Long publishedVersion;
+
     @Schema(description = "当前电子表格版本，后续保存时作为 expectedVersion 提交")
     private Integer version;
 

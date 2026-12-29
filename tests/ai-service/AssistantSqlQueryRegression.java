@@ -14,6 +14,7 @@ import io.dataease.api.dataset.dto.PreviewSqlDTO;
 import io.dataease.dao.auto.entity.CoreDatasource;
 import io.dataease.dataset.manage.DatasetDataManage;
 import io.dataease.dataset.manage.DatasetSQLManage;
+import io.dataease.dataset.manage.DatasetSqlCompiler;
 import io.dataease.datasource.manage.DataSourceManage;
 import io.dataease.datasource.manage.EngineConfigManage;
 import io.dataease.datasource.provider.CalciteProvider;
@@ -120,6 +121,7 @@ public final class AssistantSqlQueryRegression {
         source.setName("Orders");
         source.setConfiguration("{\"dataBase\":\"PUBLIC\",\"schema\":\"PUBLIC\",\"queryTimeout\":7}");
         var data = new DatasetDataManage();
+        ReflectionTestUtils.setField(data, "datasetSqlCompiler", new DatasetSqlCompiler());
         ReflectionTestUtils.setField(data, "dataSourceManage", new DataSourceManage(null) {
             @Override public CoreDatasource getCoreDatasource(Long id) { return source; }
         });

@@ -26,6 +26,7 @@ const props = defineProps<{
   sheet?: InstanceType<typeof UniverSheet> | null
   getEditData?: () => Promise<string>
   publishedData?: string
+  publishedVersion?: string
   disabled?: boolean
   dirty?: boolean
   hideTrigger?: boolean
@@ -146,7 +147,7 @@ watch(visible, async (opened, _, onCleanup) => {
 })
 
 async function submit() {
-  const { resourceId, source, publishedData, getEditData } = props
+  const { resourceId, source, publishedData, publishedVersion, getEditData } = props
   const instance = props.sheet?.getUniverInstance()
   if (
     submitting.value ||
@@ -159,7 +160,7 @@ async function submit() {
     return
   submitting.value = true
   try {
-    // 编辑器沿用保存时的快照清理，发布预览保留原文供服务端校验版本。
+    // 预览原文仍用于收集动态表格的筛选条件，只有缺少发布时间的旧数据才需要上传原文。
     const sheetData = source === 'edit' ? await getEditData?.() : publishedData
     if (!sheetData) throw new Error(t('spreadsheet.load_error'))
     const snapshot = JSON.parse(sheetData)
@@ -167,23 +168,27 @@ async function submit() {
     if (
       !visible.value ||
       props.sheet?.getUniverInstance() !== instance ||
-      props.resourceId !== resourceId
+      props.resourceId !== resourceId ||
+      props.publishedVersion !== publishedVersion
     )
       return
     // 勾选顺序和搜索条件都不影响导出文件中的页签顺序。
     const sheetIds = sheets.value
       .filter(sheet => selectedIds.value.has(sheet.id))
       .map(sheet => sheet.id)
-    await submitSpreadsheetExport(resourceId, {
-      source,
-      sheetData,
+    const options = {
       sheetIds,
       fileName: fileName.value.trim(),
       keepFormat: keepFormat.value,
       conditions,
       locale: localeStore.getCurrentLocale.lang,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
-    })
+    }
+    if (source === 'preview' && publishedVersion != null) {
+      await submitSpreadsheetExport(resourceId, { ...options, source, publishedVersion })
+    } else {
+      await submitSpreadsheetExport(resourceId, { ...options, source, sheetData })
+    }
     visible.value = false
     ElMessage.success(tr('submitted'))
   } catch (error) {

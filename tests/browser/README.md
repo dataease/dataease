@@ -139,6 +139,38 @@ npm --prefix tests/browser test -- --config=playwright.plugin-icon.config.mjs
 
 独立夹具监听 `127.0.0.1:4198`，加载实际 `installDirective` 和 `Icon.vue`，按嵌入入口的共享注册流程挂载 Vue 应用。仅替换无关的交互权限 Store，使用合成 SVG，不连接业务后端。覆盖插件 SVG 显示、更新，以及脚本和事件属性净化。缺少共享净化指令注册时，图标容器为空，显示用例失败。此回归不代表旧插件包的 HMAC 请求兼容性或完整仪表板编辑已验证。
 
+## 多标签页 Token 刷新和助手补读
+
+```sh
+npm --prefix tests/browser test -- --config=playwright.refresh.config.mjs
+```
+
+隔离夹具默认监听 `127.0.0.1:4271`，可用 `DE_REFRESH_PORT` 指定独立端口。同一浏览器上下文中的多个页面运行实际 Axios 拦截器、登录缓存、Pinia、签名模块、ShareProxy 和助手恢复逻辑。合成网关按请求方法和最终路径校验签名，HTTP 业务响应、登录跳转及 STOMP 传输由夹具模拟。普通 HTTP 用例把 refresh-http.test 映射到本机，无需业务账号。
+
+检查每轮刷新次数、业务提交次数、等待请求能否完成或单独取消、旧响应乱序、关闭接管、重新登录、代理变化和存储异常。助手用例检查同一执行按原游标补收、重新订阅和拒绝路径。嵌入用例使用 DIV 宿主的 baseUrl 和凭证设置、同源及跨站 iframe。未连接真实网关、模型或宿主应用，未验证密码输入框、SSO 或新旧版本页面混用。
+
+双页失效用例按顺序返回 401 或未分类的 80001，并模拟共享刷新被拒绝及凭证清理延迟。检查等待页只重置本页状态并跳转一次，主动退出、重新登录和网络故障均不触发补跳。
+
+用 `npm --prefix tests/browser test -- --config=playwright.refresh.config.mjs auth-refresh.spec.mjs --grep "license modes"` 单独检查无许可登录、桌面模式有无历史登录缓存、恢复许可后重新登录，以及刷新成功返回 `exp=0` 时两个页面的保存请求。用例模拟模式接口和凭证有效期，不修改真实许可证，也不启动桌面客户端。
+
+分享用例覆盖标准链接、移动端 PC 分享入口及带分享凭证的预览。移动端进入 PC 分享页面时仍能用普通登录加载用户资料。分享验证和取数不参与普通续签。链接失效后重新加载验证，预览凭证失效时直接拒绝请求，保留普通登录。
+
+嵌入身份和对应插件不参与普通登录续签。用例分别让嵌入页和普通页先发请求，检查两边独立完成，嵌入业务不自动附带普通登录凭证和代理头。DIV 用例通过实际的 `setUser()` 加载不同用户的模拟资料，检查普通登录刷新期间的保存只发送一次、共享用户资料保持不变，以及迟到的资料响应不会覆盖新的嵌入身份。
+
+保留一个 `@known-embedded` 用例，记录基线 `a6a65fe5b5` 和当前实现均存在的行为。嵌入接口返回 HTTP 200 且带未分类业务码 80001 时会清除普通登录。默认执行该用例并用 Playwright `test.fail` 标记已知断言，修复后意外通过会提示移除标记。严格复现可运行以下命令，当前预期有一项失败。
+
+```sh
+STRICT_EMBEDDED=1 npm --prefix tests/browser test -- --config=playwright.refresh.config.mjs --grep @known-embedded
+```
+
+## 第三方登录与退出代理的跨页回归
+
+```sh
+npm --prefix tests/browser test -- --config=playwright.session-callbacks.config.mjs
+```
+
+独立夹具默认监听 `127.0.0.1:4286`，可用 `DE_CALLBACK_PORT` 更换端口。测试运行桌面端和移动端的登录回调组件、退出代理组件、Pinia 和 Axios，模拟签名等待、HTTP 响应、路由与登出。检查另一页重新登录后，旧回调不能清除新会话或恢复旧代理，同时验证当前会话的正常失败处理。无需真实 SSO 账号。
+
 ## 插件 Axios 兼容回归
 
 ```sh

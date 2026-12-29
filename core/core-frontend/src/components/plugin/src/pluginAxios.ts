@@ -1,3 +1,4 @@
+import { assertCurrent, requestProxy, shareBootstrap } from '@/config/axios/session'
 import axios, {
   AxiosHeaders,
   type AxiosAdapter,
@@ -8,7 +9,6 @@ import { configHandler } from '@/config/axios/refresh'
 import { securityConfig } from '@/config/axios/hmac'
 import { useEmbedded } from '@/store/modules/embedded'
 import { useLinkStoreWithOut } from '@/store/modules/link'
-import { useCache } from '@/hooks/web/useCache'
 
 const wrappedAdapters = new WeakSet<AxiosAdapter>()
 const apiPath = import.meta.env.VITE_API_BASEPATH
@@ -67,18 +67,25 @@ const prepareRequest = async (config: InternalAxiosRequestConfig) => {
   if (/^Signature\s/i.test(String(config.headers.get('Authorization') || ''))) {
     config.headers.delete('Authorization')
   }
-  config = await configHandler(config)
-  const embedded = useEmbedded()
-  const link = useLinkStoreWithOut()
-  if (link.getLinkToken) config.headers.set('X-DE-LINK-TOKEN', link.getLinkToken)
-  else if (embedded.token) config.headers.set('X-EMBEDDED-TOKEN', embedded.token)
-  const { wsCache } = useCache()
-  const proxy = wsCache.get('user.proxyInfo')
-  if (proxy?.proxy && proxy?.proxySecret) config.headers.set('X-DE-ADMIN-PROXY', proxy.proxySecret)
+  const embeddedToken = useEmbedded().token
+  const linkToken = useLinkStoreWithOut().getLinkToken
+  const bootstrap = shareBootstrap(config.url)
+  if (linkToken) config.headers.set('X-DE-LINK-TOKEN', linkToken)
+  else if (embeddedToken) config.headers.set('X-EMBEDDED-TOKEN', embeddedToken)
+  else if (!bootstrap) config = await configHandler(config)
+  const proxy = !linkToken && !embeddedToken && !bootstrap && requestProxy(config)
+  if (proxy) config.headers.set('X-DE-ADMIN-PROXY', proxy)
 
   // Bootstrap must target the deployment API, including for absolute request URLs.
   const signatureConfig = { ...config, baseURL: base }
   await securityConfig(signatureConfig, axios.getUri(config))
+  assertCurrent(config)
+  if (
+    embeddedToken !== useEmbedded().token ||
+    linkToken !== useLinkStoreWithOut().getLinkToken ||
+    bootstrap !== shareBootstrap(config.url)
+  )
+    throw new axios.CanceledError('Authentication context changed')
   config.headers = AxiosHeaders.from(signatureConfig.headers)
   return config
 }

@@ -116,6 +116,7 @@ const currentLang = computed(() => localeStore.getCurrentLocale.lang)
 const originResourceTree = shallowRef([])
 const previewWorkbookData = shallowRef<Partial<IWorkbookData>>(createDefaultWorkbookData())
 const publishedSheetData = shallowRef<string>()
+const publishedVersion = ref<string>()
 const previewDataKey = ref(0)
 const previewLoading = ref(false)
 const favorited = ref(false)
@@ -415,6 +416,7 @@ useResizeObserver(manageRootRef, () => {
 const loadSpreadsheetPreview = async (id: number, weight?: number) => {
   const currentPreviewRequestVersion = ++previewRequestVersion
   publishedSheetData.value = undefined
+  publishedVersion.value = undefined
   ++favoriteRequestVersion
   previewLoading.value = true
   favoriteLoading.value = true
@@ -446,6 +448,7 @@ const loadSpreadsheetPreview = async (id: number, weight?: number) => {
         favoriteLoading.value = false
       } else {
         publishedSheetData.value = data.sheetData
+        publishedVersion.value = data.publishedVersion ?? undefined
         void loadFavoriteStatus(data.id, currentPreviewRequestVersion)
       }
       if (spreadsheetRef.value) {
@@ -592,6 +595,7 @@ const resetPreview = async () => {
   previewLoading.value = false
   previewWorkbookData.value = createDefaultWorkbookData()
   publishedSheetData.value = undefined
+  publishedVersion.value = undefined
   spreadsheetListTree.value?.setCurrentKey(null)
 }
 
@@ -1125,6 +1129,7 @@ onBeforeUnmount(() => {
                 :name="selectedNodeInfo.name"
                 :sheet="spreadsheetRef"
                 :published-data="publishedSheetData"
+                :published-version="publishedVersion"
                 :disabled="previewLoading"
               />
               <el-button @click="handleFullscreen">
@@ -1172,6 +1177,7 @@ onBeforeUnmount(() => {
               :name="selectedNodeInfo.name"
               :sheet="spreadsheetRef"
               :published-data="publishedSheetData"
+              :published-version="publishedVersion"
               :disabled="previewLoading"
             />
             <el-button @click="handleFullscreen">

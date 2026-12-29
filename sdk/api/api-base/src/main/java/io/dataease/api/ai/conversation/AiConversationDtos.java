@@ -10,7 +10,7 @@ import jakarta.validation.constraints.Size;
 
 import java.util.Map;
 
-/** 临时开发验收契约：客户端不提供身份、模型配置或历史消息。 */
+/** AI 助手会话契约。身份和模型配置由服务端确定。 */
 public final class AiConversationDtos {
     private AiConversationDtos() { }
     public record Resource(String id, String name) { }
@@ -36,7 +36,7 @@ public final class AiConversationDtos {
     public record SuggestionReference(@NotBlank @Size(max = 100) String sessionId,
                                       @NotBlank @Size(max = 100) String executionId,
                                       @Size(max = 100) String candidateId) { }
-    public record Open(@NotBlank @Pattern(regexp = "sql|dataset-sql|dataset-calc-field|visualization-design|visualization-read") String scene,
+    public record Open(@NotBlank @Pattern(regexp = "dataset-sql|dataset-calc-field|visualization-design|visualization-read") String scene,
                        @Pattern(regexp = "(?:[0-9]{1,20}|" + AiVisualizationDtos.UNSAVED_CANVAS + ")?") String resourceId,
                        @NotBlank @Size(max = 100) String editorId,
                        // Admission checks the 30,000-character limit so lookups can replay the same refusal.
@@ -158,13 +158,6 @@ public final class AiConversationDtos {
         }
         public Turn(String contextVersion, String text, String submissionKey) { this(contextVersion, text, submissionKey, null); }
         public Turn(String contextVersion, String text) { this(contextVersion, text, null); }
-    }
-    public record Invoke(@NotBlank @Pattern(regexp = "sql") String scene,
-                         @Pattern(regexp = "[0-9]{1,20}|") String resourceId,
-                         @NotBlank @Size(max = 100) String editorId,
-                         @Size(max = 30000) String sql,
-                         @NotBlank @Size(max = 30000) String text, @Size(max = 100) String submissionKey) {
-        public Invoke(String scene, String resourceId, String editorId, String sql, String text) { this(scene, resourceId, editorId, sql, text, null); }
     }
     public record Retry(@NotBlank @Size(max = 100) String retryKey, @NotBlank @Size(max = 100) String expectedAttemptId,
                         @Size(max = 64) String subscription) {

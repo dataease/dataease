@@ -1,3 +1,15 @@
+import {
+  assertCurrent,
+  followRevocation,
+  requestProxy,
+  shareBootstrap,
+  sharePage,
+  gatewayMessageKey,
+  original,
+  snapshot,
+  unchanged
+} from './session'
+import { settleFailure, type RefreshAttempt } from './refreshCoordinator'
 import { embeddedErrorMessage } from './embeddedError'
 import axios, {
   AxiosInstance,
@@ -17,7 +29,7 @@ import { useLinkStoreWithOut } from '@/store/modules/link'
 import { config } from './config'
 import { configHandler } from './refresh'
 import { isOauth2LoginRequest } from '@/utils/platformLogin'
-import { isMobile, getLocale, isLink } from '@/utils/utils'
+import { isMobile, getLocale } from '@/utils/utils'
 import { requestLanguageTag } from '@/utils/locale'
 import { onI18nReady } from '@/plugins/vue-i18n/instance'
 import { useI18n } from '@/hooks/web/useI18n'
@@ -77,6 +89,8 @@ export const PATH_URL = embeddedStore.baseUrl ? embeddedStore?.baseUrl + embedde
 export interface AxiosInstanceWithLoading extends AxiosInstance {
   <T = any, R = AxiosResponse<T>, D = any>(
     config: AxiosRequestConfig<D> & {
+      requestEpoch?: string
+      refreshAttempt?: RefreshAttempt
       loading?: boolean
       handleErrorLocally?: boolean | ((error: DataEaseError) => boolean)
       queryRequest?: QueryRequest
@@ -127,9 +141,12 @@ const linkStore = useLinkStoreWithOut()
 let reloadingLink = false
 
 const revalidateLink = (requestConfig: InternalAxiosRequestConfig) => {
-  if (!isLink() || !requestConfig.headers?.['X-DE-LINK-TOKEN']) {
-    return false
-  }
+  const token = AxiosHeaders.from(requestConfig.headers).get('X-DE-LINK-TOKEN')
+  if (!token) return shareBootstrap(requestConfig.url)
+  // ShareProxy already obtained a fresh credential. Let the page show its load error.
+  if (requestConfig.url?.startsWith('/share/visitorPermissions/')) return true
+  // A preview cannot obtain a replacement by reloading the same URL.
+  if (!sharePage() || token !== linkStore.getLinkToken) return true
   // 分享鉴权失效后重新走 proxyInfo，由分享页显示过期、删除或密码变更等状态。
   // 保留当前 URL 和用户登录缓存，并合并并发图表请求触发的刷新。
   if (!reloadingLink) {
@@ -141,8 +158,24 @@ const revalidateLink = (requestConfig: InternalAxiosRequestConfig) => {
 
 // request拦截器
 service.interceptors.request.use(
-  async (c: InternalAxiosRequestConfigWidthLoading<InternalAxiosRequestConfig>) => {
-    let config = configHandler(c)
+  async (
+    c: InternalAxiosRequestConfigWidthLoading<InternalAxiosRequestConfig> & {
+      refreshAttempt?: RefreshAttempt
+    }
+  ) => {
+    // An embedded host can share browser storage with a different DataEase login.
+    const embeddedToken = embeddedStore.token
+    const linkToken = linkStore.getLinkToken
+    const bootstrap = shareBootstrap(c.url)
+    const shared = !!linkToken || c.headers.has('X-DE-LINK-TOKEN') || bootstrap
+    const isolated = shared || !!embeddedToken || c.headers.has('X-EMBEDDED-TOKEN')
+    const attempt = c.refreshAttempt
+    const abandon = () => {
+      attempt?.finish('abandoned')
+      throw new axios.CanceledError('Authentication context changed')
+    }
+    if (attempt && isolated) abandon()
+    let config = isolated ? c : configHandler(c)
     if (config instanceof Promise) {
       config = await config
     }
@@ -173,6 +206,15 @@ service.interceptors.request.use(
 
     await securityConfig(config, service.getUri(config))
     if (
+      embeddedToken !== embeddedStore.token ||
+      linkToken !== linkStore.getLinkToken ||
+      bootstrap !== shareBootstrap(c.url)
+    )
+      abandon()
+    if (attempt) {
+      if (!attempt.valid()) throw new axios.CanceledError('Refresh expired')
+    } else assertCurrent(config)
+    if (
       config.method === 'post' &&
       (config.headers as AxiosRequestHeaders)['Content-Type'] ===
         'application/x-www-form-urlencoded'
@@ -183,15 +225,13 @@ service.interceptors.request.use(
     if (isMobile()) {
       ;(config.headers as AxiosRequestHeaders)['X-DE-MOBILE'] = true
     }
-    if (linkStore.getLinkToken) {
-      ;(config.headers as AxiosRequestHeaders)['X-DE-LINK-TOKEN'] = linkStore.getLinkToken
-    } else if (embeddedStore.token) {
-      ;(config.headers as AxiosRequestHeaders)['X-EMBEDDED-TOKEN'] = embeddedStore.token
+    if (linkToken) {
+      ;(config.headers as AxiosRequestHeaders)['X-DE-LINK-TOKEN'] = linkToken
+    } else if (!shared && embeddedToken) {
+      ;(config.headers as AxiosRequestHeaders)['X-EMBEDDED-TOKEN'] = embeddedToken
     }
-    const storedProxyInfo = wsCache.get('user.proxyInfo')
-    if (storedProxyInfo?.proxy && storedProxyInfo?.proxySecret) {
-      ;(config.headers as AxiosRequestHeaders)['X-DE-ADMIN-PROXY'] = storedProxyInfo.proxySecret
-    }
+    const proxy = !isolated && requestProxy(config)
+    if (proxy) config.headers['X-DE-ADMIN-PROXY'] = proxy
     const locale = getLocale()
     if (locale) {
       ;(config.headers as AxiosRequestHeaders)['Accept-Language'] = requestLanguageTag(locale)
@@ -265,7 +305,24 @@ service.interceptors.response.use(
   }
 )
 
-const rejectBusinessResponse = (
+async function mayInvalidate(
+  config: InternalAxiosRequestConfig & { refreshAttempt?: RefreshAttempt }
+) {
+  const source = original(config)
+  if (!source) return true
+  try {
+    return await settleFailure(source, config.refreshAttempt, config.signal as AbortSignal)
+  } catch {
+    // An unavailable coordinator cannot confirm revocation by a competing request.
+    return false
+  }
+}
+function stillCurrent(config: InternalAxiosRequestConfig) {
+  const source = original(config)
+  return !source || unchanged(source, snapshot())
+}
+
+const rejectBusinessResponse = async (
   response: AxiosResponse & {
     config: InternalAxiosRequestConfig & {
       handleErrorLocally?: boolean | ((error: DataEaseError) => boolean)
@@ -280,7 +337,16 @@ const rejectBusinessResponse = (
     response.data.code === 80001 &&
     !response.data.category &&
     !isOauth2LoginRequest(response.config.url)
-  if (legacySessionFailure && revalidateLink(response.config)) {
+  if (
+    legacySessionFailure &&
+    (revalidateLink(response.config) ||
+      !(await mayInvalidate(response.config)) ||
+      !stillCurrent(response.config))
+  ) {
+    await followRevocation(
+      original(response.config),
+      () => !!response.config.signal?.aborted || !!response.config.cancelToken?.reason
+    )
     return Promise.reject(failure)
   }
   if (
@@ -307,8 +373,8 @@ const rejectBusinessResponse = (
       }
       failure.presented = true
     }
-    if (legacySessionFailure) {
-      clearCache()
+    if (legacySessionFailure && stillCurrent(response.config)) {
+      clearCache(original(response.config))
       let queryRedirectPath = '/workbranch/index'
       if (router.currentRoute.value.fullPath) {
         queryRedirectPath = router.currentRoute.value.fullPath as string
@@ -459,15 +525,23 @@ const rejectHttpResponse = async (error: AxiosErrorWidthLoading<AxiosError<unkno
   }
 
   if (gatewayFailure) {
-    if (revalidateLink(error.config)) {
+    if (
+      revalidateLink(error.config) ||
+      !(await mayInvalidate(error.config)) ||
+      !stillCurrent(error.config)
+    ) {
+      await followRevocation(
+        original(error.config),
+        () => !!error.config.signal?.aborted || !!error.config.cancelToken?.reason
+      )
       return Promise.reject(normalized)
     }
     const userToken = wsCache.get('user.token')
     const inPlatformClient = !!wsCache.get('de-platform-client')
-    clearCache()
+    clearCache(original(error.config))
     if (!(userToken && inPlatformClient)) {
       const flag = header.get('DE-GATEWAY-FLAG') || 'Invalid%20token'
-      localStorage.setItem('DE-GATEWAY-FLAG', flag.toString())
+      sessionStorage.setItem(gatewayMessageKey(), flag.toString())
     }
     let queryRedirectPath = '/workbranch/index'
     if (router.currentRoute.value.fullPath) {

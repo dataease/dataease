@@ -22,6 +22,7 @@ const workbookContainer = ref<HTMLElement>()
 const spreadsheetRef = ref<InstanceType<typeof UniverSheet>>()
 const workbookData = shallowRef<Partial<IWorkbookData>>()
 const publishedSheetData = shallowRef<string>()
+const publishedVersion = ref<string>()
 const spreadsheetName = ref('')
 const loading = ref(true)
 const emptyDescription = ref(t('spreadsheet.no_data'))
@@ -51,6 +52,7 @@ onBeforeMount(async () => {
     }
     workbookData.value = parseSheetData(spreadsheet.sheetData) || undefined
     publishedSheetData.value = spreadsheet.sheetData
+    publishedVersion.value = spreadsheet.publishedVersion ?? undefined
     spreadsheetName.value = spreadsheet.name
   } catch (error) {
     if (disposed) return
@@ -73,6 +75,7 @@ onBeforeMount(async () => {
         :name="spreadsheetName"
         :sheet="spreadsheetRef"
         :published-data="publishedSheetData"
+        :published-version="publishedVersion"
       />
       <div ref="workbookContainer" class="workbook">
         <UniverSheet

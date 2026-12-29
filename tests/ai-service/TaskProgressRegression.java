@@ -11,10 +11,7 @@ import io.dataease.ai.engine.runtime.AiOutboundPolicy;
 import io.dataease.ai.engine.runtime.AiRuntimeManage;
 import io.dataease.ai.engine.runtime.AiTransport;
 import io.dataease.ai.engine.task.AiTaskManage;
-import io.dataease.ai.scene.sql.AiSqlConversationScene;
-import io.dataease.ai.tool.datasource.AiDatasourceTools;
-import io.dataease.ai.tool.sql.AiSqlTools;
-import io.dataease.ai.scene.structure.AiStructureMutexScene;
+import io.dataease.ai.scene.sql.ToolSceneFixture;
 import io.dataease.ai.security.identity.AiDeploymentMode;
 import io.dataease.ai.server.AiAvailabilityServer;
 import io.dataease.ai.server.AiConversationServer;
@@ -829,8 +826,8 @@ public final class TaskProgressRegression {
     }
     private static void verifyTaskRetryAudit(int port, MetadataTaskRegression provider) throws Exception {
         provider.rejectStreaming(true);
-        var accepted = request(port, "/ai/tasks", "POST", Map.of("submissionKey", "ordinary-with-manual-retry", "capability", "sql.assist",
-                "scene", "sql", "resourceId", "", "editorId", "audit-retry", "sql", "", "text", "Explain this SQL"));
+        var accepted = request(port, "/ai/tasks", "POST", Map.of("submissionKey", "ordinary-with-manual-retry", "capability", "dataset-sql.assist",
+                "scene", "dataset-sql", "resourceId", "", "editorId", "audit-retry", "sql", "", "text", "Explain this SQL"));
         String taskId = accepted.path("taskId").asText();
         var first = auditResult(port, taskId, "FAILED");
         provider.rejectStreaming(false);
@@ -883,7 +880,7 @@ public final class TaskProgressRegression {
                 boolean hasResult = false;
                 for (var message : body.path("messages")) if (message.path("role").asText().equals("tool")) hasResult = true;
                 String content;
-                if (tool && !hasResult) content = ToolConversationRegression.call("tables", "list_tables", "{}");
+                if (tool && !hasResult) content = ToolConversationRegression.call("tables", "search_physical_tables", "{\"terms\":\"AI_PROBE\"}");
                 else {
                     StringBuilder packets = new StringBuilder();
                     if (kind.endsWith("burst")) for (int frame = 0; frame < frames; frame++) {
@@ -970,15 +967,15 @@ public final class TaskProgressRegression {
                 if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) throw new AssertionError("metadata I/O holds metadb transaction");
                 return switch (method.getName()) {
                     case "tree" -> { var node = new BusiNodeVO(); node.setId(11L); node.setLeaf(true); node.setName("Probe"); yield List.of(node); }
-                    case "getSimpleDs" -> { var ds = new DatasourceDTO(); ds.setId(11L); ds.setName("Probe"); ds.setType("MySQL"); ds.setUpdateTime(1L); yield ds; }
+                    case "getSimpleDs" -> { var ds = new DatasourceDTO(); ds.setId(11L); ds.setName("Probe"); ds.setType("mysql"); ds.setUpdateTime(1L); yield ds; }
                     case "getTableField" -> { var field = new TableField(); field.setOriginName("ID"); field.setName("ID"); field.setType(metadataChanged.get() ? "VARCHAR" : "BIGINT"); yield List.of(field); }
                     case "getTables" -> { if (!Objects.equals(((DatasetTableDTO) a[0]).getDatasourceId(), 11L)) throw new AssertionError("SQL metadata expanded resource scope"); var table = new DatasetTableDTO(); table.setTableName("AI_PROBE"); table.setName("Probe"); yield List.of(table); }
                     default -> throw new AssertionError("unexpected datasource operation: " + method.getName());
                 };
             });
-            var metadata = new AiDatasourceTools(datasource, beans.getBeanProvider(InteractiveAuthApi.class), access, new CorePermissionManage());
-            var sqlTools = new AiSqlTools(metadata);
-            var scene = new AiSqlConversationScene(metadata, sqlTools); beans.addBean("scene", scene); beans.addBean("mutex", new AiStructureMutexScene(metadata));
+            var metadata = new ToolSceneFixture.Metadata(datasource, beans.getBeanProvider(InteractiveAuthApi.class), access, new CorePermissionManage());
+            var selection = new TaskStructureNodeRegression.SelectedFields(metadata);
+            if (only.equals("mutex")) beans.addBean("selection", selection);
             var repositories = new JpaRepositoryFactory(em); var settings = repositories.getRepository(CoreAiSettingRepository.class);
             var configuration = new AiConfigurationManage(manager);
             org.springframework.test.util.ReflectionTestUtils.setField(configuration, "settings", settings);
@@ -986,6 +983,7 @@ public final class TaskProgressRegression {
             var admission = new AiAdmission("ehcache", "standalone", beans.getBeanProvider(org.springframework.data.redis.connection.RedisConnectionFactory.class), settings, "progress", manager);
             var transport = new AiTransport(new AiOutboundPolicy(), admission, TaskNode.JSON);
             if (metadataTasks != null) metadataTasks.register(beans, access, metadata, em, manager);
+            else beans.addBean("datasetSql", DatasetSqlSemanticRegression.scene(metadata));
             var conversations = new AiConversationManage(beans.getBeanProvider(AiConversationScene.class), beans.getBeanProvider(AiRuntimeManage.class), access); beans.addBean("conversations", conversations);
             var tasks = new AiTaskManage(em, manager, beans.getBeanProvider(AiConversationScene.class), beans.getBeanProvider(AiRuntimeManage.class), access, TaskNode.JSON); beans.addBean("tasks", tasks);
             var audit = new AiAuditManage(em, manager, access, TaskNode.JSON);
@@ -1035,22 +1033,20 @@ public final class TaskProgressRegression {
                     return;
                 }
                 if (only.equals("mutex")) {
-                    var restricted = Map.of("scene", "structure-mutex", "resourceId", "11", "editorId", "fore-bypass", "sql", "{\"selectedTables\":[\"AI_PROBE\"]}", "text", "Explain structures");
-                    for (String route : List.of("/ai/conversations", "/ai/conversations/capabilities/structure-mutex.assist", "/ai/conversations/forged/executions"))
+                    var restricted = Map.of("scene", selection.code(), "resourceId", "11", "editorId", "fore-bypass", "text", "Explain fields");
+                    for (String route : List.of("/ai/conversations", "/ai/conversations/forged/executions"))
                         if (response(port, route, "POST", restricted).statusCode() < 400) throw new AssertionError("restricted business must reject all foreground routes: " + route);
-                    var disguised = Map.of("scene", "sql", "resourceId", "11", "editorId", "fore-bypass", "sql", "", "text", "Explain structures");
-                    if (response(port, "/ai/conversations/capabilities/structure-mutex.assist", "POST", disguised).statusCode() < 400 || sent.get() != 0
-                            || request(port, "/ai/tasks", "GET", null).size() != 0) throw new AssertionError("untrusted capability substitution cannot run a restricted business or create occupancy");
-                    request(port, "/ai/conversations", "POST", Map.of("scene", "sql", "resourceId", "11", "editorId", "ordinary-fore", "sql", ""));
-                    var tables = request(port, "/ai/tasks/resources/11/tables", "GET", null);
-                    if (!tables.toString().equals("[\"AI_PROBE\"]")) throw new AssertionError("controlled scene uses actual authorized canonical table names: " + tables);
-                    var invalidInput = Map.of("submissionKey", "outside-structure", "capability", "structure-mutex.assist", "scene", "structure-mutex", "resourceId", "11", "editorId", "progress", "sql", "", "text", "Explain selected structures", "selectedTables", List.of("ai_probe"));
+                    if (response(port, "/ai/tasks/resources/11/tables", "GET", null).statusCode() != 404
+                            || sent.get() != 0 || !request(port, "/ai/tasks", "GET", null).isEmpty())
+                        throw new AssertionError("The retired table lookup must be absent and rejected requests must leave no active tasks");
+                    request(port, "/ai/conversations", "POST", Map.of("scene", "dataset-sql", "resourceId", "11", "editorId", "ordinary-fore", "sql", ""));
+                    var invalidInput = Map.of("submissionKey", "outside-structure", "capability", selection.capability(), "scene", selection.code(), "resourceId", "11", "editorId", "progress", "sql", "", "text", "Explain selected structures", "selectedTables", List.of("ai_probe"));
                     if (response(port, "/ai/tasks", "POST", invalidInput).statusCode() != 403) throw new AssertionError("case aliases outside actual canonical metadata must be rejected before claiming");
                     currentCase.set("mutex");
-                    var accepted = request(port, "/ai/tasks", "POST", Map.of("submissionKey", "structure", "capability", "structure-mutex.assist", "scene", "structure-mutex", "resourceId", "11", "editorId", "progress", "sql", "", "text", "Explain selected structures", "selectedTables", List.of("AI_PROBE")));
+                    var accepted = request(port, "/ai/tasks", "POST", Map.of("submissionKey", "structure", "capability", selection.capability(), "scene", selection.code(), "resourceId", "11", "editorId", "progress", "sql", "", "text", "Explain selected structures", "selectedTables", List.of("AI_PROBE")));
                     // Change actual fields after acceptance, before dispatch: the old resource snapshot must be rejected.
                     metadataChanged.set(true);
-                    var changedInput = Map.of("submissionKey", "changed-structure", "capability", "structure-mutex.assist", "scene", "structure-mutex", "resourceId", "11", "editorId", "progress", "sql", "", "text", "Explain current structures", "selectedTables", List.of("AI_PROBE"));
+                    var changedInput = Map.of("submissionKey", "changed-structure", "capability", selection.capability(), "scene", selection.code(), "resourceId", "11", "editorId", "progress", "sql", "", "text", "Explain current structures", "selectedTables", List.of("AI_PROBE"));
                     var inaccessibleOwner = response(port, "/ai/tasks", "POST", changedInput);
                     if (inaccessibleOwner.statusCode() != 409 || TaskNode.JSON.readTree(inaccessibleOwner.body()).has("data"))
                         throw new AssertionError("same-owner conflict may locate only a currently authorized task snapshot");
@@ -1077,7 +1073,7 @@ public final class TaskProgressRegression {
                 tasks.start(); DELAY.set(latency);
                 for (String kind : only.equals("all") ? List.of("text-plain", "sql-plain", "text-burst", "sql-burst") : List.of(only)) {
                     currentCase.set(kind); sent.set(0); ended.set(0); long start = System.nanoTime();
-                    var accepted = request(port, "/ai/tasks", "POST", Map.of("submissionKey", kind, "capability", "sql.assist", "scene", "sql", "resourceId", kind.startsWith("sql") ? "11" : "", "editorId", "progress", "sql", "SELECT ID FROM AI_PROBE", "text", "Explain SQL"));
+                    var accepted = request(port, "/ai/tasks", "POST", Map.of("submissionKey", kind, "capability", "dataset-sql.assist", "scene", "dataset-sql", "resourceId", kind.startsWith("sql") ? "11" : "", "editorId", "progress", "sql", "SELECT ID FROM AI_PROBE", "text", "Explain SQL"));
                     String path = "/ai/tasks/" + accepted.path("taskId").asText(); JsonNode terminal = accepted;
                     while (Set.of("QUEUED", "RUNNING").contains(terminal.path("status").asText()) && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 7000) {
                         Thread.sleep(25); terminal = request(port, path, "GET", null);
@@ -1085,10 +1081,21 @@ public final class TaskProgressRegression {
                     long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
                     long afterUpstream = ended.get() == 0 ? -1 : TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - ended.get());
                     String summary = kind + " status=" + terminal.path("status").asText() + " error=" + terminal.path("errorCode").asText() + " elapsed_ms=" + elapsed + " after_upstream_ms=" + afterUpstream + " model_sends=" + sent.get() + " frames=" + (kind.endsWith("burst") ? frames : 0) + " private_chars=" + (kind.endsWith("burst") ? privateChars : 0) + " jdbc_delay_ms=" + latency + " delay_scope=" + delayScope;
-                    if (!"COMPLETED".equals(terminal.path("status").asText()) || afterUpstream < 0 || !terminal.path("result").path("text").asText().equals("Short complete answer")) failures.add(summary);
+                    boolean sql = kind.startsWith("sql");
+                    if (!"COMPLETED".equals(terminal.path("status").asText()) || afterUpstream < 0
+                            || sent.get() != (sql ? 2 : 1) || !terminal.path("result").path("text").asText().equals("Short complete answer")) {
+                        failures.add(summary);
+                    } else if (sql) {
+                        var messages = lastSent.get().path("messages");
+                        var reply = messages.path(messages.size() - 1);
+                        var search = TaskNode.JSON.readTree(reply.path("content").asText());
+                        if (!"tool".equals(reply.path("role").asText()) || !"MATCHED".equals(search.path("status").asText())
+                                || !"AI_PROBE".equals(search.at("/candidates/0/table").asText()))
+                            throw new AssertionError("The dataset SQL continuation must include the authorized table match");
+                    }
                     System.out.println("DIAG task progress " + summary);
                 }
-            } finally { DELAY.set(0); tasks.destroy(); conversations.destroy(); transport.close(); audit.close(); sqlTools.close(); api.stop(0); }
+            } finally { DELAY.set(0); tasks.destroy(); conversations.destroy(); transport.close(); audit.close(); metadata.closeVersionReaders(); api.stop(0); }
             if (!failures.isEmpty()) throw new AssertionError("already-finished legal model output must complete promptly without consuming the 10-second deadline: " + failures);
             System.out.println("PASS task legal private-frame burst completes through public task HTTP/SQL scene/runtime/JPA within five-second policy");
         } finally { upstream.stop(0); providerWorkers.shutdownNow(); V3UserUtil.clear(); CommunityUtils.clear(); }

@@ -156,7 +156,7 @@ public final class AuditRegression {
                     configuration.impact("DISABLE", unused.id().toString()).token()), false);
             var admissionErrors = List.of("key_unavailable", "configuration_unavailable", "policy_blocked", "input_limit");
             AiConversationScene scene = new AiConversationScene() {
-                public String code() { return "sql"; }
+                public String code() { return "visualization-read"; }
                 public List<Resource> resources() { return List.of(new Resource("11", "Synthetic")); }
                 public Context resolve(String id, String sql) { return new Context(id, "Synthetic", "v1", "trusted-context:" + sql); }
                 public void authorize(Context context) {
@@ -324,9 +324,9 @@ public final class AuditRegression {
             for (String code : admissionErrors) {
                 mode.set(code);
                 for (String contract : List.of("2", "1")) {
-                    var denied = mvc.perform(post("/ai/conversations/capabilities/sql.assist").contentType("application/json")
-                            .header("X-DE-Error-Contract", contract).content(json.writeValueAsBytes(Map.of("scene", "sql",
-                                    "resourceId", "11", "editorId", "admission", "sql", "", "text", "Keep this question"))))
+                    var denied = mvc.perform(post("/ai/conversations").contentType("application/json")
+                            .header("X-DE-Error-Contract", contract).content(json.writeValueAsBytes(Map.of("scene", "visualization-read",
+                                    "resourceId", "11", "editorId", "admission", "sql", ""))))
                             .andReturn().getResponse();
                     var error = json.readTree(denied.getContentAsByteArray());
                     if (denied.getStatus() != 500 || error.path("code").asInt() != 500 || sends.get() != 0
@@ -449,8 +449,7 @@ public final class AuditRegression {
                 throw new AssertionError("every repeated native call retains its completed response");
             System.out.println("PASS native SDK same-context repeated model calls retain both actual audit entries");
             mode.set("normal");
-            var response = json.readTree(mvc.perform(post("/ai/conversations/capabilities/sql.assist").contentType("application/json")
-                    .content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"audit-editor\",\"sql\":\"select 1\",\"text\":\"audit-question\"}")).andReturn().getResponse().getContentAsString());
+            var response = invoke(mvc, json, "audit-editor");
             String execution = response.path("executionId").asText();
             var waitingSummary = json.readTree(mvc.perform(get("/ai/audit/" + execution + "/summary")).andReturn().getResponse().getContentAsString());
             if (!"QUEUED".equals(response.path("status").asText()) || !"QUEUED".equals(waitingSummary.path("status").asText())
@@ -473,7 +472,7 @@ public final class AuditRegression {
             if (!evidence.toString().contains("internal-process") || !evidence.toString().contains("audit-question") || !evidence.toString().contains("trusted-context:select 1"))
                 throw new AssertionError("audit keeps actual complete input and vendor output, including process");
             if (evidence.toString().contains("synthetic-audit-secret")) throw new AssertionError("system credential entered audit");
-            if (!"sql:11@v1".equals(evidence.path("resourceReference").asText())) throw new AssertionError("audit preserves actual authorized business resource, not a session lookup key");
+            if (!"visualization-read:11@v1".equals(evidence.path("resourceReference").asText())) throw new AssertionError("audit preserves actual authorized business resource, not a session lookup key");
             if (!evidence.path("taskId").equals(response.path("taskId")) || !evidence.path("attemptId").equals(response.path("attemptId"))
                     || evidence.path("entries").size() != 1 || !evidence.path("entries").get(0).path("usageJson").isNull()) throw new AssertionError("trusted attempt coordinates and unknown provider usage");
             var list = mvc.perform(get("/ai/audit")).andReturn().getResponse();
@@ -492,7 +491,7 @@ public final class AuditRegression {
                     || !summary.equals(pageOfExecutions.path("items").get(listed)) || !summary.equals(match))
                 throw new AssertionError("List, summary and lookup must agree on the current model name and recorded identifier: " + summary);
             if (!execution.equals(summary.path("executionId").asText()) || !"COMPLETED".equals(summary.path("status").asText())
-                    || !"sql:11@v1".equals(summary.path("resourceReference").asText()) || !summary.path("entries").isMissingNode())
+                    || !"visualization-read:11@v1".equals(summary.path("resourceReference").asText()) || !summary.path("entries").isMissingNode())
                 throw new AssertionError("Execution summary contains contextual metadata without body evidence: " + summary);
             mvc.perform(delete("/ai/conversations/" + response.path("sessionId").asText()));
             if (mvc.perform(get("/ai/audit/" + execution)).andReturn().getResponse().getStatus() != 200) throw new AssertionError("closing a chat preserves audit without recovering chat");
@@ -521,9 +520,8 @@ public final class AuditRegression {
                     })
                     .addFilters(new io.dataease.filter.RequestIdFilter(), new io.dataease.ai.audit.AiDiagnosticRequest()).build();
             String suppliedId = "1234567890abcdef1234567890abcdef";
-            var partialResponse = prefixed.perform(post("/de2api/ai/conversations/capabilities/sql.assist")
-                    .header("X-DE-Request-ID", suppliedId).contentType("application/json")
-                    .content("{\"scene\":\"sql\",\"resourceId\":\"11\",\"editorId\":\"audit-partial\",\"sql\":\"select 1\",\"text\":\"partial-question\"}")).andReturn().getResponse();
+            var partialResponse = prefixed.perform(executionRequest(prefixed, json, "/de2api/ai/conversations", "audit-partial", "partial-question")
+                    .header("X-DE-Request-ID", suppliedId)).andReturn().getResponse();
             var partial = json.readTree(partialResponse.getContentAsString());
             String diagnosticId = partialResponse.getHeader("X-DE-Request-ID");
             requireIssuedId(diagnosticId, suppliedId);
@@ -1381,7 +1379,7 @@ public final class AuditRegression {
 
     private static void verifySynchronousDiagnostic(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json) throws Exception {
         var opened = mvc.perform(post("/ai/conversations").contentType("application/json")
-                .content(json.writeValueAsBytes(Map.of("scene", "sql", "resourceId", "11", "editorId", "diag-sync", "sql", "select 1"))))
+                .content(json.writeValueAsBytes(Map.of("scene", "visualization-read", "resourceId", "11", "editorId", "diag-sync", "sql", "select 1"))))
                 .andReturn().getResponse();
         var session = json.readTree(opened.getContentAsString());
         String sessionPath = "/ai/conversations/" + session.path("sessionId").asText();
@@ -1408,7 +1406,7 @@ public final class AuditRegression {
     private static void verifyBackgroundDiagnostics(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json,
             io.dataease.ai.engine.task.AiTaskManage tasks, JdbcTemplate jdbc, io.dataease.ai.retention.AiRetentionCleanup cleanup) throws Exception {
         var submitted = mvc.perform(post("/ai/tasks").contentType("application/json")
-                .content(json.writeValueAsBytes(Map.of("capability", "sql.assist", "scene", "sql", "resourceId", "11",
+                .content(json.writeValueAsBytes(Map.of("capability", "visualization-read.assist", "scene", "visualization-read", "resourceId", "11",
                         "editorId", "background-diagnostics", "submissionKey", "background-diagnostics", "text", "failed first"))))
                 .andReturn().getResponse();
         var task = json.readTree(submitted.getContentAsString());
@@ -1423,7 +1421,7 @@ public final class AuditRegression {
                 || !queued.at("/0/runStartedAt").isNull())
             throw new AssertionError("an admitted task must be visible while queued without any model evidence: " + queued);
         assertDiagnosticMatch(mvc, json, originalReceipt, queuedExecution);
-        var timeoutRequest = Map.of("capability", "sql.assist", "scene", "sql", "resourceId", "11",
+        var timeoutRequest = Map.of("capability", "visualization-read.assist", "scene", "visualization-read", "resourceId", "11",
                 "editorId", "queue-timeout", "submissionKey", "queue-timeout", "text", "Never sent");
         var expiring = json.readTree(mvc.perform(post("/ai/tasks").contentType("application/json")
                 .content(json.writeValueAsBytes(timeoutRequest))).andReturn().getResponse().getContentAsString());
@@ -1624,10 +1622,17 @@ public final class AuditRegression {
         jdbc.update("insert into core_ai_audit_execution (id,organization_id,started_at,finished_at,retention_expires_at,status,last_sequence) values (?,?,?,?,?,'COMPLETED',0)",
                 execution, organization, start, start + 1, expires);
     }
+    private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder executionRequest(
+            org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json, String base, String editor, String question) throws Exception {
+        var session = json.readTree(mvc.perform(post(base).contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("scene", "visualization-read", "resourceId", "11", "editorId", editor, "sql", "select 1"))))
+                .andReturn().getResponse().getContentAsByteArray());
+        return post(base + "/" + session.path("sessionId").asText() + "/executions").contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("contextVersion", session.path("contextVersion").asText(), "text", question)));
+    }
     private static com.fasterxml.jackson.databind.JsonNode invoke(org.springframework.test.web.servlet.MockMvc mvc, ObjectMapper json, String editor) throws Exception {
-        return json.readTree(mvc.perform(post("/ai/conversations/capabilities/sql.assist").contentType("application/json")
-                .content(json.writeValueAsBytes(Map.of("scene", "sql", "resourceId", "11", "editorId", editor, "sql", "select 1", "text", "audit-question"))))
-                .andReturn().getResponse().getContentAsString());
+        return json.readTree(mvc.perform(executionRequest(mvc, json, "/ai/conversations", editor, "audit-question"))
+                .andReturn().getResponse().getContentAsByteArray());
     }
     private static void waitFor(java.util.concurrent.CountDownLatch gate) {
         try { if (!gate.await(18, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("Timed out waiting for audit test boundary"); }

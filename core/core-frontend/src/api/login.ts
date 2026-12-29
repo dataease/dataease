@@ -1,3 +1,4 @@
+import type { RefreshAttempt } from '@/config/axios/refreshCoordinator'
 import request from '@/config/axios'
 import { beginPlatformLogin, clearPlatformLogin, platformLoginHeaders } from '@/utils/platformLogin'
 
@@ -55,7 +56,8 @@ export const samlLoginApi = () => {
 
 export const logoutApi = () => request.get({ url: '/logout' })
 
-export const refreshApi = (time?: any) => request.get({ url: '/login/refresh', params: { time } })
+export const refreshApi = (time?: number, refreshAttempt?: RefreshAttempt) =>
+  request.get({ url: '/login/refresh', params: { time }, refreshAttempt })
 
 export const uiLoadApi = () => request.get({ url: '/sysParameter/ui' })
 

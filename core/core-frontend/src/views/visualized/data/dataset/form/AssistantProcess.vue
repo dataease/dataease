@@ -42,42 +42,55 @@ const expanded = computed(
 const finished = computed(() => ['COMPLETED', 'FAILED', 'CANCELLED'].includes(props.status))
 const format = (value: unknown) =>
   typeof value === 'string' ? value : JSON.stringify(value, null, 2)
-const verdict = (tool: AiConversationTool, error?: string) => {
-  if (active(tool)) return tr(props.sessionId ? 'tool_running' : 'incomplete')
-  if (tool.status === 'CANCELLED') return tr('tool_cancelled')
+type OutcomeTone = 'neutral' | 'danger'
+interface StepOutcome {
+  detail?: string
+  tag?: { label: string; tone: OutcomeTone }
+}
+const stepOutcome = (tool: AiConversationTool, error?: string): StepOutcome => {
+  if (tool.status === 'SUCCEEDED' && tool.fieldCount != null)
+    return { detail: t('ai_conversation.fields_count', { count: tool.fieldCount }) }
+  if (active(tool))
+    return { tag: { label: tr(props.sessionId ? 'tool_running' : 'incomplete'), tone: 'neutral' } }
+  if (tool.status === 'CANCELLED') return { tag: { label: tr('tool_cancelled'), tone: 'neutral' } }
   if (tool.status === 'FAILED')
-    return tr(error === 'table_outside_task' ? 'table_unconfirmed' : 'tool_failed')
+    return {
+      tag: {
+        label: tr(error === 'table_outside_task' ? 'table_unconfirmed' : 'tool_failed'),
+        tone: 'danger'
+      }
+    }
   const result = parseToolResult(tool.result)
-  if (isTableOutsideTask(result)) return tr('table_unconfirmed')
+  if (isTableOutsideTask(result)) return { tag: { label: tr('table_unconfirmed'), tone: 'danger' } }
   const outcome = toolOutcome(tool, result)
   if (tool.name === 'propose_sql') {
     const reason =
       result && typeof result === 'object' && 'reason' in result ? result.reason : undefined
-    const sqlKey = sqlValidationKey(outcome, reason)
-    if (sqlKey) return tr(sqlKey)
+    if (sqlValidationKey(outcome, reason))
+      return { tag: { label: tr('suggested_sql'), tone: 'neutral' } }
   }
   switch (outcome) {
     case 'CLARIFY_SEARCH_TERM':
-      return tr('search_needs_business_term')
+      return { tag: { label: tr('search_needs_business_term'), tone: 'danger' } }
     case 'NO_MATCH':
-      return tr('table_no_match')
+      return { tag: { label: tr('table_no_match'), tone: 'danger' } }
     case 'INVALID':
     case 'PREVIEW_FAILED':
-      return tr('validation_rejected')
+      return { tag: { label: tr('validation_rejected'), tone: 'danger' } }
     case 'PASS':
     case 'DETAIL_PASS':
-      return tr('validation_passed')
+      return {}
     case 'NO_PREVIEW_ROWS':
-      return tr('empty_preview')
+      return { detail: tr('empty_preview') }
     case 'AGGREGATE_PLACEHOLDER':
-      return tr('aggregate_placeholder')
+      return { detail: tr('aggregate_placeholder') }
     case 'CLARIFY_ROLE':
     case 'CLARIFY_FIELD':
-      return tr('validation_clarify')
+      return { tag: { label: tr('validation_clarify'), tone: 'neutral' } }
     default:
       if (['propose_sql', 'propose_calc_field', 'revalidate_current_formula'].includes(tool.name))
-        return tr('validation_unknown')
-      return tr('tool_succeeded')
+        return { tag: { label: tr('validation_unknown'), tone: 'danger' } }
+      return {}
   }
 }
 const actionLabel = (tool: AiConversationTool) => {
@@ -108,10 +121,8 @@ const actionLabel = (tool: AiConversationTool) => {
       }).trim()
     : tool.name
 }
-const outcomeLabel = (tool: AiConversationTool, error?: string) =>
-  tool.status === 'SUCCEEDED' && tool.fieldCount != null
-    ? t('ai_conversation.fields_count', { count: tool.fieldCount })
-    : verdict(tool, error)
+const outcomeDetail = (tool: AiConversationTool, error?: string) => stepOutcome(tool, error).detail
+const outcomeTag = (tool: AiConversationTool, error?: string) => stepOutcome(tool, error).tag
 const toggleTool = (entry: ProcessEntry) => {
   if (entry.kind === 'tool') entry.open = !entry.open
 }
@@ -141,10 +152,18 @@ const toggleTool = (entry: ProcessEntry) => {
           <summary @click.prevent="toggleTool(entry)">
             <span class="tool-step-label">
               <span
-                >{{ t('ai_conversation.step_number', { number: entry.tool.stepNumber }) }} ·
-              </span>
+                >{{ t('ai_conversation.step_number', { number: entry.tool.stepNumber }) }}：</span
+              >
               <strong>{{ actionLabel(entry.tool) }}</strong>
-              <span> · {{ outcomeLabel(entry.tool, entry.error) }}</span>
+              <span v-if="outcomeDetail(entry.tool, entry.error)" class="tool-step-detail">{{
+                outcomeDetail(entry.tool, entry.error)
+              }}</span>
+              <span
+                v-if="outcomeTag(entry.tool, entry.error)"
+                class="tool-step-tag"
+                :class="`is-${outcomeTag(entry.tool, entry.error)?.tone}`"
+                >{{ outcomeTag(entry.tool, entry.error)?.label }}</span
+              >
             </span>
             <el-icon class="expand-icon">
               <Icon name="icon_right_outlined_12"><iconRightOutlined12 class="svg-icon" /></Icon>
@@ -259,14 +278,10 @@ details[open] > summary .expand-icon {
   transform: rotate(90deg);
 }
 
-.assistant-answer {
-  margin: 4px 0;
-}
-
 .process-steps {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
 
 .process-steps.expanded {
@@ -287,9 +302,9 @@ details[open] > summary .expand-icon {
   display: flex;
   min-height: 22px;
   padding: 0 8px 0 0;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 22px;
-  color: var(--ed-text-color-secondary);
+  color: #8f959e;
   list-style: none;
   border-radius: inherit;
   box-sizing: border-box;
@@ -305,10 +320,35 @@ details[open] > summary .expand-icon {
 }
 
 .tool-step strong {
-  font-size: 14px;
   font-weight: 400;
-  line-height: 22px;
-  color: #8f959e;
+}
+
+.tool-step-detail {
+  margin-left: 4px;
+}
+
+.tool-step-tag {
+  display: inline-block;
+  height: 20px;
+  padding: 0 6px;
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 20px;
+  white-space: nowrap;
+  vertical-align: middle;
+  border-radius: 4px;
+  box-sizing: border-box;
+}
+
+.tool-step-tag.is-neutral {
+  color: #646a73;
+  background: #e8e9e9;
+}
+
+.tool-step-tag.is-danger {
+  color: #d03f3b;
+  background: #fddbda;
 }
 
 .tool-detail {
