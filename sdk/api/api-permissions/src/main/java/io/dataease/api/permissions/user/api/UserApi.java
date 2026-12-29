@@ -48,7 +48,11 @@ public interface UserApi {
 
     @Operation(summary = "查询个人信息")
     @GetMapping("/personInfo")
-    UserFormVO personInfo();
+    UserFormVO personInfo(@RequestParam(value = "includeRoleNames", defaultValue = "false") boolean includeRoleNames);
+
+    default UserFormVO personInfo() {
+        return personInfo(false);
+    }
 
     @Operation(summary = "查询用户系统变量信息")
     @DePermit("m:manage")
