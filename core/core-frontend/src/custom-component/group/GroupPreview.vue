@@ -40,6 +40,10 @@ const props = defineProps({
     required: false,
     default: 1
   },
+  canvasStyleData: {
+    type: Object,
+    required: true
+  },
   canvasViewInfo: {
     type: Object,
     required: true
@@ -84,6 +88,7 @@ const userViewEnlargeOpen = (opt, item) => {
         :config="item"
         :index="index"
         :dv-info="dvInfo"
+        :canvas-style-data="canvasStyleData"
         :canvas-view-info="canvasViewInfo"
         :style="customGroupStyle(item)"
         :show-position="showPosition"

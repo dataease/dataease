@@ -84,6 +84,7 @@ const { element, isEdit, showPosition, canvasStyleData, canvasViewInfo, dvInfo, 
     :prop-value="element.propValue"
     :show-position="showPosition"
     :scale="scale * 100"
+    :canvas-style-data="canvasStyleData"
     :canvas-view-info="canvasViewInfo"
     :font-family="fontFamily"
   ></group-preview>
