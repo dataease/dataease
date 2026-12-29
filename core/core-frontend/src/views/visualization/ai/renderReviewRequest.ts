@@ -109,6 +109,7 @@ export async function askReviewer<T extends NativeCanvasSnapshot>(
   const { base, boxes, context, current, conversation, progress } = task
   const previewId = visual?.previewId
   if (!current() || (!visual && task.tasks && task.tasks.remaining <= 0)) return
+  const visualBoxes = visual?.boxes ?? boxes
   const components = describeComponents(base.componentData, base.canvasViewInfo)
   const ctx: VisualizationContext = {
     action: 'check',
@@ -129,7 +130,7 @@ export async function askReviewer<T extends NativeCanvasSnapshot>(
       modelFirst: true,
       render: {
         boxes: visual
-          ? visual.boxes ?? boxes
+          ? visualBoxes
           : boxes.map(box => {
               const metrics = { ...box.metrics }
               // Only a presentation flag is needed. Do not disclose label counts in text mode.

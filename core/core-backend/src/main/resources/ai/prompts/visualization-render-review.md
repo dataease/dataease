@@ -119,7 +119,8 @@ balanceHeading 处理页头截断或标题主次过弱（headingRatio 为主标�
 
 仅输出 JSON。satisfied 为布尔值，有试改时必须为 false。focus 选 layout、hierarchy、color、typography、
 artwork、readability、balance 之一。edits 每项含 target，另给 rect 或 style 或两者，仅写变化项，同一目标仅出现一次。
-findings 仅列最多三项仍无法解决的明显问题，每项含 target 和 issue，issue 选 contrast、background、hierarchy 或 palette。
+findings 仅列最多三项仍无法解决的明显问题，每项含 target 和 issue，
+issue 选 contrast、background、hierarchy 或 palette。
 格式示意 `{"satisfied":false,"focus":"hierarchy","adopt":[],"edits":[{"target":"c1","style":{"titleBold":true}}],"canvas":{},"findings":[]}`。
 不能照抄示例。满意时 edits、adopt 为空数组，canvas 为空对象。不要输出任何其它字段或文字。
 只交付当前设计结果，理由用 focus 表达。避免把比较阶段的 before、after 和 choice 写进设计提案。
@@ -140,4 +141,5 @@ pointOverlap 是数据点进入轴标签文字区的像素数，brokenLabels 是
 若获选版仍与作者明确要求的主题明暗、主色或主次不符，不可判满意。配色未落实时返回 satisfied=false、focus 为 color。
 仍有明确可改进的问题就返回 satisfied=false 和下一轮的 focus。二者都好且看不出可交付性差异可选 before 并满意。
 只输出 `{"choice":"after","satisfied":true,"focus":"balance"}` 这样的 JSON。
-choice 选 before 或 after，satisfied 为布尔值，focus 选 layout、hierarchy、color、typography、artwork、readability、balance 之一。
+choice 选 before 或 after，satisfied 为布尔值，
+focus 选 layout、hierarchy、color、typography、artwork、readability、balance 之一。
