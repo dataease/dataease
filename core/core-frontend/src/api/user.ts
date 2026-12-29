@@ -34,7 +34,26 @@ export const userDelApi = uid => request.post({ url: `/user/delete/${uid}` })
 
 export const queryFormApi = uid => request.get({ url: `/user/queryById/${uid}` })
 
-export const personInfoApi = () => request.get({ url: `/user/personInfo` })
+export interface PersonInfo {
+  id: string
+  account: string
+  name: string
+  email?: string
+  enable?: boolean
+  phone?: string | number
+  phonePrefix?: string
+  roleIds?: string[]
+  roleNames?: string[]
+  mfaEnable: boolean
+  origin: number
+  ip?: string
+}
+
+export const personInfoApi = (withRoleNames = false) =>
+  request.get<Promise<IResponse<PersonInfo>>>({
+    url: '/user/personInfo',
+    params: withRoleNames ? { withRoleNames } : undefined
+  })
 
 export const ipInfoApi = () => request.get({ url: `/user/ipInfo` })
 

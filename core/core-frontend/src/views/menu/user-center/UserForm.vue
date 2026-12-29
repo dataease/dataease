@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { ref, reactive, onMounted, computed, toRefs, h } from 'vue'
+import { ref, reactive, computed, toRefs, h } from 'vue'
 import {
   ElMessage,
   ElLoading,
@@ -10,24 +10,12 @@ import {
 } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
 import type { FormInstance, FormRules } from 'element-plus-secondary'
-import { groupBy } from './options'
 import { EMAIL_REGEX, isBlankName } from '@/utils/validate'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import { propTypes } from '@/utils/propTypes'
 import request from '@/config/axios'
 import MfaStep from '../../component/login/MfaStep.vue'
-import { userCreateApi, personEditApi, roleOptionForUserApi, personInfoApi } from '@/api/user'
-interface UserForm {
-  id?: string | number
-  account: string
-  name: string
-  email?: string
-  enable: boolean
-  phone?: string | number
-  phonePrefix: '+86'
-  roleIds: string[]
-  mfaEnable: boolean
-}
+import { userCreateApi, personEditApi, personInfoApi, type PersonInfo } from '@/api/user'
 
 const props = defineProps({
   globalMfaStatus: propTypes.number.def(0),
@@ -61,41 +49,15 @@ const dialogVisible = ref(false)
 const formType = ref('add')
 const loadingInstance = ref(null)
 const createUserForm = ref<FormInstance>()
-const originName = ref(null)
 const mfaForm = ref()
 const unbindMsg = ref('')
 const errorMfaCode = ref()
 const state = reactive({
-  roleList: [],
-  form: reactive<UserForm>({
-    id: null,
-    account: null,
-    name: null,
-    email: null,
-    enable: true,
-    phone: null,
-    phonePrefix: '+86',
-    roleIds: [],
-    mfaEnable: false
-  }),
+  form: {} as Partial<PersonInfo>,
   mfaForm: reactive({
     code: ''
   })
 })
-state.roleList = [
-  {
-    value: 'admin',
-    label: t('role.org_admin'),
-    children: null,
-    disabled: false
-  },
-  {
-    value: 'readonly',
-    label: t('role.average_role'),
-    children: null,
-    disabled: false
-  }
-]
 
 const validateUsername = (_, value, callback) => {
   const pattern = '^[a-zA-Z0-9][a-zA-Z0-9\@._-]*$'
@@ -217,21 +179,15 @@ const rule = reactive<FormRules>({
   ]
 })
 
-const edit = () => {
+const editLoading = ref(false)
+const edit = async () => {
+  editLoading.value = true
+  const res = await personInfoApi(true).catch(() => null)
+  editLoading.value = false
+  if (!res?.data?.id) return
+  state.form = res.data
   formType.value = 'modify'
   dialogVisible.value = true
-  queryForm()
-}
-const queryForm = () => {
-  showLoading()
-  personInfoApi().then(res => {
-    originName.value = res.name
-    state.form = reactive<UserForm>(res.data)
-    if (curUid.value === '1') {
-      state.form['roleIds'] = []
-    }
-    closeLoading()
-  })
 }
 const emits = defineEmits(['saved', 'refreshMfa'])
 const submitForm = async (formEl: FormInstance | undefined) => {
@@ -272,23 +228,6 @@ const resetForm = (formEl: FormInstance | undefined) => {
 
 const reset = () => {
   resetForm(createUserForm.value)
-}
-
-const queryRole = () => {
-  const param = {
-    uid: state.form.id
-  }
-  roleOptionForUserApi(param).then(res => {
-    const roles = res.data
-    if (roles?.length) {
-      const map = groupBy(roles)
-      state.roleList[0].children = map.get(false)
-      state.roleList[1].children = map.get(true)
-    }
-  })
-}
-const refreshRole = () => {
-  queryRole()
 }
 
 const showLoading = () => {
@@ -414,13 +353,7 @@ const refreshBind = val => {
     ElMessage.success(t('role.bind_success'))
   }
 }
-defineExpose({
-  edit,
-  refreshRole
-})
-onMounted(() => {
-  queryRole()
-})
+defineExpose({ edit, editLoading })
 </script>
 
 <template>
@@ -471,23 +404,18 @@ onMounted(() => {
         </el-input>
       </el-form-item>
 
-      <el-form-item :label="t('user.role')" prop="roleIds">
-        <el-tree-select
-          disabled
-          style="width: 100%"
-          v-model="state.form.roleIds"
-          :data="state.roleList"
-          :highlight-current="true"
-          multiple
-          :render-after-expand="false"
-          :placeholder="t('common.please_select') + t('common.empty') + t('user.role')"
-          show-checkbox
-          check-on-click-node
-        />
+      <el-form-item :label="t('user.role')">
+        <el-space v-if="state.form.roleNames?.length" wrap>
+          <el-tag v-for="(roleName, index) in state.form.roleNames" :key="index" class="role-tag">
+            {{ roleName }}
+          </el-tag>
+        </el-space>
+        <span v-else>-</span>
       </el-form-item>
 
       <el-form-item :label="t('user.state')" prop="enabled">
-        <el-switch :disabled="state.form.id === curUid" v-model="state.form.enable" />
+        <el-switch v-if="state.form.enable != null" disabled v-model="state.form.enable" />
+        <span v-else>-</span>
       </el-form-item>
 
       <el-form-item
@@ -645,6 +573,14 @@ onMounted(() => {
 }
 </style>
 <style lang="less" scoped>
+.role-tag {
+  height: auto;
+  min-height: 24px;
+  line-height: 20px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .personal-info-drawer {
   .ed-form-item {
     margin-bottom: 16px;

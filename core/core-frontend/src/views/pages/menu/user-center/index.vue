@@ -1,20 +1,17 @@
 <script lang="ts" setup>
-import { ref, reactive, watch, computed } from 'vue'
+import { ref, watch, computed } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import UserForm from '@/views/menu/user-center/UserForm.vue'
 import UpdatePwd from '@/views/menu/user-center/UpdatePwd.vue'
 import ApiKey from '@/views/menu/user-center/ApiKey.vue'
 import router from '@/router'
-import { personInfoApi, roleOptionForUserApi } from '@/api/user'
-import { useUserStoreWithOut } from '@/store/modules/user'
+import { personInfoApi, type PersonInfo } from '@/api/user'
 import AccountBinding from '@/views/menu/user-center/AccountBinding.vue'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import { useCache } from '@/hooks/web/useCache'
 import request from '@/config/axios'
-const userStore = useUserStoreWithOut()
 const appStore = useAppStoreWithOut()
 
-const isAdmin = computed(() => userStore.getUid === '1')
 const { t } = useI18n()
 
 const { wsCache } = useCache()
@@ -56,64 +53,21 @@ const handleTabClick = tab => {
 
 const userForm = ref()
 
-const edit = () => {
-  userForm.value.edit()
-}
+const staticForm = ref<Partial<PersonInfo>>({})
+const loading = ref(false)
 
-const staticForm = ref({
-  id: null,
-  account: null,
-  name: null,
-  phone: null,
-  email: null,
-  roleIds: [],
-  enable: false,
-  roleNames: [],
-  mfaEnable: false,
-  origin: 0
-})
-
-const roleList = ref([])
-const queryForm = () => {
-  personInfoApi().then(res => {
-    const data = res.data
-    const map = {}
-    if (roleList.value?.length) {
-      roleList.value.forEach(role => {
-        map[role['id']] = role
-      })
-    }
-    const roleNames = data.roleIds?.length
-      ? data.roleIds.map(roleId => map[roleId]?.name).filter(item => !!item)
-      : []
-    staticForm.value = reactive({ ...res.data, ...{ roleNames: roleNames } })
-  })
-}
-const queryRole = (resolve, reject) => {
-  const param = {}
-  if (isAdmin.value) {
-    resolve(null)
+const queryForm = async () => {
+  loading.value = true
+  try {
+    const { data } = await personInfoApi(true)
+    staticForm.value = data ?? {}
+  } catch {
+    staticForm.value = {}
+  } finally {
+    loading.value = false
   }
-  roleOptionForUserApi(param)
-    .then(res => {
-      const roles = res.data
-      roleList.value = roles
-      resolve && resolve(res)
-    })
-    .catch(e => {
-      reject && reject(e)
-    })
 }
-const p = new Promise((resolve, reject) => {
-  queryRole(resolve, reject)
-})
-p.then(() => {
-  queryForm()
-})
-
-const saved = () => {
-  queryForm()
-}
+queryForm()
 
 const switchTab = (index: number) => {
   if (index) {
@@ -185,7 +139,17 @@ watch(
               <span class="title">
                 {{ t('datasource.basic_info') }}
               </span>
-              <el-button @click="edit" type="primary">{{ t('common.edit') }} </el-button>
+              <el-button
+                v-if="staticForm.id"
+                :loading="loading || userForm?.editLoading"
+                @click="userForm.edit()"
+                type="primary"
+              >
+                {{ t('common.edit') }}
+              </el-button>
+              <el-button v-else :loading="loading" @click="queryForm">
+                {{ t('common.refresh') }}
+              </el-button>
             </div>
             <el-row>
               <el-col :span="12">
@@ -220,9 +184,12 @@ watch(
                 <div class="base-info-item">
                   <p class="label">{{ t('commons.role') }}</p>
                   <p class="value" v-if="staticForm.roleNames?.length">
-                    <span v-for="roleName in staticForm.roleNames" :key="roleName" class="role">{{
-                      roleName
-                    }}</span>
+                    <span
+                      v-for="(roleName, index) in staticForm.roleNames"
+                      :key="index"
+                      class="role"
+                      >{{ roleName }}</span
+                    >
                   </p>
                   <p v-else><span>-</span></p>
                 </div>
@@ -230,9 +197,10 @@ watch(
               <el-col :span="12">
                 <div class="base-info-item">
                   <p class="label">{{ t('user.state') }}</p>
-                  <p class="value">
+                  <p class="value" v-if="staticForm.enable != null">
                     {{ staticForm.enable ? t('userCenter.enable') : t('userCenter.invalid') }}
                   </p>
+                  <p class="value" v-else>-</p>
                 </div>
               </el-col>
             </el-row>
@@ -248,9 +216,10 @@ watch(
                       <span>{{ t('setting_mfa.bind_unready') }}</span>
                     </div>
                   </div>
-                  <p class="value">
+                  <p class="value" v-if="staticForm.mfaEnable != null">
                     {{ staticForm.mfaEnable ? t('commons.enable') : t('setting_mfa.status_0') }}
                   </p>
+                  <p class="value" v-else>-</p>
                 </div>
               </el-col>
             </el-row>
@@ -282,10 +251,11 @@ watch(
     </div>
   </div>
   <UserForm
+    v-if="activeTab === 'info'"
     ref="userForm"
     :global-mfa-status="globalMfaStatus"
     :user-mfa-bound="userMfaBound"
-    @saved="saved"
+    @saved="queryForm"
     @refresh-mfa="refreshMfa"
   ></UserForm>
 </template>
