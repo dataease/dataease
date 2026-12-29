@@ -92,6 +92,13 @@ function stylePlot(view: ChartObj, ink: { dark: boolean; scale: number }, panel:
   })
 }
 
+function panelDesignWidth(kind: ScreenPanel['kind']) {
+  if (kind === 'feature') return 710
+  if (kind === 'card') return 275
+  if (kind === 'matrix') return 600
+  return 440
+}
+
 // The middle illustration needs room for three metric columns. Keep the
 // adjacent reading lanes balanced when their planned widths differ slightly.
 function panelWeights(row: ScreenPanel[]) {
@@ -235,18 +242,7 @@ export function composeScreenReport(
       const chart = artOnly ? base(panel.key, panel.artTitle!) : byId.get(ids[panel.key])!
       const panelInk = {
         ...ink,
-        scale: Math.min(
-          scale,
-          w /
-            (panel.kind === 'feature'
-              ? 710
-              : panel.kind === 'card'
-              ? 275
-              : panel.kind === 'matrix'
-              ? 600
-              : 440),
-          h / (bands[rowIndex] * 265)
-        )
+        scale: Math.min(scale, w / panelDesignWidth(panel.kind), h / (bands[rowIndex] * 265))
       }
       if (panel.kind === 'card' && row.length <= 4) {
         panelInk.scale = Math.max(panelInk.scale, Math.min(scale * 1.35, w / 355, h / 169))

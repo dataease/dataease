@@ -3,7 +3,6 @@ package io.dataease.ai.scene.visualization;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
-import io.dataease.ai.support.AiPromptResources;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Chart;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Dataset;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Plan;
@@ -16,7 +15,6 @@ record ScreenCoverageReview(List<List<String>> panels, Map<String, String> unass
     record Pair(int row, int column, int item, String value, String delta) { }
     private static final int MAX_CANDIDATES = 96;
     private static final int MAX_CHARS = 6000;
-    static final String INSTRUCTION = AiPromptResources.read("visualization-screen-review.md");
 
     static ScreenCoverageReview prepare(Plan plan, List<Dataset> catalog, Map<String, String> aliases) {
         if (plan.design() == null || plan.design().report() == null) return null;
