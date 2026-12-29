@@ -75,6 +75,10 @@ public final class VisualizationOrchestrator {
         requestedSupplement = false;
         if (analysis == null) return prompt;
         var messages = new ArrayList<>(prompt.getInstructions());
+        if (messages.getFirst() instanceof SystemMessage system) {
+            String selected = analysis.contentInstruction(system.getText());
+            if (!selected.equals(system.getText())) messages.set(0, new SystemMessage(selected));
+        }
         var recovery = analysis.recoveryInstruction();
         if (recovery != null) {
             if (recovered || !(messages.getFirst() instanceof SystemMessage system)) return prompt;
@@ -85,6 +89,20 @@ public final class VisualizationOrchestrator {
         if (limit > 0 && messages.stream().mapToInt(m -> m.getText().length()).sum() > limit) return prompt;
         requestedSupplement = recovery != null;
         return new Prompt(messages, prompt.getOptions());
+    }
+
+    // Only the first buffered report plan can be retried here. Never replay a partial
+    // reply, perform another exploration or substitute a different set of datasets.
+    public Prompt compactReport(Prompt accepted, Throwable failure, Budget budget) {
+        if (analysis == null || !(failure instanceof AiErrors.Failure known)
+                || !Set.of("response_limit", "output_limit", "response_truncated").contains(known.safeCode())
+                || budget.remainingRequests() < 1 || budget.deadline() <= System.currentTimeMillis()) return null;
+        var messages = new ArrayList<>(accepted.getInstructions());
+        if (!(messages.getFirst() instanceof SystemMessage system)) return null;
+        String compact = analysis.compactReportInstruction(system.getText());
+        if (compact == null || compact.length() >= system.getText().length()) return null;
+        messages.set(0, new SystemMessage(compact));
+        return new Prompt(messages, accepted.getOptions());
     }
 
     public boolean takeSupplement() {

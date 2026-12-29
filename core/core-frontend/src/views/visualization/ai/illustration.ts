@@ -14,7 +14,7 @@ import { colorStringToHex } from '@/utils/color'
 import { headerInk } from '@/custom-component/de-decoration/page-header/headerInk'
 import { colorContrast } from './renderContrast'
 import { bannerTreatment, framedArtwork } from './creationAppearance'
-import { pageHeaderKey } from './creationGeometry'
+import { pageHeaderKey, reportPictureKey } from './creationGeometry'
 import { describeComponents } from './editorAuthoring'
 import { nativeEditContext, nativeEditable } from './nativeEdit'
 import {
@@ -159,6 +159,7 @@ export function illustrationCard(
     return { placement: 'canvas', index, label: useI18n('ai_authoring').t('art.canvas') }
   const targetId =
     use.targetId ||
+    change.componentIds[reportPictureKey] ||
     (use.placement === 'picture' ? change.affectedIds[0] : change.componentIds[pageHeaderKey])
   const target = canvasItems(change.componentData, layer)?.find(
     item => String(item.id) === targetId
@@ -167,7 +168,10 @@ export function illustrationCard(
   return {
     index,
     targetId,
-    placement: use.placement === 'picture' ? 'replace' : use.placement,
+    placement:
+      use.placement === 'picture' || targetId === change.componentIds[reportPictureKey]
+        ? 'replace'
+        : use.placement,
     label: target.name || change.canvasViewInfo[targetId]?.title || target.component
   }
 }

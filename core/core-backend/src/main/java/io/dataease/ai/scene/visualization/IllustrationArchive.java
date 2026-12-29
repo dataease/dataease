@@ -92,10 +92,10 @@ public class IllustrationArchive {
         CanvasImageSource.Brief brief(String label) {
             int width = switch (format) {
                 case PANORAMA, SCENE, BANNER -> 1920;
-                case PICTURE, BACKGROUND -> 1280;
+                case PICTURE, BACKGROUND, PANEL -> 1280;
             };
             int height = switch (format) {
-                case PANORAMA, BACKGROUND -> 480;
+                case PANORAMA, BACKGROUND, PANEL -> 480;
                 case PICTURE -> spec.painted() ? 640 : 480;
                 case SCENE -> 1080;
                 case BANNER -> 160;
@@ -107,7 +107,7 @@ public class IllustrationArchive {
                 default -> 0;
             };
             return new CanvasImageSource.Brief(label, spec.description(), spec.scene(),
-                    format.name().toLowerCase(java.util.Locale.ROOT), width, height, quiet, dark,
+                    format.placement(), width, height, quiet, dark,
                     List.of(spec.ink(), spec.light()));
         }
 

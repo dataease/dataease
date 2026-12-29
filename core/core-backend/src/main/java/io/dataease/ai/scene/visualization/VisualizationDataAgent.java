@@ -87,7 +87,8 @@ final class VisualizationDataAgent {
                 if (binding.containsKey(key)) selected.put(key, binding.get(key));
             add(result, used, selection, sources.get(binding.get("datasetId")), change.values().get("/name"), selected);
         }
-        if (used.size() < 2 && (request.route() == null || !"data".equals(request.route().specialist()))) return List.of();
+        if (used.size() < 2 && (request.route() == null || !"data".equals(request.route().specialist()))
+                && (plan.design() == null || plan.design().report() == null)) return List.of();
         return result;
     }
 

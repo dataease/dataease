@@ -2,6 +2,7 @@ import type { AuthoringChart, PageDesign } from '@/api/visualization/authoringTy
 
 // Chart and filter keys must start with an alphanumeric character.
 export const pageHeaderKey = '__page_header'
+export const reportPictureKey = '__report_art'
 
 export type Tile = Pick<AuthoringChart, 'key'> &
   Pick<NonNullable<AuthoringChart['slot']>, 'focus' | 'anchor' | 'weight' | 'fixedRow'> & {

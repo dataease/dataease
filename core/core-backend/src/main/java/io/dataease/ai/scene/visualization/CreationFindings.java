@@ -58,7 +58,7 @@ record CreationFindings(List<CreationObservations> observations, int queries, lo
                 || sharedScope(current, design.caption()) != null) return design;
         return new PageDesign(design.version(), design.pattern(), design.composition(), design.intensity(),
                 design.accent(), sharedScope(current, quote), design.marks(), design.asset(),
-                design.palettePattern(), design.cardImages(), design.effects());
+                design.palettePattern(), design.cardImages(), design.effects(), design.report());
     }
 
     private static boolean temporal(Chart chart, Dimension axis) {

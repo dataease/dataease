@@ -282,6 +282,7 @@ export default {
       confirmIndicators: '依最終圖表補查指標並核對總量',
       profiling: '檢查資料範圍和指標',
       contribution: '按維度拆解變化並對帳',
+      compactContent: '使用現有分析重新編排分區',
       content: '根據分析結果規劃圖表',
       dataReview: '核對資料來源與欄位',
       design: '設計配色、裝飾和版面配置',

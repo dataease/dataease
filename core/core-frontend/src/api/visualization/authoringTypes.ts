@@ -59,7 +59,15 @@ export interface AuthoringRouteContext {
     components: { id: string; selected?: boolean }[]
   }[]
 }
-export type AuthoringChartType = 'indicator' | 'bar' | 'line' | 'pie' | 'table' | 'detail' | 'dual'
+export type AuthoringChartType =
+  | 'brief'
+  | 'indicator'
+  | 'bar'
+  | 'line'
+  | 'pie'
+  | 'table'
+  | 'detail'
+  | 'dual'
 export type AuthoringControl = 'date-range' | 'single' | 'multiple' | 'text'
 
 export interface AuthoringField {
@@ -571,7 +579,37 @@ export interface ArtPreference extends Pick<PageEffects, 'block' | 'icon' | 'met
   scene?: string
   palette?: string[]
 }
+export interface ScreenValue {
+  index: number
+  change?: number
+  detail?: number
+  label?: string
+  code?: string
+  digits?: number
+}
+
+export interface ScreenPanel {
+  kind: 'card' | 'feature' | 'ledger' | 'matrix' | 'mix' | 'plot'
+  key: string
+  plot?: string
+  tag?: string
+  note?: string
+  weight: number
+  values: ScreenValue[]
+  artTitle?: string
+  rank?: { top: number; accent?: string }
+}
+
+export interface ScreenReport {
+  badge?: string
+  kicker?: string
+  period?: string
+  source?: string
+  rows: ScreenPanel[][]
+}
+
 export interface PageDesign {
+  report?: ScreenReport
   effects?: PageEffects
   version: 1
   pattern: PagePattern | 'plain'

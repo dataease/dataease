@@ -113,7 +113,7 @@ final class CreationCardImages {
         if (pictures.equals(design.cardImages())) return plan;
         return plan.withDesign(new PageDesign(design.version(), design.pattern(), design.composition(),
                 design.intensity(), design.accent(), design.caption(), design.marks(), design.asset(),
-                design.palettePattern(), pictures, design.effects()));
+                design.palettePattern(), pictures, design.effects(), design.report()));
     }
 
     static void verify(PageDesign design, Map<Long, DesignAsset> selectable, Function<String, String> resolve) {

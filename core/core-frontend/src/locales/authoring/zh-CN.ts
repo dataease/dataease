@@ -282,6 +282,7 @@ export default {
       confirmIndicators: '按最终图表补查指标并核对总量',
       profiling: '检查数据范围和指标',
       contribution: '按维度拆解变化并对账',
+      compactContent: '使用已有分析重新编排分区',
       content: '根据分析结果规划图表',
       dataReview: '核对数据来源与字段',
       design: '设计配色、装饰和布局',

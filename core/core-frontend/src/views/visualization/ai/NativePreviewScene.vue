@@ -128,7 +128,10 @@ function notifyReady() {
           // Native S2 tables populate tableRow even when the plot series is empty.
           const result = samples.get(box.id)?.result
           const type = scene.value?.canvas.canvasViewInfo[box.id]?.type
-          const rows = type?.startsWith('table-') ? result?.data?.tableRow : result?.data?.data
+          const rows =
+            type?.startsWith('table-') || type === 'rich-text'
+              ? result?.data?.tableRow
+              : result?.data?.data
           if (Array.isArray(rows) && !rows.length) box.metrics.empty = 1
         }
         if (boxes.length === root.children.length && boxes.length) measuredId = requestId
