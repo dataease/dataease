@@ -29,12 +29,15 @@ import io.dataease.exception.ErrorCategory;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.utils.CommunityUtils;
 import jakarta.annotation.PreDestroy;
+import jakarta.persistence.EntityManagerFactory;
 import org.springframework.ai.chat.messages.*;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.orm.jpa.EntityManagerHolder;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.web.context.request.RequestContextHolder;
 import java.util.*;
@@ -373,6 +376,8 @@ public class AiConversationManage implements AiToolConversationFeature {
     private final AiAccess access;
     @Autowired
     private AiAuditResources auditResources;
+    @Autowired
+    private EntityManagerFactory entityManagerFactory;
     private final ScheduledExecutorService expiry = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread thread = new Thread(r, "de-ai-sessions"); thread.setDaemon(true); return thread;
     });
@@ -906,6 +911,7 @@ public class AiConversationManage implements AiToolConversationFeature {
                     if (run.oneShot() && Thread.interrupted()) throw new InterruptedException();
                     long now = System.currentTimeMillis();
                     if (now >= recheckAt) {
+                        clearGenerationRequestCache();
                         recheck(run, now);
                         recheckAt = System.currentTimeMillis() + RECHECK_MILLIS;
                         continue;
@@ -921,7 +927,10 @@ public class AiConversationManage implements AiToolConversationFeature {
                 }
                 if (!run.oneShot()) authorized(state, () -> { check(state); return null; });
                 if (!"COMPLETED".equals(run.status)) throw AiErrors.error(run.failureCode);
-                if (run.oneShot()) authorized(state, () -> { run.stream.verifyDelivery(); return null; });
+                if (run.oneShot()) {
+                    clearGenerationRequestCache();
+                    authorized(state, () -> { run.stream.verifyDelivery(); return null; });
+                }
                 return run.result;
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
@@ -931,6 +940,14 @@ public class AiConversationManage implements AiToolConversationFeature {
                 state.runs.remove(run.stream.executionId());
             }
         }
+    }
+
+    // Open EntityManager in View keeps entities loaded at admission across the HTTP wait.
+    // Only clear the existing request context, never a transaction or a new persistence context.
+    private void clearGenerationRequestCache() {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) return;
+        if (TransactionSynchronizationManager.getResource(entityManagerFactory) instanceof EntityManagerHolder holder
+                && !holder.getEntityManager().isJoinedToTransaction()) holder.getEntityManager().clear();
     }
 
     private Task prepareTask(State state, Turn request, List<AiToolProtocol.Definition> definitions, boolean synchronousHistory) {
@@ -1460,6 +1477,7 @@ public class AiConversationManage implements AiToolConversationFeature {
             var capture = run.stream.recovery().audit();
             if (capture != null) capture.startForeground(run.ticket);
             if (run.task.synchronousHistory) run.state.notifyAll();
+            if (run.oneShot()) clearGenerationRequestCache();
             authorized(run.state, () -> { check(run.state); work.run(); return null; });
         } else work.run();
     }
