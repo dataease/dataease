@@ -316,9 +316,13 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         return "propose_sql".equals(tool) ? arguments.get("sql") : null;
     }
 
+    public static boolean previewed(AiConversationDtos.Result candidate) {
+        return candidate.sqlValidation() != null && DatasetSqlValidation.OUTCOMES.contains(candidate.sqlValidation());
+    }
+
     /** Compare only layout. Never rewrite the SQL used for preview or application. */
     public static boolean matchesPreview(AiConversationDtos.Result candidate, String sql) {
-        if (candidate.sqlValidation() == null || !DatasetSqlValidation.OUTCOMES.contains(candidate.sqlValidation())) return false;
+        if (!previewed(candidate)) return false;
         String original = candidate.sql();
         if (original.equals(sql)) return true;
         if (sql.length() > 16000 || EXACT_LAYOUT.matcher(original).find() || EXACT_LAYOUT.matcher(sql).find()) return false;

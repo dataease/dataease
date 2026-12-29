@@ -1,0 +1,261 @@
+package io.dataease.ai;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import io.dataease.ai.configuration.AiConfigurationManage;
+import io.dataease.ai.engine.conversation.AiConversationManage;
+import io.dataease.ai.engine.runtime.AiAdmission;
+import io.dataease.api.ai.config.AiConfigDtos.SettingsChange;
+import io.dataease.constant.AuthConstant;
+import io.dataease.exception.ErrorResponses;
+import io.dataease.permission.util.V3UserUtil;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static io.dataease.ai.ToolConversationRegression.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+
+final class DatasetSqlGenerateRegression {
+    private static final String QUESTION = "只查 AI_PROBE 的 ID 列，解释一下这样写的好处";
+    private static final String EMPTY_SQL = "SELECT 1 AS id\nWHERE 1 = 0";
+    private static volatile CountDownLatch arrived, release;
+
+    static String reply(JsonNode body, String mode) throws Exception {
+        if ("generate-held".equals(mode)) {
+            var messages = body.path("messages");
+            String target = JSON.readTree(messages.path(1).path("content").asText()).at("/currentTarget/resourceId").asText();
+            if (messages.size() != 2 || !List.of("11", "12").contains(target)) throw new AssertionError("Expected one fresh target");
+            arrived.countDown();
+            if (!release.await(20, TimeUnit.SECONDS)) throw new AssertionError("Model response was never released");
+            return call("selected", "propose_sql", JSON.writeValueAsString(Map.of("sql", "SELECT " + target + " AS id")));
+        }
+        if ("generate-empty".equals(mode)) return call("empty", "propose_sql", JSON.writeValueAsString(Map.of("sql", EMPTY_SQL)));
+        return switch (body.path("messages").findValues("tool_call_id").size()) {
+            case 0 -> call("first", "propose_sql", "{\"sql\":\"SELECT 1 AS id\",\"followUp\":true}");
+            case 1 -> call("invalid", "propose_sql", "{\"sql\":\"SELECT 1; SELECT 2\"}");
+            default -> frame(Map.of("content", "请确认统计口径。"), "stop");
+        };
+    }
+
+    private static MockHttpServletRequestBuilder request(Object id, Object question) throws Exception {
+        return post("/ai/sql/generate").locale(Locale.SIMPLIFIED_CHINESE).header(ErrorResponses.CONTRACT, "2")
+                .header(ErrorResponses.REQUEST_ID, "1".repeat(32)).contentType(MediaType.APPLICATION_JSON)
+                .content(JSON.writeValueAsBytes(Map.of("datasourceId", id, "question", question)));
+    }
+
+    private static JsonNode audited(MockMvc mvc, MockHttpServletResponse response, String status) throws Exception {
+        var body = JSON.readTree(response.getContentAsByteArray());
+        String number = response.getHeader(ErrorResponses.REQUEST_ID);
+        if (number == null || number.equals("1".repeat(32))) throw new AssertionError("Expected a server-owned request ID");
+        var records = JSON.readTree(mvc.perform(get("/ai/audit/lookup").param("number", number))
+                .andReturn().getResponse().getContentAsByteArray());
+        var summary = records.path(0);
+        boolean rejected = "REJECTED".equals(status);
+        if (records.size() != 1 || !status.equals(summary.path("status").asText())
+                || !(rejected ? "dataset-sql".equals(summary.path("feature").asText())
+                : summary.path("resourceReference").asText().startsWith("dataset-sql:")))
+            throw new AssertionError("Expected one " + status + " record, got " + records + " for " + body);
+        if ("COMPLETED".equals(status)) {
+            if (response.getStatus() != 200 || body.size() != 4 || !summary.path("executionId").equals(body.path("executionId")))
+                throw new AssertionError("Completion must identify the real attempt, got " + body);
+        } else {
+            String diagnostic = rejected ? number : summary.path("executionId").asText();
+            if (response.getStatus() < 400 || !diagnostic.equals(body.at("/data/diagnosticId").asText())
+                    || rejected != "REJECTED".equals(body.at("/data/admission").asText()) || body.toString().contains("private-"))
+                throw new AssertionError("Expected a safe diagnostic for " + status + ", got " + body);
+        }
+        return body;
+    }
+
+    static void verify(MockMvc mvc, AtomicReference<String> mode, List<JsonNode> requests, AiConversationManage conversations,
+                       AiConfigurationManage config, AiAdmission admission, AtomicBoolean canRead, AtomicLong revision) throws Exception {
+        mode.set("sql-delivery-accepted");
+        var result = audited(mvc, mvc.perform(request("11", QUESTION)).andReturn().getResponse(), "COMPLETED");
+        if (!"SUCCESS".equals(result.path("status").asText()) || result.path("executionId").asText().isBlank()
+                || !"SELECT `ID` FROM `AI_PROBE`".equals(result.path("sql").asText())
+                || !"PREVIEW_PASS".equals(result.path("sqlValidation").asText()))
+            throw new AssertionError("Expected the previewed primary SQL only, got " + result);
+        mode.set("generate-empty");
+        var empty = audited(mvc, mvc.perform(request("11", "返回空样本")).andReturn().getResponse(), "COMPLETED");
+        if (!"SUCCESS".equals(empty.path("status").asText()) || !EMPTY_SQL.equals(empty.path("sql").asText())
+                || !"NO_PREVIEW_ROWS".equals(empty.path("sqlValidation").asText()))
+            throw new AssertionError("Empty samples preserve the validated SQL, got " + empty);
+        for (String scenario : List.of("sql-delivery-text", "sql-delivery-ambiguous", "generate-clarify")) {
+            mode.set(scenario);
+            requests.clear();
+            var none = audited(mvc, mvc.perform(request("11", "Show ID from the Probe table")).andReturn().getResponse(), "COMPLETED");
+            if (!"NO_SUGGESTION".equals(none.path("status").asText()) || !none.path("sql").isNull() || !none.path("sqlValidation").isNull()
+                    || "generate-clarify".equals(scenario) && (requests.size() != 3 || !requests.get(1).toString().contains("PREVIEW_PASS")))
+                throw new AssertionError("Neither a text example nor a superseded suggestion is the primary result: " + none);
+        }
+        requests.clear();
+        for (var invalid : List.of(request(11, QUESTION), request("11", 123), request("", QUESTION),
+                request("11", "  "), request("-1", QUESTION), request("9223372036854775808", QUESTION))) {
+            if (mvc.perform(invalid).andReturn().getResponse().getStatus() != 400)
+                throw new AssertionError("Expected strictly typed parameters and a positive decimal ID");
+        }
+        for (var header : List.of(AuthConstant.ASK_TOKEN_KEY, AuthConstant.EMBEDDED_TOKEN_KEY)) {
+            if (mvc.perform(request("11", QUESTION).header(header, "synthetic")).andReturn().getResponse().getStatus() != 403)
+                throw new AssertionError("Dedicated credentials must not grant internal SQL access");
+        }
+        mode.set("read-denied");
+        audited(mvc, mvc.perform(request("11", QUESTION)).andReturn().getResponse(), "REJECTED");
+        mode.set("sql-delivery-text");
+        audited(mvc, mvc.perform(request("11", "问".repeat(30001))).andReturn().getResponse(), "REJECTED");
+        audited(mvc, mvc.perform(request("11", "问".repeat(30000))).andReturn().getResponse(), "FAILED");
+        if (!requests.isEmpty()) throw new AssertionError("Rejected input or a failed startup must not send model requests");
+        System.out.println("PASS SQL generation preview, empty samples, clarification, superseded suggestion, validation and admission audit");
+        var original = config.setting();
+        try {
+            capacity(config, 2, 30, 10, 10);
+            verifyIsolation(mvc, mode, canRead);
+            requests.clear();
+            capacity(config, 1, 1, 1, 10);
+            mode.set("batch-budget-explain");
+            audited(mvc, mvc.perform(request("11", QUESTION)).andReturn().getResponse(), "FAILED");
+            if (requests.size() != 1) throw new AssertionError("Do not send another request or deliver a candidate on exhausted budget");
+            mode.set("sql-delivery-text");
+            requests.clear();
+            try (var occupied = admission.enter(config.setting())) {
+                var timeout = audited(mvc, mvc.perform(request("11", QUESTION)).andReturn().getResponse(), "FAILED");
+                if (!"i18n_ai_interactive_queue_timeout".equals(timeout.path("messageKey").asText()) || !requests.isEmpty())
+                    throw new AssertionError("A queued timeout must not dispatch: " + timeout);
+            }
+            capacity(config, 1, 30, 10, 10);
+            try (var occupied = admission.enter(config.setting())) {
+                var pending = new ArrayList<Pending>();
+                for (int i = 0; i < 8; i++) pending.add(submit(mvc, 1));
+                awaitQueued(mvc, 8);
+                var busy = audited(mvc, mvc.perform(request("11", QUESTION)).andReturn().getResponse(), "REJECTED");
+                if (!"i18n_ai_concurrency".equals(busy.path("messageKey").asText()) || !requests.isEmpty())
+                    throw new AssertionError("A full HTTP wait limit must reject before model dispatch");
+                var interrupted = pending.removeFirst();
+                interrupted.worker().interrupt();
+                audited(mvc, interrupted.response(), "CANCELLED");
+                pending.add(submit(mvc, 1));
+                awaitQueued(mvc, 8);
+                enableService(config, false);
+                audited(mvc, mvc.perform(request("11", QUESTION)).andReturn().getResponse(), "REJECTED");
+                occupied.close();
+                for (var run : pending) audited(mvc, run.response(), "COMPLETED");
+                if (requests.size() != 8) throw new AssertionError("Only already accepted attempts should run after disablement");
+            } finally {
+                enableService(config, true);
+            }
+            requests.clear();
+            for (String reason : List.of("revoke", "revision", "shutdown")) {
+                try (var occupied = admission.enter(config.setting())) {
+                    var pending = submit(mvc, 1);
+                    awaitQueued(mvc, 1);
+                    if ("revoke".equals(reason)) canRead.set(false);
+                    if ("revision".equals(reason)) revision.incrementAndGet();
+                    if ("shutdown".equals(reason)) conversations.destroy();
+                    occupied.close();
+                    var response = pending.response();
+                    audited(mvc, response, "CANCELLED");
+                    if ("revoke".equals(reason) && response.getStatus() != 403)
+                        throw new AssertionError("READ revoked while queued must retain the permission refusal");
+                } finally {
+                    canRead.set(true);
+                    if ("revision".equals(reason)) revision.decrementAndGet();
+                }
+            }
+            if (!requests.isEmpty()) throw new AssertionError("Cancelled and invalidated attempts must not run later");
+        } finally {
+            capacity(config, original.getInteractiveConcurrency(), original.getInteractiveMaxWaitSeconds(),
+                    original.getMaxModelRequests(), original.getInteractiveTimeoutSeconds());
+            mode.set("general");
+            requests.clear();
+        }
+        System.out.println("PASS bounded SQL generation, promotion, interruption, disablement, timeout, shutdown and resource invalidation");
+    }
+
+    private static void verifyIsolation(MockMvc mvc, AtomicReference<String> mode, AtomicBoolean canRead) throws Exception {
+        mode.set("generate-held");
+        var editors = new ArrayList<String>();
+        try {
+            for (int i = 0; i < 4; ++i) {
+                var reply = mvc.perform(post("/ai/conversations").contentType(MediaType.APPLICATION_JSON)
+                        .content(JSON.writeValueAsBytes(Map.of("scene", "dataset-sql", "resourceId", "11",
+                                "editorId", "retained-" + i, "sql", "SELECT 9")))).andReturn().getResponse();
+                if (reply.getStatus() != 200) throw new AssertionError("Cannot fill the editor quota");
+                editors.add("/ai/conversations/" + JSON.readTree(reply.getContentAsByteArray()).path("sessionId").asText());
+            }
+            arrived = new CountDownLatch(2);
+            release = new CountDownLatch(1);
+            var first = submit(mvc, 1);
+            var other = submit(mvc, 2);
+            if (!arrived.await(5, TimeUnit.SECONDS)) throw new AssertionError("Generation waited for an editor slot or a global lock");
+            release.countDown();
+            for (var run : List.of(first, other)) {
+                var result = audited(mvc, run.response(), "COMPLETED");
+                String expected = run == first ? "SELECT 11 AS id" : "SELECT 12 AS id";
+                if (!expected.equals(result.path("sql").asText())) throw new AssertionError("Concurrent requests exchanged results");
+            }
+            for (int i = 0; i < editors.size(); i++) {
+                if (mvc.perform(get(editors.get(i) + "/status").param("editorId", "retained-" + i)).andReturn().getResponse().getStatus() != 200)
+                    throw new AssertionError("An active generation evicted an editor");
+            }
+            for (boolean revoked : List.of(true, false)) {
+                arrived = new CountDownLatch(1);
+                release = new CountDownLatch(1);
+                var run = submit(mvc, 1);
+                if (!arrived.await(5, TimeUnit.SECONDS)) throw new AssertionError("Model did not receive the request");
+                if (revoked) canRead.set(false);
+                var response = run.response();
+                if (response.getStatus() != (revoked ? 403 : 504)) throw new AssertionError("Expected READ refusal or execution timeout");
+                release.countDown();
+                canRead.set(true);
+                audited(mvc, response, revoked ? "CANCELLED" : "FAILED");
+            }
+        } finally {
+            if (release != null) release.countDown();
+            canRead.set(true);
+            for (var path : editors) mvc.perform(delete(path));
+        }
+    }
+
+    private static void capacity(AiConfigurationManage config, int running, int waiting, int modelRequests, int timeout) {
+        var s = config.setting();
+        config.saveSettings(new SettingsChange(s.getRowVersion(), true, s.getDefaultModelId(), false, null, 30000,
+                4096, null, null, null, null, null, null, BigDecimal.valueOf(modelRequests),
+                null, timeout, null, waiting, null, null, running));
+    }
+
+    private record Pending(Thread worker, FutureTask<MockHttpServletResponse> result) {
+        MockHttpServletResponse response() throws Exception { return result.get(15, TimeUnit.SECONDS); }
+    }
+
+    private static Pending submit(MockMvc mvc, long actor) {
+        var future = new FutureTask<>(() -> {
+            V3UserUtil.setUid(actor);
+            try { return mvc.perform(request(actor == 1 ? "11" : "12", QUESTION)).andReturn().getResponse(); }
+            finally { V3UserUtil.clear(); }
+        });
+        return new Pending(Thread.ofPlatform().daemon().start(future), future);
+    }
+
+    private static void awaitQueued(MockMvc mvc, int count) throws Exception {
+        for (int i = 0; i < 100; i++) {
+            var page = mvc.perform(get("/ai/audit").param("status", "QUEUED")).andReturn().getResponse();
+            if (JSON.readTree(page.getContentAsByteArray()).path("total").asInt() == count) return;
+            Thread.sleep(40);
+        }
+        throw new AssertionError("Expected " + count + " queued attempts in the audit");
+    }
+}
