@@ -449,7 +449,8 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                                              java.util.function.Consumer<Throwable> failed) {
             if (!"check".equals(open.action()) || !permitsImage(context, model)) throw AiErrors.error("scope_changed");
             var image = reviewImages.take(reviewScope(context, model, resource, open), open.checkLayout().render().previewId());
-            start(image, Math.min(context.deadline(), System.currentTimeMillis() + 7000), progress, delta, completed, failure -> {
+            // A masked canvas is a full interactive request, subject to the same execution and idle limits as text.
+            start(image, context.deadline(), progress, delta, completed, failure -> {
                 if (!(failure instanceof AiErrors.Failure known && "cancelled".equals(known.safeCode())))
                     reviewImages.coolDown(model);
                 failed.accept(failure);

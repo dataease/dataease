@@ -92,12 +92,10 @@ async function prepareImage<T extends NativeCanvasSnapshot>(task: PageReview<T>)
 async function selectRepairs<T extends NativeCanvasSnapshot>(
   task: PageReview<T>,
   options: AuthoringRenderOption[],
-  deadline: number,
   previewId?: string
 ) {
   const { base, boxes, context, current, conversation, progress } = task
-  const remaining = deadline - Date.now()
-  if (remaining <= 0 || !current() || (task.tasks && task.tasks.remaining <= 0)) return
+  if (!current() || (task.tasks && task.tasks.remaining <= 0)) return
   const components = describeComponents(base.componentData, base.canvasViewInfo)
   const ctx: VisualizationContext = {
     action: 'check',
@@ -141,15 +139,11 @@ async function selectRepairs<T extends NativeCanvasSnapshot>(
   }
   advance(progress, 'visualReview')
   let response: Awaited<ReturnType<Conversation['generate']>>
-  const timer = window.setTimeout(() => {
-    if (current()) conversation.stop()
-  }, remaining)
+  // The conversation tracks the AI service deadline and handles user cancellation.
   try {
     response = await conversation.generate(ctx, task.input)
   } catch {
     return
-  } finally {
-    window.clearTimeout(timer)
   }
   const { plan, proof } = response
   try {
@@ -201,7 +195,6 @@ function trials(selection: string[], options: AuthoringRenderOption[]) {
 export async function reviewGeneratedPage<T extends NativeCanvasSnapshot>(task: PageReview<T>) {
   const { current, progress } = task
   const accepted: AuthoringRenderOption[] = []
-  const deadline = Date.now() + 120_000
   const maxPasses = 6
   let remainingTrials = 12
   let restored = false
@@ -223,7 +216,7 @@ export async function reviewGeneratedPage<T extends NativeCanvasSnapshot>(task: 
   }
   for (let pass = 1; pass <= maxPasses; pass++) {
     if (!current()) return
-    if (Date.now() >= deadline || remainingTrials < 1) break
+    if (remainingTrials < 1) break
     progress.reviewRound = pass
     const choices = (withImage: boolean) =>
       prepareRenderRepairs(
@@ -242,12 +235,7 @@ export async function reviewGeneratedPage<T extends NativeCanvasSnapshot>(task: 
     let selected: string[] | undefined
     if (previewId) {
       progress.reviewMode = 'image'
-      selected = await selectRepairs(
-        task,
-        repairs?.options ?? [],
-        Math.min(deadline, Date.now() + 45000),
-        previewId
-      )
+      selected = await selectRepairs(task, repairs?.options ?? [], previewId)
       if (!current()) return
       if (!selected) {
         // If a provider rejects a verified thumbnail, do not resend images in this run.
@@ -264,11 +252,7 @@ export async function reviewGeneratedPage<T extends NativeCanvasSnapshot>(task: 
       }
       if (!selected) {
         if (progress.reviewMode !== 'fallback') progress.reviewMode = 'text'
-        selected = await selectRepairs(
-          task,
-          repairs.options,
-          Math.min(deadline, Date.now() + 45000)
-        )
+        selected = await selectRepairs(task, repairs.options)
       }
     }
     replay = undefined
@@ -291,7 +275,7 @@ export async function reviewGeneratedPage<T extends NativeCanvasSnapshot>(task: 
     let changed = false
     for (const ids of trials(selected, repairs.options)) {
       if (!current()) return
-      if (remainingTrials < 1 || Date.now() >= deadline) break
+      if (remainingTrials < 1) break
       const repair = repairs.apply(ids)
       if (!repair || isEqual(repair.draft, task.base)) continue
       remainingTrials--
@@ -324,18 +308,14 @@ export async function reviewGeneratedPage<T extends NativeCanvasSnapshot>(task: 
       break
     }
     if (!changed) {
-      progress.reviewStop = remainingTrials && Date.now() < deadline ? 'stable' : 'limit'
+      progress.reviewStop = remainingTrials ? 'stable' : 'limit'
       break
     }
   }
   if (!current()) return
   progress.reviewStop ??= 'limit'
-  progress.outcome = accepted.length
-    ? 'improved'
-    : restored
-    ? 'discarded'
-    : unavailable
-    ? 'unavailable'
-    : 'unchanged'
+  if (accepted.length) progress.outcome = 'improved'
+  else if (restored) progress.outcome = 'discarded'
+  else progress.outcome = unavailable ? 'unavailable' : 'unchanged'
   return accepted.length || !unavailable ? accepted : undefined
 }

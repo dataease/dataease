@@ -112,14 +112,11 @@ function panoramaLayout(bands: CreationBands, width: number, height: number) {
   // that row, preserving the order of all unconstrained neighbours.
   for (const row of rows) {
     const pinned = new Map<number, Tile>()
+    const last = row.length - 1
+    const anchorIndex = { left: 0, center: last / 2, right: last }
     for (const tile of row) {
       if (!tile.anchor) continue
-      const index =
-        tile.anchor === 'center'
-          ? (row.length - 1) / 2
-          : tile.anchor === 'left'
-          ? 0
-          : row.length - 1
+      const index = anchorIndex[tile.anchor]
       if (!Number.isInteger(index) || pinned.has(index)) return
       pinned.set(index, tile)
     }

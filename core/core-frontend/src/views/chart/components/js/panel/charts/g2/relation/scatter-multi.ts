@@ -342,10 +342,10 @@ export class MultiScatter extends G2ChartView {
     const hasBubbleMetric = data.some(item => Number.isFinite(Number(item.popSize)))
     // 为显式指定粒度的散点图预留边缘点的半径，刻度随绘图区内缩，数值范围保持不变。
     if (misc?.scatterPointMode === 'grouped' || misc?.scatterPointMode === 'detail') {
-      const radius =
-        chart.extBubble?.length || hasBubbleMetric
-          ? DEFAULT_BUBBLE_SIZE_RANGE[1]
-          : safeToNumber(basicStyle.scatterSymbolSize) ?? 0
+      let radius = DEFAULT_BUBBLE_SIZE_RANGE[1]
+      if (!chart.extBubble?.length && !hasBubbleMetric) {
+        radius = safeToNumber(basicStyle.scatterSymbolSize) ?? 0
+      }
       const limit = Math.min(context?.containerWidth || 300, context?.containerHeight || 200) / 8
       defaultsDeep(options, { inset: Math.min(Math.max(radius, 0) + 2, limit) })
     }

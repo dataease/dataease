@@ -16,7 +16,7 @@ import java.util.Set;
  * the question. The reviewer can request a new routing decision, never edit a plan.
  */
 final class VisualizationIntentReview {
-    private static final String INSTRUCTION = AiPromptResources.read("visualization-intent-review.md");
+    private static final String INSTRUCTION = AiPromptResources.section("visualization-intent-review.md", "评审指令");
     private static final Map<String, String> CORRECTIONS = Map.of(
             "fixedFilter", "遗漏了已有图表的固定统计条件。统计口径与指标单位可在同一个 editProperties 中完成，"
                     + "省略 specialist、tasks。要修改交互查询栏或重排时才分步骤，在 tasks 中列 edit 和其他所需操作。",
