@@ -288,25 +288,31 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
     /** Created only in the authenticated request; the worker receives no Servlet state or request-bound model. */
     public record ModelSnapshot(Long id, Long revision, Long credentialRevision, String identifier) { }
 
-    private boolean permitsImage(Context ctx, ModelSnapshot expected) {
-        if (ctx.background() || !"development-assistant".equals(ctx.feature())) return false;
+    private enum ReviewMode { DISABLED, MASKED, ORIGINAL }
+
+    private ReviewMode reviewMode(Context ctx, ModelSnapshot expected) {
+        if (ctx.background() || !"development-assistant".equals(ctx.feature())) return ReviewMode.DISABLED;
         var live = configuration.setting();
         var policy = enabledPolicy(ctx.organizationId(), live);
-        // System administrators outside an organization use the independent system policy.
-        // A proxied or ordinary organization never inherits the system administrator's consent.
-        boolean allowed = ctx.organizationId() != null
-                ? policy != null && Boolean.TRUE.equals(policy.getAllowReviewImages())
-                : Boolean.TRUE.equals(live.getAllowReviewImages());
-        if (!allowed) return false;
-        // executionModel verifies structured output for the exact configuration revision.
+        // Organization (including proxy) consent is independent of the administrator's system setting.
+        boolean original;
+        if (ctx.organizationId() != null) {
+            if (policy == null || !Boolean.TRUE.equals(policy.getAllowReviewImages())) return ReviewMode.DISABLED;
+            original = Boolean.TRUE.equals(policy.getAllowOriginalReviewImages());
+        } else {
+            if (!Boolean.TRUE.equals(live.getAllowReviewImages())) return ReviewMode.DISABLED;
+            original = Boolean.TRUE.equals(live.getAllowOriginalReviewImages());
+        }
         var model = resolveModel(live, policy);
-        return expected.equals(new ModelSnapshot(model.getId(), model.getConfigRevision(),
-                model.getCredentialRevision(), model.getModelIdentifier()));
+        if (!expected.equals(new ModelSnapshot(model.getId(), model.getConfigRevision(),
+                model.getCredentialRevision(), model.getModelIdentifier()))) return ReviewMode.DISABLED;
+        return original ? ReviewMode.ORIGINAL : ReviewMode.MASKED;
     }
 
-    private AiReviewImages.Scope reviewScope(Context ctx, ModelSnapshot model, String resource, AiVisualizationDtos.Open open) {
+    private AiReviewImages.Scope reviewScope(Context ctx, ModelSnapshot model, String resource,
+                                             AiVisualizationDtos.Open open, ReviewMode mode) {
         return new AiReviewImages.Scope(ctx.actorId(), ctx.organizationId(), ctx.proxyOrganizationId(),
-                ctx.deployment().revision(), model, resource, open.canvasType(), open.draftRevision());
+                ctx.deployment().revision(), model, resource, open.canvasType(), open.draftRevision(), mode == ReviewMode.ORIGINAL);
     }
 
     /** The caller has verified a completed creation receipt. No screenshot is requested until the probe succeeds. */
@@ -316,8 +322,9 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         var prompt = probe.prompt();
         var scope = new AiDataScope(session, version, AiPromptFingerprint.of(prompt), false, null);
         try (Context ctx = foreground("development-assistant", scope, true)) {
-            if (!permitsImage(ctx, expected)) return AiVisualizationDtos.ReviewAccess.textOnly();
-            var owner = reviewScope(ctx, expected, resource, open);
+            var mode = reviewMode(ctx, expected);
+            if (mode == ReviewMode.DISABLED) return AiVisualizationDtos.ReviewAccess.textOnly();
+            var owner = reviewScope(ctx, expected, resource, open, mode);
             if (thumbnail != null) return reviewImages.stage(owner, execution, thumbnail);
             return reviewImages.negotiate(owner, execution, () -> {
                 var attempt = stream(ctx, prompt, 1);
@@ -447,9 +454,10 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         public synchronized void startReview(String resource, AiVisualizationDtos.Open open, Runnable progress,
                                              java.util.function.Consumer<String> delta, Runnable completed,
                                              java.util.function.Consumer<Throwable> failed) {
-            if (!"check".equals(open.action()) || !permitsImage(context, model)) throw AiErrors.error("scope_changed");
-            var image = reviewImages.take(reviewScope(context, model, resource, open), open.checkLayout().render().previewId());
-            // A masked canvas is a full interactive request, subject to the same execution and idle limits as text.
+            var mode = reviewMode(context, model);
+            if (!"check".equals(open.action()) || mode == ReviewMode.DISABLED) throw AiErrors.error("scope_changed");
+            var image = reviewImages.take(reviewScope(context, model, resource, open, mode), open.checkLayout().render().previewId());
+            // Both capture modes use the same execution and idle limits as text.
             start(image, context.deadline(), progress, delta, completed, failure -> {
                 if (!(failure instanceof AiErrors.Failure known && "cancelled".equals(known.safeCode())))
                     reviewImages.coolDown(model);
@@ -469,7 +477,9 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                 var accepted = verify;
                 Runnable guard = image == null ? accepted : () -> {
                     accepted.run();
-                    if (!permitsImage(context, model)) throw AiErrors.error("scope_changed");
+                    var mode = reviewMode(context, model);
+                    if (mode == ReviewMode.DISABLED || image.original() && mode != ReviewMode.ORIGINAL)
+                        throw AiErrors.error("scope_changed");
                 };
                 stream.start(connection, settings, prompt, deadline, guard, progress,
                         context.background() ? delta : text::append, () -> { text.finish(); completed.run(); }, failed, recovery, image, planLimit);

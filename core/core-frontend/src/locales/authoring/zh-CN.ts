@@ -177,10 +177,10 @@ export default {
       verified: '当前模型已通过图片识别验证。',
       unavailable: '未能完成图片能力检查，本轮依据实测布局检查。'
     },
-    maskReady: '已生成可用于图片评审的脱敏预览图。',
-    maskSkipped: '未取得可用的脱敏预览图，已使用组件尺寸和图表边界检查布局。',
+    maskReady: '已生成用于图片评审的画布截图。',
+    maskSkipped: '未取得可用的画布截图，已使用组件尺寸和图表边界检查布局。',
     reviewMode: {
-      image: '结合脱敏预览图和实测尺寸评审。',
+      image: '结合画布截图和实测尺寸评审。',
       text: '依据组件尺寸、文字和图表边界评审。',
       fallback: '图片评审不可用，沿用文字和边界测量结果。'
     },
@@ -230,7 +230,8 @@ export default {
       measure: '测量文字与图表边界',
       visualReview: '评审布局与可读性',
       vision: '检查当前模型的图片识别能力和使用权限',
-      mask: '生成脱敏预览缩略图',
+      mask: '生成脱敏缩略图',
+      captureOriginal: '生成保留文字和数据的画布截图',
       recheck: '调整样式与布局并复测',
       restore: '恢复原方案',
       illustrate: '按描述设计并绘制插画',

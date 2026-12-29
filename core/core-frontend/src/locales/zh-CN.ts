@@ -696,14 +696,16 @@ export default {
     view_list: '查看名单',
     hide_list: '收起名单',
     current_policy: '当前策略：{policy}',
-    org_disabled_hint: '保存后，该组织的成员、代理及后台任务将停止新的 AI 调用。',
+    org_disabled_hint:
+      '保存后，该组织的成员、代理及后台任务将停止新的 AI 调用，同时清除该组织的截图授权。',
     batch_disabled_hint: '保存后，所选组织的成员、代理及后台任务将停止新的 AI 调用。',
     rules_identity:
       '按用户所属组织选用模型，跨资源访问不切换；无组织用户和非代理系统管理员使用系统默认。',
     rules_task: '组织代理按目标组织，后台任务按保存的执行身份。',
     rules_policy: '组织策略不继承上级；默认模型变更随继承策略生效，模型不可用时不自动切换。',
     mixed: '当前策略不一致',
-    batch_hint: '将覆盖所选组织的策略，不包含未勾选的子组织。',
+    batch_hint:
+      '仅覆盖所选组织的策略，不含未勾选的子组织。更换模型时保留各组织的截图授权，禁用 AI 时清除授权。',
     apply_orgs: '应用到 {count} 个组织',
     parent: '上级组织：{name}',
     organization: '组织',
@@ -711,16 +713,20 @@ export default {
     rules_text: '每个组织独立生效，不继承上级组织策略。指定模型不可用时不自动换用其他模型。',
     data_title: '数据使用范围',
     metadata_summary: '元数据与授权聚合结果 · 不发送样本明细',
-    review_images: '允许制作助手使用脱敏缩略图',
+    review_images: '允许制作助手使用画布截图评审',
+    original_review_images: '发送未遮盖的画布截图',
+    original_review_images_hint:
+      '开启后，制作助手会自动将画布上可见的数据、图表、筛选值和图片一起发送给配置的模型。请确认这些内容可以发送给该模型。',
+    original_review_summary: '制作助手可发送包含可见数据的画布截图。',
     review_system_scope: '此处只适用于未进入组织的系统管理员。各组织需在组织策略中单独开启。',
     online_materials: '允许制作助手获取联网素材',
     online_materials_hint:
       '全局生效。仅在作者要求联网选图时，下载 Wikimedia Commons 审核清单中的 CC0 图片。不会向素材站发送提示词、业务数据或搜索词。仅有素材管理权限的作者可以导入。',
     review_images_hint:
-      '生成整页时，先用随机图卡验证当前模型。验证通过后，向模型发送隐藏文字和数值的画布缩略图，保留图形轮廓和配色。可能增加耗时和 Token 用量。关闭后仅使用文本评审。',
+      '生成整页时，助手先验证当前模型的识图能力。通过后默认发送隐藏文字和数值的缩略图，保留图形轮廓和配色。关闭后仅使用文本评审。',
     samples_summary: '元数据与授权聚合结果 · 样本明细逐次确认',
     configure_settings: '设置',
-    data_hint: '始终遵循资源权限、行列权限及脱敏规则。',
+    data_hint: '始终遵循资源权限、行列权限和数据集脱敏规则。',
     metadata: '元数据与授权聚合结果',
     metadata_hint: '字段信息、图表配置及授权聚合结果。',
     fixed: '固定启用',

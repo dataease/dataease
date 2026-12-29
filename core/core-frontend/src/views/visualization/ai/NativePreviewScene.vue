@@ -267,7 +267,7 @@ function frame(item: (typeof items.value)[number]) {
     opacity: item.style.opacity
   }
 }
-async function respondWithThumbnail(requested: number, port?: MessagePort) {
+async function respondWithThumbnail(requested: number, original: boolean, port?: MessagePort) {
   if (!port) return
   const root = renderer.value
   const snapshot = scene.value
@@ -283,9 +283,11 @@ async function respondWithThumbnail(requested: number, port?: MessagePort) {
     )
       return port.postMessage(undefined)
     measuredId = undefined
-    const { maskedReviewPreview } = await import('./maskedReviewPreview')
+    const capture = original
+      ? (await import('./originalReviewPreview')).originalReviewPreview
+      : (await import('./maskedReviewPreview')).maskedReviewPreview
     if (!current()) return port.postMessage(undefined)
-    const pixels = await maskedReviewPreview(root, snapshot, plots)
+    const pixels = await capture(root, snapshot, plots)
     port.postMessage(current() ? pixels : undefined)
   } catch {
     // Unsupported renderer, blocked raster or an obsolete request. Keep the measured text review.
@@ -303,7 +305,7 @@ async function receive(event: MessageEvent) {
   )
     return
   if (event.data?.type === previewThumbnail)
-    return respondWithThumbnail(event.data.requestId, event.ports[0])
+    return respondWithThumbnail(event.data.requestId, event.data.original === true, event.ports[0])
   if (event.data?.type !== previewData) return
   const requested: number | undefined = event.data.requestId
   stopObserving()

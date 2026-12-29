@@ -34,6 +34,7 @@ const actions = computed(() =>
     .map(key => t('chat.repairs.' + key))
     .join(t('editor.list_separator'))
 )
+const isCapture = (stage?: string) => stage === 'mask' || stage === 'captureOriginal'
 function elapsed(start: number, end?: number) {
   const ms = (end ?? props.progress.ended ?? now.value) - start
   return ms < 1000 ? '<1s' : Math.round(ms / 1000) + 's'
@@ -106,13 +107,13 @@ const status = computed(() => {
             {{ t('chat.measured', { count: progress.measured, choices: progress.choices }) }}
           </span>
           <span v-else-if="step.stage === 'recheck' && actions">{{ actions }}</span>
-          <span v-else-if="step.stage === 'vision' && progress.steps[index + 1]?.stage === 'mask'">
+          <span v-else-if="step.stage === 'vision' && isCapture(progress.steps[index + 1]?.stage)">
             {{ t('chat.visionStatus.verified') }}
           </span>
           <span v-else-if="step.stage === 'vision' && progress.visionStatus">
             {{ t('chat.visionStatus.' + progress.visionStatus) }}
           </span>
-          <span v-else-if="step.stage === 'mask' && progress.visionStatus">
+          <span v-else-if="isCapture(step.stage) && progress.visionStatus">
             {{ t(progress.visionStatus === 'verified' ? 'chat.maskReady' : 'chat.maskSkipped') }}
           </span>
           <span v-else-if="step.stage === 'visualReview' && progress.reviewMode">

@@ -177,10 +177,10 @@ export default {
       verified: '目前的模型已通過圖片識別驗證。',
       unavailable: '未能完成圖片能力檢查，本輪依實測版面檢查。'
     },
-    maskReady: '已產生可用於圖片評審的去識別化預覽圖。',
-    maskSkipped: '未取得可用的去識別化預覽圖，已使用元件尺寸和圖表邊界檢查版面。',
+    maskReady: '已產生用於圖片評審的畫布截圖。',
+    maskSkipped: '未取得可用的畫布截圖，已使用元件尺寸和圖表邊界檢查版面。',
     reviewMode: {
-      image: '結合脫敏預覽圖和實測尺寸評審。',
+      image: '結合畫布截圖和實測尺寸評審。',
       text: '依據元件尺寸、文字和圖表邊界評審。',
       fallback: '圖片評審無法使用，沿用文字和邊界測量結果。'
     },
@@ -230,7 +230,8 @@ export default {
       measure: '測量文字與圖表邊界',
       visualReview: '評審配置與可讀性',
       vision: '檢查目前模型的圖片辨識能力和使用權限',
-      mask: '產生脫敏預覽縮圖',
+      mask: '產生脫敏縮圖',
+      captureOriginal: '產生保留文字和資料的畫布截圖',
       recheck: '調整樣式與配置並複測',
       restore: '恢復原方案',
       illustrate: '依描述設計並繪製插畫',

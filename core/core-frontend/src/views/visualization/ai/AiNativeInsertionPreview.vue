@@ -208,10 +208,10 @@ function receive(event: MessageEvent) {
     clearTimeout(readyTimeout)
     hasRendered.value = true
     const measured = active
-    const capture: CapturePreview = async () => {
+    const capture: CapturePreview = async (original, signal) => {
       const target = frame.value?.contentWindow
       if (!target || active !== measured || props.canvas !== measured.canvas) return
-      const image = await requestThumbnail(target, measured.requestId)
+      const image = await requestThumbnail(target, measured.requestId, original, signal)
       if (active === measured && props.canvas === measured.canvas) return image
     }
     emit(

@@ -30,4 +30,8 @@ public class CoreAiOrgPolicy extends AiConfigEntity {
     @Column(name = "allow_review_images")
     @Comment("本组织允许制作助手发送脱敏预览缩略图，空值视为关闭")
     private Boolean allowReviewImages = false;
+
+    @Column(name = "allow_original_review_images")
+    @Comment("本组织允许发送未脱敏画布截图，仅在启用图片评审时生效，空值视为关闭")
+    private Boolean allowOriginalReviewImages = false;
 }

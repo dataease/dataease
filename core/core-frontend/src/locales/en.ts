@@ -812,7 +812,7 @@ export default {
     hide_list: 'Hide list',
     current_policy: 'Current policy: {policy}',
     org_disabled_hint:
-      'After saving, members, proxies and background tasks of this organization will stop making new AI requests.',
+      'Saving stops new AI requests for this organization’s members, proxies and background tasks and clears its screenshot permissions.',
     batch_disabled_hint:
       'After saving, members, proxies and background tasks of the selected organizations will stop making new AI requests.',
     rules_identity:
@@ -823,7 +823,7 @@ export default {
       'Organization policies do not inherit from parent organizations. Inherited policies follow changes to the system default. Unavailable models do not trigger automatic fallback.',
     mixed: 'Current policies differ',
     batch_hint:
-      'Replace policies for the selected organizations only. Unselected child organizations are excluded.',
+      'Only selected organizations are affected. Changing models preserves each organization’s screenshot permissions. Disabling AI clears them.',
     apply_orgs: 'Apply to {count} organizations',
     parent: 'Parent organization: {name}',
     organization: 'Organization',
@@ -832,17 +832,22 @@ export default {
       'Each organization has an independent policy and does not inherit its parent policy. An unavailable specified model has no automatic fallback.',
     data_title: 'Data usage scope',
     metadata_summary: 'Metadata and authorized aggregates · No sample rows',
-    review_images: 'Allow masked thumbnails in the authoring assistant',
+    review_images: 'Allow the authoring assistant to review canvas screenshots',
+    original_review_images: 'Send unmasked canvas screenshots',
+    original_review_images_hint:
+      'The assistant will automatically send all visible data, charts, filter values and images on the canvas to the configured model. Enable this only if you can share that content with the model.',
+    original_review_summary: 'The assistant may send canvas screenshots that include visible data.',
     review_system_scope:
       'Applies to system administrators outside an organization. Enable this separately in each organization’s policy.',
     online_materials: 'Allow online images in the authoring assistant',
     online_materials_hint:
       'Applies system-wide. Authors with material management permission can request approved CC0 images from Wikimedia Commons. Prompts, business data and search terms stay off the image site.',
     review_images_hint:
-      'For full pages, the assistant tests the current model with a random image first. Supported models receive a thumbnail with text and values masked. Chart shapes and colors remain visible. This can increase latency and token use. Turn this off for text-only reviews.',
+      'For full pages, the assistant checks whether the current model can process images. By default, supported models receive thumbnails with text and values hidden and chart shapes and colors visible. Turn this off for text-only reviews.',
     samples_summary: 'Metadata and authorized aggregates · Confirm samples per call',
     configure_settings: 'Settings',
-    data_hint: 'Resource permissions, row/column permissions and masking always apply.',
+    data_hint:
+      'Resource permissions, row and column permissions and dataset masking rules always apply.',
     metadata: 'Metadata and authorized aggregates',
     metadata_hint: 'Field information, chart configuration and authorized aggregate results.',
     fixed: 'Always enabled',

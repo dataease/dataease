@@ -187,11 +187,11 @@ export default {
       unavailable:
         'The image capability check was unavailable. The layout check uses measured dimensions.'
     },
-    maskReady: 'A masked preview is ready for image review.',
+    maskReady: 'The canvas screenshot is ready for image review.',
     maskSkipped:
-      'No masked preview was available. The layout check used component sizes and chart boundaries.',
+      'No canvas screenshot was available. The layout check used component sizes and chart boundaries.',
     reviewMode: {
-      image: 'Review with a masked preview and measured bounds.',
+      image: 'Review with a canvas screenshot and measured bounds.',
       text: 'Review with measured component, text and chart bounds.',
       fallback: 'Image review unavailable. Using text and measured bounds.'
     },
@@ -243,7 +243,8 @@ export default {
       measure: 'Measure text and chart bounds',
       visualReview: 'Review layout and readability',
       vision: 'Check image recognition and permissions',
-      mask: 'Create a masked preview thumbnail',
+      mask: 'Create a masked thumbnail',
+      captureOriginal: 'Capture the canvas with visible text and data',
       recheck: 'Try adjustments and recheck',
       restore: 'Restore original design',
       illustrate: 'Design and draw the illustration',

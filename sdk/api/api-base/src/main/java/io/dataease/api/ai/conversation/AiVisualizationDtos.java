@@ -264,16 +264,26 @@ public final class AiVisualizationDtos {
         public RenderReview(List<RenderBox> boxes, List<RenderOption> options) { this(boxes, options, null); }
     }
 
-    /** Only a bounded, masked RGB565 raster. No URLs, markup or client-supplied file formats. */
+    /** Only bounded RGB565 pixels for a server-authorized canvas capture. No URLs, markup or client-supplied file formats. */
     public record ReviewThumbnail(@NotBlank @Size(max = 36) String ticket, int width, int height,
                                   @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
-                                  @NotNull @Size(max = 131072) byte[] pixels) {
-        @Override public String toString() { return "ReviewThumbnail[masked]"; }
+                                  @NotNull @Size(max = 1920000) byte[] pixels,
+                                  @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean original) {
+        public ReviewThumbnail(String ticket, int width, int height, byte[] pixels) {
+            this(ticket, width, height, pixels, false);
+        }
+
+        @Override public String toString() { return "ReviewThumbnail[omitted]"; }
     }
     public record ReviewRequest(@NotBlank @Size(max = 100) String contextVersion,
                                 @NotBlank @Size(max = 100) String draftVersion,
                                 @Valid ReviewThumbnail thumbnail) { }
-    public record ReviewAccess(String status, String ticket, String previewId, String executionId, AiConversationDtos.Metering metering) {
+    public record ReviewAccess(String status, String ticket, String previewId, String executionId,
+                               AiConversationDtos.Metering metering, @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean original) {
+        public ReviewAccess(String status, String ticket, String previewId, String executionId, AiConversationDtos.Metering metering) {
+            this(status, ticket, previewId, executionId, metering, false);
+        }
+
         public static ReviewAccess textOnly() { return new ReviewAccess("DISABLED", null, null, null, null); }
     }
     public record CheckLayout(List<CheckLayer> layers, List<LayoutCandidate> candidates,
