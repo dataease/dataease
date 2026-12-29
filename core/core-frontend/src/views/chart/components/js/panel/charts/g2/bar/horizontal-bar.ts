@@ -139,13 +139,24 @@ export class HorizontalBar extends Bar {
     const { children } = tmpOptions
     if (children?.[0].labels?.length) {
       const { label: labelAttr } = parseJson(chart.customAttr) || {}
+      const gap =
+        labelAttr.outsideGap > 0 && labelAttr.position === 'right'
+          ? Math.min(24, labelAttr.outsideGap)
+          : 0
       const newLabel = {
         ...children[0].labels[0],
         textAlign: 'start',
+        ...(gap && { dx: gap }),
         ...getHorizontalBarAxisSafeLabelStyle(chart, labelAttr.position)
       }
       return {
         ...tmpOptions,
+        // Leave room for the longest outside label before exceedAdjust moves
+        // it back over the bar. Unset for existing charts.
+        ...(gap &&
+          newLabel.dx === gap && {
+            paddingRight: Math.max(Number(tmpOptions.paddingRight) || 0, 52 + gap)
+          }),
         children: [{ ...children[0], labels: [newLabel] }, ...children.slice(1)]
       }
     }

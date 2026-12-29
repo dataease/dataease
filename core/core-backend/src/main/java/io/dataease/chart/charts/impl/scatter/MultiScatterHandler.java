@@ -6,12 +6,14 @@ import io.dataease.chart.utils.ChartDataBuild;
 import io.dataease.engine.sql.SQLProvider;
 import io.dataease.engine.trans.Dimension2SQLObj;
 import io.dataease.engine.utils.Utils;
+import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.dto.DatasourceRequest;
 import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
 import io.dataease.extensions.datasource.model.SQLMeta;
 import io.dataease.extensions.datasource.provider.Provider;
 import io.dataease.extensions.view.dto.*;
 import io.dataease.extensions.view.util.FieldUtil;
+import io.dataease.i18n.Translator;
 import lombok.Getter;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -24,7 +26,7 @@ import java.util.stream.Collectors;
 
 /**
  * 多维散点图处理器。
- * 所有轴字段均作为维度处理，不做聚合，直接查询明细数据。
+ * 默认按明细绘制。显式按对象分组时，颜色轴是分组维度，其余数值轴沿用通用图表聚合。
  */
 @Component
 public class MultiScatterHandler extends DefaultChartHandler {
@@ -72,6 +74,20 @@ public class MultiScatterHandler extends DefaultChartHandler {
 
     @Override
     public <T extends ChartCalcDataResult> T calcChartResult(ChartViewDTO view, AxisFormatResult formatResult, CustomFilterResult filterResult, Map<String, Object> sqlMap, SQLMeta sqlMeta, Provider provider) {
+        if (view.getCustomAttr() != null && view.getCustomAttr().get("misc") instanceof Map<?, ?> misc
+                && "grouped".equals(misc.get("scatterPointMode"))) {
+            // Use the permission-filtered axes. A missing grouping field must not
+            // turn the requested groups into a single total or expose detail rows.
+            var groups = formatResult.getAxisMap().get(ChartAxis.xAxis);
+            var metrics = formatResult.getAxisMap().get(ChartAxis.yAxis);
+            if (CollectionUtils.isEmpty(groups) || groups.size() != 1 || !"d".equals(groups.getFirst().getGroupType())
+                    || retainAxisFields(view.getXAxis(), metrics).size() != 1
+                    || retainAxisFields(view.getYAxis(), metrics).size() != 1
+                    || metrics.stream().anyMatch(field -> !"q".equals(field.getGroupType()))) {
+                DEException.throwException(Translator.get("i18n_no_field"));
+            }
+            return super.calcChartResult(view, formatResult, filterResult, sqlMap, sqlMeta, provider);
+        }
         var dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
         List<String> dsList = new ArrayList<>();
         for (Map.Entry<Long, DatasourceSchemaDTO> next : dsMap.entrySet()) {

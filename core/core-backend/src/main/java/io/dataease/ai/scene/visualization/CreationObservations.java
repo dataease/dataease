@@ -333,12 +333,14 @@ final class CreationObservations {
         if (!plan.requiredMetrics().isEmpty())
             hints.put("requiredMetrics", plan.requiredMetrics().stream().map(plan.tokens()::get).toList());
         if (requestedSplit()) {
-            hints.put("comparisonView", Map.of(
-                    "type", "bar",
-                    "dimensions", List.of(Map.of("fieldId", plan.tokens().get(plan.time().fieldId()), "dateStyle", plan.time().dateStyle()),
-                            Map.of("fieldId", plan.tokens().get(comparisonGroup()))),
-                    "metrics", List.of(Map.of("fieldId", plan.tokens().get(plan.primary().fieldId()),
-                            "aggregation", plan.primary().aggregation()))));
+            // The review requires both the total change and its breakdown. Supply
+            // both shapes up front with exactly the same grain and measure.
+            var time = Map.of("fieldId", plan.tokens().get(plan.time().fieldId()), "dateStyle", plan.time().dateStyle());
+            var category = Map.of("fieldId", plan.tokens().get(comparisonGroup()));
+            var measure = List.of(Map.of("fieldId", plan.tokens().get(plan.primary().fieldId()),
+                    "aggregation", plan.primary().aggregation()));
+            hints.put("totalTrendView", Map.of("type", "line", "dimensions", List.of(time), "metrics", measure));
+            hints.put("comparisonView", Map.of("type", "bar", "dimensions", List.of(time, category), "metrics", measure));
         }
         if (!leaders.isEmpty()) hints.put("verifiedGroups", leaders.keySet().stream().map(plan.tokens()::get).toList());
         if (!limitations.isEmpty()) hints.put("limitations", limitations);

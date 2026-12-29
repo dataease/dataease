@@ -308,14 +308,22 @@ final class VisualizationPlanValidator {
     }
 
     Chart nativeFields(Chart chart, boolean modelResponse) {
-        return chart(chart, false, true, modelResponse);
+        return chart(chart, false, ChartMode.NATIVE, modelResponse);
+    }
+
+    Chart detailPoints(Chart chart, boolean modelResponse) {
+        check("multi-scatter".equals(chart.type()));
+        return chart(chart, false, ChartMode.DETAIL_POINTS, modelResponse);
     }
 
     private Chart chart(Chart c, boolean application) {
-        return chart(c, application, false, !application);
+        return chart(c, application, ChartMode.STANDARD, !application);
     }
 
-    private Chart chart(Chart c, boolean application, boolean nativeType, boolean modelResponse) {
+    private enum ChartMode { STANDARD, NATIVE, DETAIL_POINTS }
+
+    private Chart chart(Chart c, boolean application, ChartMode mode, boolean modelResponse) {
+        boolean nativeType = mode != ChartMode.STANDARD;
         String key = key(c.key());
         String title = text(c.title(), 100);
         String type = nativeType ? key(c.type()) : choice(c.type(), TYPES, null);
@@ -329,6 +337,15 @@ final class VisualizationPlanValidator {
         for (var d : items(c.dimensions(), 16)) {
             Field f = field(ds, d.fieldId());
             check(!"-1".equals(f.id()) && !f.agg());
+            if (nativeType && "q".equals(f.groupType()) && items(c.metrics(), 16).stream()
+                    .anyMatch(metric -> f.id().equals(metric.fieldId()))) {
+                // Native numeric axes consume metric options even in detail mode.
+                // A bare second reference has no effect. Keep real dimension/count
+                // pairs, and never silently discard a date or sort instruction.
+                if (modelResponse && d.dateStyle() == null && d.sort() == null) continue;
+                throw new InvalidAnswer("同一数值字段已在 metrics 中配置，不能再列入 dimensions。"
+                        + "保留原轴位置，指标排序写在对应的 metrics 项内。明细数值的 aggregation 用 none。");
+            }
             if (!nativeType && newChart() && !"detail".equals(type) && "q".equals(f.groupType())) {
                 // A redundant measure on the split axis creates an invalid native series.
                 // Only drop it from a model draft with a real grouping and the same
@@ -359,7 +376,13 @@ final class VisualizationPlanValidator {
             if (modelResponse && "-1".equals(f.id()) && "sum".equals(agg)) agg = "count";
             if (!nativeType && newChart() && "d".equals(f.groupType()))
                 check("count".equals(agg) || "count_distinct".equals(agg));
-            if (f.agg()) check("none".equals(agg));
+            if (mode == ChartMode.DETAIL_POINTS) {
+                // The native detail handler projects the raw numeric columns and
+                // never aggregates them. Do not present a sum as verified evidence.
+                check(!f.agg() && "q".equals(f.groupType()) && !"-1".equals(f.id()));
+                if (modelResponse && (AGGREGATIONS.contains(agg) || agg.isEmpty())) agg = "none";
+                check("none".equals(agg));
+            } else if (f.agg()) check("none".equals(agg));
             else if ("-1".equals(f.id())) check("count".equals(agg));
             else if (f.deType() != 2 && f.deType() != 3) check("count".equals(agg) || "count_distinct".equals(agg));
             else check(AGGREGATIONS.contains(agg));

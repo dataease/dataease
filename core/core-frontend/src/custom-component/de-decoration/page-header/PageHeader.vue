@@ -16,6 +16,7 @@ interface PageHeader {
     night?: boolean
     titleSize?: number
     block?: string
+    shared?: boolean
     icon?: string
     motion?: string
     motionPaused?: boolean
@@ -61,6 +62,8 @@ const style = computed(() => {
       photo: image,
       ribbon: header.block === 'ribbon',
       centered: header.block === 'centered',
+      panorama: header.block === 'panorama',
+      shared: header.shared === true,
       banner: illustrationTreatment(element.commonBackground) === 'banner'
     }"
   >
@@ -302,6 +305,41 @@ const style = computed(() => {
   line-height: 1.3;
   margin-top: 5cqh;
   opacity: 0.8;
+}
+
+.panorama {
+  --ground: #edf6ff;
+  &.night {
+    --ground: #071931;
+  }
+  .heading {
+    background: linear-gradient(90deg, var(--ground) 22%, transparent 64%);
+  }
+  &.shared .heading {
+    inset: 0 0 auto;
+    height: 17%;
+    gap: 0.72cqw;
+    padding-inline: 3.1cqw;
+    border-bottom: 1px solid rgba(139, 184, 218, 0.22);
+    background: linear-gradient(90deg, var(--ground), transparent);
+  }
+  &.shared .headline {
+    font-size: clamp(16px, calc(1.58cqw * var(--size)), 10cqh);
+    letter-spacing: 0.1em;
+  }
+  &.shared .emblem {
+    width: 2.3cqw;
+  }
+  &.shared .copy {
+    display: flex;
+    align-items: center;
+    gap: 1.4cqw;
+    max-width: 85%;
+  }
+  &.shared .caption {
+    margin: 0;
+    font-size: clamp(12px, 1.02cqw, 20px);
+  }
 }
 
 .ribbon .heading {

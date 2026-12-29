@@ -71,6 +71,11 @@ public class VisualizationCatalog {
                 "create".equals(open.action()) && !CreationPlanRevision.inEditor(open));
     }
 
+    boolean pageImageAvailable(String resourceId, Open open, AiVisualizationDtos.DesignAsset image) {
+        if (CanvasArtwork.generated(image)) return artwork != null && artwork.exists(image);
+        return image.reference().equals(pageMaterial(resourceId, open, image.materialName()));
+    }
+
     Map<Long, AiVisualizationDtos.DesignAsset> cardPictures(String resourceId, Open open) {
         return CreationCardImages.select(materialSelector == null ? null : materialSelector.getIfAvailable(),
                 resourceId, open.canvasType(), "create".equals(open.action()) && !CreationPlanRevision.inEditor(open));

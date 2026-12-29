@@ -117,7 +117,9 @@ final class NativeFilterTree {
     }
 
     private static InvalidAnswer invalid() {
-        return new InvalidAnswer("Use the chart's authorized field aliases, a supported predicate, or an existing filter's keep path.");
+        return new InvalidAnswer("原图 /customFilter 须用 logic=and 或 or 及 items 数组。条件使用本图授权 fieldId、"
+                + "匹配字段类型的 term 和字符串 value，多选用 fieldId 和 enumValue 字符串数组。"
+                + "保留原条件仅给 keep 下标路径。不要写新图的 operator、values 或查询栏条件。");
     }
     private NativeFilterTree() { }
 }

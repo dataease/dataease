@@ -112,7 +112,9 @@ public class AuthoringCanvasBinder {
         if (design.asset() != null) {
             header.withObject("/commonBackground").put("backgroundImageEnable", true)
                     .put("backgroundType", "outerImage").put("outerImage", design.asset().reference());
-            if (design.asset().materialName().matches(".* · AI-[a-z]+-B[DL]-[a-f0-9]{8}"))
+            if (design.asset().reference().startsWith("/static-resource/ai-art-banner-")
+                    || design.asset().reference().startsWith("/static-resource/ai-art-panorama-")
+                    || design.asset().materialName().matches(".* · AI-[a-z]+-B[DL]-[a-f0-9]{8}"))
                 header.withObject("/commonBackground").putObject("illustration")
                         .put("treatment", "banner").put("reference", design.asset().reference());
         }

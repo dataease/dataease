@@ -55,7 +55,19 @@ export function axisFor(field: AuthoringField, dateStyle?: string, metric?: Auth
     ...formatterItem,
     ...(metric?.unit && { type: 'value', suffix: metric.unit })
   }
-  const scaledUnit = /^(百万|亿|万|千|[KMB](?=$|[^a-zA-Z]))(.*)$/.exec(metric?.unit || '')
+  // Mirror AuthoringDisplayUnit. A source already expressed in the display unit
+  // (e.g. 金额（万元）) must not be divided again. Counts use the scale of the result.
+  const source = (field.name || '')
+    .trimEnd()
+    .replaceAll('（', '(')
+    .replaceAll('）', ')')
+    .replaceAll('％', '%')
+  const stored =
+    !!metric?.unit &&
+    !isCountMetric(metric) &&
+    (source.endsWith(`(${metric.unit})`) || source.endsWith(`[${metric.unit}]`))
+  const scaledUnit =
+    !stored && /^(百万|亿|万|千|[KMB](?=$|[^a-zA-Z]))(.*)$/.exec(metric?.unit || '')
   if (scaledUnit)
     Object.assign(valueFormat, {
       unit: {
@@ -73,7 +85,7 @@ export function axisFor(field: AuthoringField, dateStyle?: string, metric?: Auth
     })
   if (!scaledUnit && metric?.unit && metric.unit !== '%' && isCountMetric(metric))
     valueFormat.decimalCount = 0
-  const points = field.percentPoints ?? metric?.percentPoints
+  const points = field.percentPoints ?? metric?.percentPoints ?? (stored ? true : undefined)
   if (valueFormat.suffix === '%' && points !== true) {
     Object.assign(valueFormat, {
       type: points === false ? 'percent' : 'auto',
@@ -176,6 +188,14 @@ export function buildFilters(filters: AuthoringChart['filters'], dataset: Author
 export function applyMetricFormats(view: ChartObj, changedFields?: ReadonlySet<Axis>) {
   const metrics = [...(view.yAxis || []), ...(view.yAxisExt || [])]
   if (!metrics.some(field => authoringUnit(field.formatterCfg))) return
+  // Gauge and liquid render their value with independent label formatters.
+  // Keep the percentage formatter separate from a physical unit such as 元.
+  const primary = view.yAxis?.[0]
+  const label = view.customAttr?.label
+  if (primary?.formatterCfg && label && (!changedFields || changedFields.has(primary))) {
+    if (view.type === 'gauge') label.labelFormatter = cloneDeep(primary.formatterCfg)
+    if (view.type === 'liquid') label.quotaLabelFormatter = cloneDeep(primary.formatterCfg)
+  }
   for (const [axis, fields] of [
     [view.type === 'bar-horizontal' ? view.customStyle.xAxis : view.customStyle.yAxis, view.yAxis],
     [view.customStyle.yAxisExt, view.yAxisExt]

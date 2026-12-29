@@ -42,12 +42,16 @@ final class NativeComponentAdditions {
     }
 
     private record Key(String kind, String type) { }
+    private record FilterSource(String id, String alias, String datasetId) { }
     private enum BindingMode { MODEL_RESPONSE, MODEL_CONTEXT, RECEIPT }
+    private static final Set<String> BINDING_KEYS = Set.of(
+            "datasetId", "axes", "dimensions", "metrics", "filters", "filterSource", "limit", "range", "pointMode");
 
     private final Map<Key, AddableComponent> directory = new LinkedHashMap<>();
     private final VisualizationPlanValidator validator;
     private final Set<String> pluginTypes = new HashSet<>();
     private final Map<String, Set<String>> fieldsByDataset = new HashMap<>();
+    private final List<FilterSource> filterSources = new ArrayList<>();
     private final Set<String> userUrls = new HashSet<>();
     private final Supplier<Set<String>> plugins;
     private final Function<String,String> material;
@@ -276,6 +280,27 @@ final class NativeComponentAdditions {
 
     boolean hasChart(String type) { return directory.containsKey(new Key("UserView",type)); }
 
+    // Keep the one-chart prompt compact without hiding native charts behind the
+    // seven portable page types. Derive names and constraints from this editor.
+    Map<String, List<String>> singleChartTypes() {
+        var types = new LinkedHashMap<String, List<String>>();
+        directory.forEach((key, item) -> {
+            if (!"UserView".equals(key.kind()) || !extendedChart(item.innerType())) return;
+            var descriptor = new ArrayList<String>();
+            descriptor.add(item.label());
+            descriptor.addAll(NativeAxisRules.describe(item));
+            types.put(item.innerType(), descriptor);
+        });
+        return types;
+    }
+
+    boolean extendedChart(String type) {
+        if (type == null || VisualizationPlanValidator.standardChart(type)
+                || Set.of("rich-text", "picture-group").contains(type)) return false;
+        var entry = directory.get(new Key("UserView", type));
+        return entry != null && entry.axes() != null && !entry.axes().isEmpty();
+    }
+
     // A single chart has no page layout phase. Resolve its image before the preview is signed.
     Plan withChartPicture(Plan plan, JsonNode names, Plan pending) {
         if (plan.charts().size() != 1 || !plan.questions().isEmpty()) return plan;
@@ -324,14 +349,61 @@ final class NativeComponentAdditions {
         return result;
     }
 
+    // Fixed predicates stay in the editor. Register only readable charts whose complete
+    // predicate field set is available on this dataset. Never pass literals to the model.
+    boolean registerFilterSource(String id, String alias, String datasetId, Set<String> fields) {
+        if (fields.isEmpty() || !fieldsByDataset.getOrDefault(datasetId, Set.of()).containsAll(fields)) return false;
+        filterSources.add(new FilterSource(id, alias, datasetId));
+        return true;
+    }
+
+    boolean hasFilterSources() {
+        return !filterSources.isEmpty();
+    }
+
+    private void resolveFilterSource(Map<?, ?> input, Map<String, Object> result, BindingMode mode) {
+        boolean encode = mode == BindingMode.MODEL_CONTEXT;
+        Object dataset = encode ? input.get("datasetId") : result.get("datasetId");
+        var candidates = filterSources.stream().filter(s -> s.datasetId().equals(dataset)).toList();
+        if (!input.containsKey("filterSource")) {
+            if (mode == BindingMode.MODEL_RESPONSE && !candidates.isEmpty()
+                    && (!(input.get("filters") instanceof List<?> filters) || filters.isEmpty()))
+                throw new InvalidAnswer("同一数据集的已有图含固定条件。请核对统计范围。沿用原图时在 /bindings 中写 "
+                        + "filterSource 为该图的别名，filters 为 []。新口径写完整 filters；确实需要全部记录时"
+                        + "才写 filterSource 为 allRows 和空 filters。可参照 " + candidates.stream().map(FilterSource::alias).toList());
+            return;
+        }
+        if (!(input.get("filterSource") instanceof String ref) || candidates.isEmpty()
+                || !(input.get("filters") instanceof List<?> filters) || !filters.isEmpty())
+            throw new InvalidAnswer("filterSource 仅用于同源图的空 filters。另设固定条件时省略 filterSource。");
+        if ("allRows".equals(ref) && mode == BindingMode.MODEL_RESPONSE) return;
+        var source = candidates.stream().filter(s -> ref.equals(mode == BindingMode.MODEL_RESPONSE ? s.alias() : s.id()))
+                .findFirst().orElseThrow(() -> new InvalidAnswer("请选择同一数据集下有固定条件的已授权图表作为 filterSource。"));
+        result.put("filterSource", encode ? source.alias() : source.id());
+    }
+
     private Map<String,Object> bindings(Object value, String type, Function<String,String> dataset, Function<String,String> field, BindingMode mode) {
         boolean encode = mode == BindingMode.MODEL_CONTEXT;
-        if (!(value instanceof Map<?,?> input) || !Set.of("datasetId","axes","dimensions","metrics","filters","limit").containsAll(input.keySet())
-                || !(input.get("datasetId") instanceof String token) || dataset.apply(token) == null) throw invalid();
+        if (!(value instanceof Map<?,?> input)) throw invalid();
+        for (var entry : input.entrySet()) {
+            if (BINDING_KEYS.contains(entry.getKey())) continue;
+            // An empty question list and the explanation from the chart envelope
+            // carry no executable data. Never sign them or drop an actual question.
+            if (mode == BindingMode.MODEL_RESPONSE) {
+                if ("questions".equals(entry.getKey()) && entry.getValue() instanceof List<?> qs && qs.isEmpty()) continue;
+                if ("basis".equals(entry.getKey()) && entry.getValue() instanceof String text && text.length() <= 1600) continue;
+            }
+            throw new InvalidAnswer("/bindings 只接受 datasetId、axes、dimensions、metrics、filters、filterSource、limit、range 和 pointMode。"
+                    + "需要提问时单独返回顶层 questions，不能和添加操作一起提交。");
+        }
+        if (!(input.get("datasetId") instanceof String token) || dataset.apply(token) == null)
+            throw new InvalidAnswer("/bindings.datasetId 必须使用当前目录中的数据集别名，轴和筛选必须使用这个数据集的字段。");
         String source = dataset.apply(token);
         if (!encode && !fieldsByDataset.containsKey(source)) throw invalid();
         var result = new LinkedHashMap<String,Object>();
         result.put("datasetId", source);
+        resolveFilterSource(input, result, mode);
+        if (input.containsKey("range")) result.put("range", NativeChartSpec.numericRange(type, input.get("range")));
         Map<Object,Object> options = new LinkedHashMap<>(input);
         var mapped = new LinkedHashMap<String, List<String>>();
         var entry = directory.get(new Key("UserView", type));
@@ -372,6 +444,14 @@ final class NativeComponentAdditions {
             result.put("axes", mapped);
         }
         boolean model = mode == BindingMode.MODEL_RESPONSE;
+        if (input.containsKey("pointMode") || model && "multi-scatter".equals(type) && !mapped.isEmpty()) {
+            Object points = input.get("pointMode");
+            if (!"multi-scatter".equals(type) || !("grouped".equals(points) || "detail".equals(points)))
+                throw new InvalidAnswer("仅多维散点图需要在 /bindings 给出 pointMode。每个分类对象一个点用 grouped，逐条明细用 detail。");
+            if (!encode && "grouped".equals(points))
+                NativeAxisRules.groupedPoints(mapped, id -> validator.field(source, id));
+            result.put("pointMode", points);
+        }
         NativeChartSpec.options(options, result, field, type, encode ? null : validator, model);
         if (result.containsKey("limit") && (mapped.values().stream().allMatch(List::isEmpty)
                 || "metric-board".equals(type) && mapped.getOrDefault("/xAxis", List.of()).isEmpty())) {

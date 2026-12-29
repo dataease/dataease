@@ -222,6 +222,11 @@ export interface NativeSourceAxisField {
 }
 export interface NativeInsertionBindings {
   datasetId: string
+  /** Signed reference to the source chart on this revision, never a filter literal. */
+  filterSource?: string
+  /** Author-supplied fixed scale in the underlying measure's original unit. */
+  range?: { min?: number; max: number }
+  pointMode?: 'grouped' | 'detail'
   limit?: number
   axes?: Record<string, string[]>
   dimensions?: AuthoringDimension[]
@@ -460,6 +465,7 @@ export interface AuthoringImageFinding {
 
 export type PagePattern = 'landscape' | 'city' | 'flow' | 'geometry'
 export type PageMark =
+  | 'hero'
   | 'amount'
   | 'orders'
   | 'rate'
@@ -475,7 +481,7 @@ export interface DesignAsset {
   reference: string
 }
 export interface PageEffects {
-  block?: 'standard' | 'ribbon' | 'centered'
+  block?: 'standard' | 'ribbon' | 'centered' | 'panorama'
   icon?: 'bars' | 'trend' | 'compass' | 'none'
   motion?: 'off' | 'glow' | 'scan'
   metrics?: 'standard' | 'soft' | 'clean'

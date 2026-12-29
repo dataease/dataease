@@ -33,6 +33,42 @@ final class NativeChartSpec {
         reply.putArray("queries");
     }
 
+    // A chart with additional required axes cannot be represented by one
+    // dimension and one measure. Allow only one bound native chart, never a
+    // second edit, a query, a free-form URL or an explicit placement.
+    static boolean singleNativeAddition(ObjectNode reply, NativeComponentAdditions additions) {
+        var changes = reply.path("changes");
+        if (reply.has("op") || !reply.path("charts").isEmpty() || !changes.isArray() || changes.size() != 1) return false;
+        var change = changes.get(0);
+        var values = change.path("values");
+        String type = values.path("/innerType").textValue();
+        boolean scoped = type != null && additions.hasFilterSources() && additions.dataChart(type)
+                && values.path("/bindings").path("filterSource").isTextual();
+        if (!NativeComponentAdditions.OP.equals(change.path("op").textValue())
+                || !"componentData".equals(change.path("scope").textValue()) || change.size() != 3
+                || !"UserView".equals(values.path("/component").textValue())
+                || !scoped && !additions.extendedChart(type)
+                || !values.path("/bindings").path("axes").isObject()
+                || values.path("/bindings").path("axes").isEmpty()) return false;
+        var allowed = Set.of("/component", "/innerType", "/name", "/bindings");
+        return values.properties().stream().allMatch(e -> allowed.contains(e.getKey()));
+    }
+
+    // Only physical display bounds are accepted. The model cannot inject a dynamic
+    // field, a formatter or arbitrary native style paths into a chart binding.
+    static Map<String, Number> numericRange(String type, Object raw) {
+        boolean gauge = "gauge".equals(type);
+        if (!(raw instanceof Map<?, ?> range) || !(range.get("max") instanceof Number max)
+                || !Double.isFinite(max.doubleValue()) || max.doubleValue() <= 0
+                || !(gauge || "liquid".equals(type)) || !Set.of("min", "max").containsAll(range.keySet()))
+            throw new InvalidAnswer("只有仪表盘和水波图可写 /bindings.range。max 必须是正数，未指定上限时请省略 range。");
+        if (!range.containsKey("min")) return Map.of("max", max);
+        if (!(range.get("min") instanceof Number min) || !Double.isFinite(min.doubleValue())
+                || min.doubleValue() >= max.doubleValue() || !gauge && min.doubleValue() != 0)
+            throw new InvalidAnswer("仪表盘的 min 必须是小于 max 的数字，水波图的最小值只能为 0。");
+        return Map.of("min", min, "max", max);
+    }
+
     // A chart proposal can carry the native insertion's /material next to its bindings.
     // Extract names before alias decoding. Neither representation can supply a reference.
     static ObjectNode chartPictures(ObjectNode reply) {
@@ -204,9 +240,11 @@ final class NativeChartSpec {
         }
         if (validator == null) return; // Re-encoding a receipt already validated in its native field namespace.
         try {
-            var checked = validator.nativeFields(new Chart("native","native",type,(String)binding.get("datasetId"),
+            var chart = new Chart("native","native",type,(String)binding.get("datasetId"),
                     rows(binding,"dimensions",Dimension.class), rows(binding,"metrics",Metric.class),
-                    rows(binding,"filters",Filter.class), null,List.of()), modelResponse);
+                    rows(binding,"filters",Filter.class), null,List.of());
+            var checked = "multi-scatter".equals(type) && "detail".equals(binding.get("pointMode"))
+                    ? validator.detailPoints(chart, modelResponse) : validator.nativeFields(chart, modelResponse);
             if (binding.containsKey("dimensions")) binding.put("dimensions",maps(checked.dimensions()));
             if (binding.containsKey("metrics")) binding.put("metrics",maps(checked.metrics()));
             if (binding.containsKey("filters")) binding.put("filters",maps(checked.filters()));

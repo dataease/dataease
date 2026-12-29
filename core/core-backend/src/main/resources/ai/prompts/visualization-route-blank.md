@@ -24,7 +24,9 @@ selectedDatasetCount 是作者在对话框中已选的数据集数量。要求�
    明确要求检查问题或给出改进建议时在 tasks 中加 check，交付取 preview。预览和确认本身只决定 delivery。
 2. 作者只需要一张图能回答的具体问题、明细数据、某个指标、过滤器或指定组件时，
    返回 {"action":"add","layer":"L0","delivery":"apply"}。时间范围、统计粒度、排序和筛选是图内要求。
-  如果只新增一张基础图表或指标卡，优先 {"action":"add","specialist":"chart","layer":"L0","delivery":"preview"}。
+  如果只新增一张图表或指标卡，优先 {"action":"add","specialist":"chart","layer":"L0","delivery":"preview"}。
+  按所选来源分别加图是一次多图新增，即使每个来源只要一张。返回 {"action":"add","layer":"L0","delivery":"preview"}。
+  只在输入中读取 selectedDatasetCount，不回传数量。新增同类图表也不需要重复任务。
   可同时指定指标、维度、时间、图内过滤和统计口径。要求素材、摆放、联动、非标准图型、原生属性、多图或继续修改待确认提案时，保留原来的完整流程。
    即使没有说“图”，一个指标按月份变化仍是一张趋势图。只要求加入若干组件时也用 add，保留未确认的新图预览。
 3. 调整页面本身的属性或主题用 editProperties 和 preview。独立检查用 check 和 preview。

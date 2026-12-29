@@ -37,9 +37,18 @@ public final class VisualizationOrchestrator {
 
     public record Budget(long deadline, int remainingRequests, int inputLimit) {
         public boolean canExplore(AiVisualizationScene.Exploration probe) {
-            return probe != null && remainingRequests >= probe.requestBudget()
+            return probe != null && fits(probe.requestBudget(), probe.instruction(), probe.input());
+        }
+
+        public boolean canReviewIntent(AiVisualizationScene.DataReview probe) {
+            // Reserve one call for a correction if the narrow route missed an operation.
+            return fits(2, probe.instruction(), probe.input());
+        }
+
+        private boolean fits(int requests, String instruction, String input) {
+            return remainingRequests >= requests
                     && deadline - System.currentTimeMillis() >= 8000
-                    && (inputLimit <= 0 || probe.instruction().length() + probe.input().length() <= inputLimit);
+                    && (inputLimit <= 0 || instruction.length() + input.length() <= inputLimit);
         }
 
         // Do not cut off a useful plan at a fixed 12 s on slower deployments. Reserve time for
@@ -86,7 +95,7 @@ public final class VisualizationOrchestrator {
     }
 
     public sealed interface Step permits Review, Layout, Ready { }
-    public record Review(AiVisualizationScene.DataReview audit) implements Step { }
+    public record Review(AiVisualizationScene.DataReview audit, boolean intent) implements Step { }
     public record Layout(AiVisualizationScene.CreationLayout design) implements Step { }
     public record Ready(Result result) implements Step { }
 
@@ -101,8 +110,12 @@ public final class VisualizationOrchestrator {
     public Step next(AiVisualizationScene scene, Context context, String question, String content,
                      Result result, boolean reviewed) {
         if (!reviewed) {
-            var audit = scene.dataReview(context, question, result);
-            if (audit != null) return new Review(audit);
+            if (proposals == 1) {
+                var intent = VisualizationIntentReview.prepare(question, result);
+                if (intent != null) return new Review(intent, true);
+            }
+            var audit = scene.dataReview(context, question, result, analysis);
+            if (audit != null) return new Review(audit, false);
         }
         var design = scene.creationLayout(context, question, content, result, analysis);
         return design == null ? new Ready(result) : new Layout(design);

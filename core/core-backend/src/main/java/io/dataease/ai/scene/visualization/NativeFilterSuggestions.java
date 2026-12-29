@@ -70,7 +70,8 @@ final class NativeFilterSuggestions {
             for (var query : plan.queries()) {
                 if (query.defaults() != null && !query.defaults().isEmpty()) return true;
                 if (query.targets() != null && plan.charts().stream().anyMatch(chart ->
-                        Objects.equals(chart.datasetId(), query.datasetId()) && !query.targets().contains(chart.key())))
+                        Objects.equals(chart.datasetId(), query.datasetId()) && !query.targets().contains(chart.key())
+                                && !CreationContentReview.fixedValue(chart, query.fieldId())))
                     return true;
             }
         }

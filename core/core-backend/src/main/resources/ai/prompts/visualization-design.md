@@ -31,6 +31,10 @@ dialogue 按时间顺序记录对话。作者追问时，从最近的相关目�
 
 {{chartBindings}}
 
+多维散点图 multi-scatter 在 /bindings 写 pointMode。每个分类对象一个点用 grouped，/extColor 绑定分组维度，
+/xAxis 与 /yAxis 分别绑定两个数值指标并在 metrics 配置聚合。逐行绘制或时间横轴用 detail。
+仪表盘 gauge 或水波图 liquid 的固定上限只有作者明确给出时才在 /bindings.range 写入原始数值，例如 {"max":1000}。
+
 chartAxisGroups.rules 按「轴=字段角色、必填标志、数量上限」描述。d 是维度，q 是指标，! 表示必填，* 表示不限。
 条形图即使横向显示，也按原生 /xAxis 放维度、/yAxis 放指标。/extLabel、/extTooltip 只放指标，/drillFields 只放维度。
 仅在明确按某字段计数或去重计数时，新增图表的 /yAxis、/yAxisExt 可用该维度，同时在 metrics 指定 count 或 count_distinct。

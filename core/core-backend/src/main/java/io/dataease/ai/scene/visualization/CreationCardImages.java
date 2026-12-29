@@ -106,28 +106,14 @@ final class CreationCardImages {
             if ("indicator".equals(chart.type()) && design.effects() != null
                     && "clean".equals(design.effects().metrics())) continue;
             DesignAsset image = requested.get(key);
-            if (decorate && !requested.containsKey(key)) {
-                boolean metric = "indicator".equals(chart.type());
-                String role = metric ? design.marks().getOrDefault(key, "pulse") : "accent";
-                if (roles.containsKey(role)) image = available.get(roles.get(role));
-                if (previous != null && Objects.equals(previous.marks().get(key), design.marks().get(key))) {
-                    var old = previous.cardImages().get(key);
-                    // Preserve an explicitly selected picture, even if it is a preset for a
-                    // different role. Automatic pictures may follow a light/dark theme change.
-                    if (old != null && !isRole(old, role)) image = old;
-                }
-            }
+            if (decorate && previous != null && !requested.containsKey(key))
+                image = previous.cardImages().get(key);
             if (image != null) pictures.put(key, image);
         }
         if (pictures.equals(design.cardImages())) return plan;
         return plan.withDesign(new PageDesign(design.version(), design.pattern(), design.composition(),
                 design.intensity(), design.accent(), design.caption(), design.marks(), design.asset(),
                 design.palettePattern(), pictures, design.effects()));
-    }
-
-    private static boolean isRole(DesignAsset image, String role) {
-        return LIGHT.containsKey(role) && (image.reference().equals("material://" + LIGHT.get(role))
-                || image.reference().equals("material://" + DARK.get(role)));
     }
 
     static void verify(PageDesign design, Map<Long, DesignAsset> selectable, Function<String, String> resolve) {

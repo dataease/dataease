@@ -855,6 +855,8 @@ declare interface CalcTotalCfg extends Axis {
  * 图表杂项设置
  */
 declare interface ChartMiscAttr {
+  /** 多维散点图每个点的粒度，未指定时沿用原始明细。 */
+  scatterPointMode?: 'grouped' | 'detail'
   /**
    * 饼图/玫瑰图内圈占比
    */
@@ -1139,6 +1141,8 @@ declare interface ExtremeField {
  * 标签属性
  */
 declare interface ChartLabelAttr {
+  /** 与折线点或横向条形末端的可选间距，单位为画布像素。 */
+  outsideGap?: number
   /**
    * 显隐
    */
@@ -1463,6 +1467,8 @@ declare interface ChartIndicatorStyle {
    * 后缀字体大小
    */
   suffixFontSize: number
+  /** 使用后缀样式展示字段格式自带的单位，不改变换算和导出。 */
+  formatUnitAsSuffix?: boolean
   /**
    * 后缀字体颜色
    */

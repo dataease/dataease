@@ -16,8 +16,12 @@ const delegateStages = {
   VISUALIZATION_CONFIRM_INDICATORS: 'confirmIndicators',
   VISUALIZATION_CONTRIBUTION: 'contribution',
   VISUALIZATION_CONTENT: 'content',
+  VISUALIZATION_INTENT_REVIEW: 'intentReview',
   VISUALIZATION_DATA_REVIEW: 'dataReview',
   VISUALIZATION_LAYOUT: 'design',
+  VISUALIZATION_ARTWORK: 'artwork',
+  VISUALIZATION_REDRAW: 'redraw',
+  VISUALIZATION_ART_REVIEW: 'artReview',
   VISUALIZATION_DEFAULT_LAYOUT: 'fallback',
   VISUALIZATION_VERIFIED_LAYOUT: 'verifiedLayout'
 } as const
@@ -43,7 +47,9 @@ type Stage =
 export interface AuthoringProgress {
   started: number
   ended?: number
-  steps: { stage: Stage; started: number }[]
+  steps: { stage: Stage; started: number; round?: number }[]
+  reviewRound?: number
+  reviewStop?: 'measured' | 'retained' | 'stable' | 'limit' | 'unavailable'
   empty?: number
   measured?: number
   choices?: number
@@ -69,7 +75,10 @@ export function startProgress(): AuthoringProgress {
 
 export function advance(progress: AuthoringProgress, stage: Stage) {
   if (progress.ended || progress.steps.at(-1)?.stage === stage) return
-  progress.steps.push({ stage, started: Date.now() })
+  const round = ['visualReview', 'recheck', 'restore'].includes(stage)
+    ? progress.reviewRound
+    : undefined
+  progress.steps.push({ stage, started: Date.now(), ...(round && { round }) })
 }
 
 // Exclude the time the author spent deciding whether to retry. The original model work

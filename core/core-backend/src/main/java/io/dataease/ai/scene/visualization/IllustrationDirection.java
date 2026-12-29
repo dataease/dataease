@@ -17,7 +17,7 @@ import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.chec
 /** The same vocabulary is used for open requests, whole-page design and native header additions. */
 final class IllustrationDirection {
     static final Map<String, Set<String>> OPTIONS = Map.of(
-            "block", Set.of("standard", "ribbon", "centered"),
+            "block", Set.of("standard", "ribbon", "centered", "panorama"),
             "icon", Set.of("bars", "compass", "trend", "none"),
             "motion", Set.of("off", "glow", "scan"),
             "metrics", Set.of("standard", "soft", "clean")
@@ -79,6 +79,7 @@ final class IllustrationDirection {
     static Map<String, String> requirements(JsonNode brief, String request) {
         if (request == null || request.isBlank() || brief.size() > 12) return Map.of();
         var result = new LinkedHashMap<String, String>();
+        var conflicting = new java.util.HashSet<String>();
         Iterable<JsonNode> entries = brief.isArray() ? brief : List.of(brief);
         for (var entry : entries) {
             String quote = entry.path("quote").asText("").strip();
@@ -87,12 +88,23 @@ final class IllustrationDirection {
             String value = entry.path("value").asText("");
             for (var key : List.of("block", "icon", "motion", "metrics")) {
                 var selected = key.equals(field) ? option(key, value) : choice(entry, key, "");
-                if (OPTIONS.get(key).contains(selected)) result.put(key, selected);
+                if (!OPTIONS.get(key).contains(selected)) continue;
+                // Separate excerpts sometimes carry unrelated default settings.
+                // Conflicting pins must not override the designer's full-context choice.
+                String prior = result.putIfAbsent(key, selected);
+                if (prior != null && !selected.equals(prior)) conflicting.add(key);
             }
+            // Absence of a design instruction and an explicit refusal must
+            // survive the hand-off to the layout model as different states.
+            if ("none".equals("pageHeader".equals(field) ? value : entry.path("pageHeader").asText()))
+                result.put("pageHeader", "none");
             String scene = "backdrop".equals(field) ? value : entry.path("backdrop").asText("");
+            // A single hero excerpt cannot also pin an independent illustration behind all charts.
+            boolean hero = "panorama".equals("block".equals(field) ? value : choice(entry, "block", ""));
             if ("canvas".equals(entry.path("target").asText())
-                    && ("none".equals(scene) || IllustrationSpec.SCENES.contains(scene))) result.put("backdrop", scene);
+                    && ("none".equals(scene) || !hero && IllustrationSpec.SCENES.contains(scene))) result.put("backdrop", scene);
         }
+        conflicting.forEach(result::remove);
         return result;
     }
 
@@ -115,14 +127,32 @@ final class IllustrationDirection {
     }
 
     static JsonNode apply(JsonNode output, Map<String, String> required, Open open, boolean creating) {
-        boolean headerRequested = creating && required.containsKey("block");
-        if (!(output instanceof ObjectNode) && !headerRequested) return output;
+        boolean headerless = "none".equals(required.get("pageHeader"));
+        boolean headerRequested = creating && required.containsKey("block") && !headerless;
+        if (!(output instanceof ObjectNode) && !headerRequested && !headerless) return output;
         ObjectNode design = output instanceof ObjectNode raw ? raw.deepCopy() : JsonNodeFactory.instance.objectNode();
         // A hero illustration is not permission to overwrite an independent page background.
         // Require an explicitly scoped brief or a quoted backdrop from the visual designer.
         if (design.has("backdrop") && !required.containsKey("backdrop")
                 && !quoted(open, design.path("backdrop").path("quote"))) {
             design.remove("backdrop");
+        }
+        if (design.path("backdrop") instanceof ObjectNode backdrop && backdrop.path("drawing") instanceof ObjectNode nested) {
+            var flat = nested.deepCopy();
+            for (var key : List.of("quote", "regenerate", "separate")) if (backdrop.has(key)) flat.set(key, backdrop.get(key));
+            design.set("backdrop", flat);
+        }
+        // One picture can carry the theme of the whole page. Do not paint the
+        // same scene behind the charts unless a second use was actually planned.
+        if (design.path("drawing").isObject() && design.path("backdrop").isObject()) {
+            var backdrop = design.path("backdrop");
+            var hero = design.path("drawing");
+            boolean same = hero.path("scene").equals(backdrop.path("scene"))
+                    || hero.hasNonNull("keyword") && hero.path("keyword").equals(backdrop.path("keyword"));
+            boolean separate = backdrop.path("separate").asBoolean() && quoted(open, backdrop.path("quote"));
+            boolean panorama = "panorama".equals(required.getOrDefault("block", choice(design, "block", "")));
+            if (same && !separate || creating && panorama && !(separate && required.containsKey("backdrop")))
+                design.remove("backdrop");
         }
         // Keep static headers static and existing animations unchanged on unrelated follow-ups.
         if (!required.containsKey("motion") && !quoted(open, design.path("motionQuote"))) {
@@ -149,13 +179,32 @@ final class IllustrationDirection {
         }
         for (var entry : required.entrySet()) {
             String key = entry.getKey(), value = entry.getValue();
+            if ("pageHeader".equals(key)) continue;
             if (!"backdrop".equals(key) || "none".equals(value)) {
                 design.put(key, value);
                 continue;
             }
+            // Do not promote a palette hint to an extra canvas-wide drawing. A
+            // separate background and a hero need two distinct scopes in the design.
+            if (design.hasNonNull("drawing") && !design.hasNonNull("backdrop")) continue;
             var backdrop = design.path(key) instanceof ObjectNode node ? node : design.putObject(key);
             backdrop.put("scene", value);
             design.put("replaceBackdrop", true);
+        }
+        if (headerless) {
+            design.remove(List.of("drawing", "caption", "builtin", "replaceArt"));
+            design.put("pattern", "plain").put("material", "none").put("block", "standard")
+                    .put("intensity", 0).put("motion", "off").put("icon", "none");
+            return design;
+        }
+        // A model may label the hero itself as the "background". Preserve
+        // its full art brief, but bind it to exactly one surface. A quoted
+        // separate canvas layer is still honoured.
+        var canvas = design.path("backdrop");
+        if ("panorama".equals(choice(design, "block", null)) && canvas.isObject()
+                && !design.hasNonNull("drawing") && !design.path("builtin").asBoolean()
+                && !(canvas.path("separate").asBoolean() && quoted(open, canvas.path("quote")))) {
+            design.set("drawing", design.remove("backdrop"));
         }
         return design;
     }

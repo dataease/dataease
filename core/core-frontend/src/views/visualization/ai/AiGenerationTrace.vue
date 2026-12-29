@@ -90,6 +90,9 @@ const status = computed(() => {
         >
           <i v-if="step === current" class="trace-spinner" aria-hidden="true"></i>
           <span>{{ t('chat.steps.' + step.stage) }}</span>
+          <span v-if="step.round" class="trace-duration">{{
+            t('chat.reviewPass', { n: step.round })
+          }}</span>
           <span v-if="step.stage === 'query' && progress.total" class="trace-duration"
             >{{ progress.queried }}/{{ progress.total }}</span
           >
@@ -103,8 +106,14 @@ const status = computed(() => {
             {{ t('chat.measured', { count: progress.measured, choices: progress.choices }) }}
           </span>
           <span v-else-if="step.stage === 'recheck' && actions">{{ actions }}</span>
+          <span v-else-if="step.stage === 'vision' && progress.steps[index + 1]?.stage === 'mask'">
+            {{ t('chat.visionStatus.verified') }}
+          </span>
           <span v-else-if="step.stage === 'vision' && progress.visionStatus">
             {{ t('chat.visionStatus.' + progress.visionStatus) }}
+          </span>
+          <span v-else-if="step.stage === 'mask' && progress.visionStatus">
+            {{ t(progress.visionStatus === 'verified' ? 'chat.maskReady' : 'chat.maskSkipped') }}
           </span>
           <span v-else-if="step.stage === 'visualReview' && progress.reviewMode">
             {{ t('chat.reviewMode.' + progress.reviewMode) }}
@@ -126,6 +135,9 @@ const status = computed(() => {
       class="trace-result"
     >
       {{ t('chat.outcome.' + progress.outcome, { actions }) }}
+      <div v-if="progress.reviewStop && progress.outcome !== 'unavailable'">
+        {{ t('chat.reviewStop.' + progress.reviewStop) }}
+      </div>
     </div>
     <div
       v-if="progress.imageFindings?.length && !failed && !stopped && !running"

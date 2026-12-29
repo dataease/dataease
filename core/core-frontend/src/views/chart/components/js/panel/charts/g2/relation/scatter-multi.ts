@@ -337,9 +337,18 @@ export class MultiScatter extends G2ChartView {
   }
 
   protected configBasicStyle(chart: Chart, options: G2Spec, context: Record<string, any>): G2Spec {
-    const basicStyle = parseJson(chart.customAttr).basicStyle
+    const { basicStyle, misc } = parseJson(chart.customAttr)
     const data = (context?.data || []) as Record<string, unknown>[]
     const hasBubbleMetric = data.some(item => Number.isFinite(Number(item.popSize)))
+    // 为显式指定粒度的散点图预留边缘点的半径，刻度随绘图区内缩，数值范围保持不变。
+    if (misc?.scatterPointMode === 'grouped' || misc?.scatterPointMode === 'detail') {
+      const radius =
+        chart.extBubble?.length || hasBubbleMetric
+          ? DEFAULT_BUBBLE_SIZE_RANGE[1]
+          : safeToNumber(basicStyle.scatterSymbolSize) ?? 0
+      const limit = Math.min(context?.containerWidth || 300, context?.containerHeight || 200) / 8
+      defaultsDeep(options, { inset: Math.min(Math.max(radius, 0) + 2, limit) })
+    }
     const lightValues = data
       .map(item => safeToNumber(item.lightness))
       .filter((v): v is number => Number.isFinite(v))

@@ -1,3 +1,4 @@
+import { isArtworkReference } from './artworkReference'
 import { configureChartBinding } from './nativeInsertions'
 import { headerInk } from '@/custom-component/de-decoration/page-header/headerInk'
 import {
@@ -96,7 +97,7 @@ const materialReference = (value: unknown) =>
   'materialName' in value &&
   'reference' in value &&
   typeof value.reference === 'string' &&
-  /^material:\/\/[1-9][0-9]{0,18}$/.test(value.reference)
+  isArtworkReference(value.reference)
     ? value.reference
     : value
 const parts = (path: string) => path.slice(1).split('/')

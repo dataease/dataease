@@ -37,12 +37,20 @@ final class PageSpecCompiler {
             if (dataset == null && !item.path("questions").isEmpty()) continue;
             require(dataset != null && aliases.containsKey(dataset) && !dataset.contains("F"), "图表须使用本轮数据集别名。");
             sources.add(dataset);
+        }
+        if (sources.size() == 1) normalizeSingleSource((ObjectNode) spec, sources.iterator().next(), aliases);
+        for (var item : page.path("charts")) {
+            var chart = (ObjectNode) item;
+            var dataset = chart.path("datasetId").textValue();
+            if (dataset == null) continue;
             var metrics = spec.path("metrics").path(dataset);
             if (chart.get("metrics") instanceof ArrayNode bindings) {
                 for (int i = 0; i < bindings.size(); i++) {
                     String key = bindings.path(i).textValue();
                     if (key == null) continue;
                     var metric = metrics.path(key);
+                    require(!metric.isMissingNode(), "图表引用的公共指标必须定义在 pageSpec.metrics 的对应数据集下，"
+                            + "例如 {\"metrics\":{\"D1\":{\"v1\":{\"fieldId\":\"D1F1\",\"aggregation\":\"sum\"}}}}。");
                     verify(metric, dataset, aliases);
                     bindings.set(i, metric.deepCopy());
                 }
@@ -65,6 +73,20 @@ final class PageSpecCompiler {
                 }
             });
         }
+    }
+
+    // The dataset level is occasionally omitted on single-source pages. Restore
+    // it only for an unambiguous collection of field bindings, then run the same
+    // scope checks as the normal nested form, including unused entries.
+    private static void normalizeSingleSource(ObjectNode spec, String dataset, Map<String, String> aliases) {
+        var metrics = spec.path("metrics");
+        if (metrics.isObject() && !metrics.isEmpty() && !metrics.has(dataset)
+                && metrics.properties().stream().allMatch(entry -> !aliases.containsKey(entry.getKey())
+                    && entry.getValue().path("fieldId").isTextual())) {
+            spec.putObject("metrics").set(dataset, metrics);
+        }
+        var filters = spec.path("commonFilters");
+        if (filters.isArray()) spec.putObject("commonFilters").set(dataset, filters);
     }
 
     private static void verify(JsonNode binding, String source, Map<String, String> aliases) {

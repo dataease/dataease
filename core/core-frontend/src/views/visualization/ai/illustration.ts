@@ -1,4 +1,4 @@
-import { isMaterialReference } from '@/components/material/useMaterialLibrary'
+import { isArtworkReference, isCanvasArtwork } from './artworkReference'
 import type {
   AuthoringCanvasType,
   AuthoringPlan,
@@ -9,7 +9,7 @@ import type {
 import type { VisualizationContext } from '@/views/common/ai-visualization/useVisualizationConversation'
 import { useI18n } from '@/hooks/web/useI18n'
 import { imgUrlTrans } from '@/utils/imgUtils'
-import { waitForResourceImages } from '@/utils/resourceImageCache'
+import { readyResourceImage } from '@/utils/resourceImageCache'
 import { colorStringToHex } from '@/utils/color'
 import { headerInk } from '@/custom-component/de-decoration/page-header/headerInk'
 import { colorContrast } from './renderContrast'
@@ -208,20 +208,60 @@ function nativeRequest(use: IllustrationUse, asset: DesignAsset): NativeEditChan
 }
 
 async function loadArtwork(reference: string) {
-  // The first authenticated URL can be a 24×24 placeholder. A detached Image
-  // has no Vue binding, so refresh its URL after the native cache has settled.
+  // Resolve the authenticated entry before assigning src. A rapid redraw must
+  // not cancel decode by replacing an in-flight placeholder on the same Image.
   const image = new Image()
   try {
-    image.src = imgUrlTrans(reference)
-    await waitForResourceImages(image)
-    const ready = imgUrlTrans(reference)
-    if (ready !== image.src) image.src = ready
+    const ready = await readyResourceImage(reference, imgUrlTrans(reference))
+    if (!ready) throw new Error()
+    image.src = ready
     await image.decode()
     if (image.naturalWidth && image.naturalHeight) return image
   } catch {
     // Never pass an authenticated URL or a transport error to the conversation.
   }
   throw Error(useI18n('ai_authoring').t('art.loadFailed'))
+}
+
+// Two different resources can paint the exact same pixels if an earlier
+// opaque layer covers the edit. Compare only locally issued canvas images.
+// No canvas readback or image bytes are sent to the model.
+export async function sameArtwork(before: unknown, after: unknown) {
+  if (
+    typeof before !== 'string' ||
+    typeof after !== 'string' ||
+    !isCanvasArtwork(before) ||
+    !isCanvasArtwork(after)
+  )
+    return false
+  if (before === after) return true
+  const [oldImage, newImage] = await Promise.all([loadArtwork(before), loadArtwork(after)])
+  const canvas = document.createElement('canvas')
+  canvas.width = 512
+  canvas.height = 256
+  const context = canvas.getContext('2d', { willReadFrequently: true })
+  if (!context) throw Error(useI18n('ai_authoring').t('art.loadFailed'))
+  const pixels = (image: HTMLImageElement) => {
+    context.clearRect(0, 0, canvas.width, canvas.height)
+    context.drawImage(image, 0, 0, canvas.width, canvas.height)
+    return context.getImageData(0, 0, canvas.width, canvas.height).data
+  }
+  const a = pixels(oldImage)
+  const b = pixels(newImage)
+  let changed = 0
+  for (let i = 0; i < a.length; i += 4) {
+    if (
+      Math.max(
+        Math.abs(a[i] - b[i]),
+        Math.abs(a[i + 1] - b[i + 1]),
+        Math.abs(a[i + 2] - b[i + 2]),
+        Math.abs(a[i + 3] - b[i + 3])
+      ) > 8 &&
+      ++changed >= 4
+    )
+      return false
+  }
+  return true
 }
 
 // Limit a button operation to one authorized picture on a fresh, editable layer.
@@ -238,7 +278,7 @@ export async function prepareIllustration(
   backdrop = false
 ) {
   const asset = offeredArt(plan, backdrop)?.choices[index]
-  if (!asset || !isMaterialReference(asset.reference)) return stale()
+  if (!asset || !isArtworkReference(asset.reference)) return stale()
   const raw = canvasItems(canvas.componentData, layer) || []
   const items = type === 'dashboard' ? dashboardLayerItems(raw, layer) : raw
   const grid =

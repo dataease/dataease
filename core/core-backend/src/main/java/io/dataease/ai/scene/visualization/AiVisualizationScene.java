@@ -98,6 +98,9 @@ public class AiVisualizationScene implements AiConversationScene {
 
     private static boolean compactChart(Open open) {
         var route = open.route();
+        // With several selected datasets the author may want one chart per source.
+        // Keep the existing multi-add and single-preview paths available to the model.
+        if (open.datasetIds() != null && open.datasetIds().size() > 1) return false;
         return "add".equals(open.action()) && route != null && "chart".equals(route.specialist())
                 && route.taskPlan() == null && route.placementIntent() == null && !Boolean.TRUE.equals(route.rearrange())
                 && open.nativeEdit() == null && open.plan() == null && open.chartChoice() == null && open.filterChoice() == null;
@@ -175,7 +178,7 @@ public class AiVisualizationScene implements AiConversationScene {
             String metadata = json(agent.context());
             var state = new Draft(initial, destination, snapshot, Map.of(), agent.excluded());
             String revision = AiPromptFingerprint.of(new Prompt(json(List.of(destination, snapshot, metadata))));
-            return new Context(request.resourceId(), destination.name(), revision, IllustrationAgent.INSTRUCTION,
+            return new Context(request.resourceId(), destination.name(), revision, agent.instruction(),
                     null, false, null, new Input(state, metadata, null, null));
         }
         if ("route".equals(action)) {
@@ -195,6 +198,7 @@ public class AiVisualizationScene implements AiConversationScene {
         boolean dashboardLayout = DashboardLayoutSuggestion.applies(initial);
         check(initial.nativeEdit() != null || initial.nativeReads() == null);
         var snapshot = catalog.candidates(initial);
+        var modelDatasets = VisualizationDataAgent.modelOrder(snapshot.datasets(), selected);
         var additions = new NativeComponentAdditions(initial, snapshot.datasets(), catalog::chartPlugins,
                 NativeMaterialSelection.inEditorLocale(name -> catalog.namedMaterial(request.resourceId(),initial.canvasType(),name)),
                 (resource, component) -> componentReuse.resolve(request.resourceId(), initial.canvasType(), resource, component));
@@ -236,6 +240,13 @@ public class AiVisualizationScene implements AiConversationScene {
                     var axes = NativeChartSpec.sourceAxes(c,source.get(),java.util.function.Function.identity());
                     if (!axes.isEmpty()) info.put("axes",axes);
                     if (c.hasFixedFilters() != null) info.put("hasFixedFilters",c.hasFixedFilters());
+                    if ("add".equals(action) && Boolean.TRUE.equals(c.hasFixedFilters()) && !axes.isEmpty()) {
+                        // The add context includes all referenced filter fields, never their values.
+                        // Scope aliases are local to this layer, including on a new conversation.
+                        var ref = "s" + (safeComponents.size() + 1);
+                        if (additions.registerFilterSource(c.id(), ref, c.datasetId(), Set.copyOf(boundFields)))
+                            info.put("filterSource", ref);
+                    }
                     referencedFields.computeIfAbsent(c.datasetId(), ignored -> new HashSet<>()).addAll(boundFields);
                 }
             } else if (initial.nativeEdit() != null && "rich-text".equals(c.type()) && boundFields.isEmpty()
@@ -273,7 +284,7 @@ public class AiVisualizationScene implements AiConversationScene {
                 var visibleSources = snapshot.datasets().stream().filter(d -> boundSources.contains(d.id())).toList();
                 external = catalog.outerParams(VisualizationCatalog.id(request.resourceId()),visibleSources);
             }
-            var edit = new NativeVisualEdit(initial, unresolved, seriesNames, snapshot.datasets(), templates,
+            var edit = new NativeVisualEdit(initial, unresolved, seriesNames, modelDatasets, templates,
                     NativeCanvasTargets.requested(initial) ? catalog.canvasTargets() : new NativeCanvasTargets(List.of()), request.resourceId(), external, additions);
             edit.materialSelector = NativeMaterialSelection.inEditorLocale(name -> catalog.namedMaterial(request.resourceId(), initial.canvasType(), name));
             if ("style".equals(edit.specialist()) || initial.nativeReads() != null && initial.nativeReads().stream()
@@ -309,8 +320,9 @@ public class AiVisualizationScene implements AiConversationScene {
                     instructions += "\n当前步骤只输出 " + VisualizationTaskPlanner.stepOperations(initial.route())
                             + " 对应的操作。新增图表将在下一步获得别名，本步不写联动、下钻或查询栏。";
                     if (VisualizationComposition.separateQueryStep(initial))
-                        instructions += "\n本轮另有查询步骤。默认值和预选范围全部交给该步骤，图表 /bindings.filters 默认写 []。"
-                                + "若作者还独立要求固定统计范围，在顶层 fixedFilterQuote 摘录原话，不能用默认值作为依据。";
+                        instructions += "\n本轮另有查询步骤。默认值和预选范围全部交给该步骤，不能替代图表固定条件。"
+                                + "新图沿用原有口径时用 /bindings 中的 filterSource 指向同源原图，filters 写 []。"
+                                + "若作者独立指定新的固定统计范围，在顶层 fixedFilterQuote 摘录原话，不能用默认值作为依据。";
                     if (VisualizationTaskPlanner.requested(initial, "style"))
                         instructions += "\n本轮另有样式步骤。本步只改标题文字 /title、图表类型和其他内容，"
                                 + "不要读取或写入字号、颜色等样式，也不要为只涉及样式的图表输出 set。";
@@ -327,6 +339,7 @@ public class AiVisualizationScene implements AiConversationScene {
         }
         data.put("components", safeComponents);
         boolean singleChart = compactChart(initial) && additions.canAddChart();
+        if (singleChart) data.put("nativeCharts", additions.singleChartTypes());
         if ("add".equals(action) && !singleChart) {
             var menu = additions.directory();
             if (!menu.isEmpty()) {
@@ -365,7 +378,7 @@ public class AiVisualizationScene implements AiConversationScene {
         var compact = new ArrayList<Map<String, Object>>();
         var datasetTokens = new HashMap<String, String>();
         int datasetNumber = 0;
-        for (var ds : snapshot.datasets()) {
+        for (var ds : modelDatasets) {
             if (inspecting && !referencedFields.containsKey(ds.id())) continue;
             String token = "D" + (++datasetNumber);
             aliases.put(token, ds.id());
@@ -442,6 +455,13 @@ public class AiVisualizationScene implements AiConversationScene {
         };
         String instructions = "create".equals(action) ? CREATE_CONTENT
                 : singleChart ? ADD_CHART : dashboardLayout ? DASHBOARD_LAYOUT : INSTRUCTIONS + "\n" + operation;
+        if ("add".equals(action) && additions.hasFilterSources())
+            instructions += "\n组件目录中的 filterSource 是编辑器可直接复用的固定筛选，条件值保留在本地。"
+                    + "作者要求沿用某图的统计范围时，按标题、轴与数据集匹配；能唯一确定就直接引用，不追问、不猜条件。"
+                    + "此时标准图也用 changes 中的 addComponent，/component 为 UserView，写 /innerType、/name，"
+                    + "在 /bindings 提供同源 datasetId、axes、dimensions、metrics、filters:[] 和该图的 filterSource（例如 s1）。"
+                    + "不复制临时查询、联动或下钻。若要求全部记录，不引用旧图，原生绑定的 filterSource 填 allRows。"
+                    + "另设明确条件写 filters，省略 filterSource。";
         instructions += VisualizationDataAgent.instruction(initial);
         return new Context(request.resourceId(), destination.name(), revision, instructions, null, false, null,
                 new Input(state, input, null, additions));
@@ -476,7 +496,13 @@ public class AiVisualizationScene implements AiConversationScene {
             } else {
                 var source = (Input) previous.source().sceneState();
                 chartOrigin = source.chartOrigin() == null ? previous.reference().proof() : source.chartOrigin();
-                selected = selectedChart(current, input, history, chartOrigin);
+                try {
+                    selected = selectedChart(current, input, history, chartOrigin);
+                } catch (InvalidAnswer staleBinding) {
+                    // A manual choice is not a new model turn. A stale proposal
+                    // cannot be repaired by retrying the same opening request.
+                    throw AiErrors.error("scope_changed");
+                }
             }
         }
         boolean carriesChoice = VisualizationChartRevision.lastRevision(input.draft().opening().plan()) != null;
@@ -739,11 +765,14 @@ public class AiVisualizationScene implements AiConversationScene {
         boolean fresh = "create".equals(open.action()) && open.plan() == null
                 && (open.dialogue() == null || open.dialogue().isEmpty());
         var evidence = queryProposal && plan != null ? VisualizationRepair.scopeEvidence(answerObject(answer)) : null;
-        if ((proposalNumber == 1 || fresh) && evidence != null && input.pending() == null
-                && (plan.charts() == null || plan.charts().stream().noneMatch(chart -> chart.questions() != null && !chart.questions().isEmpty()))
+        boolean bound = evidence != null && input.pending() == null && plan.questions().isEmpty()
+                && (plan.charts() == null || plan.charts().stream().noneMatch(chart -> chart.questions() != null && !chart.questions().isEmpty()));
+        if (bound && "create".equals(open.action()) && open.plan() == null && plan.charts() != null && plan.queries() != null)
+            CreationContentReview.checkScopes(plan);
+        if ((proposalNumber == 1 || fresh) && bound
                 && filters(input.draft()).restrictedNewQuery(plan)
                 && !evidence.has("filterScopeQuote"))
-            throw new InvalidAnswer("新增查询默认不预选值，覆盖所有同源可筛选图表。请移除自行添加的 defaults、relativeRange，补全遗漏的目标。"
+            throw new InvalidAnswer("新增查询默认不预选值，覆盖所有同源可筛选图表。请移除自行添加的 defaults、relativeRange，补全遗漏的目标。已固定同字段单值的图不参与该条件。"
                     + "整页 queries 和原生条件都可用 \"targets\":\"all\"。字段不在图表轴上也能筛选，无须逐图列出。"
                     + "若作者明确要求默认值或局部范围，请保留并在顶层用 filterScopeQuote 摘录依据。已确认的历史要求仍然有效。");
         if (input.nativeEdit() != null && evidence != null && open.route() != null && "filters".equals(open.route().specialist()))
@@ -955,7 +984,7 @@ public class AiVisualizationScene implements AiConversationScene {
 
     public record DataReview(String instruction, String input, java.util.function.Function<String, AiConversationDtos.Result> merge) { }
 
-    public DataReview dataReview(Context context, String question, AiConversationDtos.Result original) {
+    public DataReview dataReview(Context context, String question, AiConversationDtos.Result original, Analysis analysis) {
         var draft = ((Input) context.sceneState()).draft();
         var plan = original.visualization();
         // The original bindings were already reviewed. Re-running the specialist on
@@ -963,7 +992,8 @@ public class AiVisualizationScene implements AiConversationScene {
         var pending = ((Input) context.sceneState()).pending();
         if (pending != null && "create".equals(draft.opening().action()) && plan != null
                 && Objects.equals(plan.charts(), pending.charts()) && Objects.equals(plan.queries(), pending.queries())) return null;
-        var bindings = VisualizationDataAgent.bindings(draft.opening(), plan, draft.snapshot().datasets());
+        var bindings = VisualizationDataAgent.bindings(draft.opening(), plan, draft.snapshot().datasets(),
+                analysis == null ? null : analysis.findings);
         if (bindings.isEmpty()) return null;
         String input = json(Map.of("request", question, "bindings", bindings));
         return new DataReview(VisualizationDataAgent.REVIEW, input,
@@ -972,13 +1002,9 @@ public class AiVisualizationScene implements AiConversationScene {
     }
 
     public record LayoutFallback(String mode, AiConversationDtos.Result result) { }
-    public record CreationLayout(String instruction, String input, java.util.function.Function<String, AiConversationDtos.Result> merge,
-                                 java.util.function.Function<String, LayoutFallback> fallback, AiConversationDtos.Result compiled) {
-        public CreationLayout(String instruction, String input, Function<String, AiConversationDtos.Result> merge,
-                              Function<String, LayoutFallback> fallback) {
-            this(instruction, input, merge, fallback, null);
-        }
-    }
+    public record CreationLayout(String instruction, String input, Function<String, AiConversationDtos.Result> merge,
+                                 Function<String, LayoutFallback> fallback, AiConversationDtos.Result compiled,
+                                 IllustrationStudio studio) { }
 
     public CreationLayout creationLayout(Context context, String question, String contentAnswer, AiConversationDtos.Result original) {
         return creationLayout(context, question, contentAnswer, original, null);
@@ -1004,7 +1030,9 @@ public class AiVisualizationScene implements AiConversationScene {
         var artist = catalog.illustrator(context.resourceId(), open, List.of());
         var designer = catalog.pageDesigner(context.resourceId(), open, question,
                 content.path("materialName").textValue(), previous);
-        var cards = new CreationCardImages(catalog.cardPictures(context.resourceId(), open),
+        var studio = new IllustrationStudio(artist, open, previous,
+                designer.quoted(content.path("materialName").textValue(), 128));
+        var cards = new CreationCardImages(Map.of(),
                 "dark".equals(plan.theme()) || "keep".equals(plan.theme()) && "dataV".equals(open.canvasType()));
         Function<String, String> resolve = name -> catalog.pageMaterial(context.resourceId(), open, name);
         cards.request(plan, content.path("cardMaterials"), designer, resolve);
@@ -1030,8 +1058,7 @@ public class AiVisualizationScene implements AiConversationScene {
             if (design != null) cards.request(plan, design.path("cardMaterials"), designer, resolve);
             var styled = keepLayout ? designer.restyle(layout, design) : designer.compose(layout, design);
             var bound = cards.bind(designer.reconcileChartTypes(styled, nativeTypes, design), previous);
-            return artist == null ? bound : artist.header(bound, design, previous != null,
-                    designer.quoted(content.path("materialName").textValue(), 128));
+            return studio.prepare(bound, design);
         };
         Function<Plan, AiConversationDtos.Result> deliver = typed -> typed == plan ? original
                 : response(context, typed, original.editorId(), original.draftVersion());
@@ -1041,14 +1068,15 @@ public class AiVisualizationScene implements AiConversationScene {
                     + "只改插画保留配色。明确要求整页配色也随新风格改变时，在 design 中加 recolor:true。";
             return new CreationLayout(instructions, input,
                     answer -> deliver.apply(applyDesign.apply(plan, CreationLayoutAgent.designOf(answer))),
-                    ignored -> new LayoutFallback("preserved", original));
+                    ignored -> new LayoutFallback("preserved", original), null, studio);
         }
         var compact = PageSpecCompiler.layout(content, open, plan, focus,
                 analysis == null ? null : analysis.findings.sparseComparison(plan));
-        if (compact != null && !directory.containsKey("referenceStyle") && !directory.containsKey("preferredStyle")) {
+        if (compact != null && "plain".equals(compact.path("design").path("pattern").asText())
+                && !directory.containsKey("referenceStyle") && !directory.containsKey("preferredStyle")) {
             try {
                 var compiled = CreationLayoutAgent.merge(surface, plan, compact.toString(), authorRows, question, null, applyDesign);
-                return new CreationLayout(null, null, null, null, deliver.apply(compiled));
+                return new CreationLayout(null, null, null, null, deliver.apply(compiled), studio);
             } catch (InvalidAnswer unsuitable) {
                 // Preserve the content and let the specialist solve actual viewport constraints below.
             }
@@ -1063,7 +1091,7 @@ public class AiVisualizationScene implements AiConversationScene {
                     var fallback = CreationLayoutAgent.fallback(surface, plan, authorRows);
                     var arranged = applyDesign.apply(fallback.plan(), CreationLayoutAgent.designOf(completeReply));
                     return new LayoutFallback(fallback.mode(), deliver.apply(arranged));
-                });
+                }, null, studio);
     }
 
     private static AiConversationDtos.Result response(Context context, Plan plan, String editorId, String draftVersion) {
@@ -1145,6 +1173,26 @@ public class AiVisualizationScene implements AiConversationScene {
         if (!snapshot.equals(catalog.read(ids))) throw AiErrors.error("scope_changed");
     }
 
+    public String correctionHint(Context context) {
+        var open = ((Input) context.sceneState()).draft().opening();
+        if ("illustrate".equals(open.action())) {
+            if (open.illustration() != null && open.illustration().region() != null)
+                return "只画指定区域。返回完整的 drawing.shapes 或 drawing.features，省略 pick 和其他图层。";
+            return "先返回用途、目标和简短 drawing 描述，保留场景和主题，不要输出轮廓、长数组、纹理或说明。";
+        }
+        return "上次输出未通过校验。核对原任务、字段、枚举和完整结构，回复单个符合协议的 JSON 对象。";
+    }
+
+    public IllustrationStudio artworkReview(Context context, String answer) {
+        var draft = ((Input) context.sceneState()).draft();
+        var open = draft.opening();
+        if (!"illustrate".equals(open.action())) return null;
+        var proposal = answerObject(answer);
+        // Reject a mismatched target before spending calls on a drawing. Delivery resolves it again.
+        new IllustrationAgent(open, null, draft.snapshot().datasets()).destination(proposal);
+        return IllustrationStudio.review(open, proposal);
+    }
+
     @Override public AiConversationDtos.Result result(Context context, String text, List<AiConversationDtos.Tool> tools,
                                                         String editorId, String draftVersion) {
         return result(context, text, tools, editorId, draftVersion, false);
@@ -1201,9 +1249,11 @@ public class AiVisualizationScene implements AiConversationScene {
             if (Set.of("create", "add", "modify").contains(scope.opening().action()))
                 VisualizationRepair.normalizeQuestions(object);
             if (compactChart(scope.opening()) && input.additions().canAddChart()
-                    && (object.has("changes") || object.has("op") || object.path("charts").size() > 1
+                    && (object.has("changes") && !NativeChartSpec.singleNativeAddition(object, input.additions())
+                    || object.has("op") || object.path("charts").size() > 1
                     || !object.path("queries").isEmpty()))
-                throw new InvalidAnswer("本步只在 charts 中提交一张原生图表，不能附加其他操作。");
+                throw new InvalidAnswer("仅提交一张图。标准图用 charts。需要原生轴时只在 changes 提交一个 "
+                        + "addComponent，使用 nativeCharts 中的原生图型和完整数据绑定，不附加位置或其他操作。");
             var filtering=filters(scope);
             normalizeInsertionPlacement(scope.opening(), object);
             boolean fixedScope = ("create".equals(scope.opening().action()) || VisualizationComposition.separateQueryStep(scope.opening()))
@@ -1520,7 +1570,7 @@ public class AiVisualizationScene implements AiConversationScene {
                 for (var offer : new Illustration[]{plan.illustration(), plan.illustrationFor(true)}) {
                     if (offer == null) continue;
                     for (var asset : offer.choices()) {
-                        if (!asset.reference().equals(catalog.pageMaterial(resourceId, scope.opening(), asset.materialName())))
+                        if (!catalog.pageImageAvailable(resourceId, scope.opening(), asset))
                             throw AiErrors.error("scope_changed");
                     }
                 }
@@ -1593,12 +1643,11 @@ public class AiVisualizationScene implements AiConversationScene {
                 try {
                     var effects = plan.design().effects();
                     var backdrop = effects == null ? null : effects.backdrop();
-                    if (backdrop != null && !backdrop.reference().equals(catalog.pageMaterial(
-                            context.resourceId(), scope.opening(), backdrop.materialName())))
+                    if (backdrop != null && !catalog.pageImageAvailable(context.resourceId(), scope.opening(), backdrop))
                         throw AiErrors.error("scope_changed");
                     if (asset != null && (plan.illustration() == null || !plan.illustration().choices().contains(asset))) {
-                        String current = catalog.pageMaterial(context.resourceId(), scope.opening(), asset.materialName());
-                        if (!asset.reference().equals(current)) throw AiErrors.error("scope_changed");
+                        if (!catalog.pageImageAvailable(context.resourceId(), scope.opening(), asset))
+                            throw AiErrors.error("scope_changed");
                     }
                     if (!plan.design().cardImages().isEmpty()) {
                         CreationCardImages.verify(plan.design(), catalog.cardPictures(context.resourceId(), scope.opening()),

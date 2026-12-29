@@ -23,18 +23,30 @@ final class VisualizationTaskPlanner {
         return read(tasks, create, arrange, review, empty, !empty, false);
     }
 
-    static TaskPlan read(JsonNode tasks, boolean create, boolean arrange, boolean review, boolean empty,
-                         boolean hasQuery, boolean hasData) {
-        if (!tasks.isArray() || tasks.isEmpty() || tasks.size() > OPERATIONS.size()) throw invalid();
-        var operations = new LinkedHashSet<String>();
+    // A model can name the same operation for every affected chart. Bound the raw
+    // response first and count distinct operations before choosing a workflow.
+    static Set<String> taskNames(JsonNode tasks) {
+        if (tasks == null || !tasks.isArray() || tasks.isEmpty() || tasks.size() > OPERATIONS.size()) throw invalid();
+        var names = new LinkedHashSet<String>();
         for (var task : tasks) {
             if (!task.isTextual()) throw invalid();
+            // editProperties is the single-action name of the same editor. A targeted
+            // "modify" still needs its own route and must not be widened here.
+            names.add("editProperties".equals(task.textValue()) ? "edit" : task.textValue());
+        }
+        return names;
+    }
+
+    static TaskPlan read(JsonNode tasks, boolean create, boolean arrange, boolean review, boolean empty,
+                         boolean hasQuery, boolean hasData) {
+        var operations = new LinkedHashSet<String>();
+        for (String task : taskNames(tasks)) {
             // The single-operation routing protocol names these operations differently.
-            String operation = switch (task.textValue()) {
-                case "modify", "editProperties" -> "edit";
+            String operation = switch (task) {
+                case "modify" -> "edit";
                 case "delete" -> "remove";
                 case "chartClick" -> "link";
-                default -> task.textValue();
+                default -> task;
             };
             if (!OPERATIONS.contains(operation)) throw invalid();
             operations.add(operation);

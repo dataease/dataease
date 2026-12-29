@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { imgUrlTrans } from '@/utils/imgUtils'
 import type { ArtRegion, Illustration } from '@/api/visualization/authoringTypes'
+import { isCanvasArtwork } from './artworkReference'
 import { bannerTreatment } from './creationAppearance'
 import type { ArtCard, IllustrationUse } from './illustration'
 import SwitchIcon from '@/assets/svg/icon_switch_outlined.svg'
@@ -85,7 +86,13 @@ const pick = (index: number) => {
     </div>
     <div class="art-caption">
       <span>{{
-        t(source ? 'art.photo' : art.generated && card.index === 0 ? 'art.generated' : 'art.reused')
+        t(
+          source
+            ? 'art.photo'
+            : isCanvasArtwork(art.choices[card.index]?.reference)
+            ? 'art.generated'
+            : 'art.reused'
+        )
       }}</span>
       <span :title="card.label">{{ card.label }}</span>
     </div>

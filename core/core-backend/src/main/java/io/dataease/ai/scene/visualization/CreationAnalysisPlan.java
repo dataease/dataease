@@ -113,14 +113,27 @@ record CreationAnalysisPlan(Dataset dataset, String alias, Map<String, String> t
                 filters.add(new Filter(field.id(), operator, List.of(raw.path(2).path(0).asText(""))));
                 continue;
             }
-            check(raw.size() == 3 && Set.of("eq", "not_eq", "in", "not_in", "between").contains(operator));
+            check(Set.of("eq", "not_eq", "in", "not_in", "between").contains(operator));
             var values = new ArrayList<String>();
             for (var value : raw.get(2)) {
                 check(value.isTextual() && !value.textValue().isBlank());
                 values.add(value.textValue());
             }
             var filter = new Filter(field.id(), operator, List.copyOf(values));
-            check(values.stream().allMatch(request::contains) || memory.inherited(alias).contains(filter));
+            boolean inherited = memory.inherited(alias).contains(filter);
+            check(inherited || values.stream().allMatch(request::contains));
+            // A field name alone also appears in requests for an interactive control.
+            // Reject the entire ambiguous scope before querying. The existing page
+            // planning pass can supply a corrected analysis without dropping a predicate.
+            boolean needsEvidence = !inherited && values.stream().anyMatch(v -> v.strip().equalsIgnoreCase(field.name().strip()));
+            if (needsEvidence) {
+                var evidence = raw.path(3);
+                check(raw.size() == 4 && VisualizationIntentRouter.quoted(evidence, request));
+                String quote = evidence.textValue().strip();
+                check(values.stream().allMatch(quote::contains) && quote.length() > field.name().strip().length());
+            } else {
+                check(raw.size() == 3);
+            }
             filters.add(filter);
         }
         if (node.has("inheritScope")) {

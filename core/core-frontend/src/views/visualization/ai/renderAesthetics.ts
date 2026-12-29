@@ -1,5 +1,5 @@
 import type { AuthoringRenderBox as Box } from '@/api/visualization/authoringTypes'
-import { isMaterialReference } from '@/components/material/useMaterialLibrary'
+import { isArtworkReference } from './artworkReference'
 import { waitForResourceImages } from '@/utils/resourceImageCache'
 import type { NativePreviewScene } from './nativePreviewScene'
 
@@ -246,7 +246,7 @@ export async function measureAesthetics(root: HTMLElement, page: Page, boxes: Bo
     const wrapper = root.children[index]
     if (!tile || !wrapper || tile.style?.rotate) return []
     if (tile.innerType === 'DePageHeader') measureHeading(wrapper, box, typical)
-    if (!isMaterialReference(materialOf(tile))) return []
+    if (!isArtworkReference(materialOf(tile))) return []
     return [{ tile, wrapper, id: box.id }]
   })
   if (!targets.length) return

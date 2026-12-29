@@ -143,6 +143,7 @@ final class CreationLayoutAgent {
             for (String target : targets) {
                 if (!keys.contains(target)) continue;
                 var anchor = JSON.createObjectNode().put("key", target).put("quote", quote);
+                if (type != null && targets.size() > 1) anchor.put("expandedType", type);
                 if (positioned) anchor.set("position", value);
                 if (fullWidth) anchor.put("fullWidth", true);
                 if (hint.has("equalWidth")) anchor.set("equalWidth", hint.get("equalWidth"));
@@ -176,7 +177,7 @@ final class CreationLayoutAgent {
         var hints = new LinkedHashMap<JsonNode, Integer>();
         if (anchors != null) for (var anchor : anchors) {
             ObjectNode hint = anchor.deepCopy();
-            if (!hint.has("stack")) hint.remove("key");
+            if (!hint.has("stack")) hint.remove(List.of("key", "expandedType"));
             hints.merge(hint, 1, Integer::sum);
         }
         return hints;
@@ -190,7 +191,8 @@ final class CreationLayoutAgent {
         // drop a group member or turn a quoted instruction into a different requirement.
         if (layout.has("authorRows")) {
             var verified = rowHints(review);
-            return verified.entrySet().containsAll(rowHints(content).entrySet()) ? review : content;
+            if (verified.entrySet().containsAll(rowHints(content).entrySet())) return review;
+            return separatesFocus(content, review, rows, queryRow) ? review : content;
         }
         // Older replies can express an exclusive placement directly on a slot. Only trust
         // an explicit fullWidth annotation at the requested physical row, never a lone chart
@@ -222,6 +224,39 @@ final class CreationLayoutAgent {
             if (declared.contains(key) && occupied.add(key)) ((ObjectNode) anchor).put("key", key);
         }
         return result;
+    }
+
+    // A type shorthand can accidentally capture the main KPI as well as its peers.
+    // Only narrow that expansion if both the reviewed keys and the actual row agree.
+    // An explicitly keyed placement, a missing peer or a new position still wins over inference.
+    private static boolean separatesFocus(JsonNode content, JsonNode review, TreeMap<Integer, List<Chart>> rows,
+                                          Integer queryRow) {
+        if (review.isEmpty() || review.size() + 1 != content.size()) return false;
+        var verified = new HashSet<JsonNode>();
+        review.forEach(verified::add);
+        JsonNode main = null;
+        var peers = new HashSet<String>();
+        for (var anchor : content) {
+            if (!"indicator".equals(anchor.path("expandedType").textValue())) {
+                if (!verified.contains(anchor)) return false;
+                continue;
+            }
+            ObjectNode exact = anchor.deepCopy();
+            exact.remove("expandedType");
+            if (verified.contains(exact)) peers.add(exact.path("key").asText());
+            else if (main == null) main = exact;
+            else return false;
+        }
+        if (main == null || peers.isEmpty() || main.path("equalWidth").asBoolean() || main.path("fullWidth").asBoolean())
+            return false;
+        int position = main.path("position").asInt(-1);
+        var group = rows.get(position);
+        var above = rows.lowerEntry(position);
+        if (group == null || group.size() != peers.size() || group.stream().anyMatch(chart -> !peers.contains(chart.key()))
+                || above == null || above.getValue().size() != 1
+                || queryRow != null && queryRow >= above.getKey() && queryRow <= position) return false;
+        var focus = above.getValue().getFirst();
+        return focus.key().equals(main.path("key").textValue()) && Boolean.TRUE.equals(focus.slot().focus());
     }
 
     static Plan merge(String canvasType, Plan original, String answer, JsonNode authorRows, String userText) {
