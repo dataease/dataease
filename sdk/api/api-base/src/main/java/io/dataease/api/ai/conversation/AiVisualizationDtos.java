@@ -259,8 +259,39 @@ public final class AiVisualizationDtos {
                                @JsonInclude(JsonInclude.Include.NON_NULL) List<RenderSize> after) {
         public RenderOption(String action, List<String> targets) { this(action, targets, null); }
     }
+    /** Coordinates are zero-based dashboard cells or design pixels. Style keys come from the native presentation catalog. */
+    public record DesignItem(String id, List<Integer> rect, boolean fixed, Map<String, Object> style,
+                             @JsonInclude(JsonInclude.Include.NON_NULL) String anchor) { }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record DesignReview(int round, int width, int height, List<DesignItem> items, Map<String, Object> canvas,
+                               String beforeId, String feedback, List<String> affected, String priorChoice, String control,
+                               DesignAttempt attempted, List<DesignDifference> differences) { }
+
+    public record DesignDifference(String id, String metric, Integer before, Integer after) { }
+
+    public record DesignAttempt(List<DesignEdit> edits, Map<String, Object> canvas) { }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record DesignEdit(String id, List<Integer> rect, Map<String, Object> style) { }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record DesignRevision(String reason, String componentId, String control) { }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record DesignDecision(String choice, boolean satisfied, String focus, List<DesignEdit> edits,
+                                 Map<String, Object> canvas, DesignRevision revision) {
+        public DesignDecision(String choice, boolean satisfied, String focus, List<DesignEdit> edits, Map<String, Object> canvas) {
+            this(choice, satisfied, focus, edits, canvas, null);
+        }
+    }
+
     public record RenderReview(List<RenderBox> boxes, List<RenderOption> options,
-                               @JsonInclude(JsonInclude.Include.NON_NULL) String previewId) {
+                               @JsonInclude(JsonInclude.Include.NON_NULL) String previewId,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) DesignReview designer) {
+        public RenderReview(List<RenderBox> boxes, List<RenderOption> options, String previewId) {
+            this(boxes, options, previewId, null);
+        }
         public RenderReview(List<RenderBox> boxes, List<RenderOption> options) { this(boxes, options, null); }
     }
 
@@ -410,7 +441,20 @@ public final class AiVisualizationDtos {
                        @JsonInclude(JsonInclude.Include.NON_NULL) List<String> visualRepairs,
                        @JsonInclude(JsonInclude.Include.NON_NULL) List<ImageFinding> imageFindings,
                        @JsonInclude(JsonInclude.Include.NON_NULL) PageDesign design,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) Illustration illustration) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) Illustration illustration,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) DesignDecision visualDecision) {
+        public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
+                    List<String> questions, List<String> advice, Integer fontSize, List<DashboardPlacement> placements,
+                    List<NativeChange> changes, List<NativeRead> contextReads, List<FilterChoice> filterChoices,
+                    List<String> deletionMovableIds, Route route, List<ReadingSuggestion> readingSuggestions, String checkFocus,
+                    List<LayoutSuggestion> layoutSuggestions, List<String> verifiedGridCandidateIds, List<String> verifiedLayoutComponentIds,
+                    List<StylePeerGroup> stylePeerGroups, DataPreparation dataPreparation, List<String> visualRepairs,
+                    List<ImageFinding> imageFindings, PageDesign design, Illustration illustration) {
+            this(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads, filterChoices,
+                    deletionMovableIds, route, readingSuggestions, checkFocus, layoutSuggestions, verifiedGridCandidateIds,
+                    verifiedLayoutComponentIds, stylePeerGroups, dataPreparation, visualRepairs, imageFindings, design, illustration, null);
+        }
+
         /** Whole-page turns can offer a second independent set of choices for the canvas. */
         public Illustration illustrationFor(Boolean backdrop) {
             if (!Boolean.TRUE.equals(backdrop)) return illustration;
@@ -421,21 +465,21 @@ public final class AiVisualizationDtos {
             return new Plan(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads,
                     filterChoices, deletionMovableIds, route, readingSuggestions, checkFocus, layoutSuggestions,
                     verifiedGridCandidateIds, verifiedLayoutComponentIds, stylePeerGroups, dataPreparation, visualRepairs,
-                    imageFindings, design, value);
+                    imageFindings, design, value, visualDecision);
         }
 
         public Plan withCharts(List<Chart> value) {
             return new Plan(name, layout, theme, value, queries, questions, advice, fontSize, placements, changes, contextReads,
                     filterChoices, deletionMovableIds, route, readingSuggestions, checkFocus, layoutSuggestions,
                     verifiedGridCandidateIds, verifiedLayoutComponentIds, stylePeerGroups, dataPreparation, visualRepairs,
-                    imageFindings, design, illustration);
+                    imageFindings, design, illustration, visualDecision);
         }
 
         public Plan withDesign(PageDesign value) {
             return new Plan(name, layout, theme, charts, queries, questions, advice, fontSize, placements, changes, contextReads,
                     filterChoices, deletionMovableIds, route, readingSuggestions, checkFocus, layoutSuggestions,
                     verifiedGridCandidateIds, verifiedLayoutComponentIds, stylePeerGroups, dataPreparation, visualRepairs,
-                    imageFindings, value, illustration);
+                    imageFindings, value, illustration, visualDecision);
         }
 
         public Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,

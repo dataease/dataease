@@ -15,11 +15,13 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.api.ResponseFormat;
 
 import javax.imageio.ImageIO;
+import javax.imageio.stream.MemoryCacheImageInputStream;
 import javax.imageio.stream.MemoryCacheImageOutputStream;
 import java.awt.Color;
 import java.awt.Font;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.security.SecureRandom;
@@ -38,7 +40,7 @@ final class AiReviewImages {
     record Scope(Long actor, Long organization, Long proxy, String deployment, ModelSnapshot model,
                  String resource, String canvasType, String draftRevision, boolean original) { }
     private record Grant(Scope scope, String execution) { }
-    private record Pending(Scope scope, Image image) { }
+    private record Pending(Scope scope, String execution, Image image) { }
     private record Capability(boolean verified, long expires) { }
 
     private final Cache<ModelSnapshot, Capability> capabilities = CacheBuilder.newBuilder()
@@ -173,15 +175,26 @@ final class AiReviewImages {
             raster.setRGB(i % w, i / w, r << 16 | g << 8 | b);
         }
         String id = UUID.randomUUID().toString();
-        images.put(id, new Pending(scope, new Image(raster, scope.original() ? Image.ORIGINAL : "masked-preview")));
+        images.put(id, new Pending(scope, execution, new Image(raster, scope.original() ? Image.ORIGINAL : "masked-preview")));
         return new ReviewAccess("READY", null, id, null, null);
     }
 
     Image take(Scope scope, String id) {
+        return consume(scope, id).image();
+    }
+
+    Image compare(Scope scope, String beforeId, String afterId) {
+        var before = consume(scope, beforeId);
+        var after = consume(scope, afterId);
+        if (!before.execution().equals(after.execution())) throw AiErrors.error("scope_changed");
+        return Image.comparison(before.image(), after.image());
+    }
+
+    private Pending consume(Scope scope, String id) {
         var pending = images.getIfPresent(id);
         if (pending == null || !scope.equals(pending.scope()) || !images.asMap().remove(id, pending))
             throw AiErrors.error("scope_changed");
-        return pending.image();
+        return pending;
     }
 
     /** Random digits are present only in the bitmap. A gateway accepting but ignoring media must not pass. */
@@ -239,7 +252,35 @@ final class AiReviewImages {
             png = bytes.toByteArray();
         }
 
-        boolean original() { return ORIGINAL.equals(kind); }
+        // Keep a single image part for gateways which only accept one image per turn.
+        // Both images have bounded dimensions and come from the same authorized execution.
+        private static Image comparison(Image before, Image after) {
+            if (!before.kind.equals(after.kind)) throw AiErrors.error("scope_changed");
+            try {
+                // ImageIO.read(ImageInputStream) closes the stream after decoding. Supplying the
+                // memory-backed stream explicitly keeps screenshots out of the JVM's disk cache.
+                var a = ImageIO.read(new MemoryCacheImageInputStream(new ByteArrayInputStream(before.png)));
+                var b = ImageIO.read(new MemoryCacheImageInputStream(new ByteArrayInputStream(after.png)));
+                if (a == null || b == null) throw AiErrors.error("invalid");
+                int gap = 16;
+                int width = Math.max(a.getWidth(), b.getWidth());
+                var pair = new BufferedImage(width, a.getHeight() + gap + b.getHeight(), BufferedImage.TYPE_INT_RGB);
+                var pen = pair.createGraphics();
+                try {
+                    pen.setColor(Color.GRAY);
+                    pen.fillRect(0, 0, width, pair.getHeight());
+                    pen.drawImage(a, (width - a.getWidth()) / 2, 0, null);
+                    pen.drawImage(b, (width - b.getWidth()) / 2, a.getHeight() + gap, null);
+                } finally {
+                    pen.dispose();
+                }
+                return new Image(pair, before.kind + "-pair");
+            } catch (IOException unreadable) {
+                throw AiErrors.error("invalid");
+            }
+        }
+
+        boolean original() { return ORIGINAL.equals(kind) || (ORIGINAL + "-pair").equals(kind); }
 
         byte[] attach(ObjectMapper json, byte[] request) throws IOException {
             var body = json.readTree(request);

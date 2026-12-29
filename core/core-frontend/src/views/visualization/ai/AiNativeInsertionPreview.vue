@@ -257,6 +257,7 @@ onMounted(() => {
   waitForFrame()
 })
 onBeforeUnmount(() => {
+  if (props.firstRender) initialQueries?.discard(props.canvas)
   active = undefined
   if (props.requireRendered) emit('unavailable', props.canvas)
   clearTimeout(readyTimeout)

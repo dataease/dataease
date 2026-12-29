@@ -222,13 +222,15 @@ const conversation = useVisualizationConversation(
         operation === 'layout' && turn.tasks?.active
           ? turn.tasks.active
           : operation === 'check' && turn.ctx.action === 'create' && !turn.route?.review
-          ? 'visualReview'
+          ? turn.progress.reviewStage ?? 'visualReview'
           : operation,
         page,
         recovery
       )
   },
-  () => {
+  context => {
+    // A full-page design iteration has its own render and comparison budget.
+    if (context.checkLayout?.render?.designer) return
     const tasks = requesting.value?.tasks
     if (!tasks) return
     if (tasks.remaining <= 0) throw Error(t('editor.task_limit'))
@@ -1241,6 +1243,17 @@ async function previewGeneratedPage(turn: Turn, current: () => boolean) {
     progress: turn.progress,
     grid,
     fixedFont: turn.plan?.fontSize != null,
+    // Dashboard columns and author-fixed rows stay pinned. The screen planner also
+    // uses anchors for automatic composition, so allow resizing in that region.
+    anchors: dashboard.value
+      ? undefined
+      : new Map(
+          turn.plan?.charts.flatMap(chart =>
+            chart.slot?.anchor && !chart.slot.fixedRow
+              ? [[base.componentIds[chart.key], chart.slot.anchor] as const]
+              : []
+          )
+        ),
     fixedLayoutIds: new Set(
       turn.plan?.charts
         .filter(chart => chart.slot?.fixedRow || chart.slot?.anchor)
@@ -3599,7 +3612,8 @@ async function apply(turn: Turn, copy = false) {
       layer.splice(index, 1, { ...component, style })
       store.addCanvasViewInfo(editId, next.canvasViewInfo[editId])
     } else {
-      if (turn.directPage) generation.commit?.(next)
+      if (turn.ctx.action === 'create' && !turn.route?.review && emptyRoot.value)
+        generation.commit?.(next)
       store.setComponentData(next.componentData)
       store.setCanvasStyle(next.canvasStyleData)
       store.setCanvasViewInfo(next.canvasViewInfo)
@@ -4313,6 +4327,7 @@ function chartDiff(turn: Turn, id: string) {
                 :full-page="requiresPagePreview(turn) || !!turn.route?.review"
                 :require-rendered="requiresPagePreview(turn)"
                 :wait-for-chart-data="turn.ctx.action === 'create' || !!turn.tasks"
+                :first-render="turn.ctx.action === 'create' && !turn.route?.review && emptyRoot"
                 :wait-for-artwork="
                   turn.ctx.action === 'illustrate' && turn.route?.delivery === 'preview'
                 "

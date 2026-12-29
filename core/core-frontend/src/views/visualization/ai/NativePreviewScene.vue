@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stripDesignPaint } from './visualDesignFields'
 import { computed, nextTick, onBeforeUnmount, onErrorCaptured, onMounted, provide, ref } from 'vue'
 import { CanceledError } from 'axios'
 import { getData, type ChartQueryResult } from '@/api/chart'
@@ -75,39 +76,21 @@ async function loadPageChart(view: ChartObj, request: QueryRequest) {
 function bindingOf(view: ChartObj) {
   const binding = cloneDeep(view)
   const { customStyle: style, customAttr: attr } = binding
-  if (style?.text) {
-    delete style.text.fontSize
-    delete style.text.color
-  }
-  for (const axis of [style?.xAxis, style?.yAxis, style?.yAxisExt]) {
-    if (!axis?.axisLabel) continue
-    delete axis.axisLabel.fontSize
-    delete axis.axisLabel.rotate
-  }
-  if (style?.legend) {
-    delete style.legend.fontSize
-    delete style.legend.vPosition
-    delete style.legend.hPosition
-    delete style.legend.orient
+  stripDesignPaint(binding)
+  const ext = style?.yAxisExt?.axisLabel
+  if (ext) {
+    delete ext.fontSize
+    delete ext.rotate
   }
   if (attr?.label) {
-    delete attr.label.fontSize
     // Reading adjustments only change the native paint. Filters, axes, sorts and data identity stay in the key.
     if (view.type === 'line' || view.type === 'bar-group') {
       delete attr.label.show
       delete attr.label.position
-      delete attr.label.color
       delete attr.label.labelFormatter
       delete attr.label.seriesLabelFormatter
     }
     if (view.type === 'pie' || view.type === 'pie-donut') delete attr.label.fullDisplay
-  }
-  if (attr?.basicStyle && ['pie', 'pie-donut', 'bar-group', 'line'].includes(view.type))
-    delete attr.basicStyle.colors
-  if (attr?.indicator) {
-    delete attr.indicator.fontSize
-    delete attr.indicator.color
-    delete attr.indicator.suffixColor
   }
   return binding
 }

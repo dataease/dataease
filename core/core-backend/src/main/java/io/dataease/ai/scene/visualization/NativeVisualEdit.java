@@ -140,6 +140,11 @@ final class NativeVisualEdit {
                 && (s.startsWith("rgb(") || s.startsWith("#") && (s.length() == 4 || s.length() == 7));
     }
     private static final Map<String, Map<String, FieldDef>> FIELDS = loadFields();
+    static boolean acceptsPresentation(FieldDef control, Object value) {
+        var field = FIELDS.getOrDefault(control.scope(), Map.of()).get(control.path());
+        return field != null && field.accepts(value);
+    }
+
     static boolean builtinChart(String type) {
         return FIELDS.get(VIEW).get("/type").options().contains(type);
     }

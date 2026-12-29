@@ -1,6 +1,7 @@
 import { reactive } from 'vue'
 import type { VisualizationRecovery } from '@/views/common/ai-visualization/visualizationRecovery'
 import type {
+  DesignFeedback,
   AuthoringImageFinding,
   AuthoringRenderOption
 } from '@/api/visualization/authoringTypes'
@@ -26,6 +27,7 @@ const delegateStages = {
   VISUALIZATION_VERIFIED_LAYOUT: 'verifiedLayout'
 } as const
 
+type ReviewStage = 'visualReview' | 'proposeDesign' | 'compareDesign'
 type Stage =
   | ModelAction
   | SpecialistAction
@@ -37,7 +39,9 @@ type Stage =
   | 'vision'
   | 'mask'
   | 'captureOriginal'
-  | 'visualReview'
+  | ReviewStage
+  | 'reviseDesign'
+  | 'keepDesign'
   | 'recheck'
   | 'restore'
   | 'verify'
@@ -48,16 +52,22 @@ type Stage =
 export interface AuthoringProgress {
   started: number
   ended?: number
-  steps: { stage: Stage; started: number; round?: number }[]
+  steps: {
+    stage: Stage
+    started: number
+    round?: number
+    detail?: DesignFeedback | 'after' | 'before'
+  }[]
+  reviewStage?: ReviewStage
   reviewRound?: number
-  reviewStop?: 'measured' | 'retained' | 'stable' | 'limit' | 'unavailable'
+  reviewStop?: 'satisfied' | 'measured' | 'retained' | 'stable' | 'limit' | 'unavailable'
   empty?: number
   measured?: number
   choices?: number
   reviewMode?: 'image' | 'text' | 'fallback'
   visionStatus?: 'disabled' | 'unconfirmed' | 'verified' | 'unavailable'
   imageFindings?: (AuthoringImageFinding & { title: string })[]
-  adjustments?: AuthoringRenderOption['action'][]
+  adjustments?: (AuthoringRenderOption['action'] | 'designStyle' | 'designLayout')[]
   outcome?: 'unmeasured' | 'unchanged' | 'improved' | 'discarded' | 'unavailable'
   queried: number
   total: number
@@ -74,12 +84,25 @@ export function startProgress(): AuthoringProgress {
   })
 }
 
-export function advance(progress: AuthoringProgress, stage: Stage) {
+export function advance(progress: AuthoringProgress, stage: Stage, detail?: DesignFeedback) {
   if (progress.ended || progress.steps.at(-1)?.stage === stage) return
-  const round = ['visualReview', 'recheck', 'restore'].includes(stage)
+  const round = [
+    'visualReview',
+    'proposeDesign',
+    'compareDesign',
+    'reviseDesign',
+    'keepDesign',
+    'recheck',
+    'restore'
+  ].includes(stage)
     ? progress.reviewRound
     : undefined
-  progress.steps.push({ stage, started: Date.now(), ...(round && { round }) })
+  progress.steps.push({
+    stage,
+    started: Date.now(),
+    ...(round && { round }),
+    ...(detail && { detail })
+  })
 }
 
 // Exclude the time the author spent deciding whether to retry. The original model work
@@ -96,7 +119,7 @@ export function resumeProgress(progress: AuthoringProgress) {
 // Count each execution once. The runtime already meters its delegates in that execution.
 export function recordProgress(
   progress: AuthoringProgress,
-  action: ModelAction | SpecialistAction | 'visualReview',
+  action: ModelAction | SpecialistAction | ReviewStage,
   page?: AiConversationEvents,
   recovery?: VisualizationRecovery
 ) {

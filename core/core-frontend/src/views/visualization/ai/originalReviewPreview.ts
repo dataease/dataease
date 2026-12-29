@@ -51,10 +51,39 @@ function readableCharts(root: HTMLElement) {
   return true
 }
 
+// html2canvas fills part of the rounded corners' inset shadow across the
+// entire field. Paint the native one-pixel ring only in the capture clone.
+// Keep the control's layout, text positions and live DOM untouched.
+function preserveQueryRings(doc: Document, clone: HTMLElement) {
+  const view = doc.defaultView
+  if (!view) return
+  const controls = clone.querySelectorAll<HTMLElement>(
+    '.query-select .ed-select__wrapper, .query-select .ed-select-v2__wrapper, .query-select .ed-input__wrapper'
+  )
+  for (const control of Array.from(controls)) {
+    const style = view.getComputedStyle(control)
+    const ring = /^(rgba?\([^)]+\)) 0px 0px 0px 1px inset$/.exec(style.boxShadow)
+    if (!ring || style.borderWidth !== '0px') continue
+    if (style.position === 'static') control.style.position = 'relative'
+    control.style.setProperty('box-shadow', 'none', 'important')
+    const outline = doc.createElement('span')
+    Object.assign(outline.style, {
+      position: 'absolute',
+      inset: '0',
+      boxSizing: 'border-box',
+      border: '1px solid ' + ring[1],
+      borderRadius: 'inherit',
+      pointerEvents: 'none'
+    })
+    control.appendChild(outline)
+  }
+}
+
 // html2canvas serializes SVG roots with their computed CSS. A positioned SVG
 // would then apply its offset twice, once on the page and once inside the image.
 // Keep layout on the replacement element and paint its contents at the origin.
 function preserveArtwork(doc: Document, clone: HTMLElement) {
+  preserveQueryRings(doc, clone)
   for (const svg of Array.from(clone.querySelectorAll('svg'))) {
     if (svg.ownerSVGElement || svg.style.position === 'static') continue
     const image = doc.createElement('img')

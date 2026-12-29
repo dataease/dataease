@@ -1,177 +1,9 @@
-import { useI18n } from '@/hooks/web/useI18n'
 import { isEqual } from 'lodash-es'
-import type {
-  AuthoringProof,
-  AuthoringRenderBox,
-  AuthoringRenderOption
-} from '@/api/visualization/authoringTypes'
-import { requestVisualizationReview } from '@/api/aiVisualization'
-import type {
-  useVisualizationConversation,
-  VisualizationContext
-} from '@/views/common/ai-visualization/useVisualizationConversation'
+import type { AuthoringRenderOption } from '@/api/visualization/authoringTypes'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
-import { describeComponents } from './editorAuthoring'
-import { advance, type AuthoringProgress } from './authoringProgress'
 import { prepareRenderRepairs } from './renderRepairs'
-import type { ReviewGrid } from './renderComposition'
-import type { CapturePreview } from './nativePreviewScene'
-import type { TaskRun } from './authoringTasks'
-
-type Conversation = ReturnType<typeof useVisualizationConversation>
-
-interface PageReview<T extends NativeCanvasSnapshot> {
-  base: T
-  boxes: AuthoringRenderBox[]
-  context: VisualizationContext
-  input: string
-  conversation: Conversation
-  current: () => boolean
-  proof?: AuthoringProof
-  signal?: AbortSignal
-  capture?: CapturePreview
-  tasks?: TaskRun
-  progress: AuthoringProgress
-  grid?: ReviewGrid
-  previous?: AuthoringRenderOption[]
-  fixedFont: boolean
-  fixedLayoutIds?: ReadonlySet<string>
-  render: (page: T, stage: 'recheck' | 'restore') => Promise<AuthoringRenderBox[] | undefined>
-}
-
-async function prepareImage<T extends NativeCanvasSnapshot>(task: PageReview<T>) {
-  const { capture, current, proof, signal, progress, tasks } = task
-  if (
-    !proof ||
-    !signal ||
-    !capture ||
-    signal.aborted ||
-    !current() ||
-    (tasks && tasks.remaining < 2)
-  )
-    return
-  const controller = new AbortController()
-  const cancel = () => controller.abort()
-  signal.addEventListener('abort', cancel, { once: true })
-  let timer = window.setTimeout(cancel, 8000)
-  const live = () => !controller.signal.aborted && current()
-  try {
-    advance(progress, 'vision')
-    progress.visionStatus = undefined
-    const access = await requestVisualizationReview(proof, controller.signal)
-    if (!live()) return
-    if (access.executionId) {
-      progress.usage.set(access.executionId, access.metering ?? null)
-      if (tasks) tasks.remaining--
-    }
-    if (access.status !== 'VERIFIED' || !access.ticket) {
-      progress.visionStatus = access.status === 'DISABLED' ? 'disabled' : 'unconfirmed'
-      return
-    }
-    const original = access.original === true
-    if (original) {
-      // Leave room for rasterization and upload within the 30-second, single-use ticket.
-      window.clearTimeout(timer)
-      timer = window.setTimeout(cancel, 25000)
-    }
-    advance(progress, original ? 'captureOriginal' : 'mask')
-    const image = await capture(original, controller.signal)
-    if (!live() || !image) return
-    const receipt = await requestVisualizationReview(proof, controller.signal, {
-      ...image,
-      ticket: access.ticket,
-      original: original || undefined
-    })
-    if (live() && receipt.status === 'READY' && receipt.previewId) {
-      progress.visionStatus = 'verified'
-      return receipt.previewId
-    }
-  } catch {
-    // Older servers, denied access, capture failures and timeouts leave text review available.
-  } finally {
-    window.clearTimeout(timer)
-    signal.removeEventListener('abort', cancel)
-    if (current() && !progress.visionStatus) progress.visionStatus = 'unavailable'
-  }
-}
-
-// Both modes use the same measured choices and independently verified creation receipt.
-async function selectRepairs<T extends NativeCanvasSnapshot>(
-  task: PageReview<T>,
-  options: AuthoringRenderOption[],
-  previewId?: string
-) {
-  const { base, boxes, context, current, conversation, progress } = task
-  if (!current() || (task.tasks && task.tasks.remaining <= 0)) return
-  const components = describeComponents(base.componentData, base.canvasViewInfo)
-  const ctx: VisualizationContext = {
-    action: 'check',
-    canvasType: context.canvasType,
-    resourceId: context.resourceId,
-    draftRevision: context.draftRevision,
-    components: components.map(({ id, type, locked, datasetId, fieldIds, axes }) => ({
-      id,
-      type,
-      locked,
-      datasetId,
-      fieldIds,
-      axes
-    })),
-    checkLayout: {
-      layers: [],
-      candidates: [],
-      modelFirst: true,
-      render: {
-        boxes: previewId
-          ? boxes
-          : boxes.map(box => {
-              const metrics = { ...box.metrics }
-              // Only a presentation flag is needed. Do not disclose label counts in text mode.
-              if (
-                options.some(
-                  option => option.action === 'fitPieLabels' && option.targets.includes(box.id)
-                )
-              )
-                metrics.wrappedPercent = 1
-              delete metrics.titleContrast
-              delete metrics.numberContrast
-              delete metrics.visibleLabels
-              delete metrics.brokenLabels
-              return { ...box, metrics }
-            }),
-        options,
-        previewId
-      }
-    }
-  }
-  advance(progress, 'visualReview')
-  let response: Awaited<ReturnType<Conversation['generate']>>
-  // The conversation tracks the AI service deadline and handles user cancellation.
-  try {
-    response = await conversation.generate(ctx, task.input)
-  } catch {
-    return
-  }
-  const { plan, proof } = response
-  try {
-    if (!current()) return
-    const adopted = plan.visualRepairs
-    if (!previewId && !adopted?.length) return adopted
-    const checked = await conversation.verify(ctx, plan, proof)
-    if (!current()) return
-    if (!isEqual(checked, plan)) throw new Error(useI18n().t('ai_authoring.outdated'))
-    if (previewId) {
-      if (!Array.isArray(plan.imageFindings)) return
-      progress.imageFindings = plan.imageFindings.flatMap(({ componentId, issue }) => {
-        const target = components.find(c => c.id === componentId)
-        return target ? [{ componentId, title: target.title || target.type, issue }] : []
-      })
-    }
-    return adopted
-  } finally {
-    void conversation.release(proof.sessionId)
-  }
-}
+import { prepareImage, askReviewer, type PageReview } from './renderReviewRequest'
+import { designGeneratedPage } from './visualDesignAgent'
 
 // A failed combined trial can hide a useful fix on another chart. Try the
 // high-impact actions separately, always against the same verified snapshot.
@@ -207,8 +39,8 @@ export async function reviewGeneratedPage<T extends NativeCanvasSnapshot>(task: 
   let restored = false
   let unavailable = false
   let replay = task.previous
-  let useImage = true
   progress.imageFindings = undefined
+  progress.reviewStage = undefined
   progress.reviewMode = undefined
   progress.visionStatus = undefined
   progress.adjustments = undefined
@@ -221,51 +53,45 @@ export async function reviewGeneratedPage<T extends NativeCanvasSnapshot>(task: 
     progress.outcome = 'unmeasured'
     return
   }
+  progress.reviewRound = 1
+  const frame = await prepareImage(task)
+  if (!current()) return
+  if (frame) {
+    progress.reviewMode = 'image'
+    const result = await designGeneratedPage(task, frame)
+    if (!current() || result !== 'fallback') return
+    progress.reviewMode = 'fallback'
+    progress.imageFindings = undefined
+    replay = undefined
+  }
+  const imageRounds = progress.reviewMode === 'fallback' ? progress.reviewRound : 0
   for (let pass = 1; pass <= maxPasses; pass++) {
     if (!current()) return
     if (remainingTrials < 1) break
-    progress.reviewRound = pass
-    const choices = (withImage: boolean) =>
-      prepareRenderRepairs(
-        task.base,
-        task.boxes,
-        task.grid,
-        task.fixedFont,
-        task.fixedLayoutIds,
-        withImage
-      )
-    const previewId = useImage && !replay?.length ? await prepareImage(task) : undefined
-    if (!current()) return
-    if (!previewId && !replay?.length) useImage = false
-    let repairs = choices(!!previewId)
+    const repairs = prepareRenderRepairs(
+      task.base,
+      task.boxes,
+      task.grid,
+      task.fixedFont,
+      task.fixedLayoutIds
+    )
+    progress.reviewRound = imageRounds + (imageRounds && !repairs ? pass - 1 : pass)
     progress.choices = repairs?.options.length ?? 0
     let selected: string[] | undefined
-    if (previewId) {
-      progress.reviewMode = 'image'
-      selected = await selectRepairs(task, repairs?.options ?? [], previewId)
-      if (!current()) return
-      if (!selected) {
-        // If a provider rejects a verified thumbnail, do not resend images in this run.
-        useImage = false
-        progress.reviewMode = 'fallback'
-        repairs = choices(false)
-        progress.choices = repairs?.options.length ?? 0
-      }
-    }
-    if (!selected && repairs) {
+    if (repairs) {
       if (replay?.length) {
         const matched = repairs.match(replay)
         if (matched.length) selected = matched
       }
       if (!selected) {
         if (progress.reviewMode !== 'fallback') progress.reviewMode = 'text'
-        selected = await selectRepairs(task, repairs.options)
+        selected = (await askReviewer(task, repairs.options))?.visualRepairs
       }
     }
     replay = undefined
     if (!current()) return
     if (!repairs) {
-      if (previewId && !selected) unavailable = true
+      if (progress.reviewMode === 'fallback' && !accepted.length) unavailable = true
       progress.reviewStop = unavailable ? 'unavailable' : 'measured'
       break
     }
@@ -303,14 +129,6 @@ export async function reviewGeneratedPage<T extends NativeCanvasSnapshot>(task: 
       task.boxes = after
       accepted.push(...repair.accepted)
       progress.adjustments = accepted.map(o => o.action)
-      const fixed = new Set(
-        repair.accepted
-          .filter(c => c.action === 'restoreContrast' || c.action === 'protectText')
-          .flatMap(c => c.targets)
-      )
-      progress.imageFindings = progress.imageFindings?.filter(
-        f => f.issue !== 'contrast' || !fixed.has(f.componentId)
-      )
       changed = true
       break
     }

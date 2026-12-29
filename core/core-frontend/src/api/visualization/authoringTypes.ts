@@ -349,6 +349,7 @@ export type RenderMetric =
   | 'plotWidth'
   | 'plotHeight'
   | 'tickCollisions'
+  | 'pointOverlap'
   | 'labelCollisions'
   | 'visibleLabels'
   | 'brokenLabels'
@@ -388,8 +389,75 @@ export interface AuthoringRenderOption {
   targets: string[]
 }
 
+export type DesignStyle = Record<string, string | string[] | number | boolean>
+export type DesignRect = [number, number, number, number]
+export type DesignFocus =
+  | 'layout'
+  | 'hierarchy'
+  | 'color'
+  | 'typography'
+  | 'artwork'
+  | 'readability'
+  | 'balance'
+export type DesignFeedback =
+  | DesignFocus
+  | 'bounds'
+  | 'gap'
+  | 'small'
+  | 'overlap'
+  | 'clipped'
+  | 'contrast'
+  | 'labels'
+  | 'repeat'
+  | 'invalid'
+  | 'unmeasured'
+  | 'fixed'
+  | 'unsupported'
+  | 'value'
+  | 'target'
+  | 'option'
+  | 'syntax'
+  | 'structure'
+  | 'observation'
+  | 'points'
+  | 'isolate'
+export type DesignAnchor = 'left' | 'center' | 'right'
+export interface DesignReview {
+  round: number
+  width: number
+  height: number
+  items: {
+    id: string
+    rect: DesignRect
+    fixed: boolean
+    style: DesignStyle
+    anchor?: DesignAnchor
+  }[]
+  canvas: DesignStyle
+  beforeId?: string
+  priorChoice?: 'before' | 'after'
+  attempted?: Pick<DesignDecision, 'edits' | 'canvas'>
+  differences?: { id: string; metric: RenderMetric; before: number; after: number }[]
+  control?: string
+  feedback?: DesignFeedback
+  affected?: string[]
+}
+export interface DesignDecision {
+  choice: 'current' | 'before' | 'after' | 'revise'
+  revision?: { reason: DesignFeedback; componentId?: string; control?: string }
+  satisfied: boolean
+  focus: DesignFocus
+  edits: { id: string; rect?: DesignRect; style: DesignStyle }[]
+  canvas: DesignStyle
+}
+
 export interface AuthoringCheckLayout {
-  render?: { boxes: AuthoringRenderBox[]; options: AuthoringRenderOption[]; previewId?: string }
+  render?: {
+    boxes: AuthoringRenderBox[]
+    options: AuthoringRenderOption[]
+    previewId?: string
+    designer?: DesignReview
+  }
   modelFirst?: boolean
   layers: {
     unit: 'grid' | 'px'
@@ -577,6 +645,7 @@ export interface AuthoringPlan {
   design?: PageDesign
   imageFindings?: AuthoringImageFinding[]
   visualRepairs?: string[]
+  visualDecision?: DesignDecision
   dataPreparation?: AuthoringDataPreparation
   stylePeerGroups?: AuthoringStylePeerGroup[]
   verifiedLayoutComponentIds?: string[]

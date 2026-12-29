@@ -103,7 +103,8 @@ const status = computed(() => {
           <span class="trace-duration">{{
             elapsed(step.started, progress.steps[index + 1]?.started)
           }}</span>
-          <span v-if="step.stage === 'measure' && progress.measured != null">
+          <span v-if="step.detail">{{ t('chat.designDetail.' + step.detail) }}</span>
+          <span v-else-if="step.stage === 'measure' && progress.measured != null">
             {{ t('chat.measured', { count: progress.measured, choices: progress.choices }) }}
           </span>
           <span v-else-if="step.stage === 'recheck' && actions">{{ actions }}</span>
@@ -116,7 +117,11 @@ const status = computed(() => {
           <span v-else-if="isCapture(step.stage) && progress.visionStatus">
             {{ t(progress.visionStatus === 'verified' ? 'chat.maskReady' : 'chat.maskSkipped') }}
           </span>
-          <span v-else-if="step.stage === 'visualReview' && progress.reviewMode">
+          <span
+            v-else-if="
+              ['visualReview', 'proposeDesign'].includes(step.stage) && progress.reviewMode
+            "
+          >
             {{ t('chat.reviewMode.' + progress.reviewMode) }}
             {{ progress.choices ? t('chat.choices', { count: progress.choices }) : '' }}
           </span>
