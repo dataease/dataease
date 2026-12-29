@@ -13,10 +13,21 @@ export default defineConfig({
   resolve: {
     dedupe: ['vue'],
     alias: [
-      ...['@/hooks/web/useI18n', '@/store/modules/user', '@/config/axios', '@/api/user'].map(
-        find => ({ find, replacement: bridge })
-      ),
-      { find: '../../component/login/MfaStep.vue', replacement: root + 'MfaStepStub.vue' },
+      ...[
+        '@/hooks/web/useI18n',
+        '@/store/modules/user',
+        '@/config/axios',
+        '@/hooks/web/useCache',
+        '@/router',
+        '@/store/modules/app',
+        '@/utils/languageSwitch'
+      ].map(find => ({ find, replacement: bridge })),
+      ...[
+        '../../component/login/MfaStep.vue',
+        '@/views/menu/user-center/UpdatePwd.vue',
+        '@/views/menu/user-center/ApiKey.vue',
+        '@/views/menu/user-center/AccountBinding.vue'
+      ].map(find => ({ find, replacement: root + 'MfaStepStub.vue' })),
       { find: '@', replacement: frontend + 'src' }
     ]
   },
