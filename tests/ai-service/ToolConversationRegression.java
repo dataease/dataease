@@ -644,6 +644,8 @@ public final class ToolConversationRegression {
                     content = DatasetSqlDiscoveryRegression.respond(body);
                 } else if (mode.get().startsWith("sql-parcels-")) {
                     content = DatasetSqlDiscoveryRegression.parcelReply(body, "sql-parcels-click".equals(mode.get()));
+                } else if (mode.get().startsWith("generate-")) {
+                    content = DatasetSqlGenerateRegression.reply(body, mode.get());
                 } else if (mode.get().startsWith("sql-delivery-")) {
                     if (mode.get().equals("sql-delivery-permission-conflict") && !releaseDeliveryReply.await(20, TimeUnit.SECONDS))
                         throw new AssertionError("The SQL delivery test did not release the model reply");
@@ -850,8 +852,9 @@ public final class ToolConversationRegression {
             finally { exchange.close(); }
         }); server.start();
         var datasource = (DatasourceApi) Proxy.newProxyInstance(ToolConversationRegression.class.getClassLoader(), new Class<?>[]{DatasourceApi.class}, (proxy, method, args) -> {
-            if (method.getName().equals("tree") && (!Objects.equals(V3UserUtil.getUid(), 1L) || V3UserUtil.getProxy().isProxy())) return List.of();
-            if (!Objects.equals(V3UserUtil.getUid(), 1L)) throw new AssertionError("metadata lost trusted actor");
+            boolean secondActor = "generate-held".equals(mode.get()) && Objects.equals(V3UserUtil.getUid(), 2L);
+            if (method.getName().equals("tree") && (!secondActor && !Objects.equals(V3UserUtil.getUid(), 1L) || V3UserUtil.getProxy().isProxy())) return List.of();
+            if (!secondActor && !Objects.equals(V3UserUtil.getUid(), 1L)) throw new AssertionError("metadata lost trusted actor");
             return switch (method.getName()) {
                 case "tree" -> { var nodes = new ArrayList<BusiNodeVO>(); for (long id : List.of(11L, 12L)) { var node = new BusiNodeVO(); node.setId(id); node.setLeaf(true); node.setName("Probe " + id); nodes.add(node); } yield nodes; }
                 case "getSimpleDs" -> { var ds = new DatasourceDTO(); ds.setId((Long) args[0]); ds.setName("Probe " + args[0]); ds.setType(mode.get().equals("unsupported-dialect") ? "unregistered-dialect" : calculated.connector); ds.setUpdateTime(sourceRevision.get()); yield ds; }
@@ -1019,13 +1022,15 @@ public final class ToolConversationRegression {
             beans.addBean("permission", (InteractiveAuthApi) Proxy.newProxyInstance(ToolConversationRegression.class.getClassLoader(), new Class<?>[]{InteractiveAuthApi.class}, (proxy, method, args) -> {
                 if (Set.of("checkAiAllowed", "checkAiCommunityAllowed").contains(method.getName())) {
                     if ("usage-unavailable".equals(mode.get())) throw new IllegalStateException("private-usage-error");
-                    usageChecks.incrementAndGet(); return userEnabled.get() && (Objects.equals(args[0], 1L) || "calc-open-concurrency".equals(mode.get()) && Objects.equals(args[0], 2L));
+                    usageChecks.incrementAndGet(); return userEnabled.get() && (Objects.equals(args[0], 1L) || Set.of("calc-open-concurrency", "generate-held").contains(mode.get()) && Objects.equals(args[0], 2L));
                 }
                 if (method.getName().equals("checkAiAuditAccess")) return Objects.equals(args[0], 1L);
                 if (method.getName().equals("aiAuditOrganizations"))
                     return Objects.equals(args[0], 1L) ? Collections.singleton(args[1]) : Collections.emptySet();
                 if (method.getName().equals("checkAuth")) {
                     var request = (BusiPerCheckDTO) args[0];
+                    if ("generate-held".equals(mode.get()) && !Objects.equals(request.getId(), V3UserUtil.getUid() + 10))
+                        throw AiErrors.error("forbidden");
                     if ("sql-field-history".equals(mode.get())) fieldHistory.authorizationChecks.incrementAndGet();
                     if ("read-denied".equals(mode.get())) throw new DEException(70001, "private-read-denial");
                     if ("editor-access-unavailable".equals(mode.get())) throw new IllegalStateException("private-read-error");
@@ -1098,6 +1103,20 @@ public final class ToolConversationRegression {
             beans.addBean("conversation", manage);
             var audit = audits.apply(dialogueAccess);
             try {
+                // The one-shot suite shuts its service down while a generator is waiting.
+                var generating = new AiConversationManage(beans.getBeanProvider(AiConversationScene.class),
+                        beans.getBeanProvider(AiRuntimeManage.class), dialogueAccess);
+                beans.addBean("conversation", generating);
+                beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), config, policies, keys, transport, JSON, dialogueAccess, audit));
+                try {
+                    var sqlMvc = MockMvcBuilders.standaloneSetup(new ConnectedEditor(generating), new io.dataease.ai.server.AiSqlGenerateServer(generating),
+                            new io.dataease.ai.server.AiAuditServer(audit))
+                            .setControllerAdvice(new GlobalExceptionHandler()).addFilters(new RequestIdFilter(), new AiDiagnosticRequest()).build();
+                    DatasetSqlGenerateRegression.verify(sqlMvc, mode, sent, generating, config, admission, firstResourceAllowed, sourceRevision);
+                } finally {
+                    generating.destroy();
+                    beans.addBean("conversation", manage);
+                }
                 beans.addBean("runtime", new AiRuntimeManage(beans.getBeanProvider(AiFeature.class), config, policies, keys, transport, JSON, dialogueAccess, audit));
                 var diagnosticMvc = MockMvcBuilders.standaloneSetup(new ConnectedEditor(manage), new io.dataease.ai.server.AiAuditServer(audit),
                         new io.dataease.ai.server.AiConfigurationServer(config, null))
