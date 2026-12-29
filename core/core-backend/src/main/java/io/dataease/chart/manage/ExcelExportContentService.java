@@ -756,6 +756,49 @@ public class ExcelExportContentService {
         return cellStyle;
     }
 
+    // A sheet with many distinct auto formats can exceed POI's 250-format budget.
+    // Fall back before querying: the paged writer only allocates actually used scales.
+    public boolean supportsDetailStyles(List<? extends DatasetTableFieldDTO> fields) {
+        var formats = new java.util.HashSet<String>();
+        for (var field : fields) {
+            var chart = (ChartViewFieldDTO) field;
+            if (chart.isHide() || !(DeTypeConstants.DE_INT.equals(field.getDeType())
+                    || DeTypeConstants.DE_FLOAT.equals(field.getDeType()))) {
+                continue;
+            }
+            var formatter = detailFormatter(chart.getFormatterCfg());
+            if (!StringUtils.equalsAny(formatter.getType(), "auto", "value", "percent")) {
+                return false;
+            }
+            int count = "auto".equals(formatter.getType()) ? 16 : 1;
+            for (int i = 0; i < count; i++) {
+                formats.add(buildFormatterStyleCacheKey(formatter, BigDecimal.ZERO.setScale(i).toPlainString()));
+            }
+            if (formats.size() >= 250) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private FormatterCfgDTO detailFormatter(FormatterCfgDTO formatter) {
+        return formatter == null ? new FormatterCfgDTO().setUnitLanguage(Lang.isChinese() ? "ch" : "en") : formatter;
+    }
+
+    // DeferredSXSSF writes styles.xml before invoking the row generators. Register all
+    // formats the column can use up front and share them between sheets and columns.
+    public CellStyle[] detailStyles(Workbook workbook, FormatterCfgDTO config, Map<String, CellStyle> cache) {
+        var formatter = detailFormatter(config);
+        int count = "auto".equalsIgnoreCase(formatter.getType()) ? 16 : 1;
+        CellStyle[] styles = new CellStyle[count];
+        for (int scale = 0; scale < count; scale++) {
+            String sample = BigDecimal.ZERO.setScale(scale).toPlainString();
+            String key = buildFormatterStyleCacheKey(formatter, sample);
+            styles[scale] = cache.computeIfAbsent(key, ignored -> createCellStyle(workbook, formatter, sample));
+        }
+        return styles;
+    }
+
     private String buildAutoNumberFormat(String value) {
         String formatStr = "0";
         if (StringUtils.isBlank(value)) {

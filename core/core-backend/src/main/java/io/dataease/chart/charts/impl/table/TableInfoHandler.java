@@ -6,6 +6,7 @@ import io.dataease.api.chart.dto.PageInfo;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.chart.charts.impl.DefaultChartHandler;
 import io.dataease.constant.DeTypeConstants;
+import io.dataease.datasource.provider.CalciteProvider;
 import io.dataease.engine.constant.ExtFieldConstant;
 import io.dataease.engine.sql.SQLProvider;
 import io.dataease.engine.trans.Dimension2SQLObj;
@@ -76,6 +77,48 @@ public class TableInfoHandler extends DefaultChartHandler {
         return (T) new CustomFilterResult(filterList, formatResult.getContext());
     }
 
+    public record DetailQuery(CalciteProvider provider, DatasourceRequest request, String countSql,
+                              List<ChartViewFieldDTO> fields, Map<String, ColumnPermissionItem> masks) {
+    }
+
+    public DetailQuery prepareDetailExport(ChartViewDTO view, AxisFormatResult axes, CustomFilterResult filters,
+                                           Map<String, Object> sqlMap, SQLMeta sqlMeta, Provider provider) {
+        var fields = axes.getAxisMap().get(ChartAxis.xAxis);
+        if (!(provider instanceof CalciteProvider jdbc) || fields.stream().anyMatch(f -> "custom_sort".equalsIgnoreCase(f.getSort()))) {
+            return null;
+        }
+        var dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
+        var allFields = (List<ChartViewFieldDTO>) filters.getContext().get("allFields");
+        var request = new DatasourceRequest();
+        fillDatasourceRequest(request, false, dsMap, sqlMap);
+        String originSql = detailSql(view, sqlMeta, fields, allFields, false, dsMap);
+        String countSql = "SELECT COUNT(*) FROM (" + SQLProvider.createQuerySQLNoSort(sqlMeta, false, view) + ") COUNT_TEMP";
+        String count = provider.rebuildSQL(countSql, sqlMeta, false, dsMap);
+        request.setQuery(provider.rebuildSQL(originSql + " LIMIT " + view.getResultCount() + " OFFSET 0", sqlMeta, false, dsMap));
+        return new DetailQuery(jdbc, request, count, fields,
+                (Map<String, ColumnPermissionItem>) filters.getContext().get("desensitizationList"));
+    }
+
+    private String detailSql(ChartViewDTO view, SQLMeta sqlMeta, List<ChartViewFieldDTO> xAxis,
+                             List<ChartViewFieldDTO> allFields, boolean crossDs, Map<Long, DatasourceSchemaDTO> dsMap) {
+        Dimension2SQLObj.dimension2sqlObj(sqlMeta, xAxis, FieldUtil.transFields(allFields), crossDs, dsMap, Utils.getParams(FieldUtil.transFields(allFields)), view.getCalParams(), pluginManage);
+        if (view.getIsExcelExport()) {
+            for (int i = 0; i < xAxis.size(); i++) {
+                ChartViewFieldDTO fieldDTO = null;
+                for (ChartViewFieldDTO allField : allFields) {
+                    if (allField.getId().equals(xAxis.get(i).getId())) {
+                        fieldDTO = allField;
+                    }
+                }
+                if (fieldDTO != null && fieldDTO.isAgg()) {
+                    sqlMeta.getXFields().get(i).setFieldName("'-'");
+                }
+            }
+        }
+
+        return SQLProvider.createQuerySQL(sqlMeta, false, !StringUtils.equalsIgnoreCase(dsMap.entrySet().iterator().next().getValue().getType(), "es"), view);// 明细表强制加排序
+    }
+
     @Override
     public <T extends ChartCalcDataResult> T calcChartResult(ChartViewDTO view, AxisFormatResult formatResult, CustomFilterResult filterResult, Map<String, Object> sqlMap, SQLMeta sqlMeta, Provider provider) {
         var chartExtRequest = view.getChartExtRequest();
@@ -96,28 +139,14 @@ public class TableInfoHandler extends DefaultChartHandler {
         } else {
             pageInfo.setPageSize(chartExtRequest.getPageSize());
         }
-        Dimension2SQLObj.dimension2sqlObj(sqlMeta, xAxis, FieldUtil.transFields(allFields), crossDs, dsMap, Utils.getParams(FieldUtil.transFields(allFields)), view.getCalParams(), pluginManage);
-        if (view.getIsExcelExport()) {
-            for (int i = 0; i < xAxis.size(); i++) {
-                ChartViewFieldDTO fieldDTO = null;
-                for (ChartViewFieldDTO allField : allFields) {
-                    if (allField.getId().equals(xAxis.get(i).getId())) {
-                        fieldDTO = allField;
-                    }
-                }
-                if (fieldDTO != null && fieldDTO.isAgg()) {
-                    sqlMeta.getXFields().get(i).setFieldName("'-'");
-                }
-            }
-        }
-
-        String originSql = SQLProvider.createQuerySQL(sqlMeta, false, !StringUtils.equalsIgnoreCase(dsMap.entrySet().iterator().next().getValue().getType(), "es"), view);// 明细表强制加排序
+        String originSql = detailSql(view, sqlMeta, xAxis, allFields, crossDs, dsMap);
         String limit = ((pageInfo.getGoPage() != null && pageInfo.getPageSize() != null) ? " LIMIT " + pageInfo.getPageSize() + " OFFSET " + (pageInfo.getGoPage() - 1) * chartExtRequest.getPageSize() : "");
         var querySql = originSql + limit;
 
         var tablePageMode = (String) filterResult.getContext().get("tablePageMode");
         var totalPageSql = "SELECT COUNT(*) FROM (" + SQLProvider.createQuerySQLNoSort(sqlMeta, false, view) + ") COUNT_TEMP";
-        if (StringUtils.isNotEmpty(totalPageSql) && StringUtils.equalsIgnoreCase(tablePageMode, "page")) {
+        if (StringUtils.isNotEmpty(totalPageSql) && StringUtils.equalsIgnoreCase(tablePageMode, "page")
+                && !Boolean.TRUE.equals(filterResult.getContext().get("reuseExportCount"))) {
             totalPageSql = provider.rebuildSQL(totalPageSql, sqlMeta, crossDs, dsMap);
             datasourceRequest.setQuery(totalPageSql);
             datasourceRequest.setTotalPageFlag(true);

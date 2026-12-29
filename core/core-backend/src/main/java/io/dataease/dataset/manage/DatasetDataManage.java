@@ -612,8 +612,7 @@ public class DatasetDataManage {
         List<String[]> dataList = (List<String[]>) data.get("data");
         List<LinkedHashMap<String, Object>> dataObjectList = new ArrayList<>();
         if (ObjectUtils.isNotEmpty(dataList)) {
-            for (int i = 0; i < dataList.size(); i++) {
-                String[] row = dataList.get(i);
+            for (String[] row : dataList) {
                 LinkedHashMap<String, Object> obj = new LinkedHashMap<>();
                 if (row.length > 0) {
                     for (int j = 0; j < fields.size(); j++) {

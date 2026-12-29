@@ -40,10 +40,18 @@ public interface CoreExportTaskRepository extends JpaRepository<CoreExportTask, 
     @Query("update CoreExportTask t set t.exportStatus = :status, t.msg = :message "
             + "where t.id = :id and t.exportMachineName = :machine and t.exportTime = :accepted "
             + "and t.exportStatus = :expected and (t.cancelFlag is null or t.cancelFlag = false)")
-    int transitionSpreadsheetTask(@Param("id") String id, @Param("machine") String machine,
+    int transitionExportAttempt(@Param("id") String id, @Param("machine") String machine,
                                   @Param("accepted") Long accepted,
                                   @Param("expected") String expected, @Param("status") String status,
                                   @Param("message") String message);
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Modifying
+    @Query("update CoreExportTask t set t.exportProgress = :progress "
+            + "where t.id = :id and t.exportMachineName = :machine and t.exportTime = :accepted "
+            + "and t.exportStatus = 'IN_PROGRESS' and (t.cancelFlag is null or t.cancelFlag = false)")
+    int progressExportAttempt(@Param("id") String id, @Param("machine") String machine,
+                              @Param("accepted") Long accepted, @Param("progress") String progress);
 
     /** 原子写入成功状态：只有仍处于 expected 且未取消的任务才能更新，防止后到的 SUCCESS 覆盖已接受的取消。 */
     @Transactional(propagation = Propagation.REQUIRES_NEW)

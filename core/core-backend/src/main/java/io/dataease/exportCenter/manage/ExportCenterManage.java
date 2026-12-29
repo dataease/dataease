@@ -165,7 +165,7 @@ public class ExportCenterManage implements BaseExportApi {
             scheduleSpreadsheetTask(exportTask);
             return;
         }
-        exportTask.setExportTime(System.currentTimeMillis());
+        exportTask.setExportTime(Math.max(System.currentTimeMillis(), exportTask.getExportTime() + 1));
         deleteExportTaskDirectory(resolveExportTaskDirectory(safeTaskId));
         if (exportTask.getExportFromType().equalsIgnoreCase("chart")) {
             ChartExcelRequest request = JsonUtil.parseObject(exportTask.getParams(), ChartExcelRequest.class);

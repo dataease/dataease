@@ -6,6 +6,7 @@ import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.api.permissions.dataset.dto.DataSetRowPermissionsTreeDTO;
 import io.dataease.chart.charts.ChartHandlerManager;
 import io.dataease.chart.charts.impl.numeric.MetricBoardHandler;
+import io.dataease.chart.charts.impl.table.TableInfoHandler;
 import io.dataease.chart.constant.ChartConstants;
 import io.dataease.constant.AuthEnum;
 import io.dataease.constant.BusiResourceEnum;
@@ -170,7 +171,12 @@ public class ChartDataManage {
         CalcFieldValidator.validate(expression, fieldIds, paramIds);
     }
 
-    public ChartViewDTO calcData(ChartViewDTO view) throws Exception {
+    private record ChartQuery(AbstractChartPlugin handler, DatasetAccess dataset, AxisFormatResult axes,
+                              List<ChartExtFilterDTO> filters, CustomFilterResult filterResult,
+                              FilterTreeObj customFilter, QuerySource source) {
+    }
+
+    private ChartQuery prepareChartQuery(ChartViewDTO view) throws Exception {
         ChartExtRequest request = prepareChartRequest(view);
         AbstractChartPlugin handler = resolveChartHandler(view);
         DatasetAccess dataset = loadDatasetAccess(view, request.getUser());
@@ -187,13 +193,47 @@ public class ChartDataManage {
         // Handler 可能剔除脱敏轴或展开同环比时间条件，因此在它返回后再判空、取过滤树。
         CustomFilterResult filterResult = handler.customFilter(view, filters, axes);
         if (ObjectUtils.isEmpty(xAxis) && ObjectUtils.isEmpty(yAxis)) {
-            return emptyChartViewDTO(view);
+            return null;
         }
         FilterTreeObj customFilter = resolveCustomFilter(view.getCustomFilter(), linkageTrees);
         chartFilterTreeService.searchFieldAndSet(customFilter);
         customFilter = chartFilterTreeService.charReplace(customFilter);
 
         QuerySource source = prepareQuerySource(dataset.table(), request);
+        return new ChartQuery(handler, dataset, axes, filters, filterResult, customFilter, source);
+    }
+
+    /** Use precisely the same permission, drill, filter and SQL preparation as a normal chart query. */
+    public TableInfoHandler.DetailQuery prepareDetailExport(ChartViewDTO view) throws Exception {
+        ChartQuery query = prepareChartQuery(view);
+        if (query == null || !(query.handler() instanceof TableInfoHandler table) || query.source().crossDs()
+                || query.source().dsMap().size() != 1 || !Boolean.TRUE.equals(view.getIsExcelExport())) {
+            return null;
+        }
+        SQLMeta sqlMeta = buildChartSqlMeta(view, query.source(), query.dataset(), query.filters(), query.customFilter());
+        return table.prepareDetailExport(view, query.axes(), query.filterResult(), query.source().sqlMap(),
+                sqlMeta, query.source().provider());
+    }
+
+    public ChartViewDTO calcData(ChartViewDTO view) throws Exception {
+        return calcData(view, false);
+    }
+
+    public ChartViewDTO calcData(ChartViewDTO view, boolean reuseExportCount) throws Exception {
+        ChartQuery query = prepareChartQuery(view);
+        if (query == null) {
+            return emptyChartViewDTO(view);
+        }
+        var handler = query.handler();
+        var axes = query.axes();
+        var dataset = query.dataset();
+        var filters = query.filters();
+        var filterResult = query.filterResult();
+        var customFilter = query.customFilter();
+        var source = query.source();
+        if (reuseExportCount && Boolean.TRUE.equals(view.getIsExcelExport())) {
+            filterResult.getContext().put("reuseExportCount", true);
+        }
         if (handler instanceof MetricBoardHandler board) {
             // 各时间窗口独立构造查询，始终叠加同一份服务端行权限
             return board.query(view, axes, filters, customFilter, dataset.permittedFieldIds(), source.sqlMap(),
@@ -201,7 +241,8 @@ public class ChartDataManage {
         }
         SQLMeta sqlMeta = buildChartSqlMeta(view, source, dataset, filters, customFilter);
         if (BooleanUtils.isTrue(view.getIsPlugin())) {
-            String querySql = buildPluginQuerySql(view, source, sqlMeta, dataset.allFields(), xAxis, yAxis);
+            String querySql = buildPluginQuerySql(view, source, sqlMeta, dataset.allFields(),
+                    axes.getAxisMap().get(ChartAxis.xAxis), axes.getAxisMap().get(ChartAxis.yAxis));
             filterResult.getContext().put("querySql", querySql);
         }
         ChartCalcDataResult result = handler.calcChartResult(view, axes, filterResult, source.sqlMap(), sqlMeta, source.provider());
