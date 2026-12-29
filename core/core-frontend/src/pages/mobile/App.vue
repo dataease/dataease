@@ -1,29 +1,47 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted } from 'vue'
 import configGlobal from '@/components/config-global/src/ConfigGlobal.vue'
-let startX = 0 // 滑动开始时的X坐标
-let endX = 0 // 滑动结束时的X坐标
 
-document.addEventListener('touchstart', function (event) {
-  const touch = event.touches[0] // 获取第一个触摸点
-  startX = touch.pageX // 记录滑动开始时的X坐标
+// 仅识别「从屏幕左缘起滑」的返回手势，避免表格/列表滚动（尤其斜向滑动）误触 history.back
+const EDGE_WIDTH = 24
+const SWIPE_THRESHOLD = 80
+const HORIZONTAL_RATIO = 1.5
+
+let startX = 0
+let startY = 0
+let fromLeftEdge = false
+
+const onTouchStart = (event: TouchEvent) => {
+  const touch = event.touches[0]
+  if (!touch) return
+  startX = touch.pageX
+  startY = touch.pageY
+  fromLeftEdge = startX <= EDGE_WIDTH
+}
+
+const onTouchEnd = (event: TouchEvent) => {
+  if (!fromLeftEdge) return
+  const touch = event.changedTouches[0]
+  if (!touch) return
+
+  const diffX = touch.pageX - startX
+  const diffY = Math.abs(touch.pageY - startY)
+  const absX = Math.abs(diffX)
+
+  // 必须横向主导，且右滑足够远，才视为返回
+  if (diffX > SWIPE_THRESHOLD && absX > diffY * HORIZONTAL_RATIO) {
+    window.history.back()
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('touchstart', onTouchStart, { passive: true })
+  document.addEventListener('touchend', onTouchEnd, { passive: true })
 })
 
-document.addEventListener('touchend', function (event) {
-  const touch = event.changedTouches[0] // 获取变化的第一个触摸点
-  endX = touch.pageX // 记录滑动结束时的X坐标
-
-  // 计算滑动距离
-  const diffX = endX - startX
-
-  // 判断左滑还是右滑
-  if (diffX > 150) {
-    // 设定一个阈值来判断滑动是否有效
-    window.history.back()
-    // 在这里处理右滑事件
-  } else if (diffX < -150) {
-    // 在这里处理左滑事件
-    window.history.forward()
-  }
+onBeforeUnmount(() => {
+  document.removeEventListener('touchstart', onTouchStart)
+  document.removeEventListener('touchend', onTouchEnd)
 })
 </script>
 <template>
