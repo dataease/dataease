@@ -253,7 +253,7 @@ final class AiReviewImages {
         }
 
         // Keep a single image part for gateways which only accept one image per turn.
-        // Both inputs are bounded PNGs encoded by this class from the same authorized creation.
+        // Both images have bounded dimensions and come from the same authorized execution.
         private static Image comparison(Image before, Image after) {
             if (!before.kind.equals(after.kind)) throw AiErrors.error("scope_changed");
             try {
