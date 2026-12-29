@@ -108,11 +108,23 @@ const filterChange = (value, field, operator) => {
   }
   treeFilterChange(value, field, operator)
 }
+const blurActiveElement = () => {
+  const activeElement = document.activeElement
+  if (activeElement instanceof HTMLElement) {
+    activeElement.blur()
+  }
+}
+const beforeClose = (done: () => void) => {
+  blurActiveElement()
+  done()
+}
 const reset = () => {
   clearFilter()
+  blurActiveElement()
   userDrawer.value = false
 }
 const close = () => {
+  blurActiveElement()
   userDrawer.value = false
 }
 const emits = defineEmits(['trigger-filter', 'tree-filter-change'])
@@ -141,6 +153,7 @@ defineExpose({
     size="600px"
     modal-class="drawer-main-container"
     direction="rtl"
+    :before-close="beforeClose"
   >
     <div v-for="(component, index) in componentList" :key="index">
       <drawer-tree-filter
