@@ -161,7 +161,7 @@ import ChartComponentS2 from '@/views/chart/components/views/components/ChartCom
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { exportExcelDownload } from '@/views/chart/components/js/util'
 import { storeToRefs } from 'pinia'
-import { RefreshLeft } from '@element-plus/icons-vue'
+import icon_loading_outlined from '@/assets/svg/icon_loading_outlined.svg'
 import { assign, merge } from 'lodash-es'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import { ElMessage, ElButton } from 'element-plus-secondary'
@@ -423,7 +423,7 @@ const openMessageLoading = cb => {
       t('data_fill.progress_to_download')
     ]),
     iconClass,
-    icon: h(RefreshLeft),
+    icon: h(icon_loading_outlined),
     showClose: true,
     customClass
   })
