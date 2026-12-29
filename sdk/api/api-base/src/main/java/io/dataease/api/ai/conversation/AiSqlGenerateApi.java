@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 
 import java.io.IOException;
 
-/** 登录态内部调用。只交付本轮正式 SQL 建议，不创建可继续的编辑器会话。 */
+/** 内部调用，支持登录态和网关认证后的 API Key 身份。只交付本轮正式 SQL 建议，不创建可继续的编辑器会话。 */
 @Hidden
 public interface AiSqlGenerateApi {
     record Request(@NotBlank @Pattern(regexp = "[1-9][0-9]{0,18}") @Max(Long.MAX_VALUE)
