@@ -161,10 +161,10 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
     }
     @Override public ChatModel current(AiExecutionContext value) {
         if (!(value instanceof Context context)) throw AiErrors.error("forbidden");
-        return current(context, null);
+        return current(context, null, null);
     }
     /** All validated prompts emitted by a durable business attempt share its selected model, limits and retry budget. */
-    public record BusinessCalls(ModelSnapshot model, java.util.function.Function<Prompt, ChatResponse> send) { }
+    public record BusinessCalls(ModelSnapshot model, java.util.function.BiFunction<Prompt, java.util.function.Consumer<String>, ChatResponse> send) { }
     public BusinessCalls businessCalls(String feature, AiDataScope scope,
             AiAuditManage.TaskAttempt attempt, io.dataease.api.ai.config.AiConfigDtos.Recovery policy, int maxRequests) {
         var c = (Context) task(feature, attempt.taskId(), scope, attempt.deadline());
@@ -172,14 +172,15 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         recovery.freeze(policy);
         var snapshot = new ExecutionSnapshot(settings(c), c.snapshot().model(), null, recovery);
         var model = snapshot.model();
-        return new BusinessCalls(new ModelSnapshot(model.getId(), model.getConfigRevision(), model.getCredentialRevision(), model.getModelIdentifier()), prompt -> {
+        return new BusinessCalls(new ModelSnapshot(model.getId(), model.getConfigRevision(), model.getCredentialRevision(), model.getModelIdentifier()), (prompt, delta) -> {
             var bound = new AiDataScope(scope.reference(), scope.permissionVersion(), AiPromptFingerprint.of(prompt), false, null);
             var context = new Context(c.executionId(), c.feature(), c.actorId(), c.organizationId(), true, c.deadline(),
                     c.request(), c.proxyBinding(), c.taskId(), c.taskVersion(), bound, c.deployment(), c.usageRevision(), snapshot);
-            return current(context, attempt).call(prompt);
+            return current(context, attempt, delta).call(prompt);
         });
     }
-    private ChatModel current(Context context, AiAuditManage.TaskAttempt attempt) {
+    private ChatModel current(Context context, AiAuditManage.TaskAttempt attempt,
+                              java.util.function.Consumer<String> delta) {
         caller(context);
         return new ChatModel() {
             @Override public ChatResponse call(Prompt prompt) {
@@ -232,7 +233,9 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                     AiAuditManage.ModelCapture modelCapture = capture == null ? null : capture::beginModel;
                     if (audit != null && attempt != null) modelCapture = attempt.model(audit, context, snapshot, s.getRevision(),
                             feature(context.feature()).auditReference(context), s.getAuditRetentionDays(), recovery);
-                    ChatResponse response = transport.callModel(connection, s, finalPrompt, deadline, recheck, modelCapture, recovery);
+                    ChatResponse response = delta == null
+                            ? transport.callModel(connection, s, finalPrompt, deadline, recheck, modelCapture, recovery)
+                            : transport.streamBusiness(connection, s, finalPrompt, deadline, recheck, modelCapture, recovery, delta);
                     caller(context); recheck.run();
                     if (!context.background() && feature(context.feature()) instanceof AiToolConversationFeature
                             && response.getResult().getOutput().getText().contains(connection.key()))

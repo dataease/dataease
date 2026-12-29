@@ -81,6 +81,7 @@ public class AiTaskManage implements AiToolConversationFeature {
                         AiConversationScene.Context context, long deadline, AiAuditManage.TaskAttempt businessAudit) { }
     private static final class Run {
         final Work work;
+        volatile Preview preview;
         volatile AiRuntimeManage.StreamHandle stream;
         Thread businessThread;
         final StringBuilder text = new StringBuilder();
@@ -128,6 +129,30 @@ public class AiTaskManage implements AiToolConversationFeature {
     private record BusinessFailure(String summary, String stackTrace) { }
     public record BusinessStatus(String id, String status, String summary, String errorCode, boolean owned,
                                  String diagnosticId, Long refreshAt) { }
+
+    public record Preview(String id, long revision, String summary, String preview,
+                          List<io.dataease.api.ds.DatasourceMetadataAiApi.TableProgress> tables) {}
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private ObjectProvider<io.dataease.websocket.WsService> sockets;
+
+    private void notifyMetadata(Run run, Object event) {
+        if (sockets == null) return;
+        try {
+            sockets.ifAvailable(socket -> socket.releaseMessage(new io.dataease.websocket.WsMessage<>(
+                    run.work.owner().actor(), "/metadata-ai", event)));
+        } catch (RuntimeException unavailable) {
+            // Status reads recover missed notifications.
+        }
+    }
+
+    public Preview businessPreview(BusinessStatus status) {
+        if (!status.owned() || !"RUNNING".equals(status.status())) return null;
+        for (Run run : running.values()) {
+            if (run.work.taskId().toString().equals(status.id())) return run.preview;
+        }
+        return null;
+    }
 
     public BusinessStatus submitBusiness(String code, String resourceId, List<String> tables) {
         return submitBusiness(code, resourceId, tables, null);
@@ -891,7 +916,12 @@ public class AiTaskManage implements AiToolConversationFeature {
             @Override public void afterCommit() {
                 for (Long id : revoked) {
                     Run run = running.remove(id);
-                    if (run != null) close(run);
+                    if (run != null) {
+                        close(run);
+                        if (scenes.get(run.work.input().scene()) instanceof AiBusinessTaskScene) {
+                            notifyMetadata(run, Map.of("id", run.work.taskId().toString(), "finished", true));
+                        }
+                    }
                 }
             }
         });
@@ -1049,6 +1079,9 @@ public class AiTaskManage implements AiToolConversationFeature {
                 run.businessThread = Thread.currentThread();
             }
             var scene = scene(run.work.input().scene());
+            if (scene instanceof AiBusinessTaskScene) {
+                notifyMetadata(run, Map.of("id", run.work.taskId().toString(), "started", true));
+            }
             authorized(run.work.owner(), () -> { execute(run, scene); return null; });
             if (scene instanceof AiBusinessTaskScene) terminal(run, "COMPLETED", null, null);
         } catch (RuntimeException failure) {
@@ -1134,11 +1167,33 @@ public class AiTaskManage implements AiToolConversationFeature {
             }
 
             @Override
+            public void preview(String summary, String text) {
+                publish(summary, text, List.of());
+            }
+
+            @Override
+            public void tableProgress(List<io.dataease.api.ds.DatasourceMetadataAiApi.TableProgress> tables) {
+                publish(null, null, List.copyOf(tables));
+            }
+
+            private void publish(String summary, String text, List<io.dataease.api.ds.DatasourceMetadataAiApi.TableProgress> tables) {
+                long revision = run.preview == null ? 1 : run.preview.revision() + 1;
+                run.preview = new Preview(work.taskId().toString(), revision, summary, text, tables);
+                if (running.get(work.attemptId()) == run) notifyMetadata(run, run.preview);
+            }
+
+            @Override
             public <T> T call(Prompt prompt, java.util.function.Function<String, T> validate) {
+                return stream(prompt, null, validate);
+            }
+
+            @Override
+            public <T> T stream(Prompt prompt, java.util.function.Consumer<String> delta,
+                                java.util.function.Function<String, T> validate) {
                 run.stage = "MODEL";
                 check();
                 var attempt = work.businessAudit();
-                String result = calls.send().apply(prompt).getResult().getOutput().getText();
+                String result = calls.send().apply(prompt, delta).getResult().getOutput().getText();
                 try {
                     run.stage = "VALIDATE";
                     int failures = run.failedItems.size();
@@ -1335,6 +1390,9 @@ public class AiTaskManage implements AiToolConversationFeature {
                 ended(attempt, state, error, savedResult, diagnostics); em.flush();
             });
             running.remove(run.work.attemptId(), run);
+            if (scenes.get(run.work.input().scene()) instanceof AiBusinessTaskScene) {
+                notifyMetadata(run, Map.of("id", run.work.taskId().toString(), "finished", true));
+            }
         } finally { close(run); wakeup.release(); }
     }
     private void close(Run run) {

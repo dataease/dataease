@@ -115,7 +115,6 @@ const DatasourceDataFillingInfo = defineAsyncComponent(
 const DsCategoryHandler = defineAsyncComponent(
   () => import('@/views/component/plugins-handler/DsCategoryHandler.vue')
 )
-provideMetadataAiTasks()
 const route = useRoute()
 const interactiveStore = interactiveStoreWithOut()
 interface Field {
@@ -518,6 +517,7 @@ const defaultInfo = {
   extraFlag: 0
 }
 const nodeInfo = reactive<Node>(cloneDeep(defaultInfo))
+provideMetadataAiTasks(() => String(nodeInfo.id))
 const infoList = computed(() => {
   return {
     creator: nodeInfo.creator,
