@@ -4,7 +4,7 @@ import useClipboard from 'vue-clipboard3'
 import icon_searchOutline_outlined from '@/assets/svg/icon_search-outline_outlined.svg'
 import iconFilter from '@/assets/svg/icon-filter.svg'
 import { ref, reactive, onMounted, computed, onBeforeUnmount, h } from 'vue'
-import { RefreshLeft } from '@element-plus/icons-vue'
+import icon_loading_outlined from '@/assets/svg/icon_loading_outlined.svg'
 import { Icon } from '@/components/icon-custom'
 import { FilterText, convertFilterText } from '@/components/filter-text'
 import DrawerMain from '@/components/drawer-main/src/DrawerMain.vue'
@@ -127,7 +127,7 @@ const openMessageLoading = cb => {
       t('data_set.progress_and_download')
     ]),
     iconClass: 'el-icon-loading',
-    icon: h(RefreshLeft),
+    icon: h(icon_loading_outlined),
     showClose: true,
     customClass: 'de-message-loading de-message-export'
   })
