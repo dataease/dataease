@@ -52,9 +52,20 @@ function clearChart() {
   nextTick(focus)
 }
 function backspace(event: KeyboardEvent) {
-  if (event.isComposing || disabled.value || field.value?.selectionEnd !== 0) return
+  if (
+    event.isComposing ||
+    event.keyCode === 229 ||
+    disabled.value ||
+    field.value?.selectionEnd !== 0
+  )
+    return
+  if (!props.chartName && !props.datasetIds.length) return
+  // Removing a chip can restore the draft before the browser handles this key.
+  // Consume the deletion so it cannot also remove the last character.
+  event.preventDefault()
   if (props.chartName) clearChart()
-  else if (props.datasetIds.length) removeDataset(props.datasetIds[props.datasetIds.length - 1])
+  else removeDataset(props.datasetIds[props.datasetIds.length - 1])
+  nextTick(() => field.value?.setSelectionRange(0, 0))
 }
 watch(
   [field, width, chipWidth, stacked, () => props.modelValue],
@@ -67,7 +78,8 @@ watch(
   },
   { flush: 'post' }
 )
-defineExpose({ focus })
+const picker = ref<InstanceType<typeof AiDatasetPicker>>()
+defineExpose({ focus, choose: () => picker.value?.open() })
 </script>
 
 <template>
@@ -110,8 +122,10 @@ defineExpose({ focus })
         @keydown.backspace="backspace"
       ></textarea>
     </div>
+    <slot name="assist" />
     <div class="composer-bar">
       <AiDatasetPicker
+        ref="picker"
         :popper-class="popperClass"
         :options="directory.options"
         :selected="datasetIds"

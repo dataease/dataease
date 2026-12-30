@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { Delete, EditPen, Hide, InfoFilled, MoreFilled, Plus, View } from '@element-plus/icons-vue'
 import { cloneDeep } from 'lodash-es'
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import draggable from 'vuedraggable'
 import { ElMessage, ElMessageBox } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
+import { presentError } from '@/config/axios/errorPresenter'
 import { getDatasetTree, getDsDetailsWithPerm } from '@/api/dataset'
 import detailTableIcon from '@/assets/svg/chart-light/icon_common-table_light.svg'
 import pivotTableIcon from '@/assets/svg/chart-light/icon_pivot-table_light.svg'
@@ -27,6 +28,8 @@ import type {
 import {
   getSpreadsheetFilterDisplayTypeOptions,
   getSpreadsheetFilterFieldTypeState,
+  getSpreadsheetSqlParameterGranularity,
+  hasSpreadsheetSqlParameter,
   filterSpreadsheetFilterDatasetFields,
   isSpreadsheetFilterDatasetFieldAllowed,
   normalizeSpreadsheetFilterTextSearchClauses,
@@ -36,8 +39,18 @@ import {
   supportsSpreadsheetFilterDatasetOptionSource
 } from '../utils/filter-condition-rules'
 import {
+  getSqlParameterErrors,
+  hasInvalidParameterNumber,
+  isSqlParameterRange,
+  sqlParameterKey
+} from '../utils/sql-parameters'
+import {
   getSpreadsheetFilterEmptyValue,
-  isSpreadsheetFilterEmptyValue
+  getSpreadsheetFilterValidationIssue,
+  getSpreadsheetFilterValidationMessage,
+  isSpreadsheetFilterEmptyValue,
+  resolveSpreadsheetFilterValues,
+  type SpreadsheetFilterValueMap
 } from '../utils/filter-values'
 import type {
   SpreadsheetFilterAvailableField,
@@ -49,7 +62,7 @@ const props = defineProps<{
   availablePlugins?: SpreadsheetFilterAvailablePlugin[]
   selectedConditionId?: string
   initialAction?: 'add'
-  onSave: (config: SpreadsheetFilterConfig) => void
+  onSave: (config: SpreadsheetFilterConfig, values: SpreadsheetFilterValueMap) => void
   onCancel: () => void
 }>()
 
@@ -76,6 +89,11 @@ const createLocalConfig = () => {
 }
 
 const localConfig = ref<SpreadsheetFilterConfig>(createLocalConfig())
+const saving = ref(false)
+let disposed = false
+onBeforeUnmount(() => {
+  disposed = true
+})
 const activeConditionId = ref(props.selectedConditionId || localConfig.value.conditions[0]?.id || '')
 const editingConditionId = ref('')
 const editingConditionName = ref('')
@@ -97,7 +115,7 @@ const expandedTreeConditions = ref<Record<string, boolean>>(
       .map(condition => [condition.id, true])
   )
 )
-const activeFieldTabs = ref<Record<string, 'd' | 'q'>>(
+const activeFieldTabs = ref<Record<string, SpreadsheetFilterAvailableField['groupType']>>(
   Object.fromEntries((props.availablePlugins || []).map(plugin => [plugin.pluginId, 'd']))
 )
 
@@ -105,6 +123,15 @@ const conditionCount = computed(() => localConfig.value.conditions.length)
 const activeCondition = computed(() =>
   localConfig.value.conditions.find(condition => condition.id === activeConditionId.value)
 )
+// 从树的子层级新增或切换到普通条件时，仍需重新计算展示类型和参数规则。
+watch(
+  activeConditionId,
+  () => {
+    activeTreeLevelIndex.value = 0
+  },
+  { flush: 'sync' }
+)
+
 const getActiveLinkedFields = (): SpreadsheetFilterLinkedField[] => {
   const condition = activeCondition.value
   if (!condition) return []
@@ -139,7 +166,15 @@ const setActiveLinkedFields = (linkedFields: SpreadsheetFilterLinkedField[]) => 
     condition.selectValue = getSpreadsheetFilterEmptyValue(condition)
   }
   if (condition.displayType !== 'treeSelect' || activeTreeLevelIndex.value === 0) {
+    const previousGranularity = getSpreadsheetSqlParameterGranularity(condition)
     condition.linkedFields = linkedFields
+    const granularity = getSpreadsheetSqlParameterGranularity(condition)
+    if (granularity && previousGranularity !== granularity) {
+      condition.timeGranularity = granularity
+      condition.timeRangeGranularity = `${granularity}range`
+      condition.defaultValue = undefined
+      condition.selectValue = undefined
+    }
     initializeTreeDatasetFromFirstLinkedField(condition)
     const firstTreeField = condition.treeFields[0]
     if (firstTreeField) {
@@ -192,9 +227,50 @@ const customSortAvailable = computed(() =>
   String(activeCondition.value.displayFieldId) === String(activeCondition.value.sortFieldId)
 )
 const availablePluginRows = computed(() => props.availablePlugins || [])
-const selectablePluginRows = computed(() =>
-  availablePluginRows.value.filter(row => getCompatibleDatasetFields(row).some(field => !field.desensitized))
+const parameterErrors = computed(() =>
+  getSqlParameterErrors(localConfig.value.conditions, availablePluginRows.value)
 )
+const activeHasParameter = computed(() => hasSpreadsheetSqlParameter(activeCondition.value))
+const occupiedParameters = computed(() => {
+  const keys = new Set<string>()
+  for (const condition of localConfig.value.conditions) {
+    if (condition.id === activeConditionId.value) continue
+    for (const field of condition.linkedFields) {
+      if (field.groupType === 'p') keys.add(sqlParameterKey(field.pluginId, field.fieldId))
+    }
+  }
+  return keys
+})
+const isOccupiedParameter = (
+  row: SpreadsheetFilterAvailablePlugin,
+  field: SpreadsheetFilterAvailableField
+) =>
+  field.groupType === 'p' &&
+  occupiedParameters.value.has(sqlParameterKey(row.pluginId, field.fieldId))
+
+const getSelectableFields = (row: SpreadsheetFilterAvailablePlugin) =>
+  getCompatibleDatasetFields(row).filter(
+    field => !field.desensitized && !isOccupiedParameter(row, field)
+  )
+
+const getFieldDisabledReason = (
+  row: SpreadsheetFilterAvailablePlugin,
+  field: SpreadsheetFilterAvailableField
+) => {
+  if (field.desensitized) return '该字段已脱敏，不能作为查询条件'
+  if (isOccupiedParameter(row, field)) return t('spreadsheet.sql_parameter_duplicate')
+  return ''
+}
+
+const getBindingError = (condition: SpreadsheetFilterCondition) => {
+  const message = parameterErrors.value.get(condition.id)
+  return message ? t(message) : '请关联图表字段'
+}
+
+const selectablePluginRows = computed(() =>
+  availablePluginRows.value.filter(row => getSelectableFields(row).length)
+)
+
 const allFieldsSelected = computed({
   get: () =>
     !!selectablePluginRows.value.length &&
@@ -209,18 +285,12 @@ const allFieldsSelected = computed({
       const selectedPluginIds = new Set(linkedFields.map(field => field.pluginId))
       selectablePluginRows.value.forEach(row => {
         if (selectedPluginIds.has(row.pluginId)) return
-        const field = getCompatibleDatasetFields(row).find(item => !item.desensitized)
-        if (!field) return
         // 全选仅补齐尚未关联的图表，已有字段及其顺序必须保持不变。
-        linkedFields.push(toLinkedField(row, field))
+        linkedFields.push(...getDefaultLinkedFields(row))
         selectedPluginIds.add(row.pluginId)
       })
     }
-    setActiveLinkedFields(linkedFields)
-    if (activeTreeLevelIndex.value !== 0) return
-    // 全选与单个字段选择使用同一套类型规则，避免日期字段仍保留文本展示类型。
-    normalizeSpreadsheetFilterConditionByRules(activeCondition.value)
-    syncActiveConditionFieldOptions()
+    applyLinkedFields(linkedFields)
   }
 })
 
@@ -289,8 +359,8 @@ const addCondition = () => {
 }
 
 const selectCondition = (condition: SpreadsheetFilterCondition) => {
-  activeConditionId.value = condition.id
   activeTreeLevelIndex.value = 0
+  activeConditionId.value = condition.id
 }
 
 const activateTreeLevel = (index: number) => {
@@ -329,6 +399,7 @@ const toLinkedField = (
   datasetId: row.datasetId,
   datasetName: row.datasetName,
   groupType: field.groupType,
+  parameterType: field.parameterType,
   deType: field.deType
 })
 
@@ -360,46 +431,81 @@ const initializeTreeLevelMappings = (newTreeFieldIds: Array<string | number>) =>
   })
 }
 
-const getSelectedFieldId = (pluginId: string) =>
-  getActiveLinkedFields().find(field => field.pluginId === pluginId)?.fieldId
+const getSelectedField = (pluginId: string, rangeEnd = false) =>
+  getActiveLinkedFields().find(
+    field => field.pluginId === pluginId && !!field.rangeEnd === rangeEnd
+  )
+
+const getSelectedFieldId = (pluginId: string) => getSelectedField(pluginId)?.fieldId
+
+const showRangeParameters = (row: SpreadsheetFilterAvailablePlugin) =>
+  activeCondition.value &&
+  isSqlParameterRange(activeCondition.value) &&
+  getSelectedField(row.pluginId)?.groupType === 'p'
+
+const getEndParameters = (row: SpreadsheetFilterAvailablePlugin) => {
+  const start = getSelectedField(row.pluginId)
+  if (!start) return []
+  return getSelectableFields(row).filter(field => {
+    if (field.groupType !== 'p') return false
+    if (String(field.fieldId).toLowerCase() === String(start.fieldId).toLowerCase()) return false
+    const pair = [start, toLinkedField(row, field)]
+    return !getSpreadsheetFilterFieldTypeState(pair).hasMixedType
+  })
+}
+
+const selectEndParameter = (row: SpreadsheetFilterAvailablePlugin, fieldId?: unknown) => {
+  const fields = getActiveLinkedFields().filter(
+    field => field.pluginId !== row.pluginId || !field.rangeEnd
+  )
+  const end = getEndParameters(row).find(field => field.fieldId === fieldId)
+  if (end) fields.push({ ...toLinkedField(row, end), rangeEnd: true })
+  setActiveLinkedFields(fields)
+}
 
 const hasDatasetId = (datasetId?: string | number) =>
   datasetId !== undefined && datasetId !== null && datasetId !== ''
 
-const getDefaultLinkedFieldId = (row: SpreadsheetFilterAvailablePlugin) => {
-  const availableFields = getCompatibleDatasetFields(row).filter(field => !field.desensitized)
-  const fallbackFieldId = availableFields[0]?.fieldId
-  if (!hasDatasetId(row.datasetId)) return fallbackFieldId
-
-  // 同数据集图表优先复用第一个已关联字段，保持多图表过滤字段一致。
-  const sameDatasetLinkedField = getActiveLinkedFields().find(
+const getDefaultLinkedFields = (row: SpreadsheetFilterAvailablePlugin) => {
+  const availableFields = getSelectableFields(row)
+  if (!availableFields.length) return []
+  // 同数据集优先复用已有绑定，区间的两个参数必须来自同一实例。
+  const source = getActiveLinkedFields().find(
     field =>
-      hasDatasetId(field.datasetId) && String(field.datasetId) === String(row.datasetId)
+      !field.rangeEnd &&
+      hasDatasetId(field.datasetId) &&
+      String(field.datasetId) === String(row.datasetId)
   )
-  if (!sameDatasetLinkedField) return fallbackFieldId
-
-  const sameField = availableFields.find(
-    field => String(field.fieldId) === String(sameDatasetLinkedField.fieldId)
-  )
-  return sameField?.fieldId ?? fallbackFieldId
+  const same = availableFields.find(field => String(field.fieldId) === String(source?.fieldId))
+  const fields = [toLinkedField(row, same || availableFields[0])]
+  if (source && same?.groupType === 'p') {
+    const end = getSelectedField(source.pluginId, true)
+    const target = availableFields.find(field => field.fieldId === end?.fieldId)
+    if (target) fields.push({ ...toLinkedField(row, target), rangeEnd: true })
+  }
+  return fields
 }
 
-const selectPluginField = (row: SpreadsheetFilterAvailablePlugin, fieldId?: unknown) => {
-  if (!activeCondition.value) {
-    return
-  }
-  const linkedFields = getActiveLinkedFields().filter(item => item.pluginId !== row.pluginId)
-  const field = getCompatibleDatasetFields(row).find(
-    item => !item.desensitized && String(item.fieldId) === String(fieldId)
-  )
-  if (field) {
-    linkedFields.push(toLinkedField(row, field))
-  }
+const applyLinkedFields = (linkedFields: SpreadsheetFilterLinkedField[]) => {
+  if (!activeCondition.value) return
   setActiveLinkedFields(linkedFields)
   if (activeTreeLevelIndex.value === 0) {
     normalizeSpreadsheetFilterConditionByRules(activeCondition.value)
     syncActiveConditionFieldOptions()
   }
+}
+
+const setPluginFields = (
+  row: SpreadsheetFilterAvailablePlugin,
+  fields: SpreadsheetFilterLinkedField[]
+) => {
+  const rest = getActiveLinkedFields().filter(item => item.pluginId !== row.pluginId)
+  applyLinkedFields([...rest, ...fields])
+}
+
+const selectPluginField = (row: SpreadsheetFilterAvailablePlugin, fieldId?: unknown) => {
+  const field = getSelectableFields(row).find(item => String(item.fieldId) === String(fieldId))
+  setPluginFields(row, field ? [toLinkedField(row, field)] : [])
 }
 
 const getPluginIcon = (pluginType: SpreadsheetFilterAvailablePlugin['pluginType']) =>
@@ -412,8 +518,9 @@ const getCompatibleDatasetFields = (row: SpreadsheetFilterAvailablePlugin) => {
   const condition = activeCondition.value
   if (condition?.displayType !== 'treeSelect') return row.fields
   const treeField = condition.treeFields[activeTreeLevelIndex.value]
-  if (!treeField) return row.fields
   return row.fields.filter(field => {
+    if (field.groupType === 'p') return false
+    if (!treeField) return true
     const sourceType = Number(treeField.deType)
     const targetType = Number(field.deType)
     return [2, 3].includes(sourceType) && [2, 3].includes(targetType)
@@ -442,7 +549,7 @@ const handleFieldSelectVisible = (row: SpreadsheetFilterAvailablePlugin, visible
   }
   const selectedFieldId = getSelectedFieldId(row.pluginId)
   const selectedField = row.fields.find(field => String(field.fieldId) === String(selectedFieldId))
-  activeFieldTabs.value[row.pluginId] = selectedField?.groupType || activeFieldTabs.value[row.pluginId] || 'd'
+  activeFieldTabs.value[row.pluginId] = selectedField?.groupType || 'd'
 }
 
 const syncSelectedFieldTabs = () => {
@@ -451,9 +558,7 @@ const syncSelectedFieldTabs = () => {
     const selectedField = row.fields.find(
       field => String(field.fieldId) === String(selectedFieldId)
     )
-    if (selectedField?.groupType) {
-      activeFieldTabs.value[row.pluginId] = selectedField.groupType
-    }
+    activeFieldTabs.value[row.pluginId] = selectedField?.groupType || 'd'
   }
 }
 
@@ -550,6 +655,14 @@ const syncActiveConditionFieldOptions = () => {
     activeCondition.value.sortList = undefined
     return
   }
+  if (
+    activeHasParameter.value &&
+    activeCondition.value.optionSource === 'dataset' &&
+    !hasDatasetId(activeCondition.value.optionDatasetId)
+  ) {
+    void initializeOptionDatasetFromFirstLinkedField()
+    return
+  }
   clearInvalidOptionDatasetFields()
 }
 
@@ -583,10 +696,17 @@ const handleDisplayTypeChange = async (displayType: SpreadsheetFilterCondition['
     condition.selectValue = undefined
     activeTreeLevelIndex.value = 0
   }
+  if (hasSpreadsheetSqlParameter(condition)) {
+    // 切换单值和区间时不能把上一种控件的值当作新参数默认值。
+    condition.defaultValue = undefined
+    condition.selectValue = undefined
+    condition.defaultValueFirstItem = false
+    if (displayType === 'textSearch') condition.defaultValueEnabled = false
+  }
   condition.displayType = displayType
   normalizeSpreadsheetFilterConditionByRules(condition)
   initializeTreeDatasetFromFirstLinkedField(condition)
-  clearInvalidOptionDatasetFields()
+  syncActiveConditionFieldOptions()
 }
 
 const handleOptionSourceChange = () => {
@@ -796,7 +916,8 @@ const initializeOptionDatasetFromFirstLinkedField = async () => {
       hasDatasetId(condition.optionDatasetId)
     ) return
   }
-  const firstLinkedField = condition.linkedFields[0]
+  const firstLinkedField =
+    condition.linkedFields.find(field => field.groupType !== 'p') || condition.linkedFields[0]
   const hasDataset = firstLinkedField?.datasetId !== undefined &&
     firstLinkedField.datasetId !== null &&
     firstLinkedField.datasetId !== ''
@@ -811,6 +932,11 @@ const initializeOptionDatasetFromFirstLinkedField = async () => {
   condition.optionDatasetId = firstLinkedField.datasetId
   condition.optionDatasetName = firstLinkedField.datasetName
   resetOptionDatasetConfig()
+  // SQL 参数不对应结果列，候选值只能取自另选的真实字段或手动输入。
+  if (firstLinkedField.groupType === 'p') {
+    await loadOptionDatasetFields(firstLinkedField.datasetId)
+    return
+  }
   // 默认配置一次写全再校验，避免快速切换后只留下数据集而丢失默认字段。
   condition.queryFieldId = firstLinkedField.fieldId
   condition.queryFieldName = firstLinkedField.fieldName
@@ -839,6 +965,10 @@ const confirmManualOptions = () => {
   )
   if (values.some(value => value === '')) {
     ElMessage.warning('选项值不能为空')
+    return
+  }
+  if (hasInvalidParameterNumber(activeCondition.value, values)) {
+    ElMessage.warning(t('spreadsheet.sql_parameter_number_invalid'))
     return
   }
   const optionValueSet = new Set<string>()
@@ -934,8 +1064,14 @@ const hasEffectiveDefaultValue = (condition: SpreadsheetFilterCondition) => {
   return !isSpreadsheetFilterEmptyValue(condition.defaultValue)
 }
 
-const save = () => {
+const save = async () => {
+  if (saving.value) return
   localConfig.value.conditions.forEach(condition => normalizeSpreadsheetFilterConditionByRules(condition))
+  for (const [conditionId, message] of parameterErrors.value) {
+    activeConditionId.value = conditionId
+    ElMessage.warning(t(message))
+    return
+  }
   const invalidTreeCondition = localConfig.value.conditions.find(condition => {
     if (condition.displayType !== 'treeSelect') return false
     if (!condition.treeDatasetId || !condition.treeFields.length) return true
@@ -990,6 +1126,22 @@ const save = () => {
     ElMessage.warning('请选择数据集、查询字段和显示字段')
     return
   }
+  for (const condition of localConfig.value.conditions) {
+    if (!hasSpreadsheetSqlParameter(condition)) continue
+    if (condition.optionSource === 'manual' && !condition.manualOptions.length) {
+      activeConditionId.value = condition.id
+      ElMessage.warning(t('v_query.cannot_be_empty_input'))
+      return
+    }
+    const invalidOptions =
+      condition.optionSource === 'manual' &&
+      hasInvalidParameterNumber(condition, condition.manualOptions)
+    if (invalidOptions) {
+      activeConditionId.value = condition.id
+      ElMessage.warning(t('spreadsheet.sql_parameter_number_invalid'))
+      return
+    }
+  }
   const invalidDefaultValueCondition = localConfig.value.conditions.find(
     condition => condition.defaultValueEnabled && !hasEffectiveDefaultValue(condition)
   )
@@ -1006,7 +1158,24 @@ const save = () => {
     ElMessage.warning('必填项必须设置默认值')
     return
   }
-  props.onSave(cloneDeep(localConfig.value))
+  // 首项和动态时间必须按本次解析结果校验。通过后直接用同一份值刷新，避免重复取候选项。
+  const config = cloneDeep(localConfig.value)
+  saving.value = true
+  try {
+    const values = await resolveSpreadsheetFilterValues(config, {}, false)
+    if (disposed) return
+    const issue = getSpreadsheetFilterValidationIssue(config, values)
+    if (issue) {
+      activeConditionId.value = issue.condition.id
+      ElMessage.warning(getSpreadsheetFilterValidationMessage(issue))
+      return
+    }
+    props.onSave(config, values)
+  } catch (error) {
+    if (!disposed) presentError(error)
+  } finally {
+    saving.value = false
+  }
 }
 
 onMounted(async () => {
@@ -1035,7 +1204,7 @@ if (props.initialAction === 'add') {
 
 <template>
   <div class="spreadsheet-filter-config-dialog">
-    <div class="spreadsheet-filter-config-dialog__body">
+    <div class="spreadsheet-filter-config-dialog__body" :inert="saving">
       <aside class="spreadsheet-filter-config-dialog__condition-list">
         <div class="spreadsheet-filter-config-dialog__panel-title">
           <span>查询条件</span>
@@ -1103,8 +1272,8 @@ if (props.initialAction === 'add') {
                   <component :is="organizationIcon" class="spreadsheet-filter-config-dialog__tree-toggle-icon" />
                 </el-button>
                 <el-tooltip
-                  v-if="hasMissingLinkedChartField(condition)"
-                  content="请关联图表字段"
+                  v-if="hasMissingLinkedChartField(condition) || parameterErrors.has(condition.id)"
+                  :content="getBindingError(condition)"
                   placement="top"
                 >
                   <el-icon class="spreadsheet-filter-config-dialog__unlinked-warning">
@@ -1192,7 +1361,7 @@ if (props.initialAction === 'add') {
           >
             <el-checkbox
               :model-value="!!getSelectedFieldId(row.pluginId)"
-              @change="checked => selectPluginField(row, checked ? getDefaultLinkedFieldId(row) : undefined)"
+              @change="checked => setPluginFields(row, checked ? getDefaultLinkedFields(row) : [])"
             />
             <span class="spreadsheet-filter-config-dialog__plugin-name">
               <component
@@ -1209,7 +1378,7 @@ if (props.initialAction === 'add') {
               popper-class="spreadsheet-filter-field-select-popper"
               clearable
               filterable
-              :disabled="!row.fields.length"
+              :disabled="!row.fields.length && !getSelectedFieldId(row.pluginId)"
               @change="fieldId => selectPluginField(row, fieldId)"
               @clear="selectPluginField(row)"
               @visible-change="visible => handleFieldSelectVisible(row, visible)"
@@ -1222,8 +1391,11 @@ if (props.initialAction === 'add') {
                 }}
               </template>
               <template #prefix>
+                <span v-if="showRangeParameters(row)">{{
+                  t('spreadsheet.sql_parameter_start')
+                }}</span>
                 <el-icon
-                  v-if="getSelectedDatasetField(row)"
+                  v-else-if="getSelectedDatasetField(row)"
                   class="spreadsheet-filter-config-dialog__field-type-icon"
                 >
                   <Icon :class-name="`field-icon-${getFieldIconType(getSelectedDatasetField(row))}`">
@@ -1244,6 +1416,12 @@ if (props.initialAction === 'add') {
                 >
                   <el-tab-pane label="维度" name="d" />
                   <el-tab-pane :disabled="activeCondition && activeCondition.displayType === 'treeSelect'" label="指标" name="q" />
+                  <el-tab-pane
+                    v-if="row.fields.some(field => field.groupType === 'p')"
+                    :disabled="activeCondition.displayType === 'treeSelect'"
+                    :label="t('dataset.param')"
+                    name="p"
+                  />
                 </el-tabs>
               </template>
               <el-option
@@ -1251,8 +1429,8 @@ if (props.initialAction === 'add') {
                 :key="getFieldKey({ pluginId: row.pluginId, fieldId: field.fieldId })"
                 :label="field.fieldName"
                 :value="field.fieldId"
-                :disabled="field.desensitized"
-                :title="field.desensitized ? '该字段已脱敏，不能作为查询条件' : ''"
+                :disabled="field.desensitized || isOccupiedParameter(row, field)"
+                :title="getFieldDisabledReason(row, field)"
               >
                 <div class="spreadsheet-filter-config-dialog__field-option">
                   <el-icon class="spreadsheet-filter-config-dialog__field-type-icon">
@@ -1267,6 +1445,23 @@ if (props.initialAction === 'add') {
                   <span>{{ field.fieldName }}</span>
                 </div>
               </el-option>
+            </el-select>
+            <el-select
+              v-if="showRangeParameters(row)"
+              :model-value="getSelectedField(row.pluginId, true)?.fieldId"
+              :placeholder="t('dataset.param')"
+              class="spreadsheet-filter-config-dialog__end-parameter"
+              clearable
+              filterable
+              @change="fieldId => selectEndParameter(row, fieldId)"
+            >
+              <template #prefix>{{ t('spreadsheet.sql_parameter_end') }}</template>
+              <el-option
+                v-for="field in getEndParameters(row)"
+                :key="field.fieldId"
+                :label="field.fieldName"
+                :value="field.fieldId"
+              />
             </el-select>
           </div>
         </div>
@@ -1326,7 +1521,10 @@ if (props.initialAction === 'add') {
                   v-for="option in optionSourceOptions"
                   :key="option.value"
                   :label="option.value"
-                  :disabled="option.value === 'dataset' && !supportsDatasetOptionSource"
+                  :disabled="
+                    (option.value === 'auto' && activeHasParameter) ||
+                    (option.value === 'dataset' && !supportsDatasetOptionSource)
+                  "
                 >
                   {{ option.label }}
                 </el-radio>
@@ -1627,7 +1825,7 @@ if (props.initialAction === 'add') {
     <div class="spreadsheet-filter-config-dialog__footer">
       <div>
         <el-button @click="props.onCancel">取消</el-button>
-        <el-button type="primary" @click="save">确定</el-button>
+        <el-button type="primary" :loading="saving" @click="save">确定</el-button>
       </div>
     </div>
     <SpreadsheetFilterCustomSortDialog
@@ -1867,8 +2065,8 @@ if (props.initialAction === 'add') {
   }
 
   &__plugin-row {
-    height: 40px;
     display: grid;
+    grid-auto-rows: 40px;
     grid-template-columns: 28px minmax(104px, 1fr) minmax(96px, 120px) 172px;
     align-items: center;
     column-gap: 8px;
@@ -1877,6 +2075,10 @@ if (props.initialAction === 'add') {
     &:hover {
       background: #f5f7fa;
     }
+  }
+
+  &__end-parameter {
+    grid-column: 4;
   }
 
   &__plugin-name,
@@ -1910,7 +2112,8 @@ if (props.initialAction === 'add') {
     color: #606266;
   }
 
-  &__plugin-field-select {
+  &__plugin-field-select,
+  &__end-parameter {
     width: 172px;
 
     :deep(.ed-select__prefix::after) {

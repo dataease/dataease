@@ -178,6 +178,10 @@ public class ChartDataManage {
         var xAxis = axes.getAxisMap().get(ChartAxis.xAxis);
         var yAxis = axes.getAxisMap().get(ChartAxis.yAxis);
 
+        // Resolve the annual period before request filters acquire SQL variables and other handler state.
+        var annual = ObjectUtils.isEmpty(xAxis) && ObjectUtils.isEmpty(yAxis) ? null
+                : AnnualSnapshotResolver.resolve(view, dataset.allFields(), dataset.permittedFieldIds(),
+                dataset.desensitizationList().keySet(), chartViewQueryManage, this::calcData);
         List<SqlVariableDetails> sqlVariables = datasetGroupManage.getSqlParams(Collections.singletonList(view.getTableId()));
         List<ChartExtFilterDTO> filters = collectComponentFilters(view, request, sqlVariables, dataset.permittedFieldIds());
         List<FilterTreeObj> linkageTrees = collectLinkageAndParamFilters(view, request, sqlVariables, filters);
@@ -189,7 +193,10 @@ public class ChartDataManage {
         if (ObjectUtils.isEmpty(xAxis) && ObjectUtils.isEmpty(yAxis)) {
             return emptyChartViewDTO(view);
         }
-        FilterTreeObj customFilter = resolveCustomFilter(view.getCustomFilter(), linkageTrees);
+        // A metric linkage replaces ordinary chart filters. The selected report year
+        // must still apply within that linked population or cards can mix periods.
+        if (annual != null && !linkageTrees.isEmpty()) linkageTrees.add(annual.filter());
+        FilterTreeObj customFilter = resolveCustomFilter(annual == null ? view.getCustomFilter() : annual.filter(), linkageTrees);
         chartFilterTreeService.searchFieldAndSet(customFilter);
         customFilter = chartFilterTreeService.charReplace(customFilter);
 
@@ -205,7 +212,13 @@ public class ChartDataManage {
             filterResult.getContext().put("querySql", querySql);
         }
         ChartCalcDataResult result = handler.calcChartResult(view, axes, filterResult, source.sqlMap(), sqlMeta, source.provider());
-        return handler.buildChart(view, result, axes, filterResult);
+        var chart = handler.buildChart(view, result, axes, filterResult);
+        if (annual != null && chart != null && chart.getData() != null) {
+            var data = new HashMap<>(chart.getData());
+            data.put("resolvedReportYear", annual.year());
+            chart.setData(data);
+        }
+        return chart;
     }
 
     private ChartExtRequest prepareChartRequest(ChartViewDTO view) {

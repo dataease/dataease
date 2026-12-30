@@ -2258,14 +2258,18 @@ export default {
     updateTime: 'Updated at',
     completion: 'Completion',
     searchPhysicalTableName: 'Enter a physical table name',
+    aiSearchPhysicalTableName: 'Search physical table names',
     relationCount: 'Relationship count',
     fillIn: 'Please enter {label}',
     aiSelectTables: 'Select tables',
-    aiSelectedCount: 'Selected {count} / {limit}',
+    aiTables: 'Tables',
+    aiDatasource: 'Data source: {name}',
+    aiSelectedCount: 'Selected {count}/{limit}',
     aiClearSelection: 'Clear',
     aiSelectUpToLimit: 'Select up to {limit}',
     aiSelectAll: 'Select all',
-    aiNoTables: 'No tables available',
+    aiNoTables: 'No data',
+    aiNoSearchResults: 'No relevant content found',
     aiClose: 'Close',
     aiDiscoverRelations: 'Discover joins',
     aiRelationPending: '{count} relationship suggestions were not processed.',
@@ -7390,6 +7394,17 @@ export default {
     invalid_jump_params:
       'The jump linkage parameters are invalid or outdated. Configure them again.',
     invalid_query_value: 'The query condition value has an invalid format',
+    sql_parameter_start: 'Start',
+    sql_parameter_end: 'End',
+    sql_parameter_invalid:
+      'Dataset parameter unavailable or changed. Check the dataset and select the parameter again.',
+    sql_parameter_duplicate: 'A parameter can only be bound to one filter per data area.',
+    sql_parameter_number_invalid:
+      'Check that the number matches the dataset parameter type and range.',
+    filter_value_required: 'A value is required for this filter.',
+    filter_value_incomplete: 'Complete all parts of this filter.',
+    filter_time_range_invalid:
+      'Invalid time range. Check the start and end times or adjust the relative date preset.',
     binding_ambiguous_targets:
       'The workbook contains duplicate query condition or data region IDs. Bindings cannot be configured.',
     unsupported_jump_filter:

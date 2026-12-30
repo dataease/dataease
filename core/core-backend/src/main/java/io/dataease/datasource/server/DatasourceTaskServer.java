@@ -14,10 +14,12 @@ import io.dataease.datasource.manage.DatasourceSyncManage;
 import io.dataease.qrtz.dao.auto.repo.entity.QrtzTriggers;
 import io.dataease.utils.IDUtils;
 import io.dataease.utils.JsonUtil;
+import io.dataease.utils.LogUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.annotation.Resource;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.data.domain.Example;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.jpa.domain.Specification;
@@ -27,9 +29,18 @@ import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Component
 public class DatasourceTaskServer {
+    private static final int SCHEDULE_RESTORE_THREADS = 10;
 
     @Resource
     private CoreDatasourceTaskRepository coreDatasourceTaskRepository;
@@ -41,6 +52,9 @@ public class DatasourceTaskServer {
     private CoreDatasourceTaskLogRepository coreDatasourceTaskLogRepository;
     @Resource
     private DatasourceScheduleManage datasourceScheduleManage;
+    @Lazy
+    @Resource
+    private DatasourceSyncManage datasourceSyncManage;
 
 
     public CoreDatasourceTask selectById(Long taskId) {
@@ -49,6 +63,78 @@ public class DatasourceTaskServer {
 
     public List<CoreDatasourceTask> listAll() {
         return coreDatasourceTaskRepository.findAll();
+    }
+
+    public void restoreSchedules() {
+        restoreSchedules(listAll());
+    }
+
+    /**
+     * Quartz 使用数据库 JobStore，并发度需要保持较小；同时必须等待全部任务完成，
+     * 避免后续启动阶段在数据源调度恢复完成前开始。
+     */
+    private void restoreSchedules(List<CoreDatasourceTask> list) {
+        if (list == null || list.isEmpty()) {
+            return;
+        }
+        AtomicInteger threadIndex = new AtomicInteger();
+        ThreadFactory threadFactory = runnable -> new Thread(runnable,
+                "datasource-schedule-restore-" + threadIndex.incrementAndGet());
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                SCHEDULE_RESTORE_THREADS,
+                SCHEDULE_RESTORE_THREADS,
+                60L,
+                TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(list.size()),
+                threadFactory,
+                new ThreadPoolExecutor.CallerRunsPolicy());
+        try {
+            List<Callable<Void>> tasks = new ArrayList<>(list.size());
+            for (CoreDatasourceTask task : list) {
+                tasks.add(() -> {
+                    restoreSchedule(task);
+                    return null;
+                });
+            }
+            for (Future<Void> future : executor.invokeAll(tasks)) {
+                try {
+                    future.get();
+                } catch (ExecutionException e) {
+                    LogUtil.error("数据源调度恢复失败", e.getCause());
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            LogUtil.error("数据源调度恢复被中断", e);
+        } finally {
+            executor.shutdown();
+            try {
+                if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
+                    executor.shutdownNow();
+                }
+            } catch (InterruptedException e) {
+                executor.shutdownNow();
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void restoreSchedule(CoreDatasourceTask task) {
+        try {
+            if (!StringUtils.equalsIgnoreCase(task.getSyncRate(), ScheduleType.RIGHTNOW.toString())) {
+                if (task.getEndTime() != null && task.getEndTime() > 0) {
+                    if (task.getEndTime() > System.currentTimeMillis()) {
+                        datasourceSyncManage.addSchedule(task);
+                    } else {
+                        datasourceSyncManage.deleteSchedule(task);
+                    }
+                } else {
+                    datasourceSyncManage.addSchedule(task);
+                }
+            }
+        } catch (Exception e) {
+            LogUtil.error("数据源调度恢复失败, taskId=" + task.getId(), e);
+        }
     }
 
     public CoreDatasourceTask selectByDSId(Long dsId) {
@@ -147,17 +233,12 @@ public class DatasourceTaskServer {
     }
 
     private void updateScheduleExtra(Long taskId, String state, String error) {
-        CoreDatasourceTask task = selectById(taskId);
-        if (task == null) {
-            return;
-        }
         java.util.Map<String, String> extra = new java.util.HashMap<>();
         extra.put("schedule", state);
         if (StringUtils.isNotBlank(error)) {
             extra.put("scheduleError", error);
         }
-        task.setExtraData(JsonUtil.toJSONString(extra).toString());
-        coreDatasourceTaskRepository.saveAndFlush(task);
+        coreDatasourceTaskRepository.updateExtraDataById(taskId, JsonUtil.toJSONString(extra).toString());
     }
 
     private String scheduleState(Long taskId) {

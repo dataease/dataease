@@ -1,4 +1,5 @@
 import { cloneDeep, isEqual } from 'lodash-es'
+import { paintReport, reportRoot } from './reportDesign'
 import type {
   AuthoringRenderBox as Box,
   AuthoringRenderOption,
@@ -10,6 +11,7 @@ import { dashboardNumberLimit, dashboardReading, numberRatio } from './creationG
 import { headerInk } from '@/custom-component/de-decoration/page-header/headerInk'
 import { isArtworkReference } from './artworkReference'
 import { framedArtwork } from './creationAppearance'
+import { donutFloor, fitOuterPercentages } from './creationReading'
 import { contrastRepair } from './renderContrast'
 import {
   aspectCost,
@@ -147,6 +149,12 @@ function artworkOptions(
     return
   }
   const bg = item.commonBackground
+  if (heading && !bg?.backgroundImageEnable && m.artContrast && m.artContrast < 300) {
+    add('protectText', (_, next) => {
+      next.style.color1 = headerInk(!!next.propValue.night)
+    })
+    return
+  }
   if (
     !bg?.backgroundImageEnable ||
     bg.backgroundType !== 'outerImage' ||
@@ -210,6 +218,18 @@ export function prepareRenderRepairs<T extends NativeCanvasSnapshot>(
       grouped.set(action, group)
     }
     const dark = page.canvasStyleData.dashboard?.themeColor === 'dark'
+    if (m.reportOverflow != null && !c.freeze && !c.isLock) {
+      const root = reportRoot(c)
+      if (!root) continue
+      if (m.reportOverflow || m.reportCollisions) {
+        if (!root.classList.contains('dr-compact'))
+          add('fitTitle', (_, tile) => paintReport(tile, { panelDensity: 'compact' }))
+      } else if (!fixedFont && (m.fitLabel ?? 11) < 10 && !root.classList.contains('dr-large')) {
+        const panelLabels = root.classList.contains('dr-readable') ? 'large' : 'clear'
+        add('readableText', (_, tile) => paintReport(tile, { panelLabels }))
+      }
+      continue
+    }
     artworkOptions(c, box, dark, fixedFont, add)
     if (!view) continue
     if (c.component === 'VQuery' && c.commonBackground?.innerPadding?.mode === 'uniform') {
@@ -248,7 +268,7 @@ export function prepareRenderRepairs<T extends NativeCanvasSnapshot>(
       m.labelCollisions === 0
     )
       add('fitPieLabels', next => {
-        next.customAttr.label.fullDisplay = true
+        fitOuterPercentages(next, m)
       })
     if (withImage) {
       const title = contrastRepair(page, measured, c, 'titleContrast')
@@ -328,6 +348,8 @@ export function prepareRenderRepairs<T extends NativeCanvasSnapshot>(
 }
 
 const defects: RenderMetric[] = [
+  'reportOverflow',
+  'reportCollisions',
   'headingOverflow',
   'imageLoss',
   'empty',
@@ -339,6 +361,18 @@ const defects: RenderMetric[] = [
   'controlOverflow',
   'controlOffset'
 ]
+
+// A wider horizontal tile can still make a ring illegible if it loses height.
+// Compare the physical diameter with its labels, not just the radius setting.
+function ringTooSmall(before: ChartObj, a: Box['metrics'], after: ChartObj, b: Box['metrics']) {
+  if (before?.type !== 'pie-donut' || after?.type !== 'pie-donut' || !donutFloor(a)) return false
+  const diameter = (chart: ChartObj, m: Box['metrics']) =>
+    (Math.min(m.plotWidth || 0, m.plotHeight || 0) *
+      (chart.customAttr?.basicStyle?.radius || 100)) /
+    100
+  const floor = Math.min(diameter(before, a), 8 * (a.labelPx || 12))
+  return diameter(after, b) + 2 < floor
+}
 
 // Local repairs require a measurable gain. For a design trial the model judges
 // aesthetic gains from the two renders, but it cannot waive a readability regression.
@@ -360,6 +394,7 @@ export function designRegression(
     const affected = [id]
     if ((b.pointOverlap || 0) > (a.pointOverlap || 0)) return { feedback: 'points', affected }
     if (
+      (b.rankSkipped || 0) > (a.rankSkipped || 0) ||
       (b.visibleLabels || 0) < (a.visibleLabels || 0) ||
       (b.brokenLabels || 0) > (a.brokenLabels || 0) ||
       (b.tickCollisions || 0) > (a.tickCollisions || 0) ||
@@ -373,6 +408,7 @@ export function designRegression(
     }
     if (defects.some(k => (b[k] || 0) > (a[k] || 0))) return { feedback: 'clipped', affected }
     if (
+      ringTooSmall(page.canvasViewInfo[id], a, draft.canvasViewInfo[id], b) ||
       (a.plotWidth && !b.plotWidth) ||
       (a.plotHeight && !b.plotHeight) ||
       (a.legendWidth && (!b.legendWidth || !b.legendHeight))
@@ -395,6 +431,8 @@ function readingTargets(box: Box, { titleSize, labelSize }: ReadingSize) {
   return [
     ['titlePx', titleSize],
     ['labelPx', labelSize],
+    ['fitLabel', 11],
+    ['fitValue', 14],
     ['numberPx', box.height * numberRatio]
   ] as const
 }

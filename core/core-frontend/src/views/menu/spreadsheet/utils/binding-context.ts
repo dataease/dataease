@@ -2,6 +2,7 @@ import type { IWorkbookData } from '@univerjs/core'
 import { getDsDetailsWithPerm, type DatasetDetail } from '@/api/dataset'
 import { getFieldByDQ } from '@/api/chart'
 import { useI18n } from '@/hooks/web/useI18n'
+import { loadSpreadsheetSqlParameters } from '../plugins/DataEaseFilterPlugin/utils/sql-parameters'
 import type { SpreadsheetOuterParamsContext } from '../types/outer-params'
 import type { SpreadsheetFilterConfig, TablePluginConfig } from '../types/plugin'
 import { extractPluginInstancesFromWorkbook, FILTER_PLUGIN_RESOURCE_NAME } from './plugin-resource'
@@ -34,6 +35,7 @@ export const loadSpreadsheetBindingContext = async (
   strictFields = false
 ): Promise<SpreadsheetOuterParamsContext> => {
   const { t } = useI18n()
+  const parameterDatasetIds = new Set<string>()
   // 查询栏资源保存的是单个配置对象，明细和透视资源才是实例数组。
   const conditions = (workbook.resources || [])
     .filter(resource => resource.name === FILTER_PLUGIN_RESOURCE_NAME && resource.data)
@@ -41,6 +43,14 @@ export const loadSpreadsheetBindingContext = async (
       const config = JSON.parse(resource.data) as SpreadsheetFilterConfig
       if (!config || !Array.isArray(config.conditions)) {
         throw new Error(t('spreadsheet.load_error'))
+      }
+      // 只有跳转配置需要校验已启用查询栏的参数，外参不能直接绑定 SQL 参数。
+      if (strictFields && config.visible) {
+        for (const condition of config.conditions) {
+          for (const field of condition.linkedFields || []) {
+            if (field.groupType === 'p') parameterDatasetIds.add(String(field.datasetId))
+          }
+        }
       }
       return config.conditions
     })
@@ -67,6 +77,10 @@ export const loadSpreadsheetBindingContext = async (
       // 字段读取失败仍保留数据区域，避免配置弹窗丢失已有绑定目标。
     }
   }
+
+  const parameters = await loadSpreadsheetSqlParameters(
+    [...parameterDatasetIds].filter(id => datasetMap.has(id))
+  )
 
   const dataAreas = await Promise.all(
     plugins.map(async plugin => {
@@ -102,6 +116,7 @@ export const loadSpreadsheetBindingContext = async (
         datasetId: datasetId == null ? undefined : String(datasetId),
         datasetName,
         pluginType: plugin.type,
+        sqlParameters: parameters.get(String(datasetId)),
         fields
       }
     })

@@ -2,11 +2,6 @@ import { filterValueEquals } from '@/utils/componentUtils'
 import type { SpreadsheetFilterCondition, SpreadsheetFilterTreePath } from '../../../types/plugin'
 import { normalizeSpreadsheetFilterTreePath } from './filter-tree-values'
 
-export interface SpreadsheetOuterParamTreeNode {
-  id: string | number
-  children?: SpreadsheetOuterParamTreeNode[]
-}
-
 export const matchesSpreadsheetOuterParamOption = (value: unknown, optionFilter?: unknown[]) => {
   if (!optionFilter?.length) return true
   const optionValue = typeof value === 'boolean' ? String(value) : value

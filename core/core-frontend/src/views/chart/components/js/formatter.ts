@@ -82,6 +82,49 @@ export const formatterType = [
   { name: 'value_formatter_percent', value: 'percent' }
 ]
 
+// Only the generated automatic count axis opts in. A subsequent change of
+// aggregation, quick calculation, unit or manual scale restores ordinary ticks.
+export function wholeCountAxis(
+  axis: DeepPartial<ChartAxisStyle>,
+  fields?: (Axis & { compareCalc?: { type?: string } })[]
+) {
+  const format = axis.axisLabelFormatter
+  return (
+    format?.wholeCountTicks === true &&
+    format.type === 'auto' &&
+    format.unit === 1 &&
+    axis.axisValue?.auto !== false &&
+    !!fields?.length &&
+    fields.every(
+      f =>
+        (f.summary === 'count' || f.summary === 'count_distinct') &&
+        (!f.compareCalc?.type || f.compareCalc.type === 'none')
+    )
+  )
+}
+
+// Filter impossible values before the layout measures and samples ticks.
+// Hiding only their text can leave a short chart with one visible number.
+export function countAxisTicks(axis: DeepPartial<ChartAxisStyle>, chart: Chart) {
+  return wholeCountAxis(axis, chart.yAxis)
+    ? { tickFilter: (tick: number | string) => Number.isInteger(Number(tick)) }
+    : {}
+}
+
+export function valueAxisTick(
+  value: number | string,
+  axis: DeepPartial<ChartAxisStyle>,
+  chart: Chart
+) {
+  if (
+    wholeCountAxis(axis, chart.yAxis) &&
+    Number.isFinite(Number(value)) &&
+    !Number.isInteger(Number(value))
+  )
+    return ''
+  return valueFormatter(value, axis.axisLabelFormatter)
+}
+
 export function valueFormatter(value, formatter) {
   if (value === null || value === undefined) {
     // 展示层统一用空文本表示空值，避免不同渲染器将 null 字符串化
@@ -107,8 +150,9 @@ export function valueFormatter(value, formatter) {
 
 function transUnit(value, formatter) {
   initFormatCfgUnit(formatter)
-  const result = value / formatter.unit
-  if (formatter.type === 'auto' && formatter.unit !== 1) {
+  const source = formatter.sourceUnit || 1
+  const result = value / (formatter.unit / source)
+  if (formatter.type === 'auto' && formatter.unit !== source) {
     // 自动格式化做单位换算时去掉 JS 浮点运算尾差
     return Number(result.toPrecision(15))
   }

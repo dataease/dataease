@@ -30,6 +30,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.TimeUnit;
@@ -45,8 +46,9 @@ final class AiReviewImages {
 
     private final Cache<ModelSnapshot, Capability> capabilities = CacheBuilder.newBuilder()
             .maximumSize(256).expireAfterWrite(6, TimeUnit.HOURS).build();
-    private final Cache<ModelSnapshot, Boolean> testing = CacheBuilder.newBuilder()
-            .maximumSize(256).expireAfterWrite(15, TimeUnit.SECONDS).build();
+    // A slow model may take longer than a fixed cache lease. The owner
+    // releases this marker in finally, including on timeout and cancellation.
+    private final Set<ModelSnapshot> testing = ConcurrentHashMap.newKeySet();
     private final Cache<String, Grant> grants = CacheBuilder.newBuilder()
             .maximumSize(512).expireAfterWrite(30, TimeUnit.SECONDS).build();
     // Bound both the number of outstanding captures (64) and their total encoded size.
@@ -73,7 +75,7 @@ final class AiReviewImages {
                     call.set(stream);
                     try {
                         if (!scope.model().equals(stream.model())) throw AiErrors.error("scope_changed");
-                        boolean supported = testImage(stream, probe, json, started + 5000);
+                        boolean supported = testImage(stream, probe, json);
                         stream.verifyDelivery();
                         stream.finishAudit("COMPLETED");
                         return supported;
@@ -96,14 +98,16 @@ final class AiReviewImages {
                 enabled && scope.original());
     }
 
-    private boolean testImage(AiRuntimeManage.Streaming stream, Probe probe, ObjectMapper json, long limit) {
+    private boolean testImage(AiRuntimeManage.Streaming stream, Probe probe, ObjectMapper json) {
         var ticket = stream.admitForeground();
         var audit = stream.recovery().audit();
         if (audit != null) audit.acceptForeground(ticket);
         // Optional work never waits behind a busy foreground queue.
         if (!ticket.tryStart()) throw AiErrors.error("concurrency");
         if (audit != null) audit.startForeground(ticket);
-        long deadline = Math.min(stream.deadline(), limit);
+        // Use the admitted foreground deadline and the transport's configured
+        // model idle limit. No capture or ticket exists during this probe.
+        long deadline = stream.deadline();
         var reply = new StringBuilder();
         var completed = new CompletableFuture<Boolean>();
         try {
@@ -127,7 +131,7 @@ final class AiReviewImages {
     boolean supports(ModelSnapshot model, Supplier<Boolean> probe) {
         var known = capabilities.getIfPresent(model);
         if (known != null && System.nanoTime() < known.expires()) return known.verified();
-        if (testing.asMap().putIfAbsent(model, Boolean.TRUE) != null) return false;
+        if (!testing.add(model)) return false;
         try {
             known = capabilities.getIfPresent(model);
             if (known != null && System.nanoTime() < known.expires()) return known.verified();
@@ -144,7 +148,7 @@ final class AiReviewImages {
             }
             throw unavailable;
         } finally {
-            testing.invalidate(model);
+            testing.remove(model);
         }
     }
 
@@ -165,6 +169,19 @@ final class AiReviewImages {
         if (thumbnail.original() != scope.original()) throw AiErrors.error("scope_changed");
         int maxEdge = scope.original() ? 1280 : 384;
         int maxPixels = scope.original() ? 960_000 : 65_536;
+        var raster = raster(w, h, pixels, maxEdge, maxPixels);
+        var detail = thumbnail.detail();
+        if (detail != null) {
+            if (!scope.original()) throw AiErrors.error("scope_changed");
+            var crop = raster(detail.width(), detail.height(), detail.pixels(), 1024, 393_216);
+            raster = Image.stack(raster, crop, 6, Color.DARK_GRAY);
+        }
+        String id = UUID.randomUUID().toString();
+        images.put(id, new Pending(scope, execution, new Image(raster, scope.original() ? Image.ORIGINAL : "masked-preview")));
+        return new ReviewAccess("READY", null, id, null, null);
+    }
+
+    private static BufferedImage raster(int w, int h, byte[] pixels, int maxEdge, int maxPixels) {
         if (w < 32 || w > maxEdge || h < 32 || h > maxEdge || w * h > maxPixels
                 || pixels == null || pixels.length != w * h * 2) throw AiErrors.error("invalid");
         // Reconstruct only pixels. Never decode an uploaded image, use an external URL or forward metadata.
@@ -174,9 +191,7 @@ final class AiReviewImages {
             int r = (rgb >> 11) * 255 / 31, g = ((rgb >> 5) & 63) * 255 / 63, b = (rgb & 31) * 255 / 31;
             raster.setRGB(i % w, i / w, r << 16 | g << 8 | b);
         }
-        String id = UUID.randomUUID().toString();
-        images.put(id, new Pending(scope, execution, new Image(raster, scope.original() ? Image.ORIGINAL : "masked-preview")));
-        return new ReviewAccess("READY", null, id, null, null);
+        return raster;
     }
 
     Image take(Scope scope, String id) {
@@ -252,6 +267,21 @@ final class AiReviewImages {
             png = bytes.toByteArray();
         }
 
+        private static BufferedImage stack(BufferedImage a, BufferedImage b, int gap, Color background) {
+            int width = Math.max(a.getWidth(), b.getWidth());
+            var pair = new BufferedImage(width, a.getHeight() + gap + b.getHeight(), BufferedImage.TYPE_INT_RGB);
+            var pen = pair.createGraphics();
+            try {
+                pen.setColor(background);
+                pen.fillRect(0, 0, width, pair.getHeight());
+                pen.drawImage(a, (width - a.getWidth()) / 2, 0, null);
+                pen.drawImage(b, (width - b.getWidth()) / 2, a.getHeight() + gap, null);
+            } finally {
+                pen.dispose();
+            }
+            return pair;
+        }
+
         // Keep a single image part for gateways which only accept one image per turn.
         // Both images have bounded dimensions and come from the same authorized execution.
         private static Image comparison(Image before, Image after) {
@@ -262,19 +292,7 @@ final class AiReviewImages {
                 var a = ImageIO.read(new MemoryCacheImageInputStream(new ByteArrayInputStream(before.png)));
                 var b = ImageIO.read(new MemoryCacheImageInputStream(new ByteArrayInputStream(after.png)));
                 if (a == null || b == null) throw AiErrors.error("invalid");
-                int gap = 16;
-                int width = Math.max(a.getWidth(), b.getWidth());
-                var pair = new BufferedImage(width, a.getHeight() + gap + b.getHeight(), BufferedImage.TYPE_INT_RGB);
-                var pen = pair.createGraphics();
-                try {
-                    pen.setColor(Color.GRAY);
-                    pen.fillRect(0, 0, width, pair.getHeight());
-                    pen.drawImage(a, (width - a.getWidth()) / 2, 0, null);
-                    pen.drawImage(b, (width - b.getWidth()) / 2, a.getHeight() + gap, null);
-                } finally {
-                    pen.dispose();
-                }
-                return new Image(pair, before.kind + "-pair");
+                return new Image(stack(a, b, 16, Color.GRAY), before.kind + "-pair");
             } catch (IOException unreadable) {
                 throw AiErrors.error("invalid");
             }

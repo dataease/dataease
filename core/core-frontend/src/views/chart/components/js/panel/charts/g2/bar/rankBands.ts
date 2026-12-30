@@ -1,5 +1,27 @@
 import type { ViewSpec } from './barUtil'
 
+// The series formatter can add currency, magnitude and decimal digits.
+// Measure its real output before G2 moves the longest label onto the bar.
+export function outsideLabelWidth(options: ViewSpec, chart: Chart) {
+  const container =
+    typeof chart.container === 'string'
+      ? document.getElementById(chart.container)
+      : (chart.container as HTMLElement)
+  const label = options.children?.[0]?.labels?.[0]
+  const rows = options.data
+  if (!container || !label || !Array.isArray(rows) || rows.length > 128) return 0
+  const context = container.ownerDocument?.createElement('canvas').getContext('2d')
+  if (!context) return 0
+  let longest = 0
+  for (const row of rows) {
+    const text = typeof label.formatter === 'function' ? label.formatter(row.value, row) : row.value
+    const fontSize = typeof label.fontSize === 'function' ? label.fontSize(row) : label.fontSize
+    context.font = `600 ${Number(fontSize) || 12}px Arial, sans-serif`
+    longest = Math.max(longest, context.measureText(String(text ?? '')).width)
+  }
+  return Math.ceil(longest)
+}
+
 // Apply to one descending, single-measure ranking. Background intervals do not
 // handle pointer events. Their common end anchors the original formatted labels.
 export function rankBands(options: ViewSpec, chart: Chart, accent: string, track: string, top = 2) {
@@ -52,21 +74,11 @@ export function rankBands(options: ViewSpec, chart: Chart, accent: string, track
     typeof chart.container === 'string'
       ? document.getElementById(chart.container)
       : (chart.container as HTMLElement)
-  // exceedAdjust would otherwise push a long currency or unit label back
-  // onto its own bar. Measure the native, already formatted value per row.
   const labelGap = 12
-  const context = container?.ownerDocument?.createElement('canvas').getContext('2d')
-  if (context) {
-    let longest = 0
-    for (const row of data) {
-      const text =
-        typeof label.formatter === 'function' ? label.formatter(row.value, row) : row.value
-      const fontSize = typeof label.fontSize === 'function' ? label.fontSize(row) : label.fontSize
-      context.font = `600 ${Number(fontSize) || 12}px Arial, sans-serif`
-      longest = Math.max(longest, context.measureText(String(text ?? '')).width)
-    }
-    const padding = Math.max(Number(options.paddingRight) || 0, Math.ceil(longest) + labelGap + 4)
-    if (container.clientWidth && padding >= container.clientWidth / 2) return options
+  const longest = outsideLabelWidth(options, chart)
+  if (longest) {
+    const padding = Math.max(Number(options.paddingRight) || 0, longest + labelGap + 4)
+    if (container?.clientWidth && padding >= container.clientWidth / 2) return options
     options.paddingRight = padding
   }
   const rowSize = Math.floor(((container?.clientHeight || 0) - 18) / data.length)
@@ -75,7 +87,9 @@ export function rankBands(options: ViewSpec, chart: Chart, accent: string, track
     Object.assign(bar.axis.x, {
       labelAutoHide: false,
       labelSpacing: 10,
-      labelFontSize: Math.min(size, rowSize - 2)
+      // G2 also reserves line leading and an inter-label gap. At near
+      // full-row font sizes it can skip every other name after a resize.
+      labelFontSize: Math.min(size, Math.max(10, Math.floor(rowSize * 0.72)))
     })
   }
   const rest = label.fill

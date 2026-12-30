@@ -19,13 +19,19 @@ final class CreationObservations {
     final Set<String> limitations = new LinkedHashSet<>();
     final Map<String, List<Contributor>> contributors = new LinkedHashMap<>();
     record Leader(String label, BigDecimal value, String share, boolean tied) { }
+    // The three members of a candidate composition are used only to verify
+    // a local legend. No raw distribution is sent to the model.
+    final Map<String, Map<String, BigDecimal>> compositions = new HashMap<>();
     final Map<String, Leader> leaders = new LinkedHashMap<>();
     final Map<String, Leader> overall = new LinkedHashMap<>();
+    CreationYear year;
     Long rows;
     String first, last;
     int buckets;
     CreationComparison comparison;
     boolean confirmed;
+    // Local to this observed source, filter scope and turn. Never persisted as a preference.
+    final Set<Metric> reviewedRateTotals = new HashSet<>();
     List<Metric> additionalMetrics = List.of();
 
     CreationObservations(CreationAnalysisPlan plan) {
@@ -157,6 +163,34 @@ final class CreationObservations {
         }
     }
 
+    boolean singleRowPerGroup(String id) {
+        return rows != null && rows > 1 && leaders.containsKey(id)
+                && rows.equals(distinct.get(id)) && Long.valueOf(0).equals(missing.get(id))
+                && !limitations.contains("changed") && !limitations.contains("unavailable");
+    }
+
+    // Independent category percentages have no common denominator. A
+    // single-row grouping can show the raw rate, not an inferred grand total.
+    boolean unsupportedRateTotal(Metric metric) {
+        return unsupportedRateTotal(metric, false);
+    }
+
+    boolean unsupportedRateTotal(Metric metric, boolean grouped) {
+        if (rows == null || rows <= 1 || !Set.of("avg", "sum").contains(metric.aggregation())
+                || !plan.tokens().containsKey(metric.fieldId()) || !plan.percentage(metric)) return false;
+        if (grouped) return true;
+        if (reviewedRateTotals.contains(metric)) return false;
+        return !plan.requiredMetrics().contains(metric.fieldId()) || plan.metrics().stream()
+                .noneMatch(m -> m.fieldId().equals(metric.fieldId()) && m.aggregation().equals(metric.aggregation()));
+    }
+
+    boolean hasDuplicates(String id) {
+        Long unique = distinct.get(id);
+        Long absent = missing.get(id);
+        return unique != null && absent != null && rows != null && unique < rows - absent
+                && !limitations.contains("changed") && !limitations.contains("unavailable");
+    }
+
     private void totals(CreationQueries.Reader reader) throws Exception {
         var fields = new ArrayList<>(plan.metrics());
         for (var group : plan.candidateGroups()) {
@@ -234,6 +268,8 @@ final class CreationObservations {
             limitations.add("mismatch");
             return;
         }
+        if (members.size() == 3 && members.values().stream().noneMatch(v -> v.signum() < 0))
+            compositions.put(id, Map.copyOf(members));
         leaders.put(id, leader(members, total));
     }
 
@@ -297,14 +333,24 @@ final class CreationObservations {
         return comparisonGroup() != null;
     }
 
+    boolean singleRow() {
+        return Long.valueOf(1).equals(rows) && plan.filters().isEmpty() && plan.periods().isEmpty();
+    }
+
     // Shape and binding hints only. Keep amounts, member names and filter values out of all model calls.
     Map<String, Object> hints() {
         var hints = new LinkedHashMap<String, Object>();
         hints.put("dataset", plan.alias());
         if (rows != null) hints.put("empty", rows == 0);
+        if (singleRow()) hints.put("singleRow", true);
+        if (year != null) hints.put("annualScope", Map.of("field", plan.tokens().get(year.field()),
+                "mode", year.mode(), "filterSeries", plan.annual().filterSeries()));
         var metrics = plan.metrics().stream().filter(m -> values.containsKey(m.fieldId()))
                 .map(m -> List.of(plan.tokens().get(m.fieldId()), m.aggregation())).toList();
         if (!metrics.isEmpty()) hints.put("metrics", metrics);
+        var repeating = plan.metrics().stream().filter(m -> "count_distinct".equals(m.aggregation())
+                        && hasDuplicates(m.fieldId())).map(m -> plan.tokens().get(m.fieldId())).toList();
+        if (!repeating.isEmpty()) hints.put("repeatedIdentifiers", repeating);
         var groups = new LinkedHashMap<String, String>();
         for (String id : plan.candidateGroups()) {
             Long n = distinct.get(id);
@@ -312,6 +358,8 @@ final class CreationObservations {
                     n < 2 ? "constant" : n <= 6 ? "few" : n <= MAX_MEMBERS ? "several" : "many");
         }
         if (!groups.isEmpty()) hints.put("groups", groups);
+        var unique = plan.groups().stream().filter(this::singleRowPerGroup).map(plan.tokens()::get).toList();
+        if (!unique.isEmpty()) hints.put("singleRowPerGroup", unique);
         var missingKeys = missing.entrySet().stream().filter(e -> e.getValue() > 0)
                 .map(e -> plan.tokens().get(e.getKey())).toList();
         if (!missingKeys.isEmpty()) hints.put("hasNulls", missingKeys);

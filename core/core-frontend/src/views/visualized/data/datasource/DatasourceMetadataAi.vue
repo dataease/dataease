@@ -2,6 +2,7 @@
 import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { uuid } from 'vue-uuid'
+import icon_searchOutline_outlined from '@/assets/svg/icon_search-outline_outlined.svg'
 import useClipboard from 'vue-clipboard3'
 import { isMetadataRunning, useMetadataAiTasks } from './metadataAiTasks'
 import { useMetadataAiResult } from './metadataAiResult'
@@ -60,12 +61,16 @@ const filteredOptions = computed(() => {
   return options.value.filter(table => table.tableName.toLowerCase().includes(keyword))
 })
 const selectionTarget = computed(() => Math.min(selectionLimit, options.value.length))
-const selectionFull = computed(
+const allFilteredSelected = computed(
   () =>
     filteredOptions.value.length > 0 &&
-    (filteredOptions.value.every(table => selected.value.includes(table.tableName)) ||
-      (selected.value.length >= selectionLimit &&
-        filteredOptions.value.some(table => selected.value.includes(table.tableName))))
+    filteredOptions.value.every(table => selected.value.includes(table.tableName))
+)
+const selectionFull = computed(
+  () =>
+    allFilteredSelected.value ||
+    (selected.value.length >= selectionLimit &&
+      filteredOptions.value.some(table => selected.value.includes(table.tableName)))
 )
 const toggleAll = () => {
   if (selectionFull.value) {
@@ -80,6 +85,15 @@ const toggleAll = () => {
 const min = computed(() => (props.kind === 'RELATION' ? 2 : 1))
 const running = computed(() => isMetadataRunning(task.value))
 const reviewing = ref(false)
+const selectAllVisible = computed(
+  () =>
+    options.value.length > 0 &&
+    !busy.value &&
+    !loadError.value &&
+    !running.value &&
+    !reviewing.value &&
+    !checking.value
+)
 const result = useMetadataAiResult()
 const refreshKey = ref(0)
 let generation = 0
@@ -310,16 +324,19 @@ const submit = async () => {
   <el-drawer
     v-model="open"
     :title="title"
-    size="min(780px, 100vw)"
+    size="min(600px, 100vw)"
+    class="metadata-ai-drawer"
     header-class="metadata-ai-drawer-header"
     body-class="metadata-ai-drawer-body"
     footer-class="metadata-ai-drawer-footer"
     append-to-body
   >
     <template #header="{ titleId, titleClass }">
-      <div>
+      <div class="metadata-ai-title">
         <div :id="titleId" :class="titleClass">{{ title }}</div>
-        <div v-if="datasourceName" class="metadata-ai-subtitle">{{ datasourceName }}</div>
+        <div v-if="datasourceName" class="metadata-ai-subtitle">
+          {{ tr('aiDatasource', { name: datasourceName }) }}
+        </div>
       </div>
     </template>
     <div v-loading="busy && !checking" class="metadata-ai-content">
@@ -371,40 +388,29 @@ const submit = async () => {
         <el-button @click="refreshKey++">{{ tr('retry') }}</el-button>
       </template>
       <section v-else-if="!busy && !running && !reviewing" class="metadata-ai-selection">
-        <h3 class="metadata-ai-heading">{{ tr('aiSelectTables') }}</h3>
-        <div class="metadata-ai-selection-bar">
-          <p>
+        <div class="metadata-ai-selection-header">
+          <h3 class="metadata-ai-heading">{{ tr('aiTables') }}</h3>
+          <p class="metadata-ai-description">
             {{
               tr(kind === 'RELATION' ? 'aiRelationScope' : 'aiSemanticScope', {
                 limit: selectionLimit
               })
             }}
           </p>
-          <div v-if="options.length" class="metadata-ai-selection-actions">
-            <span aria-live="polite">
-              {{ tr('aiSelectedCount', { count: selected.length, limit: selectionTarget }) }}
-            </span>
-            <el-button link type="primary" :disabled="!filteredOptions.length" @click="toggleAll">
-              {{
-                tr(
-                  selectionFull
-                    ? 'aiClearSelection'
-                    : filteredOptions.length > selectionLimit
-                    ? 'aiSelectUpToLimit'
-                    : 'aiSelectAll',
-                  { limit: selectionLimit }
-                )
-              }}
-            </el-button>
-          </div>
         </div>
         <el-input
           v-model="search"
-          :placeholder="tr('searchPhysicalTableName')"
-          :aria-label="tr('searchPhysicalTableName')"
+          :placeholder="tr('aiSearchPhysicalTableName')"
+          :aria-label="tr('aiSearchPhysicalTableName')"
           clearable
           class="metadata-ai-search"
-        />
+        >
+          <template #prefix>
+            <el-icon class="metadata-ai-search-icon"
+              ><icon_searchOutline_outlined class="svg-icon"
+            /></el-icon>
+          </template>
+        </el-input>
         <div v-if="filteredOptions.length" class="metadata-ai-table-list">
           <el-checkbox-group v-model="selected" class="metadata-ai-table-grid">
             <el-checkbox
@@ -427,25 +433,42 @@ const submit = async () => {
         </div>
         <el-empty
           v-else
-          :image="emptyStateIcons[options.length ? 'no-results' : 'no-data']"
-          :description="tr(options.length ? 'noMatchingPhysicalTables' : 'aiNoTables')"
+          class="metadata-ai-empty"
+          :image="emptyStateIcons[options.length ? 'no-search-results' : 'no-data']"
+          :image-size="125"
+          :description="tr(options.length ? 'aiNoSearchResults' : 'aiNoTables')"
         />
       </section>
     </div>
     <template #footer>
-      <el-button @click="open = false">{{ tr('aiClose') }}</el-button>
-      <el-button v-if="reviewing" type="primary" @click="reviewing = false">
-        {{ tr('aiSelectTables') }}
-      </el-button>
-      <el-button
-        v-else-if="!loadError && !running"
-        type="primary"
-        :loading="busy"
-        :disabled="selected.length < min"
-        @click="submit"
+      <el-checkbox
+        v-if="selectAllVisible"
+        class="metadata-ai-select-all"
+        :model-value="allFilteredSelected"
+        :indeterminate="!allFilteredSelected && selected.length > 0"
+        :disabled="!filteredOptions.length || busy"
+        @change="toggleAll"
       >
-        {{ tr(kind === 'RELATION' ? 'aiDiscoverRelations' : 'aiStart') }}
-      </el-button>
+        <span aria-live="polite" class="metadata-ai-count">
+          {{ tr('aiSelectedCount', { count: selected.length, limit: selectionTarget }) }}
+        </span>
+      </el-checkbox>
+      <div class="metadata-ai-footer-actions">
+        <el-button @click="open = false">{{ t('common.cancel') }}</el-button>
+        <el-button v-if="reviewing" type="primary" @click="reviewing = false">
+          {{ tr('aiSelectTables') }}
+        </el-button>
+        <el-button
+          v-else-if="!loadError && !running"
+          type="primary"
+          class="metadata-ai-submit"
+          :loading="busy"
+          :disabled="selected.length < min"
+          @click="submit"
+        >
+          {{ tr(kind === 'RELATION' ? 'aiDiscoverRelations' : 'aiStart') }}
+        </el-button>
+      </div>
     </template>
   </el-drawer>
 </template>
@@ -453,7 +476,41 @@ const submit = async () => {
 <style scoped>
 .metadata-ai-search {
   flex-shrink: 0;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
+}
+
+/* stylelint-disable-next-line selector-class-pattern -- Element Plus input wrapper */
+.metadata-ai-search :deep(.ed-input__wrapper) {
+  padding: 1px 12px;
+}
+
+.metadata-ai-search-icon {
+  font-size: 16px;
+}
+
+.metadata-ai-empty {
+  width: 248px;
+  padding: 0;
+  margin: 24px auto 0;
+}
+
+/* stylelint-disable-next-line selector-class-pattern -- Element Plus empty image */
+.metadata-ai-empty :deep(.ed-empty__image) {
+  width: 125px;
+  height: 125px;
+}
+
+/* stylelint-disable-next-line selector-class-pattern -- Element Plus empty description */
+.metadata-ai-empty :deep(.ed-empty__description) {
+  margin-top: 8px;
+}
+
+/* stylelint-disable-next-line selector-class-pattern -- Element Plus empty description */
+.metadata-ai-empty :deep(.ed-empty__description p) {
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
+  color: #646a73;
 }
 
 .metadata-ai-result {
@@ -530,11 +587,12 @@ const submit = async () => {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  flex: 1;
 }
 
-.metadata-ai-heading,
-.metadata-ai-selection-bar {
+.metadata-ai-selection-header {
   flex-shrink: 0;
+  margin-bottom: 16px;
 }
 
 .metadata-ai-table-list {
@@ -544,76 +602,77 @@ const submit = async () => {
   overscroll-behavior-y: contain;
 }
 
-.metadata-ai-table-comment,
-.metadata-ai-selection-bar {
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--ed-text-color-secondary);
+.metadata-ai-title {
+  min-width: 0;
 }
 
 .metadata-ai-subtitle {
   margin-top: 4px;
-  font-size: 13px;
+  overflow: hidden;
+  font-size: 14px;
   font-weight: 400;
   line-height: 22px;
-  color: var(--ed-text-color-secondary);
+  color: #646a73;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .metadata-ai-heading {
-  margin: 0 0 6px;
-  font-size: 15px;
-  font-weight: 600;
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+  color: var(--ed-text-color-primary, #1f2329);
 }
 
-.metadata-ai-selection-bar,
-.metadata-ai-selection-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-}
-
-.metadata-ai-selection-bar {
-  justify-content: space-between;
-  margin-bottom: 14px;
-
-  p {
-    margin: 0;
-  }
+.metadata-ai-description {
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+  color: #646a73;
 }
 
 .metadata-ai-table-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+}
+
+.metadata-ai-table,
+.metadata-ai-select-all {
+  --ed-checkbox-input-width: 16px;
+  --ed-checkbox-input-height: 16px;
+  --ed-checkbox-border-radius: 2px;
+  --ed-checkbox-input-border: 1px solid #8f959e;
+  --ed-checkbox-bg-color: #fff;
 }
 
 .metadata-ai-table {
   display: flex;
   height: auto;
   min-height: 62px;
-  padding: 9px 12px;
+  padding: 8px 16px;
   margin: 0;
   cursor: pointer;
-  border: 1px solid var(--ed-border-color);
-  border-radius: 4px;
+  border: 1px solid var(--ed-border-color-light, #dee0e3);
+  border-radius: 6px;
   box-sizing: border-box;
   align-items: center;
 
   &:has(input:checked) {
-    border-color: var(--ed-color-primary);
+    border-color: var(--ed-color-primary, #3370ff);
   }
 
   &:has(input:disabled) {
     cursor: not-allowed;
   }
+}
 
-  /* stylelint-disable-next-line selector-class-pattern -- Element Plus checkbox label */
-  :deep(.ed-checkbox__label) {
-    min-width: 0;
-    padding-left: 12px;
-    color: var(--ed-text-color-primary);
-  }
+/* stylelint-disable-next-line selector-class-pattern -- Element Plus checkbox label */
+.metadata-ai-table :deep(.ed-checkbox__label) {
+  min-width: 0;
+  padding-left: 12px;
+  color: var(--ed-text-color-primary, #1f2329);
 }
 
 .metadata-ai-table-copy {
@@ -630,9 +689,63 @@ const submit = async () => {
 }
 
 .metadata-ai-table-name {
-  font-family: var(--ed-font-family-monospace, monospace);
   font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
+  color: var(--ed-text-color-primary, #1f2329);
+}
+
+.metadata-ai-table-comment {
+  font-size: 12px;
+  font-weight: 400;
   line-height: 20px;
+  color: #646a73;
+}
+
+.metadata-ai-select-all {
+  height: auto;
+  min-width: 0;
+  margin-right: 0;
+}
+
+/* stylelint-disable-next-line selector-class-pattern -- Element Plus checkbox label */
+.metadata-ai-select-all :deep(.ed-checkbox__label) {
+  padding-left: 8px;
+}
+
+.metadata-ai-count {
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
+  color: var(--ed-text-color-primary, #1f2329);
+}
+
+.metadata-ai-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
+/* stylelint-disable-next-line selector-class-pattern -- Element Plus button */
+.metadata-ai-footer-actions :deep(.ed-button) {
+  width: 80px;
+  padding: 8px 12px;
+}
+
+/* stylelint-disable-next-line selector-class-pattern -- Element Plus button sibling margin */
+.metadata-ai-footer-actions :deep(.ed-button + .ed-button) {
+  margin-left: 0;
+}
+
+.metadata-ai-submit.is-disabled {
+  color: #fff;
+  background-color: #bbbfc4;
+  border-color: #bbbfc4;
+}
+
+:global(.ed-drawer.metadata-ai-drawer) {
+  box-shadow: -6px 0 24px rgb(31 35 41 / 8%);
 }
 
 :global(.metadata-ai-drawer-header) {
@@ -641,7 +754,7 @@ const submit = async () => {
   padding: 16px 24px;
   margin-bottom: 0;
   flex: none;
-  border-bottom: 1px solid var(--ed-border-color);
+  border-bottom: 1px solid rgb(31 35 41 / 15%);
 }
 
 /* stylelint-disable-next-line selector-class-pattern -- Element Plus drawer close button */
@@ -654,14 +767,21 @@ const submit = async () => {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 20px 24px;
+  padding: 24px;
   overflow: hidden;
 }
 
 :global(.metadata-ai-drawer-footer) {
   position: static;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
   height: auto;
   flex: none;
-  border-top: 1px solid var(--ed-border-color);
+  padding: 16px 24px;
+  text-align: left;
+  border-top: 1px solid rgb(31 35 41 / 15%);
+  box-shadow: none;
 }
 </style>

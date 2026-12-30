@@ -418,7 +418,7 @@ const chartRuntime = provideChartRuntimeCache(
   () => props.showPosition
 )
 const failure = useChartQueryFailure(chartRuntime, () => props.showPosition)
-const { isError, errMsg, retrying, retry } = failure
+const { isError, errMsg, messageKey, retrying, retry } = failure
 const loadChartData = useChartDataLoader()
 const dataQuery = useLatestQuery('chart-data')
 const invalidateQuery = () => {
@@ -434,13 +434,13 @@ const calcData = (view, callback) => {
       state.loading = true
       failure.clear()
       const v = JSON.parse(JSON.stringify(view))
-      const report = (message?: string) =>
-        failure.capture(request, message, () => calcData(v, undefined))
+      const report = (message?: string, key?: string) =>
+        failure.capture(request, message, () => calcData(v, undefined), key)
       return loadChartData(v, request)
         .then(res => {
           if (!request.isCurrent()) return
           if (res.code && res.code !== 0) {
-            report(res.msg)
+            report(res.msg, res.messageKey)
           } else {
             chartData.value = res?.data as Partial<Chart['data']>
             emit('onDrillFilters', res?.drillFilters)
@@ -657,7 +657,7 @@ defineExpose({
 </script>
 
 <template>
-  <chart-error v-if="isError" :err-msg="errMsg" :retry="retry" />
+  <chart-error v-if="isError" :err-msg="errMsg" :message-key="messageKey" :retry="retry" />
   <div
     v-else
     v-loading="retrying"

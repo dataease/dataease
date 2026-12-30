@@ -19,7 +19,11 @@ import {
   setUpGroupSeriesColor
 } from '@/views/chart/components/js/util'
 import { cloneDeep, defaultsDeep, escape, merge } from 'lodash-es'
-import { valueFormatter } from '@/views/chart/components/js/formatter'
+import {
+  countAxisTicks,
+  valueAxisTick,
+  valueFormatter
+} from '@/views/chart/components/js/formatter'
 import {
   configLineConditionDataColor,
   configLineMarkConditionStyle,
@@ -534,8 +538,9 @@ export class Line extends G2ChartView {
           // 避免数值轴边界网格线覆盖维度轴轴线样式
           ...this.getOverlapGridFilter(xAxis),
           ...this.getAxisLabelStyle(yAxis),
+          ...countAxisTicks(yAxis, chart),
           labelFormatter: d => {
-            return valueFormatter(d, yAxis.axisLabelFormatter)
+            return valueAxisTick(d, yAxis, chart)
           }
         }
       }

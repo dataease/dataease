@@ -47,6 +47,32 @@ function focalColumns(primary: Tile, others: Tile[]) {
     : { columns: [[primary], others], weights: [emphasis, 1] }
 }
 
+// Circular plots only use the short edge of their drawing area. On a wide
+// screen, share a neighbouring comparison before stretching one pie across a row.
+// The caller already excluded fixed rows, queries, tables and indicator bands.
+function shareRoundPlots(rows: Tile[][]) {
+  const next = rows.map(row => [...row])
+  let changed = false
+  for (const [index, row] of next.entries()) {
+    if (row.length !== 1 || row[0].type !== 'pie' || row[0].anchor || row[0].focus) continue
+    const above = next[index - 1]
+    const below = next[index + 1]
+    const movable = (peer?: Tile[]) =>
+      peer && peer.length >= 3 && !peer.some(t => t.anchor === 'center')
+    const preceding = above?.at(-1)
+    const following = below?.[0]
+    if (movable(above) && preceding && !preceding.anchor && !preceding.focus) {
+      row.unshift(preceding)
+      above.pop()
+    } else if (movable(below) && following && !following.anchor && !following.focus) {
+      row.push(following)
+      below.shift()
+    } else continue
+    changed = true
+  }
+  return changed ? next : undefined
+}
+
 // A panoramic illustration reserves a quiet left side. Only the chosen native
 // KPI can occupy that space. All other cards and charts stay in disjoint rows.
 function panoramaLayout(bands: CreationBands, width: number, height: number) {
@@ -135,13 +161,23 @@ function panoramaLayout(bands: CreationBands, width: number, height: number) {
     Math.round(height * (queryHeight ? 0.38 : 0.46))
   )
   if (band < Math.max(px(304, 196), width / 5.7)) return
-  const heroHeight = Math.round(band * 0.52)
+  // One companion metric does not justify a full-width stripe. Stack it
+  // with the main figure in the clear part of the illustration. A constrained
+  // row, intervening filter or compact header keeps the original placement.
+  const pair =
+    support.length === 1 &&
+    band >= 300 &&
+    !support[0].anchor &&
+    !support[0].fixedRow &&
+    !hero.fixedRow &&
+    (!query || trailingQuery || queryAfterCards)
+  const heroHeight = Math.round(band * (pair ? 0.38 : 0.52))
   const result: Position[] = [
     { key: pageHeaderKey, left: 0, top: 0, width, height: band },
     {
       key: hero.key,
       left: margin,
-      top: Math.round(band * 0.3),
+      top: Math.round(band * (pair ? 0.22 : 0.3)),
       width: Math.round(width * 0.32),
       height: heroHeight,
       hero: true
@@ -154,7 +190,16 @@ function panoramaLayout(bands: CreationBands, width: number, height: number) {
     top += queryHeight + gap
   }
   if (!trailingQuery && !queryAfterCards) placeQuery()
-  if (stripe) {
+  if (pair) {
+    result.push({
+      key: support[0].key,
+      left: margin,
+      top: Math.round(band * 0.64),
+      width: Math.round(width * 0.32),
+      height: Math.round(band * 0.29),
+      hero: true
+    })
+  } else if (stripe) {
     const w = Math.floor((inner - gap * (support.length - 1)) / support.length)
     support.forEach((tile, i) =>
       result.push({
@@ -171,7 +216,7 @@ function panoramaLayout(bands: CreationBands, width: number, height: number) {
   }
   if (queryAfterCards) placeQuery()
   const heights = distribute(
-    lower - band,
+    lower - band + (pair ? stripe + gap : 0),
     rows.map(() => px(296, 194)),
     rows.map(() => 1)
   )
@@ -269,6 +314,10 @@ export function screenCreationLayout(bands: CreationBands, width: number, height
         offer([zone(columns, weights, 1.6)])
       }
     }
+    if (flexible && width > height && !bands.floating.size) {
+      const paired = shareRoundPlots(original)
+      if (paired) offer(paired.map(regular))
+    }
     offer(original.map(regular))
     if (flexible || (metrics(items) && !items.some(tile => tile.fixedRow)))
       offer(balancedRows(items, capacity).map(regular))
@@ -277,16 +326,20 @@ export function screenCreationLayout(bands: CreationBands, width: number, height
   }
   let free = usable + gap - groups.reduce((sum, group) => sum + group.minimum, 0)
   if (free < 0) return
+  // A taller focal stack can first become feasible on a larger canvas.
+  // Keep room for the title whenever a valid arrangement can also fit it.
+  const titleCost = gap + px(70, 48)
+  const reserved = bands.header && free >= titleCost ? titleCost : 0
   const zones: Zone[] = []
   for (const { choices, minimum } of groups) {
-    const chosen = choices.find(candidate => cost(candidate) <= minimum + free)!
+    const chosen = choices.find(candidate => cost(candidate) <= minimum + free - reserved)!
     free -= cost(chosen) - minimum
     zones.push(...chosen)
   }
   // Reserve space only after every data column has a usable minimum. Compress
   // the illustration first and drop it entirely on crowded fixed resolutions.
   const available = Math.min(free - gap, px(bands.panorama ? 245 : 158, 76))
-  const header = bands.header && available >= px(70, 48) ? available : 0
+  const header = reserved ? available : 0
   const heights = distribute(
     usable - gap * (zones.length - 1) - (header ? header + gap : 0),
     zones.map(z => z.minHeight),

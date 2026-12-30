@@ -301,10 +301,19 @@ const hasDrillIcon = computed(() => {
 
 const loading = ref(false)
 const chartRuntime = provideChartRuntimeCache(
-  () => view.value as Chart,
+  () => view.value as ChartObj & Chart,
   () => showPosition.value
 )
 const instanceSuffixId = computed(() => `${suffixId.value}-${chartRuntime.id}`)
+// This is the year returned with these values, never a new persisted title.
+// The title editor, snapshot and resource name retain the author's text.
+const visibleTitle = computed(() => {
+  const title = view.value?.title || ''
+  const year = chartRuntime.data?.resolvedReportYear
+  return title && year && /^(19|20|21)\d{2}$/.test(year) && !title.includes(year)
+    ? `${title} · ${year}`
+    : title
+})
 const chartAreaRef = ref<HTMLElement | null>(null)
 const viewportLoadEnabled = () =>
   !isMobile() &&
@@ -940,7 +949,8 @@ const checkFieldIsAllowEmpty = (allField?) => {
       // 如果有限制长度，且字段长度不足，标记为空并跳出
       if (
         value['limit'] &&
-        (!view.value?.[key] || view.value?.[key]?.length < parseInt(value['limit']))
+        (!view.value?.[key] ||
+          view.value?.[key]?.length < Number.parseInt(String(value['limit']), 10))
       ) {
         showEmpty.value = true
         break
@@ -1308,7 +1318,7 @@ const titleIconStyle = computed(() => {
   const bgColor = modifyAlpha(false)
   const borderColor = modifyAlpha(true)
   // 不显示标题时，图标的样式
-  const style = {
+  const style: CSSProperties = {
     position: 'absolute',
     border: `1px solid ${borderColor}`,
     'background-color': bgColor,
@@ -1401,7 +1411,7 @@ const clearG2Tooltip = () => {
   const g2TooltipWrapper = document.getElementById('g2-tooltip-wrapper')
   if (g2TooltipWrapper) {
     for (const ele of g2TooltipWrapper.children) {
-      ele.style.display = 'none'
+      if (ele instanceof HTMLElement || ele instanceof SVGElement) ele.style.display = 'none'
     }
   }
 }
@@ -1430,10 +1440,10 @@ const clearG2Tooltip = () => {
             class="ellipsis"
             v-if="titleShow"
             :style="titleTextStyle"
-            :title="view.title || ''"
+            :title="visibleTitle"
             @dblclick="changeEditTitle"
           >
-            {{ view.title }}
+            {{ visibleTitle }}
           </p>
         </template>
         <template v-else>

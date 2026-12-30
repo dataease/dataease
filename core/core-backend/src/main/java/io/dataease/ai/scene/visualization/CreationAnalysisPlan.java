@@ -1,8 +1,12 @@
 package io.dataease.ai.scene.visualization;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.MissingNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
+import io.dataease.chart.util.AnnualSnapshot;
+import io.dataease.chart.util.AuthoringDisplayUnit;
 
 import java.util.*;
 
@@ -11,10 +15,30 @@ import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.chec
 /** Compile short, request-local aliases to the same typed bindings accepted by the editor. */
 record CreationAnalysisPlan(Dataset dataset, String alias, Map<String, String> tokens, List<Metric> metrics,
                             Dimension time, List<String> groups, List<Filter> filters, String comparison,
-                            List<String> periods, String split, List<String> alternatives, List<String> requiredMetrics) {
-    static final int MAX_SOURCES = 4;
+                            List<String> periods, String split, List<String> alternatives, List<String> requiredMetrics,
+                            CreationYear.Request annual) {
+    CreationAnalysisPlan(Dataset dataset, String alias, Map<String, String> tokens, List<Metric> metrics,
+                         Dimension time, List<String> groups, List<Filter> filters, String comparison,
+                         List<String> periods, String split, List<String> alternatives, List<String> requiredMetrics) {
+        this(dataset, alias, tokens, metrics, time, groups, filters, comparison, periods, split,
+                alternatives, requiredMetrics, null);
+    }
+
+    CreationAnalysisPlan scoped(List<Filter> scope) {
+        return new CreationAnalysisPlan(dataset, alias, tokens, metrics, time, groups, scope, comparison,
+                periods, split, alternatives, requiredMetrics, annual);
+    }
+    static final int MAX_SOURCES = 128;
+
+    record Scope(String dataset, Set<Filter> filters, Dimension grain, List<String> groups, String comparison,
+                 List<String> periods, String split, CreationYear.Request annual) { }
+
+    Scope scope() {
+        return new Scope(dataset.id(), normalized(filters), time, groups, time == null ? "none" : comparison,
+                periods, split, annual);
+    }
     private static final Set<String> KEYS = Set.of("dataset", "time", "groups", "metrics", "filters", "compare", "periods", "split",
-            "explore", "required", "inheritScope");
+            "explore", "required", "inheritScope", "annual");
     private static final Set<String> GRAINS = Set.of("y", "y_Q", "y_M", "y_M_d");
 
     static List<CreationAnalysisPlan> read(JsonNode answer, Open open, List<Dataset> sources, Map<String, String> aliases,
@@ -25,12 +49,14 @@ record CreationAnalysisPlan(Dataset dataset, String alias, Map<String, String> t
     static List<CreationAnalysisPlan> read(JsonNode answer, Open open, List<Dataset> sources, Map<String, String> aliases,
                                            String request, VisualizationMemory memory) {
         var items = answer.path("sources");
-        // Allow a bounded number of fragments, without increasing the number
-        // of distinct datasets eligible for a native query.
-        if (answer.size() != 1 || !items.isArray() || items.size() > MAX_SOURCES * 2) return List.of();
+        if (!items.isArray() || items.size() > MAX_SOURCES * 2) return List.of();
+        if (answer.size() != 1) {
+            if (answer.size() != 2 || !answer.has("required")) return List.of();
+            items = assignRequired(items, answer.get("required"), request);
+        }
         var selected = VisualizationPlanValidator.items(open.datasetIds(), 128);
         var validator = new VisualizationPlanValidator(sources, open);
-        var result = new LinkedHashMap<String, CreationAnalysisPlan>();
+        var result = new LinkedHashMap<String, Map<Scope, CreationAnalysisPlan>>();
         for (var node : items) {
             String alias = node.path("dataset").asText("");
             String id = aliases.get(alias);
@@ -38,16 +64,78 @@ record CreationAnalysisPlan(Dataset dataset, String alias, Map<String, String> t
             var dataset = sources.stream().filter(s -> s.id().equals(id)).findFirst().orElse(null);
             if (dataset == null) continue;
             try {
-                var plan = source(node, dataset, alias, aliases, validator, request, memory);
-                result.merge(id, plan, CreationAnalysisPlan::combine);
-                if (result.size() > MAX_SOURCES) return List.of();
+                for (var probe : CreationYear.probes(node)) {
+                    var plan = source(probe, dataset, alias, aliases, validator, request, memory);
+                    result.computeIfAbsent(id, ignored -> new LinkedHashMap<>())
+                            .merge(plan.scope(), plan, CreationAnalysisPlan::combine);
+                }
             } catch (AiErrors.Failure invalid) {
                 // Discard the entire source rather than reading it without a rejected predicate.
                 if (!"invalid".equals(invalid.safeCode())) throw invalid;
             }
         }
-        if (selected.isEmpty()) return result.values().stream().limit(1).toList();
-        return selected.stream().distinct().map(result::get).filter(Objects::nonNull).toList();
+        if (selected.isEmpty()) return result.values().stream().limit(1)
+                .flatMap(CreationAnalysisPlan::ordered).limit(1).toList();
+        // Round robin, in the author's selection order. A source with several scopes cannot starve later sources.
+        var queues = selected.stream().distinct().map(result::get).filter(Objects::nonNull)
+                .map(scopes -> ordered(scopes).iterator()).toList();
+        var plans = new ArrayList<CreationAnalysisPlan>();
+        while (queues.stream().anyMatch(Iterator::hasNext))
+            for (var queue : queues) if (queue.hasNext()) plans.add(queue.next());
+        return List.copyOf(plans);
+    }
+
+    // Some analyzers lift a source's required metrics to the envelope. Move them
+    // only when the complete set belongs to one unambiguous scope. The regular
+    // validator still checks the fields, evidence and permitted aggregation.
+    private static JsonNode assignRequired(JsonNode sources, JsonNode required, String request) {
+        if (!required.isArray() || required.size() > 4) return MissingNode.getInstance();
+        if (required.isEmpty()) return sources;
+        var wanted = new HashSet<String>();
+        for (var entry : required) {
+            if (!entry.isArray() || entry.size() != 2 || !entry.get(0).isTextual()
+                    || !wanted.add(entry.get(0).textValue()) || !VisualizationIntentRouter.quoted(entry.get(1), request))
+                return MissingNode.getInstance();
+        }
+        int match = -1;
+        for (int i = 0; i < sources.size(); i++) {
+            var source = sources.get(i);
+            var metrics = source.path("metrics");
+            if (!metrics.isArray()) continue;
+            var missing = new HashSet<>(wanted);
+            metrics.forEach(metric -> missing.remove(metric.path(0).textValue()));
+            if (!missing.isEmpty()) continue;
+            if (match >= 0 || source.has("required") && !required.equals(source.get("required")))
+                return MissingNode.getInstance();
+            match = i;
+        }
+        if (match < 0) return MissingNode.getInstance();
+        JsonNode copy = sources.deepCopy();
+        ((ObjectNode) copy.get(match)).set("required", required);
+        return copy;
+    }
+
+    // Read the common annual scope before optional breakdowns for that same source.
+    // This also applies when automatic matching permits just one probe.
+    private static java.util.stream.Stream<CreationAnalysisPlan> ordered(Map<Scope, CreationAnalysisPlan> scopes) {
+        return scopes.values().stream().sorted(Comparator.comparing(plan ->
+                plan.annual == null || !plan.annual.dynamic()));
+    }
+
+    // Keep IDs only for explicit selections whose exploratory fragment was rejected
+    // before any native read. Never retry a failed query, opt-out or omitted source.
+    static Set<String> pendingSources(JsonNode answer, Open open, Map<String, String> aliases,
+                                      List<CreationAnalysisPlan> plans) {
+        var selected = VisualizationPlanValidator.items(open.datasetIds(), 128);
+        if (plans.isEmpty() || selected.size() > MAX_SOURCES) return Set.of();
+        var candidates = new LinkedHashSet<String>();
+        for (var node : answer.path("sources")) {
+            var alias = node.path("dataset").asText("");
+            var id = aliases.get(alias);
+            if (id != null && alias.matches("D[0-9]+") && selected.contains(id)) candidates.add(id);
+        }
+        plans.forEach(plan -> candidates.remove(plan.dataset().id()));
+        return Set.copyOf(candidates);
     }
 
     static boolean sameFilters(List<Filter> a, List<Filter> b) {
@@ -60,7 +148,8 @@ record CreationAnalysisPlan(Dataset dataset, String alias, Map<String, String> t
             boolean many = Set.of("in", "not_in").contains(filter.operator());
             String op = many && filter.values().size() == 1
                     ? ("in".equals(filter.operator()) ? "eq" : "not_eq") : filter.operator();
-            keys.add(new Filter(filter.fieldId(), op, many ? filter.values().stream().sorted().toList() : filter.values()));
+            keys.add(new Filter(filter.fieldId(), op, many ? filter.values().stream().sorted().toList() : filter.values(),
+                    filter.latestCompleteYear()));
         }
         return keys;
     }
@@ -82,7 +171,7 @@ record CreationAnalysisPlan(Dataset dataset, String alias, Map<String, String> t
         }
         return new CreationAnalysisPlan(main.dataset, main.alias, main.tokens, List.copyOf(metrics.values()),
                 main.time, main.groups, main.filters, main.comparison, main.periods, main.split,
-                main.alternatives.stream().filter(id -> !metrics.containsKey(id)).toList(), List.copyOf(required));
+                main.alternatives.stream().filter(id -> !metrics.containsKey(id)).toList(), List.copyOf(required), main.annual);
     }
 
     private int priority() {
@@ -126,11 +215,14 @@ record CreationAnalysisPlan(Dataset dataset, String alias, Map<String, String> t
             // Reject the entire ambiguous scope before querying. The existing page
             // planning pass can supply a corrected analysis without dropping a predicate.
             boolean needsEvidence = !inherited && values.stream().anyMatch(v -> v.strip().equalsIgnoreCase(field.name().strip()));
-            if (needsEvidence) {
+            // A redundant citation is valid only when it is verbatim and
+            // covers every value. It never substitutes for checking the values.
+            if (needsEvidence || raw.size() == 4) {
                 var evidence = raw.path(3);
                 check(raw.size() == 4 && VisualizationIntentRouter.quoted(evidence, request));
                 String quote = evidence.textValue().strip();
-                check(values.stream().allMatch(quote::contains) && quote.length() > field.name().strip().length());
+                check(values.stream().allMatch(quote::contains));
+                check(!needsEvidence || quote.length() > field.name().strip().length());
             } else {
                 check(raw.size() == 3);
             }
@@ -150,13 +242,30 @@ record CreationAnalysisPlan(Dataset dataset, String alias, Map<String, String> t
         }
         check(!CreationContentReview.conflictingPeriods(filters));
         var dimensions = new ArrayList<Dimension>();
-        if (node.hasNonNull("time")) {
+        boolean timeline = node.hasNonNull("time");
+        if (node.path("time").isArray() && node.path("time").isEmpty()) {
+            // A totals-only brief sometimes spells out the absent axis as [].
+            // Never erase a requested period, comparison or breakdown.
+            check(node.path("periods").isEmpty() && "none".equals(node.path("compare").asText("none"))
+                    && !node.hasNonNull("split"));
+            timeline = false;
+        }
+        if (timeline) {
             var raw = node.path("time");
             check(raw.isArray() && raw.size() == 2);
             var date = field(fields, raw.get(0));
             String grain = raw.get(1).asText("");
-            check(date.deType() == 1 && GRAINS.contains(grain));
-            dimensions.add(new Dimension(date.id(), grain));
+            check(GRAINS.contains(grain));
+            // A categorical year is not a timestamp. Only an optional axis in a
+            // totals-only proposal can be omitted. Never drop a scope or comparison.
+            if (date.deType() != 1) {
+                check("y".equals(grain) && "d".equals(date.groupType()) && !date.agg() && !date.parameterized()
+                        && Set.of(0, 2).contains(date.deType())
+                        && (!node.has("compare") || "none".equals(node.path("compare").textValue()))
+                        && filters.isEmpty() && node.path("periods").isEmpty() && node.path("groups").isEmpty()
+                        && !node.has("split") && !node.has("explore") && !node.has("inheritScope"));
+                timeline = false;
+            } else dimensions.add(new Dimension(date.id(), grain));
         }
         var groups = new ArrayList<String>();
         for (var token : array(node, "groups", 2)) {
@@ -183,7 +292,7 @@ record CreationAnalysisPlan(Dataset dataset, String alias, Map<String, String> t
         }
         var metrics = new ArrayList<Metric>();
         var seen = new HashSet<String>();
-        for (var raw : array(node, "metrics", 4)) {
+        for (var raw : array(node, "metrics", 12)) {
             // Some providers echo a display label between the ID and the operation.
             // It is never used to select a field or to infer an aggregation.
             check(raw.isArray() && (raw.size() == 2 || raw.size() == 3 && raw.get(1).isTextual()
@@ -201,8 +310,11 @@ record CreationAnalysisPlan(Dataset dataset, String alias, Map<String, String> t
         if (goals.isArray() && goals.size() <= 4) {
             for (var goal : goals) {
                 var field = fields.get(goal.path(0).textValue());
-                if (goal.isArray() && goal.size() == 2 && field != null && seen.contains(field.id())
-                        && VisualizationIntentRouter.quoted(goal.path(1), request)) required.add(field.id());
+                if (!goal.isArray() || goal.size() != 2 || field == null || !seen.contains(field.id())
+                        || !VisualizationIntentRouter.quoted(goal.path(1), request)) continue;
+                var metric = metrics.stream().filter(m -> field.id().equals(m.fieldId())).findFirst().orElseThrow();
+                if (!Set.of("avg", "sum").contains(metric.aggregation()) || !percentage(field, metric)
+                        || rateQuote(field, goal.path(1), request)) required.add(field.id());
             }
         }
         var checked = validator.checkedChart(new Chart("probe", "probe", dimensions.isEmpty() ? "indicator" : "table",
@@ -212,11 +324,25 @@ record CreationAnalysisPlan(Dataset dataset, String alias, Map<String, String> t
                 validator.checkedChart(new Chart("probe", "probe", "indicator", dataset.id(), List.of(),
                         List.of(metric), filters, null, List.of()));
         }
+        // A broad single-period report can mention more KPIs than the probe can
+        // carry. Validate every binding first. Keep the primary and the author's
+        // required measures without increasing the query or the four-metric budget.
+        if (metrics.size() > 4) {
+            var keep = new LinkedHashSet<String>();
+            keep.add(metrics.getFirst().fieldId());
+            keep.addAll(required);
+            check(keep.size() <= 4);
+            for (var metric : metrics) {
+                if (keep.size() == 4) break;
+                keep.add(metric.fieldId());
+            }
+            metrics.removeIf(m -> !keep.contains(m.fieldId()));
+        }
         String comparison = node.path("compare").asText("previous");
         check(Set.of("previous", "yearAgo", "none").contains(comparison));
         var periods = new ArrayList<String>();
         for (var period : array(node, "periods", 2)) {
-            check(period.isTextual() && period.textValue().length() <= 10 && node.hasNonNull("time"));
+            check(period.isTextual() && period.textValue().length() <= 10 && timeline);
             String grain = checked.dimensions().getFirst().dateStyle();
             String normalized = CreationComparison.period(period.textValue(), grain);
             check(CreationComparison.previous(normalized, grain, false) != null);
@@ -234,8 +360,10 @@ record CreationAnalysisPlan(Dataset dataset, String alias, Map<String, String> t
                     && !quote.isBlank() && quote.length() <= 128 && request.contains(quote)) split = group;
         }
         return new CreationAnalysisPlan(dataset, alias, Map.copyOf(tokens), List.copyOf(metrics),
-                node.hasNonNull("time") ? checked.dimensions().getFirst() : null, List.copyOf(groups),
-                checked.filters(), comparison, List.copyOf(periods), split, List.copyOf(alternatives), List.copyOf(required));
+                timeline ? checked.dimensions().getFirst() : null, List.copyOf(groups),
+                checked.filters(), comparison, List.copyOf(periods), split, List.copyOf(alternatives), List.copyOf(required),
+                CreationYear.request(node.path("annual"), fields, request, !timeline && checked.filters().isEmpty()
+                        && groups.isEmpty() && periods.isEmpty()));
     }
 
     // The single-chart path already has an authorized, canonical native binding. Derive
@@ -270,6 +398,28 @@ record CreationAnalysisPlan(Dataset dataset, String alias, Map<String, String> t
                 chart.filters(), time == null ? "none" : "previous", List.of(), null, List.of(), List.of());
     }
 
+    // A rejected exploration fragment can still yield a validated report. One
+    // aggregate read covers its scalar slots without disclosing any row values
+    // to the model. Never merge filters, aggregations or a grouped series.
+    CreationAnalysisPlan reportScalars(Plan page, List<Chart> bound) {
+        if (!groups.isEmpty() || time != null) return this;
+        var fields = new LinkedHashMap<String, Metric>();
+        fields.put(primary().fieldId(), primary());
+        for (var chart : bound) {
+            if (!Set.of("brief", "indicator").contains(chart.type()) || !chart.dimensions().isEmpty()
+                    || chart.limit() != null || !dataset.id().equals(chart.datasetId())
+                    || !sameFilters(filters, chart.filters())
+                    || page.queries().stream().anyMatch(q -> q.targets().contains(chart.key()) && !q.defaults().isEmpty()))
+                continue;
+            for (var metric : chart.metrics()) {
+                if (fields.size() >= AnnualSnapshot.MAX_FIELDS) break;
+                if (tokens.containsKey(metric.fieldId())) fields.putIfAbsent(metric.fieldId(), metric);
+            }
+        }
+        return new CreationAnalysisPlan(dataset, alias, tokens, List.copyOf(fields.values()), time, groups, filters,
+                comparison, periods, split, alternatives, requiredMetrics, annual);
+    }
+
     private static Field field(Map<String, Field> fields, JsonNode token) {
         check(token.isTextual());
         var field = fields.get(token.textValue());
@@ -296,8 +446,21 @@ record CreationAnalysisPlan(Dataset dataset, String alias, Map<String, String> t
         return dataset.fields().stream().filter(f -> f.id().equals(id)).findFirst().orElseThrow();
     }
 
+    static boolean rateQuote(Field field, JsonNode excerpt, String request) {
+        return CreationBrief.measureScope(excerpt, request) && !field.name().contains(excerpt.textValue().strip());
+    }
+
+    boolean percentage(Metric metric) {
+        return percentage(field(metric.fieldId()), metric);
+    }
+
+    private static boolean percentage(Field source, Metric metric) {
+        return "%".equals(metric.unit()) || Boolean.TRUE.equals(source.percentPoints())
+                || AuthoringDisplayUnit.alreadyIn(source.name(), "%", metric.aggregation());
+    }
+
     boolean additive() {
         return "count".equals(primary().aggregation()) || "sum".equals(primary().aggregation())
-                && field(primary().fieldId()).percentPoints() == null;
+                && field(primary().fieldId()).percentPoints() == null && !percentage(primary());
     }
 }

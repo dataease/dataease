@@ -315,6 +315,30 @@ const activeTargetSheetIndex = computed(() => {
 const activeTargetSheet = computed(() => appendRule.sheets[activeTargetSheetIndex.value] || null)
 const sourceSheetByTarget = reactive<Record<string, string>>({})
 
+const resetAppendPreview = () => {
+  // 开始一次新的追加预览时，作废旧文件的预览规则与校验状态；最新预览成功前不允许校验。
+  const requestId = ++appendPreviewRequestId
+  invalidateValidationState()
+  Object.assign(appendRule, {
+    fileKey: '',
+    fileName: '',
+    fileFingerprint: '',
+    sheets: [],
+    mappings: {},
+    dedupChecked: false,
+    dedupKeys: [],
+    incrementalConfirmed: true,
+    notify: true,
+    missingFields: 0,
+    loaded: false
+  })
+  for (const key of Object.keys(sourceSheetByTarget)) delete sourceSheetByTarget[key]
+  tabList.value = []
+  activeTab.value = ''
+  remoteMappingTab.value = 'preview'
+  return requestId
+}
+
 // “无”选项：代表当前目标表放弃追加
 const SKIP_SHEET_VALUE = '__DE_APPEND_SKIP__'
 const targetSheetKey = (sheet: any) => sheet?.targetSheetName || sheet?.sheetName || ''
@@ -874,6 +898,10 @@ const loadData = () => {
         resolve(false)
         return
       }
+      if (isEdit.value && !isReplaceMode.value) {
+        // 新加载开始时先作废旧文件的追加规则，避免后续预览失败时仍沿用旧 fileKey 校验。
+        resetAppendPreview()
+      }
       const request = JSON.parse(JSON.stringify(form.value.configuration))
       request.userName = Base64.encode(request.userName)
       request.passwd = Base64.encode(request.passwd)
@@ -978,8 +1006,7 @@ const uploadSuccess = response => {
 
 const loadAppendPreview = async response => {
   if (!response?.data?.path) return
-  const requestId = ++appendPreviewRequestId
-  invalidateValidationState()
+  const requestId = resetAppendPreview()
   const fileKey = response.data.path
   const fileName =
     response.data?.sheets?.[0]?.fileName ||
@@ -1014,44 +1041,55 @@ const loadAppendPreview = async response => {
     fileName: fileName || undefined,
     confirmedMappings,
     confirmedSheets
-  }).then(pr => {
-    // 预览响应返回时，如果已经不是最新一次加载，则整份丢弃，避免旧响应覆盖新结果。
-    if (requestId !== appendPreviewRequestId) return
-    if (pr?.code !== 0) return
-    const sheetList = pr.data?.sheets || []
-    const mappings: Record<string, Record<string, string>> = {}
-    let missing = 0
-    for (const sheet of sheetList) {
-      const key = targetSheetKey(sheet)
-      mappings[key] = {}
-      for (const m of sheet.mappings || []) {
-        mappings[key][m.targetField] = m.sourceColumn
-      }
-      missing += (sheet.missingFields || []).length
-    }
-    // 文件标识、文件名、指纹、Sheet 与映射一次性原子切换，避免交叉拼接。
-    Object.assign(appendRule, {
-      fileKey,
-      fileName,
-      fileFingerprint: pr.data?.fileFingerprint || '',
-      sheets: sheetList,
-      mappings,
-      missingFields: missing,
-      dedupChecked: false,
-      dedupKeys: sheetList[0]?.primaryKeys?.length ? [...sheetList[0].primaryKeys] : [],
-      loaded: true
-    })
-    for (const key of Object.keys(sourceSheetByTarget)) delete sourceSheetByTarget[key]
-    for (const sheet of sheetList) {
-      sourceSheetByTarget[targetSheetKey(sheet)] = sheet.sheetName || ''
-    }
-    const targetTabs = sheetList.map(sheet => ({
-      value: targetSheetKey(sheet),
-      label: targetSheetKey(sheet)
-    }))
-    tabList.value = targetTabs
-    if (targetTabs.length) activeTab.value = targetTabs[0].value
   })
+    .then(pr => {
+      // 预览响应返回时，如果已经不是最新一次加载，则整份丢弃，避免旧响应覆盖新结果。
+      if (requestId !== appendPreviewRequestId) return
+      if (pr?.code !== 0) {
+        // 最新一次预览业务失败：保持清理后的空状态，不允许沿用旧文件校验。
+        resetAppendPreview()
+        return
+      }
+      const sheetList = pr.data?.sheets || []
+      const mappings: Record<string, Record<string, string>> = {}
+      let missing = 0
+      for (const sheet of sheetList) {
+        const key = targetSheetKey(sheet)
+        mappings[key] = {}
+        for (const m of sheet.mappings || []) {
+          mappings[key][m.targetField] = m.sourceColumn
+        }
+        missing += (sheet.missingFields || []).length
+      }
+      // 文件标识、文件名、指纹、Sheet 与映射一次性原子切换，避免交叉拼接。
+      Object.assign(appendRule, {
+        fileKey,
+        fileName,
+        fileFingerprint: pr.data?.fileFingerprint || '',
+        sheets: sheetList,
+        mappings,
+        missingFields: missing,
+        dedupChecked: false,
+        dedupKeys: sheetList[0]?.primaryKeys?.length ? [...sheetList[0].primaryKeys] : [],
+        loaded: true
+      })
+      for (const key of Object.keys(sourceSheetByTarget)) delete sourceSheetByTarget[key]
+      for (const sheet of sheetList) {
+        sourceSheetByTarget[targetSheetKey(sheet)] = sheet.sheetName || ''
+      }
+      const targetTabs = sheetList.map(sheet => ({
+        value: targetSheetKey(sheet),
+        label: targetSheetKey(sheet)
+      }))
+      tabList.value = targetTabs
+      if (targetTabs.length) activeTab.value = targetTabs[0].value
+    })
+    .catch(() => {
+      // 最新一次预览失败或超时：保持 appendRule 已作废（fileKey 为空、loaded=false），
+      // 后续 validateRemoteExcel 会重新触发加载，而不是沿用旧文件校验。
+      if (requestId !== appendPreviewRequestId) return
+      resetAppendPreview()
+    })
 }
 
 const recomputeMissingFields = () => {

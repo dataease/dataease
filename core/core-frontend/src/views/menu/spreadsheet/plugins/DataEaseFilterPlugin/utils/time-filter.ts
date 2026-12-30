@@ -363,3 +363,11 @@ export const normalizeTimeQueryValue = (
     dayjs(String(value)).endOf(unit).millisecond(0).valueOf()
   ]
 }
+
+// 月初至昨天、年初至上月末在周期首日或首月没有可用区间，不能交换两端或去掉条件。
+export const isInvalidTimeRange = (condition: SpreadsheetFilterCondition, value: unknown) => {
+  const range = normalizeTimeQueryValue(condition, value)
+  if (!Array.isArray(range) || range.length !== 2) return true
+  const [start, end] = range
+  return !Number.isFinite(start) || !Number.isFinite(end) || start > end
+}

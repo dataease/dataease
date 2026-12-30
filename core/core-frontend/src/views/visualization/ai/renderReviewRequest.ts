@@ -2,6 +2,7 @@ import { useI18n } from '@/hooks/web/useI18n'
 import { isEqual } from 'lodash-es'
 import type {
   AuthoringProof,
+  PageGoal,
   DesignAnchor,
   DesignReview,
   AuthoringRenderBox,
@@ -14,6 +15,7 @@ import type {
 } from '@/views/common/ai-visualization/useVisualizationConversation'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
 import { describeComponents } from './editorAuthoring'
+import { detailTarget } from './reportMeasurements'
 import { advance, type AuthoringProgress } from './authoringProgress'
 import type { ReviewGrid } from './renderComposition'
 import type { CapturePreview } from './nativePreviewScene'
@@ -25,6 +27,7 @@ export interface PageReview<T extends NativeCanvasSnapshot> {
   base: T
   boxes: AuthoringRenderBox[]
   context: VisualizationContext
+  goal?: PageGoal
   input: string
   conversation: Conversation
   current: () => boolean
@@ -46,19 +49,21 @@ export interface PageReview<T extends NativeCanvasSnapshot> {
 export interface ReviewFrame {
   original: boolean
   image: ReviewPixels
+  detailId?: string
   previewId: string
 }
 
 export async function prepareImage<T extends NativeCanvasSnapshot>(
   task: PageReview<T>,
-  saved?: ReviewFrame
+  saved?: ReviewFrame,
+  focus?: string
 ): Promise<ReviewFrame | undefined> {
   const { capture, current, proof, signal, progress } = task
   if (!proof || !signal || !capture || signal.aborted || !current()) return
   const controller = new AbortController()
   const cancel = () => controller.abort()
   signal.addEventListener('abort', cancel, { once: true })
-  let timer = window.setTimeout(cancel, 8000)
+  let timer: number | undefined
   const live = () => !controller.signal.aborted && current()
   try {
     if (!saved) advance(progress, 'vision')
@@ -74,13 +79,13 @@ export async function prepareImage<T extends NativeCanvasSnapshot>(
     }
     const original = access.original === true
     if (saved && saved.original !== original) return
-    if (original) {
-      // Leave room for rasterization and upload within the 30-second, single-use ticket.
-      window.clearTimeout(timer)
-      timer = window.setTimeout(cancel, 25000)
-    }
+    // The server has just issued a 30-second single-use ticket. Time
+    // spent verifying the model does not consume the capture window.
+    timer = window.setTimeout(cancel, 25000)
     if (!saved) advance(progress, original ? 'captureOriginal' : 'mask')
-    const image = saved?.image ?? (await capture(original, controller.signal))
+    let detailId: string | undefined
+    if (original) detailId = saved?.detailId ?? focus ?? detailTarget(task.boxes)
+    const image = saved?.image ?? (await capture(original, controller.signal, detailId))
     if (!live() || !image) return
     const receipt = await requestVisualizationReview(proof, controller.signal, {
       ...image,
@@ -89,7 +94,12 @@ export async function prepareImage<T extends NativeCanvasSnapshot>(
     })
     if (live() && receipt.status === 'READY' && receipt.previewId) {
       progress.visionStatus = 'verified'
-      return { image, original, previewId: receipt.previewId }
+      return {
+        image,
+        original,
+        previewId: receipt.previewId,
+        detailId: image.detail ? detailId : undefined
+      }
     }
   } catch {
     // Older servers, denied access, capture failures and timeouts leave text review available.
@@ -104,7 +114,12 @@ export async function prepareImage<T extends NativeCanvasSnapshot>(
 export async function askReviewer<T extends NativeCanvasSnapshot>(
   task: PageReview<T>,
   options: AuthoringRenderOption[],
-  visual?: { previewId: string; designer: DesignReview; boxes?: AuthoringRenderBox[] }
+  visual?: {
+    previewId: string
+    designer: DesignReview
+    boxes?: AuthoringRenderBox[]
+    detailId?: string
+  }
 ) {
   const { base, boxes, context, current, conversation, progress } = task
   const previewId = visual?.previewId
@@ -113,6 +128,7 @@ export async function askReviewer<T extends NativeCanvasSnapshot>(
   const components = describeComponents(base.componentData, base.canvasViewInfo)
   const ctx: VisualizationContext = {
     action: 'check',
+    creative: task.goal || context.creative ? { ...context.creative, goal: task.goal } : undefined,
     canvasType: context.canvasType,
     resourceId: context.resourceId,
     draftRevision: context.draftRevision,
@@ -130,7 +146,11 @@ export async function askReviewer<T extends NativeCanvasSnapshot>(
       modelFirst: true,
       render: {
         boxes: visual
-          ? visualBoxes
+          ? visualBoxes.map(box =>
+              box.id === visual.detailId
+                ? { ...box, metrics: { ...box.metrics, detailView: 1 } }
+                : box
+            )
           : boxes.map(box => {
               const metrics = { ...box.metrics }
               // Only a presentation flag is needed. Do not disclose label counts in text mode.

@@ -32,11 +32,15 @@ const normalizeValues = (
   preserveNumbers = false
 ): (string | number)[] => {
   const values = Array.isArray(value) ? value : [value]
-  return values.flatMap(item => {
+  return values.flatMap<string | number>(item => {
     if (item === undefined || item === null || item === '') return []
     if (!['string', 'number', 'boolean'].includes(typeof item)) throw invalidParam(name)
-    if (typeof item === 'number' && !Number.isFinite(item)) throw invalidParam(name)
-    return [preserveNumbers && typeof item === 'number' ? item : String(item)]
+    if (typeof item === 'number') {
+      if (!Number.isFinite(item)) throw invalidParam(name)
+      // 超出安全范围的数字不能先转成字符串，否则 LONG 校验无法识别已丢失的精度。
+      if (preserveNumbers || Math.abs(item) > Number.MAX_SAFE_INTEGER) return [item]
+    }
+    return [String(item)]
   })
 }
 

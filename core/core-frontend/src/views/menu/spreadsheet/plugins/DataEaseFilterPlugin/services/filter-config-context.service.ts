@@ -13,6 +13,7 @@ import { DetailTableInstanceService } from '../../DataEaseDetailTablePlugin/serv
 import type { DetailTableConfig } from '../../DataEaseDetailTablePlugin/types'
 import { PivotTableInstanceService } from '../../DataEasePivotTablePlugin/services/pivot-table-instance.service'
 import type { PivotTableConfig } from '../../DataEasePivotTablePlugin/types'
+import { loadSpreadsheetSqlParameters } from '../utils/sql-parameters'
 import type {
   SpreadsheetFilterAvailableField,
   SpreadsheetFilterAvailablePlugin,
@@ -67,12 +68,23 @@ export class FilterConfigContextService extends Disposable {
       }
     }
 
-    return Promise.all([
+    const plugins = await Promise.all([
       ...detailPlugins.map(plugin =>
         this._buildAvailablePlugin(unitId, plugin, 'detail', datasetMap)
       ),
       ...pivotPlugins.map(plugin => this._buildAvailablePlugin(unitId, plugin, 'pivot', datasetMap))
     ])
+    // 参数属于数据集的 SQL 表，按数据集批量获取，不使用实例字段副本。
+    try {
+      const parameters = await loadSpreadsheetSqlParameters([...datasetMap.keys()])
+      for (const plugin of plugins) {
+        const fields = parameters.get(String(plugin.datasetId))
+        if (fields) plugin.fields.push(...fields)
+      }
+    } catch {
+      // 参数加载失败仍允许配置普通字段，已有参数绑定保留并在保存时校验。
+    }
+    return plugins
   }
 
   private _getDetailTableInstanceService(): DetailTableInstanceService | undefined {

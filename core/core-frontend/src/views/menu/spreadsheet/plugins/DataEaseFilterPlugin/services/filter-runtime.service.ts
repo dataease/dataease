@@ -1,6 +1,8 @@
 import type {
   SpreadsheetFilterConfig,
   SpreadsheetFilterCondition,
+  SpreadsheetFilterLinkedField,
+  SpreadsheetFilterTextSearchValue,
   SpreadsheetQueryFilterItem
 } from '../../../types/plugin'
 import { FilterInstanceService } from './filter-instance.service'
@@ -10,8 +12,37 @@ import {
   buildSpreadsheetTreeFilter
 } from '../utils/filter-tree-builder'
 import { normalizeTimeQueryValue } from '../utils/time-filter'
+import { isSpreadsheetFilterSelectType } from '../utils/filter-condition-rules'
+import {
+  getSpreadsheetFilterValidationIssue,
+  getSpreadsheetFilterValidationMessage
+} from '../utils/filter-values'
 
 type QueryValueMap = Record<string, unknown>
+
+export class SpreadsheetFilterValidationError extends Error {}
+
+const buildSqlParameterFilter = (
+  condition: SpreadsheetFilterCondition,
+  field: SpreadsheetFilterLinkedField,
+  values: string[]
+): SpreadsheetQueryFilterItem => {
+  const id = String(field.fieldId)
+  const deType = Number(field.deType)
+  const multiple = isSpreadsheetFilterSelectType(condition.displayType) && condition.multiple
+  // 时间控件和普通字段共用起止时间，SQL 参数每个变量只取绑定的那一端。
+  const valueIndex = field.rangeEnd ? 1 : 0
+  const value = multiple ? values : [values[valueIndex]]
+  return {
+    filterId: condition.id,
+    fieldId: id,
+    operator: multiple ? 'in' : 'eq',
+    value,
+    parameters: [{ id, deType, type: field.parameterType || [] }],
+    timeZone: deType === 1 ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined,
+    isTree: false
+  }
+}
 
 export class SpreadsheetFilterRuntimeService {
   private readonly _valuesByUnitId = new Map<string, QueryValueMap>()
@@ -87,6 +118,10 @@ export class SpreadsheetFilterRuntimeService {
       return []
     }
     const values = this._valuesByUnitId.get(unitId) || {}
+    // 首次取数和导出也经过这里。先校验当前区域，避免必填空值被当作可省略的条件。
+    const issue = getSpreadsheetFilterValidationIssue(config, values, pluginId)
+    if (issue)
+      throw new SpreadsheetFilterValidationError(getSpreadsheetFilterValidationMessage(issue))
     return config.conditions.flatMap(condition =>
       this._buildConditionItems(condition, pluginId, values[condition.id])
     )
@@ -129,7 +164,14 @@ export class SpreadsheetFilterRuntimeService {
     }
 
     if (condition.displayType === 'textSearch') {
-      return linkedFields.flatMap(field => {
+      return linkedFields.flatMap<SpreadsheetQueryFilterItem>(field => {
+        if (field.groupType === 'p') {
+          // 参数只接收输入值，匹配方式由数据集 SQL 指定；普通字段继续构建条件树。
+          const text = rawValue as Partial<SpreadsheetFilterTextSearchValue>
+          const value = String(text.clauses?.[0]?.value ?? '')
+          if (!value.trim()) return []
+          return [buildSqlParameterFilter(condition, field, [value])]
+        }
         const customFilter = buildSpreadsheetTextSearchFilter(condition, field, rawValue)
         if (!customFilter) return []
         return [
@@ -153,26 +195,20 @@ export class SpreadsheetFilterRuntimeService {
     if (!values.length) {
       return []
     }
-    const operator = this._getOperator(condition)
-
-    return linkedFields.map(field => ({
-      filterId: condition.id,
-      fieldId: String(field.fieldId),
-      operator,
-      value: values,
-      parameters: [],
-      isTree: false
-    }))
-  }
-
-  private _getOperator(condition: SpreadsheetFilterCondition): string {
-    if (condition.displayType === 'textSearch') {
-      return 'like'
-    }
-    if (['numberRange', 'time', 'timeRange'].includes(condition.displayType)) {
-      return 'between'
-    }
-    return 'in'
+    const between = ['numberRange', 'time', 'timeRange'].includes(condition.displayType)
+    return linkedFields.map(field => {
+      if (field.groupType === 'p') {
+        return buildSqlParameterFilter(condition, field, values)
+      }
+      return {
+        filterId: condition.id,
+        fieldId: String(field.fieldId),
+        operator: between ? 'between' : 'in',
+        value: values,
+        parameters: [],
+        isTree: false
+      }
+    })
   }
 
   private _isEmptyValue(value: unknown): boolean {

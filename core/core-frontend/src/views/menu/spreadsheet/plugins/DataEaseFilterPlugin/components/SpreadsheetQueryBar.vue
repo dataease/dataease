@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { Delete, Edit, Plus, Setting } from '@element-plus/icons-vue'
 import type { Options } from '@popperjs/core'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue'
 import { ElConfigProvider, ElMessage } from 'element-plus-secondary'
 import { debounce, isEqual } from 'lodash-es'
 import { useLocaleStoreWithOut } from '@/store/modules/locale'
+import { presentError } from '@/config/axios/errorPresenter'
+import { getFilterOptionKey, type SpreadsheetFilterOptions } from '../utils/filter-options'
 import type {
   SpreadsheetFilterCondition,
   SpreadsheetFilterConfig
@@ -31,16 +33,23 @@ import {
   getSpreadsheetFilterEmptyValue,
   getSpreadsheetFilterSelectedValues,
   getSpreadsheetFilterValidationIssue,
-  resolveSpreadsheetFilterValues
+  getSpreadsheetFilterValidationMessage,
+  resolveSpreadsheetFilterValues,
+  usesSpreadsheetFilterFirstItem,
+  type SpreadsheetFilterValueMap
 } from '../utils/filter-values'
 
-const props = withDefaults(defineProps<{
-  mode?: SpreadsheetMode
-  isInitialValuesPending?: () => boolean
-  onInitialValuesReady?: (values: Record<string, unknown>) => void
-}>(), {
-  mode: 'edit'
-})
+const props = withDefaults(
+  defineProps<{
+    mode?: SpreadsheetMode
+    getAppliedValues?: () => SpreadsheetFilterValueMap
+    isInitialValuesPending?: () => boolean
+    onInitialValuesReady?: (values: SpreadsheetFilterValueMap) => void
+  }>(),
+  {
+    mode: 'edit'
+  }
+)
 
 const localeStore = useLocaleStoreWithOut()
 const elLocale = computed(() => localeStore.getCurrentLocale.elLocale)
@@ -52,7 +61,9 @@ const configDialogPayload = ref<SpreadsheetFilterConfigDialogPayload>()
 const configDialogKey = ref(0)
 const conditionValues = ref<Record<string, unknown>>({})
 const lastAutoQuerySignature = ref('')
-const pendingOptionConditionIds = new Set<string>()
+const pendingOptionConditionIds = reactive(new Set<string>())
+const resetOptions = shallowRef(new Map<string, SpreadsheetFilterOptions>())
+let resetSequence = 0
 const isPreview = computed(() => props.mode === 'preview')
 const popperAppendTo = ref('body')
 
@@ -241,9 +252,7 @@ const handleVisibleChange = (nextVisible: boolean) => {
 }
 
 const handleConfigChange = (nextConfig: SpreadsheetFilterConfig) => {
-  config.value = nextConfig
   syncConditionValues(nextConfig)
-  beginValuesInitialization(nextConfig)
 }
 
 const closeConfigDialog = () => {
@@ -254,9 +263,12 @@ const clearConfigDialog = () => {
   configDialogPayload.value = undefined
 }
 
-const saveConfigDialog = (nextConfig: SpreadsheetFilterConfig) => {
-  if (isPreview.value) return
-  dispatchSpreadsheetFilterSaveConfig({ config: nextConfig })
+const saveConfigDialog = (
+  nextConfig: SpreadsheetFilterConfig,
+  values: SpreadsheetFilterValueMap
+) => {
+  if (isPreview.value || !configDialogVisible.value) return
+  dispatchSpreadsheetFilterSaveConfig({ config: nextConfig, values })
   closeConfigDialog()
 }
 
@@ -320,34 +332,54 @@ const disable = () => {
   dispatchSpreadsheetFilterDisable()
 }
 
-const syncConditionValues = (nextConfig?: SpreadsheetFilterConfig) => {
+const syncConditionValues = (
+  nextConfig?: SpreadsheetFilterConfig,
+  appliedValues?: SpreadsheetFilterValueMap
+) => {
+  resetSequence++
   debouncedAutoQuery.cancel()
-  conditionValues.value = getSpreadsheetFilterSelectedValues(nextConfig)
+  resetOptions.value = new Map()
   lastAutoQuerySignature.value = ''
-}
 
-const beginValuesInitialization = (nextConfig?: SpreadsheetFilterConfig) => {
-  if (!nextConfig || !props.isInitialValuesPending?.()) {
-    return
-  }
-  pendingOptionConditionIds.clear()
-  nextConfig.conditions.forEach(condition => {
-    if (
-      nextConfig.visible &&
-      condition.visible &&
-      condition.defaultValueEnabled &&
-      condition.defaultValueFirstItem &&
-      ['textSelect', 'numberSelect', 'treeSelect'].includes(condition.displayType)
-    ) {
-      pendingOptionConditionIds.add(condition.id)
+  const initializing = nextConfig?.visible && props.isInitialValuesPending?.()
+  const readyKeys = new Map<string, string>()
+  // 初始候选尚未全部返回时，未变更来源的已完成控件不会再次触发 options-ready。
+  if (initializing && pendingOptionConditionIds.size) {
+    for (const condition of visibleConditions.value) {
+      if (
+        usesSpreadsheetFilterFirstItem(condition) &&
+        !pendingOptionConditionIds.has(condition.id)
+      ) {
+        readyKeys.set(condition.id, getFilterOptionKey(condition))
+      }
     }
-  })
+  }
+  const values = { ...getSpreadsheetFilterSelectedValues(nextConfig), ...appliedValues }
+  config.value = nextConfig
+  pendingOptionConditionIds.clear()
+  if (initializing) {
+    for (const condition of visibleConditions.value) {
+      if (!usesSpreadsheetFilterFirstItem(condition)) continue
+      if (readyKeys.get(condition.id) === getFilterOptionKey(condition)) {
+        values[condition.id] = conditionValues.value[condition.id]
+      } else {
+        pendingOptionConditionIds.add(condition.id)
+      }
+    }
+  }
+  conditionValues.value = values
+  // 最后一个等待中的条件被删除时，没有后续回调来释放首查和导出。
+  if (initializing && !pendingOptionConditionIds.size) {
+    props.onInitialValuesReady?.({ ...values })
+  }
 }
 
-const completeConditionOptions = (conditionId: string) => {
+const completeConditionOptions = (conditionId: string, firstValue: unknown) => {
+  // 仅首次等待的条件接收首项。替换数据集或回滚后的异步响应只刷新候选项。
   if (!pendingOptionConditionIds.delete(conditionId)) {
     return
   }
+  conditionValues.value[conditionId] = firstValue
   if (pendingOptionConditionIds.size) {
     return
   }
@@ -360,16 +392,12 @@ const getQuerySignature = () => JSON.stringify(
 )
 
 const query = (silent = false, deduplicate = false) => {
+  if (pendingOptionConditionIds.size) return false
+  resetSequence++
   const issue = getSpreadsheetFilterValidationIssue(config.value, conditionValues.value)
   if (issue) {
     if (!silent) {
-      if (issue.type === 'invalid-number-range') {
-        ElMessage.error(`查询条件“${issue.condition.name}”的最小值不能大于最大值`)
-      } else if (issue.type === 'incomplete-range' || issue.type === 'incomplete-text') {
-        ElMessage.warning(`查询条件“${issue.condition.name}”未填写完整`)
-      } else {
-        ElMessage.warning(`查询条件“${issue.condition.name}”不能为空`)
-      }
+      ElMessage.warning(getSpreadsheetFilterValidationMessage(issue))
     }
     return false
   }
@@ -397,6 +425,7 @@ const updateConditionValue = (condition: SpreadsheetFilterCondition, value: unkn
   if (isEqual(conditionValues.value[condition.id], value)) {
     return
   }
+  resetSequence++
   conditionValues.value[condition.id] = value
   if (!pendingOptionConditionIds.size && condition.displayType !== 'textSearch') {
     debouncedAutoQuery()
@@ -409,6 +438,7 @@ const commitConditionValue = () => {
 }
 
 const clear = () => {
+  resetSequence++
   const nextValues: Record<string, unknown> = {}
   visibleConditions.value.forEach(condition => {
     nextValues[condition.id] = getSpreadsheetFilterEmptyValue(condition)
@@ -423,8 +453,27 @@ const clear = () => {
 }
 
 const reset = async () => {
-  if (!config.value) return
-  conditionValues.value = await resolveSpreadsheetFilterValues(config.value, {}, false)
+  const current = config.value
+  if (!current) return
+  debouncedAutoQuery.cancel()
+  // 重置也会异步读取首项，期间新选择、清空或配置变化应使旧请求失效。
+  const sequence = ++resetSequence
+  try {
+    const options = new Map<string, SpreadsheetFilterOptions>()
+    const values = await resolveSpreadsheetFilterValues(current, {}, false, options)
+    if (sequence !== resetSequence) return
+    const issue = getSpreadsheetFilterValidationIssue(current, values)
+    if (issue) {
+      ElMessage.warning(getSpreadsheetFilterValidationMessage(issue))
+      return
+    }
+    // 所有条件校验通过后再一起更新，过期或失败的重置不能修改候选列表。
+    resetOptions.value = options
+    conditionValues.value = values
+  } catch (error) {
+    if (sequence === resetSequence) presentError(error)
+    return
+  }
   if (autoQueryEnabled.value) {
     query()
   }
@@ -434,14 +483,14 @@ onMounted(() => {
   syncPopperAppendTo()
   document.addEventListener('fullscreenchange', syncPopperAppendTo)
   visible.value = getSpreadsheetFilterVisible()
-  config.value = getSpreadsheetFilterConfig()
-  syncConditionValues(config.value)
-  beginValuesInitialization(config.value)
+  // 配置快照可能早于首项加载完成，重新挂载时优先展示已执行的查询值。
+  syncConditionValues(getSpreadsheetFilterConfig(), props.getAppliedValues?.())
   onSpreadsheetFilterVisibleChange(handleVisibleChange)
   onSpreadsheetFilterConfigChange(handleConfigChange)
 })
 
 onBeforeUnmount(() => {
+  resetSequence++
   debouncedAutoQuery.cancel()
   document.removeEventListener('fullscreenchange', syncPopperAppendTo)
   offSpreadsheetFilterVisibleChange(handleVisibleChange)
@@ -506,12 +555,14 @@ onBeforeUnmount(() => {
               <SpreadsheetFilterRenderer
                 :model-value="conditionValues[condition.id]"
                 :condition="condition"
+                :reset-options="resetOptions.get(condition.id)"
+                :disabled="pendingOptionConditionIds.has(condition.id)"
                 :popper-append-to="popperAppendTo"
                 :popper-options="controlPopperOptions"
                 class="spreadsheet-query-bar__control"
                 @update:model-value="value => updateConditionValue(condition, value)"
                 @commit="commitConditionValue"
-                @options-ready="completeConditionOptions(condition.id)"
+                @options-ready="value => completeConditionOptions(condition.id, value)"
               />
               <div
                 v-if="!isPreview"
@@ -539,6 +590,7 @@ onBeforeUnmount(() => {
       <div v-if="visibleConditions.length" class="spreadsheet-query-bar__query-actions">
         <el-button
           v-if="buttonList.includes('clear')"
+          :disabled="pendingOptionConditionIds.size > 0"
           class="spreadsheet-query-bar__query is-secondary"
           :style="secondaryButtonStyle"
           @click="clear"
@@ -547,6 +599,7 @@ onBeforeUnmount(() => {
         </el-button>
         <el-button
           v-if="buttonList.includes('reset')"
+          :disabled="pendingOptionConditionIds.size > 0"
           class="spreadsheet-query-bar__query is-secondary"
           :style="secondaryButtonStyle"
           @click="reset"
@@ -555,6 +608,7 @@ onBeforeUnmount(() => {
         </el-button>
         <el-button
           v-if="buttonList.includes('sure')"
+          :disabled="pendingOptionConditionIds.size > 0"
           class="spreadsheet-query-bar__query is-primary"
           type="primary"
           :style="primaryButtonStyle"

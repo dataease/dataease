@@ -80,6 +80,10 @@ export function creationLayout(
     tiles.push({
       key: chart.key,
       type: chart.type,
+      tableColumns:
+        chart.type === 'table' || chart.type === 'detail'
+          ? (chart.dimensions?.length ?? 0) + (chart.metrics?.length ?? 0)
+          : undefined,
       weight: slot.weight,
       focus: slot.focus,
       anchor: slot.anchor,

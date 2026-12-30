@@ -83,6 +83,7 @@ function done() {
   popover.value?.hide()
   emit('done')
 }
+defineExpose({ open: () => trigger.value?.click() })
 </script>
 
 <template>

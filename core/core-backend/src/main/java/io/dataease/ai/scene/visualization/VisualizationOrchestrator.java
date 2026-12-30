@@ -17,8 +17,9 @@ import java.util.Set;
  * conversation lock. Scheduling, identity, cancellation and native reads belong to the runtime.
  */
 public final class VisualizationOrchestrator {
+    private static final Set<String> RESPONSE_LIMITS = Set.of("response_limit", "output_limit", "response_truncated");
     private static final Set<String> OPTIONAL_FAILURES = Set.of(
-            "response_invalid", "response_empty", "response_incomplete", "response_truncated", "output_limit",
+            "response_invalid", "response_empty", "response_incomplete",
             "timeout", "execution_timeout", "model_idle_timeout", "provider_request_timeout", "provider_gateway_timeout",
             "connection_failed", "provider_rate_limit", "provider_unavailable", "upstream_failed");
     private static final Set<String> LAYOUT_LIMITS = Set.of("step_limit", "concurrency", "input_limit", "unsupported");
@@ -27,12 +28,20 @@ public final class VisualizationOrchestrator {
     private boolean requestedSupplement;
     private boolean recovered;
     private int proposals;
+    private boolean requestedDataReview;
+    private boolean requestedSectionReview;
 
     public static String stage(Open open, boolean correcting) {
         if (correcting) return "repair";
         if (open.checkLayout() != null && open.checkLayout().render() != null) return "visualReview";
         if (open.route() != null && open.route().specialist() != null) return open.route().specialist();
         return open.action();
+    }
+
+    // JSON mode on some providers requires the literal format in a message.
+    // Keep this in the trusted instruction, independent of user or field text.
+    public static String jsonInstruction(String instruction) {
+        return instruction.contains("JSON") ? instruction : instruction + "\n只返回一个 JSON 对象。";
     }
 
     public record Budget(long deadline, int remainingRequests, int inputLimit) {
@@ -48,7 +57,11 @@ public final class VisualizationOrchestrator {
         private boolean fits(int requests, String instruction, String input) {
             return remainingRequests >= requests
                     && deadline - System.currentTimeMillis() >= 8000
-                    && (inputLimit <= 0 || instruction.length() + input.length() <= inputLimit);
+                    && fitsPrompt(instruction, input);
+        }
+
+        public boolean fitsPrompt(String instruction, String input) {
+            return inputLimit <= 0 || jsonInstruction(instruction).length() + input.length() <= inputLimit;
         }
 
         // Do not cut off a useful plan at a fixed 12 s on slower deployments. Reserve time for
@@ -62,46 +75,72 @@ public final class VisualizationOrchestrator {
     }
 
     public static boolean optionalAnalysisFailure(Throwable failure) {
-        return failure instanceof AiErrors.Failure && OPTIONAL_FAILURES.contains(AiErrors.taskCode(failure));
+        if (!(failure instanceof AiErrors.Failure)) return false;
+        String code = AiErrors.taskCode(failure);
+        // An unsupported optional parameter may be skipped. Authentication,
+        // authorization and unclassified rejections must still stop the task.
+        return optionalFailure(code) || "provider_unsupported".equals(AiErrors.conversationCode(code, failure));
+    }
+
+    private static boolean optionalFailure(String code) {
+        return OPTIONAL_FAILURES.contains(code) || RESPONSE_LIMITS.contains(code);
     }
 
     public static boolean canUseNativeLayout(String code) {
-        return code != null && (OPTIONAL_FAILURES.contains(code) || LAYOUT_LIMITS.contains(code));
+        return code != null && (optionalFailure(code) || LAYOUT_LIMITS.contains(code));
     }
 
     public void observed(AiVisualizationScene.Analysis value) { analysis = value; }
+
+    public void supplemented(AiVisualizationScene.Analysis supplement) {
+        if (supplement != null) analysis = analysis == null ? supplement : analysis.withEvidence(supplement);
+    }
+
+    public void confirmReportScope(String content, String question) {
+        if (analysis != null) analysis = analysis.withReportScope(content, question);
+    }
+
+    public String completeBindings(String reply) {
+        return analysis == null ? reply : analysis.completeReport(reply);
+    }
+
+    public ScreenSectionReview sectionReview(String content, String question) {
+        if (analysis == null || requestedSectionReview || requestedDataReview || proposals != 0) return null;
+        var review = analysis.sectionReview(content, question);
+        if (review != null) requestedSectionReview = true;
+        return review;
+    }
 
     public Prompt content(Prompt prompt, int limit) {
         requestedSupplement = false;
         if (analysis == null) return prompt;
         var messages = new ArrayList<>(prompt.getInstructions());
         if (messages.getFirst() instanceof SystemMessage system) {
-            String selected = analysis.contentInstruction(system.getText());
+            String selected = jsonInstruction(analysis.contentInstruction(system.getText()));
             if (!selected.equals(system.getText())) messages.set(0, new SystemMessage(selected));
         }
         var recovery = analysis.recoveryInstruction();
         if (recovery != null) {
             if (recovered || !(messages.getFirst() instanceof SystemMessage system)) return prompt;
             messages.set(0, new SystemMessage(system.getText() + "\n\n" + recovery));
-        } else {
-            messages.set(messages.size() - 1, new UserMessage(analysis.enrich(messages.getLast().getText())));
         }
+        messages.set(messages.size() - 1, new UserMessage(analysis.enrich(messages.getLast().getText())));
         if (limit > 0 && messages.stream().mapToInt(m -> m.getText().length()).sum() > limit) return prompt;
         requestedSupplement = recovery != null;
         return new Prompt(messages, prompt.getOptions());
     }
 
-    // Only the first buffered report plan can be retried here. Never replay a partial
+    // Only the first buffered page plan can be retried here. Never replay a partial
     // reply, perform another exploration or substitute a different set of datasets.
-    public Prompt compactReport(Prompt accepted, Throwable failure, Budget budget) {
+    public Prompt compactContent(Prompt accepted, Throwable failure, Budget budget) {
         if (analysis == null || !(failure instanceof AiErrors.Failure known)
-                || !Set.of("response_limit", "output_limit", "response_truncated").contains(known.safeCode())
+                || !RESPONSE_LIMITS.contains(known.safeCode())
                 || budget.remainingRequests() < 1 || budget.deadline() <= System.currentTimeMillis()) return null;
         var messages = new ArrayList<>(accepted.getInstructions());
         if (!(messages.getFirst() instanceof SystemMessage system)) return null;
-        String compact = analysis.compactReportInstruction(system.getText());
+        String compact = analysis.compactContentInstruction(system.getText());
         if (compact == null || compact.length() >= system.getText().length()) return null;
-        messages.set(0, new SystemMessage(compact));
+        messages.set(0, new SystemMessage(jsonInstruction(compact)));
         return new Prompt(messages, accepted.getOptions());
     }
 
@@ -119,21 +158,30 @@ public final class VisualizationOrchestrator {
 
     // The caller has already decoded and authorized the entire proposal, including a patch.
     // A transport retry is not a new proposal. A repaired proposal must still answer the question.
+    public Result refine(AiVisualizationScene scene, Context context, Result result, String content) {
+        return proposals > 0 ? scene.compactRevision(context, result, content) : result;
+    }
+
     public AiVisualizationScene.BindingCheck validate(AiVisualizationScene scene, Context context, Result result, String content) {
-        scene.checkProposal(context, result, content, ++proposals);
-        if (analysis != null) analysis.review(result.visualization());
+        scene.checkProposal(context, result, content, ++proposals, analysis);
+        if (analysis != null) analysis.beforeDataReview(result.visualization(), proposals == 1);
         return scene.checkBindings(context, result.visualization(), content, analysis);
     }
 
     public Step next(AiVisualizationScene scene, Context context, String question, String content,
                      Result result, boolean reviewed) {
+        if (result.visualization() != null && result.visualization().guidance() != null) return new Ready(result);
         if (!reviewed) {
             if (proposals == 1) {
-                var intent = VisualizationIntentReview.prepare(question, result);
+                var intent = VisualizationIntentReview.prepare(question, result, AiVisualizationScene.routingEmptyCanvas(context));
                 if (intent != null) return new Review(intent, true);
             }
-            var audit = scene.dataReview(context, question, result, analysis);
-            if (audit != null) return new Review(audit, false);
+            // A structurally invalid draft never reached the data reviewer.
+            var audit = scene.dataReview(context, question, result, analysis, !requestedDataReview);
+            if (audit != null) {
+                requestedDataReview = true;
+                return new Review(audit, false);
+            }
         }
         var design = scene.creationLayout(context, question, content, result, analysis);
         return design == null ? new Ready(result) : new Layout(design);

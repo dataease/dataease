@@ -17,8 +17,9 @@ export interface SpreadsheetFilterConfigDialogOptions {
 export interface SpreadsheetFilterAvailableField {
   fieldId: string | number
   fieldName: string
-  groupType: 'd' | 'q'
+  groupType: 'd' | 'q' | 'p'
   deType?: number
+  parameterType?: string[]
   desensitized?: boolean
 }
 
@@ -42,6 +43,7 @@ export interface SpreadsheetFilterConfigContextRequestPayload extends Spreadshee
 
 export interface SpreadsheetFilterSaveConfigPayload {
   config: SpreadsheetFilterConfig
+  values?: Record<string, unknown>
 }
 
 export interface SpreadsheetFilterOpenStylePayload {

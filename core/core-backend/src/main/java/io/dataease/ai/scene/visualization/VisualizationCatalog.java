@@ -308,7 +308,7 @@ public class VisualizationCatalog {
     }
 
     Destination destination(String action, String type, String resource) {
-        if (!Set.of("create", "add", "modify", "layout", "check", "route", "arrange", "illustrate").contains(Objects.toString(action, "")))
+        if (!Set.of("create", "add", "modify", "layout", "check", "route", "arrange", "illustrate", "guide").contains(Objects.toString(action, "")))
             throw AiErrors.error("invalid");
         return destination(type, resource, "create".equals(action));
     }

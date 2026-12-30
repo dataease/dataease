@@ -37,7 +37,9 @@ interface Fields {
   data: Array<{}>
 }
 export interface ParamsDetail {
+  id: string
   datasetGroupId: string
+  deType: number
   type: Array<string | number>
   variableName: string
 }

@@ -137,7 +137,12 @@ function notifyReady() {
         if (boxes.length === root.children.length && boxes.length) measuredId = requestId
         const readings =
           scene.value && boxes.length
-            ? chartReadings(scene.value.canvas.canvasViewInfo, samples, boxes)
+            ? chartReadings(
+                scene.value.canvas.canvasViewInfo,
+                samples,
+                boxes,
+                scene.value.type === 'dataV'
+              )
             : undefined
         window.parent.postMessage(
           { type: previewRendered, requestId, boxes, readings },
@@ -253,7 +258,12 @@ function frame(item: (typeof items.value)[number]) {
     opacity: item.style.opacity
   }
 }
-async function respondWithThumbnail(requested: number, original: boolean, port?: MessagePort) {
+async function respondWithThumbnail(
+  requested: number,
+  original: boolean,
+  port?: MessagePort,
+  detailId?: string
+) {
   if (!port) return
   const root = renderer.value
   const snapshot = scene.value
@@ -273,7 +283,7 @@ async function respondWithThumbnail(requested: number, original: boolean, port?:
       ? (await import('./originalReviewPreview')).originalReviewPreview
       : (await import('./maskedReviewPreview')).maskedReviewPreview
     if (!current()) return port.postMessage(undefined)
-    const pixels = await capture(root, snapshot, plots)
+    const pixels = await capture(root, snapshot, plots, original ? detailId : undefined)
     port.postMessage(current() ? pixels : undefined)
   } catch {
     // Unsupported renderer, blocked raster or an obsolete request. Keep the measured text review.
@@ -291,7 +301,12 @@ async function receive(event: MessageEvent) {
   )
     return
   if (event.data?.type === previewThumbnail)
-    return respondWithThumbnail(event.data.requestId, event.data.original === true, event.ports[0])
+    return respondWithThumbnail(
+      event.data.requestId,
+      event.data.original === true,
+      event.ports[0],
+      event.data.detailId
+    )
   if (event.data?.type !== previewData) return
   const requested: number | undefined = event.data.requestId
   stopObserving()

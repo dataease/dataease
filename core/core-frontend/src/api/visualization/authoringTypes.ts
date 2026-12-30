@@ -144,6 +144,7 @@ export interface AuthoringChart {
   filters?: {
     fieldId: string
     operator?: 'eq' | 'not_eq' | 'in' | 'not_in' | 'between' | 'period'
+    latestCompleteYear?: string[]
     values: string[]
   }[]
   questions?: string[]
@@ -342,6 +343,14 @@ export type RenderMetric =
   | 'artHues'
   | 'imageLoss'
   | 'headingPx'
+  | 'reportLabel'
+  | 'reportValue'
+  | 'reportOverflow'
+  | 'reportCollisions'
+  | 'rankSkipped'
+  | 'fitLabel'
+  | 'fitValue'
+  | 'detailView'
   | 'headingOverflow'
   | 'headingRatio'
   | 'titleContrast'
@@ -597,6 +606,7 @@ export interface ScreenPanel {
   weight: number
   values: ScreenValue[]
   artTitle?: string
+  linkedLegend?: boolean
   rank?: { top: number; accent?: string }
 }
 
@@ -633,7 +643,75 @@ export interface Illustration {
   generated: boolean
   choices: DesignAsset[]
 }
+export const designCases = [
+  'civic',
+  'executive',
+  'command',
+  'regions',
+  'showcase',
+  'concise',
+  'analytical'
+] as const
+
+export type DesignCase = (typeof designCases)[number]
+
+export interface DesignProfile {
+  theme?: 'light' | 'dark'
+  density?: 'airy' | 'balanced' | 'dense'
+  focus?: 'left' | 'center' | 'right' | 'top' | 'balanced'
+  heading?: 'left' | 'center' | 'minimal'
+  surface?: 'flat' | 'outlined' | 'soft' | 'glass'
+  decoration?: 'none' | 'lines' | 'gradient' | 'illustration'
+  bands?: number[]
+  widths?: number[]
+  palette?: string[]
+}
+
+export interface PageGoal {
+  subject: string
+  audience?: string
+  chapters: string[]
+  emphasis?: string
+  designCase: DesignCase
+  artwork?: string
+}
+
+export interface PageDirection {
+  recommendedFields?: AuthoringFilterField[]
+  title: string
+  focus: string
+  designCase: DesignCase
+  fields: string[]
+}
+
+export interface PageGuidance {
+  directions?: PageDirection[]
+  expansion?: string
+  style?: DesignProfile
+}
+
+export interface CreativeContext {
+  recommendedFields?: AuthoringFilterField[]
+  designCase?: DesignCase
+  style?: DesignProfile
+  topic?: string
+  emphasis?: string
+  supplement?: string
+  excluded?: string[]
+  previewId?: string
+  goal?: PageGoal
+  automatic?: boolean
+}
+
 export interface AuthoringAnalysis {
+  coverage?: {
+    dataset: string
+    status: 'verified' | 'partial' | 'notProbed' | 'budget' | 'empty' | 'unavailable'
+    charted: boolean
+    scopes: number
+    verified: number
+  }[]
+  goal?: PageGoal
   reused?: boolean
   elapsedMillis: number
   queries: number
@@ -679,6 +757,7 @@ export interface AuthoringAnalysis {
 }
 
 export interface AuthoringPlan {
+  guidance?: PageGuidance
   illustration?: Illustration
   design?: PageDesign
   imageFindings?: AuthoringImageFinding[]
@@ -708,6 +787,8 @@ export interface AuthoringPlan {
 }
 
 export interface AuthoringProof {
+  /** Client transport budget for the separate capability check. Never sent as authorization. */
+  reviewTimeoutMs?: number
   sessionId: string
   executionId: string
   contextVersion: string

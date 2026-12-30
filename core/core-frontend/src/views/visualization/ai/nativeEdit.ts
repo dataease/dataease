@@ -1,3 +1,4 @@
+import { syncStoredScale } from './authoringChartOptions'
 import { isArtworkReference } from './artworkReference'
 import { configureChartBinding } from './nativeInsertions'
 import { headerInk } from '@/custom-component/de-decoration/page-header/headerInk'
@@ -407,6 +408,24 @@ export function nativeEditable(item: Item) {
 
 // Apply only paths advertised for this exact object on this revision. Numeric array segments
 // refer to the original, unreordered native array (e.g. a specific series' color).
+function syncMetricFormat(view: ChartObj, root: string) {
+  const keys = parts(root)
+  const format = get(view, keys)
+  if (!format || typeof format !== 'object') return
+  const measures = view.yAxis || []
+  // A shared formatter can only use a source scale when it has one binding.
+  if (keys[0] === 'yAxis' || keys[0] === 'yAxisExt') {
+    syncStoredScale(view[keys[0]]?.[Number(keys[1])], format)
+  } else if (keys.at(-1) === 'formatterCfg') {
+    const series = get(view, keys.slice(0, -1))
+    const candidates = series?.axisType === 'yAxisExt' ? view.yAxisExt || [] : measures
+    const matched = candidates.filter(value => value.id && String(value.id) === String(series?.id))
+    if (matched.length === 1) syncStoredScale(matched[0], format)
+  } else if (measures.length === 1 && !view.yAxisExt?.length) {
+    syncStoredScale(measures[0], format)
+  }
+}
+
 export function applyNativeFields(
   snapshot: NativeCanvasSnapshot,
   items: Item[],
@@ -491,6 +510,7 @@ export function applyNativeFields(
   const resized = new Set<string>()
   const calc = new Set<string>()
   const rebound = new Set<string>()
+  const displayEdits = new Map<string, Set<string>>()
   // Model changes can arrive in any key order. Apply dataset/type before new axes, then options.
   const ordered = changes.flatMap(change =>
     change.op === 'set'
@@ -604,6 +624,16 @@ export function applyNativeFields(
         return invalid()
       const chart = id && snapshot.canvasViewInfo[id]
       const view = change.scope === 'canvasViewInfo' && chart
+      if (
+        view &&
+        id &&
+        /\/(?:formatterCfg|axisLabelFormatter|tooltipFormatter|labelFormatter)\/(?:unit|unitLanguage|suffix|type)$/.test(
+          path
+        )
+      ) {
+        if (!displayEdits.has(id)) displayEdits.set(id, new Set())
+        displayEdits.get(id).add(path.slice(0, path.lastIndexOf('/')))
+      }
       if (component && item?.component === 'VQuery' && path === '/conditions') {
         if (queryEdits.some(edit => edit.itemId === id)) return invalid()
         const previousTargets = new Set<string>(
@@ -876,6 +906,10 @@ export function applyNativeFields(
       )
         resized.add(id)
     }
+  }
+  for (const [id, roots] of displayEdits) {
+    const view = snapshot.canvasViewInfo[id]
+    if (view) for (const root of roots) syncMetricFormat(view, root)
   }
   for (const id of rebound) {
     const view = snapshot.canvasViewInfo[id]

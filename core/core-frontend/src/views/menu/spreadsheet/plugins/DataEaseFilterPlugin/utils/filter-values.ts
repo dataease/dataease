@@ -1,58 +1,43 @@
 import { cloneDeep } from 'lodash-es'
+import { useI18n } from '@/hooks/web/useI18n'
 import type {
   SpreadsheetFilterCondition,
   SpreadsheetFilterConfig,
-  SpreadsheetFilterTextSearchValue,
-  SpreadsheetFilterTreePath
+  SpreadsheetFilterTextSearchValue
 } from '../../../types/plugin'
-import {
-  enumSpreadsheetFilterValueObj,
-  getSpreadsheetFilterEnumValue,
-  getSpreadsheetFilterFieldTree
-} from '../../../api/filter-option'
 import { normalizeSpreadsheetFilterTextSearchClauses } from './filter-condition-rules'
-import { resolveDynamicTimeDefault } from './time-filter'
+import { isInvalidTimeRange, resolveDynamicTimeDefault } from './time-filter'
+import { hasInvalidParameterNumber, isNumberRangeReversed } from './sql-parameters'
 import {
-  filterSpreadsheetOuterParamTree,
-  matchesSpreadsheetOuterParamOption,
-  matchesSpreadsheetSelectOption,
-  type SpreadsheetOuterParamTreeNode
-} from './outer-param-options'
+  getFirstFilterOption,
+  loadFilterOptions,
+  type SpreadsheetFilterOptions
+} from './filter-options'
 
 export type SpreadsheetFilterValueMap = Record<string, unknown>
 
-const getCustomSortValueKey = (value: unknown) =>
-  `${typeof value}:${String(value ?? '').toLowerCase()}`
-
-export const sortSpreadsheetFilterDatasetRows = (
-  rows: Record<string, unknown>[],
-  condition: SpreadsheetFilterCondition
-) => {
-  const sortFieldId = condition.sortFieldId
-  if (condition.sortType !== 'customSort' || !sortFieldId || !condition.sortList?.length) {
-    return rows
-  }
-
-  const sortRanks = new Map(
-    condition.sortList.map((value, index) => [getCustomSortValueKey(value), index])
-  )
-  // 未加入自定义列表的值放在已配置值之后，并维持接口返回的相对顺序。
-  return rows
-    .map((row, index) => ({ row, index }))
-    .sort((left, right) => {
-      const leftRank = sortRanks.get(getCustomSortValueKey(left.row[sortFieldId]))
-      const rightRank = sortRanks.get(getCustomSortValueKey(right.row[sortFieldId]))
-      if (leftRank === undefined && rightRank === undefined) return left.index - right.index
-      if (leftRank === undefined) return 1
-      if (rightRank === undefined) return -1
-      return leftRank - rightRank || left.index - right.index
-    })
-    .map(item => item.row)
-}
-
 export interface SpreadsheetFilterValidationIssue {
   condition: SpreadsheetFilterCondition
-  type: 'required' | 'incomplete-range' | 'invalid-number-range' | 'incomplete-text'
+  type:
+    | 'required'
+    | 'incomplete-range'
+    | 'invalid-number-range'
+    | 'invalid-time-range'
+    | 'incomplete-text'
+    | 'invalid-parameter-number'
+}
+
+export const getSpreadsheetFilterValidationMessage = (issue: SpreadsheetFilterValidationIssue) => {
+  const { t } = useI18n()
+  const keys = {
+    required: 'spreadsheet.filter_value_required',
+    'incomplete-range': 'spreadsheet.filter_value_incomplete',
+    'incomplete-text': 'spreadsheet.filter_value_incomplete',
+    'invalid-time-range': 'spreadsheet.filter_time_range_invalid',
+    'invalid-number-range': 'v_query.the_minimum_value',
+    'invalid-parameter-number': 'spreadsheet.sql_parameter_number_invalid'
+  }
+  return `${t(keys[issue.type])} [${issue.condition.name}]`
 }
 
 const hasOwnValue = (values: SpreadsheetFilterValueMap, conditionId: string) =>
@@ -107,17 +92,19 @@ export const getSpreadsheetFilterDefaultValue = (
   return cloneDeep(condition.defaultValue ?? getSpreadsheetFilterEmptyValue(condition))
 }
 
+export const usesSpreadsheetFilterFirstItem = (condition: SpreadsheetFilterCondition) =>
+  condition.defaultValueEnabled &&
+  condition.defaultValueFirstItem &&
+  ['textSelect', 'numberSelect', 'treeSelect'].includes(condition.displayType)
+
 export const getSpreadsheetFilterInitialValues = (
   config?: SpreadsheetFilterConfig
 ): SpreadsheetFilterValueMap => {
   const values: SpreadsheetFilterValueMap = {}
   config?.conditions.forEach(condition => {
-    if (
-      condition.defaultValueEnabled &&
-      condition.defaultValueFirstItem &&
-      !isSpreadsheetFilterEmptyValue(condition.selectValue)
-    ) {
-      values[condition.id] = cloneDeep(condition.selectValue)
+    if (config.visible && usesSpreadsheetFilterFirstItem(condition)) {
+      // 首项取决于当前用户和候选过滤规则，不能沿用保存工作簿时的选择。
+      values[condition.id] = getSpreadsheetFilterEmptyValue(condition)
       return
     }
     if (condition.displayType === 'textSearch' || condition.defaultValueEnabled) {
@@ -144,119 +131,30 @@ export const getSpreadsheetFilterSelectedValues = (
   return values
 }
 
-const resolveSelectFirstItem = async (condition: SpreadsheetFilterCondition): Promise<unknown> => {
-  if (condition.optionSource === 'manual') {
-    const first = condition.manualOptions.find(
-      value =>
-        value !== undefined &&
-        value !== null &&
-        matchesSpreadsheetOuterParamOption(value, condition.optionFilter)
-    )
-    return first === undefined ? getSpreadsheetFilterEmptyValue(condition) : String(first)
-  }
-
-  const resultMode = condition.optionCountMode === 'all' ? 1 : 0
-  if (condition.optionSource === 'dataset') {
-    const queryId = condition.queryFieldId
-    const displayId = condition.displayFieldId
-    const sortId = condition.sortFieldId
-    if (!queryId || !displayId) {
-      return getSpreadsheetFilterEmptyValue(condition)
-    }
-    const rows = await enumSpreadsheetFilterValueObj({
-      queryId,
-      displayId,
-      sortId,
-      sort: condition.sortType === 'customSort' ? 'asc' : condition.sortType || 'asc',
-      resultMode,
-      searchText: ''
-    })
-    const sortedRows = sortSpreadsheetFilterDatasetRows(rows, condition)
-    const first = sortedRows.find(row => {
-      const value = row[queryId]
-      return (
-        value !== undefined &&
-        value !== null &&
-        matchesSpreadsheetSelectOption(value, row[displayId], condition)
-      )
-    })
-    return first ? String(first[queryId]) : getSpreadsheetFilterEmptyValue(condition)
-  }
-
-  const fieldIds = condition.linkedFields
-    .map(field => field.fieldId)
-    .filter(fieldId => fieldId !== undefined && fieldId !== null && fieldId !== '')
-  if (!fieldIds.length) {
-    return getSpreadsheetFilterEmptyValue(condition)
-  }
-  const values = await getSpreadsheetFilterEnumValue({ fieldIds, resultMode })
-  const first = values.find(
-    value =>
-      value !== undefined &&
-      value !== null &&
-      matchesSpreadsheetOuterParamOption(value, condition.optionFilter)
-  )
-  return first === undefined ? getSpreadsheetFilterEmptyValue(condition) : String(first)
-}
-
-const resolveTreeFirstItem = async (condition: SpreadsheetFilterCondition): Promise<unknown> => {
-  const fieldIds = condition.treeFields
-    .map(field => field.fieldId)
-    .filter(fieldId => fieldId !== undefined && fieldId !== null && fieldId !== '')
-  if (!fieldIds.length) {
-    return getSpreadsheetFilterEmptyValue(condition)
-  }
-  const rows = await getSpreadsheetFilterFieldTree({
-    fieldIds,
-    resultMode: condition.optionCountMode === 'all' ? 1 : 0
-  })
-  const filteredRows = filterSpreadsheetOuterParamTree(
-    rows as unknown as SpreadsheetOuterParamTreeNode[],
-    condition.optionFilter
-  )
-  const first = filteredRows[0]
-  const value = first?.id
-  if (value === undefined || value === null || value === '') {
-    return getSpreadsheetFilterEmptyValue(condition)
-  }
-  const path: SpreadsheetFilterTreePath = [
-    {
-      treeFieldId: condition.treeFields[0].fieldId,
-      value: value as string | number
-    }
-  ]
-  return condition.multiple ? [path] : path
-}
-
-const resolveConditionDefaultValue = async (
-  condition: SpreadsheetFilterCondition
+export const resolveConditionDefaultValue = async (
+  condition: SpreadsheetFilterCondition,
+  resolvedOptions?: Map<string, SpreadsheetFilterOptions>
 ): Promise<unknown> => {
-  if (!condition.defaultValueFirstItem) {
+  if (!usesSpreadsheetFilterFirstItem(condition)) {
     return getSpreadsheetFilterDefaultValue(condition)
   }
-  if (condition.displayType === 'treeSelect') {
-    return resolveTreeFirstItem(condition)
-  }
-  if (['textSelect', 'numberSelect'].includes(condition.displayType)) {
-    const first = await resolveSelectFirstItem(condition)
-    return condition.multiple && !isSpreadsheetFilterEmptyValue(first) ? [first] : first
-  }
-  return getSpreadsheetFilterDefaultValue(condition)
+  const options = await loadFilterOptions(condition)
+  if (condition.visible) resolvedOptions?.set(condition.id, options)
+  return getFirstFilterOption(condition, options)
 }
 
 export const resolveSpreadsheetFilterValues = async (
   config: SpreadsheetFilterConfig,
   currentValues: SpreadsheetFilterValueMap = {},
-  useStoredSelection = true
+  useStoredSelection = true,
+  resolvedOptions?: Map<string, SpreadsheetFilterOptions>
 ): Promise<SpreadsheetFilterValueMap> => {
   const entries = await Promise.all(
     config.conditions.map(async condition => {
       if (condition.displayType === 'textSearch' || condition.defaultValueEnabled) {
-        try {
-          return [condition.id, await resolveConditionDefaultValue(condition)] as const
-        } catch (error) {
-          return [condition.id, getSpreadsheetFilterDefaultValue(condition)] as const
-        }
+        // 首项读取失败时保留调用方的当前状态，不能回退到上次保存时的候选值。
+        const value = await resolveConditionDefaultValue(condition, resolvedOptions)
+        return [condition.id, value] as const
       }
       if (hasOwnValue(currentValues, condition.id)) {
         return [condition.id, cloneDeep(currentValues[condition.id])] as const
@@ -272,12 +170,25 @@ export const resolveSpreadsheetFilterValues = async (
 
 export const getSpreadsheetFilterValidationIssue = (
   config: SpreadsheetFilterConfig | undefined,
-  values: SpreadsheetFilterValueMap
+  values: SpreadsheetFilterValueMap,
+  pluginId?: string
 ): SpreadsheetFilterValidationIssue | undefined => {
   return config?.conditions.reduce<SpreadsheetFilterValidationIssue | undefined>(
     (issue, condition) => {
       if (issue) return issue
+      if (pluginId) {
+        const linked = condition.linkedFields.some(field => field.pluginId === pluginId)
+        const treeLinked =
+          condition.displayType === 'treeSelect' &&
+          condition.treeLevelMappings.some(mapping =>
+            mapping.linkedFields.some(field => field.pluginId === pluginId)
+          )
+        if (!linked && !treeLinked) return
+      }
       const value = values[condition.id]
+      if (hasInvalidParameterNumber(condition, value)) {
+        return { condition, type: 'invalid-parameter-number' }
+      }
       if (condition.displayType === 'textSearch') {
         const textValue = value as Partial<SpreadsheetFilterTextSearchValue> | undefined
         const clauses = normalizeSpreadsheetFilterTextSearchClauses(
@@ -303,9 +214,16 @@ export const getSpreadsheetFilterValidationIssue = (
           return { condition, type: 'required' }
         }
         if (
+          condition.displayType === 'timeRange' &&
+          filledCount === 2 &&
+          isInvalidTimeRange(condition, range)
+        ) {
+          return { condition, type: 'invalid-time-range' }
+        }
+        if (
           condition.displayType === 'numberRange' &&
           filledCount === 2 &&
-          Number(range[0]) > Number(range[1])
+          isNumberRangeReversed(range)
         ) {
           return { condition, type: 'invalid-number-range' }
         }

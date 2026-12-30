@@ -1,6 +1,6 @@
 export type DatasetReplacementScope = 'workbook' | 'component'
 
-export type ReplacementFieldGroup = 'd' | 'q'
+export type ReplacementFieldGroup = 'd' | 'q' | 'p'
 
 export interface DatasetIdentity {
   id: string
@@ -13,6 +13,7 @@ export interface ReplacementField {
   name: string
   dataeaseName?: string
   groupType: ReplacementFieldGroup
+  parameterType?: string[]
   deType?: number
   extField?: number
   type?: string
@@ -25,6 +26,7 @@ export interface FieldUsageFragment {
   name: string
   dataeaseName?: string
   groupType: ReplacementFieldGroup
+  parameterType?: string[]
   deType?: number
   extField?: number
   type?: string

@@ -30,21 +30,33 @@ function stylePlot(view: ChartObj, ink: { dark: boolean; scale: number }, panel:
   const ring = panel.kind === 'mix'
   const { customAttr: attr, customStyle: style } = view
   if (ring) {
+    const colors = ['#31dcf9', '#2b77dd', '#ffbd58']
+    const labels = panel.values.slice(0, 3).map(v => v.label || '')
+    const linked = panel.linkedLegend && labels.every(Boolean) && new Set(labels).size === 3
     Object.assign(attr.basicStyle, {
-      colors: ['#31dcf9', '#2b77dd', '#ffbd58'],
+      // A reordered result must not reassign series colours. Reserve neutral
+      // colours for any new members added after the first verified query.
+      colors: linked ? ['#879bac', '#9da7bc', '#6488a7'] : colors,
+      seriesColor: linked ? labels.map((name, i) => ({ id: name, name, color: colors[i] })) : [],
       innerRadius: 78,
       radius: 98
     })
     if (attr.centerContent) attr.centerContent.show = false
     attr.label.show = false
-    style.legend.show = false
+    style.legend.show = !linked
+    if (!linked)
+      Object.assign(style.legend, {
+        position: 'bottom',
+        color: ink.dark ? '#c8ddf7' : '#183c60',
+        fontSize: Math.max(11, Math.round(12 * ink.scale))
+      })
   }
   if (view.type !== 'bar-horizontal' || view.yAxis.length !== 1 || view.xAxisExt?.length) return
   const label = ink.dark ? '#d0e6f8' : '#193e62'
   const size = Math.max(10, Math.round(13 * ink.scale))
   const field = view.yAxis[0]
   const format = cloneDeep(field.formatterCfg)
-  if (field.name.endsWith('（%）') || field.name.endsWith('(%)')) {
+  if (format.type !== 'percent' && (field.name.endsWith('（%）') || field.name.endsWith('(%)'))) {
     Object.assign(format, { type: 'auto', unit: 1, suffix: '%' })
     field.formatterCfg = cloneDeep(format)
   }
@@ -114,6 +126,17 @@ function panelWeights(row: ScreenPanel[]) {
   const units = row.map(p => p.weight)
   const max = Math.max(...units)
   return units.map(unit => Math.max(unit, max / (row.length === 2 ? 2.5 : 1.8)))
+}
+
+// An isolated short list can use the full width in one line. Keep the
+// original binding, heading and reading order, including after export.
+function summaryBand(row: ScreenPanel[]) {
+  return (
+    row.length === 1 &&
+    row[0].kind === 'ledger' &&
+    row[0].values.length > 0 &&
+    row[0].values.length <= 3
+  )
 }
 
 function bandHeight(row: ScreenPanel[]) {
@@ -224,7 +247,21 @@ export function composeScreenReport(
   }
   const bottom = height - px(report.source ? 46 : 30)
   const rows = displayRows(report, Boolean(plan.design.asset))
-  const bands = rows.map(bandHeight)
+  const summaries = rows.map(row => rows.length >= 3 && widthInside >= 1024 && summaryBand(row))
+  const bands = rows.map((row, index) => {
+    if (summaries[index]) return 0.4
+    // Keep native ranking labels legible in four-band reports.
+    if (rows.length > 3 && row.some(panel => panel.kind === 'plot'))
+      return Math.max(1.2, bandHeight(row))
+    return bandHeight(row)
+  })
+  if (
+    rows.length === 2 &&
+    rows[0].every(panel => panel.kind === 'card') &&
+    rows[1].some(panel => panel.kind === 'plot')
+  ) {
+    bands[0] = bands[1] * 0.32
+  }
   let remaining = bands.reduce((a, b) => a + b, 0)
   rows.forEach((row, rowIndex) => {
     const h = Math.round(
@@ -242,6 +279,8 @@ export function composeScreenReport(
       const chart = artOnly ? base(panel.key, panel.artTitle!) : byId.get(ids[panel.key])!
       const panelInk = {
         ...ink,
+        width: w,
+        summary: summaries[rowIndex],
         scale: Math.min(scale, w / panelDesignWidth(panel.kind), h / (bands[rowIndex] * 265))
       }
       if (panel.kind === 'card' && row.length <= 4) {
@@ -258,7 +297,10 @@ export function composeScreenReport(
       if (panel.kind === 'feature' && plan.design.asset) {
         const picture = base(reportPictureKey, panel.artTitle || chart.name, 'Picture')
         picture.propValue.url = plan.design.asset.reference
-        const space = artOnly ? n(55) : Math.max(n(129), Math.round(h * 0.32))
+        // A second line of labels plus a supplemental metric row must
+        // clear the illustration, including when a CJK caption wraps.
+        const info = panel.values.length > 3 ? 170 : 132
+        const space = artOnly ? n(55) : Math.max(n(info), Math.round(h * 0.32))
         paint(picture, {
           left: x + n(16),
           top: y + space,

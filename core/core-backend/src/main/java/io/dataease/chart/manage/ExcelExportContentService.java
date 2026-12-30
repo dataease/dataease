@@ -74,6 +74,7 @@ public class ExcelExportContentService {
     }
 
     private BigDecimal transUnit(BigDecimal value, FormatterCfgDTO formatter) {
+        if (formatter.getSourceUnit() != null) value = value.multiply(formatter.getSourceUnit());
         return value.divide(BigDecimal.valueOf(formatter.getUnit()));
     }
 
@@ -660,7 +661,7 @@ public class ExcelExportContentService {
         if (formatterCfgDTO.getType().equalsIgnoreCase("percent")) {
             return value.stripTrailingZeros().toPlainString();
         } else {
-            return value.divide(BigDecimal.valueOf(formatterCfgDTO.getUnit())).stripTrailingZeros().toPlainString();
+            return transUnit(value, formatterCfgDTO).stripTrailingZeros().toPlainString();
         }
     }
 
