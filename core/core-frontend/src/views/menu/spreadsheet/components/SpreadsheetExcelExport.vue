@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
 import dayjs from 'dayjs'
-import { ElMessage, messageDefaults } from 'element-plus-secondary'
+import { ElMessage, messageDefaults } from 'element-plus-secondary/es'
 import { useI18n } from '@/hooks/web/useI18n'
 import { presentError } from '@/config/axios/errorPresenter'
 import { useLocaleStoreWithOut } from '@/store/modules/locale'
