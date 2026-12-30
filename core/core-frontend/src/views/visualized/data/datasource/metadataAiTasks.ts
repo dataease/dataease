@@ -1,5 +1,6 @@
 import { inject, onBeforeUnmount, provide, ref, watch, type InjectionKey } from 'vue'
 import { ElMessage } from 'element-plus-secondary'
+import { useEmitt } from '@/hooks/web/useEmitt'
 import { useCache } from '@/hooks/web/useCache'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useUserStoreWithOut } from '@/store/modules/user'
@@ -25,10 +26,13 @@ interface Drawer {
 }
 
 interface Run {
+  datasourceId: string
+  resumeLookup?: () => void
   drawer?: Drawer
   task?: MetadataAiTask
   checking: boolean
   timer?: ReturnType<typeof setTimeout>
+  refresh?: () => void
 }
 
 export const isMetadataRunning = (data?: MetadataAiTask | null) =>
@@ -36,7 +40,7 @@ export const isMetadataRunning = (data?: MetadataAiTask | null) =>
 
 const keyOf = (source: Source) => source.datasourceId + ':' + source.kind
 
-function createMetadataAiTasks() {
+function createMetadataAiTasks(selectedId: () => string) {
   const { wsCache } = useCache()
   const user = useUserStoreWithOut()
   const { t: tr } = useI18n('datasourceMetadata')
@@ -60,8 +64,55 @@ function createMetadataAiTasks() {
   }
   const owner = ref(identity())
   const sameIdentity = () => owner.value === identity()
+  useEmitt({
+    name: 'metadata-ai-connection',
+    callback: () => {
+      if (sameIdentity()) {
+        for (const run of runs.values()) run.refresh?.()
+      }
+    }
+  })
+  useEmitt({
+    name: 'metadata-ai-call',
+    callback: (body: string) => {
+      if (!sameIdentity()) return
+      let update: MetadataAiTask & { finished?: boolean; started?: boolean }
+      try {
+        update = JSON.parse(body)
+      } catch {
+        return
+      }
+      for (const run of runs.values()) {
+        const current = run.task
+        if (!current?.owned || current.id !== update.id || !isMetadataRunning(current)) continue
+        if (update.started && current.status === 'QUEUED') {
+          run.task = { ...current, status: 'RUNNING' }
+          run.drawer?.display(run.task, false)
+          return
+        }
+        if (update.finished) {
+          run.refresh?.()
+          return
+        }
+        if (!(update.revision && update.revision > (current.revision ?? 0))) return
+        run.task = {
+          ...current,
+          status: 'RUNNING',
+          revision: update.revision,
+          tables: update.tables,
+          summary: update.summary,
+          preview: update.preview
+        }
+        run.drawer?.display(run.task, false)
+        return
+      }
+    }
+  })
   const clear = () => {
-    for (const run of runs.values()) clearTimeout(run.timer)
+    for (const run of runs.values()) {
+      clearTimeout(run.timer)
+      run.resumeLookup?.()
+    }
     runs.clear()
   }
   const checkIdentity = () => {
@@ -72,6 +123,18 @@ function createMetadataAiTasks() {
   }
   // setUser updates Pinia and its cache in sequence. Read both after the action's synchronous writes.
   watch(identity, checkIdentity)
+  watch(
+    selectedId,
+    id => {
+      for (const run of runs.values()) {
+        clearTimeout(run.timer)
+        if (run.datasourceId !== id) continue
+        run.resumeLookup?.()
+        run.refresh?.()
+      }
+    },
+    { flush: 'sync' }
+  )
   window.addEventListener('storage', checkIdentity)
   onBeforeUnmount(() => {
     clear()
@@ -107,7 +170,7 @@ function createMetadataAiTasks() {
     if (!sameIdentity() || resume(source, drawer)) return
     const { datasourceId, datasourceName, kind } = source
     const key = keyOf(source)
-    const run: Run = { drawer, checking: false }
+    const run: Run = { datasourceId, drawer, checking: false }
     runs.set(key, run)
     const current = () => runs.get(key) === run && sameIdentity()
 
@@ -127,22 +190,22 @@ function createMetadataAiTasks() {
         return
       }
       if (data && isMetadataRunning(data)) {
+        if (
+          previous?.id === data.id &&
+          data.owned &&
+          (previous.revision ?? 0) > (data.revision ?? 0)
+        ) {
+          data.revision = previous.revision
+          data.tables = previous.tables
+          data.summary = previous.summary
+          data.preview = previous.preview
+        }
+        if (previous?.status === 'RUNNING' && data.status === 'QUEUED') data.status = 'RUNNING'
         run.task = data
         run.drawer?.display(data, false)
-        run.timer = setTimeout(async () => {
-          if (!current()) return
-          try {
-            const response = await getMetadataAiTask(
-              datasourceId,
-              kind,
-              data.owned ? data.id : undefined
-            )
-            update(response.data)
-          } catch (error) {
-            if (metadataReadInterrupted(error)) update(data)
-            else failed(error)
-          }
-        }, 1800)
+        // A connected socket can still miss task events, including the terminal notification.
+        clearTimeout(run.timer)
+        if (selectedId() === datasourceId) run.timer = setTimeout(refresh, 1800)
         return
       }
 
@@ -170,6 +233,38 @@ function createMetadataAiTasks() {
       })
     }
 
+    // A completion can arrive before submit returns, or during an outstanding status read.
+    let reading = false
+    let refreshPending = false
+    const refresh = async () => {
+      if (!current() || !run.task || selectedId() !== datasourceId) return
+      clearTimeout(run.timer)
+      if (reading) {
+        refreshPending = true
+        return
+      }
+      reading = true
+      const data = run.task
+      try {
+        const response = await getMetadataAiTask(
+          datasourceId,
+          kind,
+          data.owned ? data.id : undefined
+        )
+        update(response.data)
+      } catch (error) {
+        if (metadataReadInterrupted(error) && current()) {
+          if (selectedId() === datasourceId) run.timer = setTimeout(refresh, 1800)
+        } else failed(error)
+      } finally {
+        reading = false
+        if (refreshPending) {
+          refreshPending = false
+          void refresh()
+        }
+      }
+    }
+    run.refresh = refresh
     if ('id' in start) return update(start)
     drawer.pending(false)
     try {
@@ -183,6 +278,14 @@ function createMetadataAiTasks() {
           if (!current()) return
           run.checking = true
           run.drawer?.pending(true)
+        },
+        async () => {
+          while (current() && selectedId() !== datasourceId) {
+            await new Promise<void>(resolve => {
+              run.resumeLookup = resolve
+            })
+            run.resumeLookup = undefined
+          }
         }
       )
       if (task) update(task)
@@ -195,8 +298,8 @@ function createMetadataAiTasks() {
 
 const tasksKey: InjectionKey<ReturnType<typeof createMetadataAiTasks>> = Symbol('metadataAiTasks')
 
-export function provideMetadataAiTasks() {
-  provide(tasksKey, createMetadataAiTasks())
+export function provideMetadataAiTasks(selectedId: () => string) {
+  provide(tasksKey, createMetadataAiTasks(selectedId))
 }
 
 export function useMetadataAiTasks() {

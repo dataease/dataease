@@ -1534,7 +1534,7 @@ defineExpose({ open })
           />
           <p class="context-label query-help">{{ t('sync_maintenance.query_edit_help') }}</p>
           <div class="query-actions">
-            <el-button :disabled="loading" @click="cancelSourceQuery">{{
+            <el-button secondary :disabled="loading" @click="cancelSourceQuery">{{
               t('sync_maintenance.cancel_query_edit')
             }}</el-button>
             <el-button
@@ -1807,7 +1807,7 @@ defineExpose({ open })
                   : 'sync_maintenance.current_fields'
               )
             }}</span>
-            <el-button
+            <el-button secondary
               v-if="activeTab === 'draft' && !repairingConfig"
               :disabled="locked || !context.structure?.operations.includes('ADD')"
               @click="edit()"
@@ -1907,7 +1907,7 @@ defineExpose({ open })
             [changes.length]
           )
         }}</span>
-        <el-button v-if="activeTab !== 'draft'" :disabled="loading" @click="close">{{
+        <el-button secondary v-if="activeTab !== 'draft'" :disabled="loading" @click="close">{{
           t(processing ? 'sync_maintenance.collapse' : 'sync_maintenance.close')
         }}</el-button>
         <el-button
@@ -1918,10 +1918,10 @@ defineExpose({ open })
           >{{ t('sync_maintenance.check_result') }}</el-button
         >
         <template v-else-if="activeTab === 'draft'">
-          <el-button :disabled="loading" @click="cancelEditing">{{
+          <el-button secondary :disabled="loading" @click="cancelEditing">{{
             t('sync_maintenance.discard_draft')
           }}</el-button>
-          <el-button v-if="!repairingConfig" :disabled="loading" @click="reloadFields">{{
+          <el-button secondary v-if="!repairingConfig" :disabled="loading" @click="reloadFields">{{
             t('sync_maintenance.reload')
           }}</el-button>
           <el-button type="primary" :disabled="locked || !hasChanges" @click="inspect">{{
@@ -1952,7 +1952,7 @@ defineExpose({ open })
               >{{ t('sync_maintenance.continue_adjustment') }}</el-button
             >
             <template v-else-if="!operationFailed && context.state === 'APPLYING'">
-              <el-button :disabled="loading" @click="finishAdjustment(true)">{{
+              <el-button secondary :disabled="loading" @click="finishAdjustment(true)">{{
                 t('sync_maintenance.back_edit')
               }}</el-button>
               <el-button :disabled="loading" type="primary" @click="resume">{{
@@ -1985,7 +1985,7 @@ defineExpose({ open })
         <template v-else-if="context?.state === 'REINIT_REQUIRED' && !context.executionRecovery">
           <template v-if="!processing">
             <template v-if="activeTab === 'current'">
-              <el-button :disabled="loading" @click="activeTab = 'result'">{{
+              <el-button secondary :disabled="loading" @click="activeTab = 'result'">{{
                 t('sync_maintenance.back_result')
               }}</el-button>
               <el-button :disabled="loading" type="primary" @click="startEditing">{{
@@ -1993,7 +1993,7 @@ defineExpose({ open })
               }}</el-button>
             </template>
             <template v-else>
-              <el-button :disabled="loading" @click="activeTab = 'current'">{{
+              <el-button secondary :disabled="loading" @click="activeTab = 'current'">{{
                 t('sync_maintenance.view_current_configuration')
               }}</el-button>
               <el-button
@@ -2006,7 +2006,7 @@ defineExpose({ open })
             </template>
           </template>
         </template>
-        <el-button v-else-if="activeTab === 'result'" @click="activeTab = 'current'">{{
+        <el-button secondary v-else-if="activeTab === 'result'" @click="activeTab = 'current'">{{
           t('sync_maintenance.back_fields')
         }}</el-button>
         <el-button
@@ -2168,7 +2168,7 @@ defineExpose({ open })
           <span class="context-label confirmation-hint" aria-live="polite">{{
             confirmationHint
           }}</span>
-          <el-button :disabled="loading" @click="confirmation = false">{{
+          <el-button secondary :disabled="loading" @click="confirmation = false">{{
             t('sync_maintenance.back_edit')
           }}</el-button>
           <el-button
@@ -2205,7 +2205,7 @@ defineExpose({ open })
       :after-source-query="context?.afterSourceQuery"
     />
     <template #footer
-      ><el-button @click="changesVisible = false">{{
+      ><el-button secondary @click="changesVisible = false">{{
         t('sync_maintenance.close')
       }}</el-button></template
     >
@@ -2303,7 +2303,7 @@ defineExpose({ open })
     <template #footer>
       <div class="rules-footer">
         <p class="rules-effect">{{ t('sync_maintenance.rules_effect_brief') }}</p>
-        <el-button @click="rulesVisible = false">{{ t('sync_maintenance.close') }}</el-button>
+        <el-button secondary @click="rulesVisible = false">{{ t('sync_maintenance.close') }}</el-button>
       </div>
     </template>
   </el-dialog>

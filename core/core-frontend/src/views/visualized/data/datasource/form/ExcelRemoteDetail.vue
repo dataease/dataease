@@ -193,6 +193,10 @@ const appendValidateSuccess = ref(false)
 const appendValidateResult = ref<any>(null)
 const sourceValidateResult = ref<any>(null)
 let validationRequestId = 0
+// 追加预览加载的请求序号：只接受最后一次加载的结果，避免重叠请求互相覆盖。
+let appendPreviewRequestId = 0
+// 远程文件加载的请求序号：重置表单/关闭后重新打开时作废仍在途的加载，避免旧文件回写。
+let remoteLoadRequestId = 0
 
 const appendSheetErrors = computed<Record<string, string[]>>(() => {
   const errors: Record<string, string[]> = {}
@@ -251,6 +255,11 @@ watch(
   () => form.value.configuration?.url,
   () => {
     invalidateValidationState()
+    // URL 切换后作废仍在进行中的追加预览响应，避免旧 URL 的结果回写。
+    appendPreviewRequestId++
+    // URL 切换后同时作废仍在途的远程文件加载，避免旧 URL 的文件回写。
+    remoteLoadRequestId++
+    loading.value = false
     // URL 变化后作废已加载的远程文件与追加预览，强制下次校验重新拉取，避免沿用旧 fileKey 校验
     appendRule.loaded = false
     appendRule.fileKey = ''
@@ -276,6 +285,8 @@ watch(
   val => {
     if (!isEdit.value) return
     invalidateValidationState()
+    // 更新方式切换后，之前仍在进行的追加预览响应不再代表当前模式，需作废。
+    appendPreviewRequestId++
     if (val === 'all_scope') {
       appendRule.loaded = false
       appendRule.sheets = []
@@ -438,6 +449,11 @@ let time
 const initForm = type => {
   appendValidateSuccess.value = false
   appendValidateResult.value = null
+  // 初始化表单时作废仍在进行中的追加预览响应，避免旧响应回写到新表单。
+  appendPreviewRequestId++
+  // 同时作废仍在途的远程文件加载并复位 loading，避免旧文件回写或 loading 卡住。
+  remoteLoadRequestId++
+  loading.value = false
   remoteMappingTab.value = 'preview'
   Object.assign(appendRule, {
     fileKey: '',
@@ -678,6 +694,11 @@ const clearForm = () => {
   tabList.value = []
   Object.assign(sheetObj, cloneDeep(defaultSheetObj))
   invalidateValidationState()
+  // 清空表单时作废仍在进行中的追加预览响应，避免旧响应回写到已清空的表单。
+  appendPreviewRequestId++
+  // 同时作废仍在途的远程文件加载并复位 loading，避免旧文件回写或 loading 卡住。
+  remoteLoadRequestId++
+  loading.value = false
   remoteMappingTab.value = 'preview'
   currentMode.value = 'preview'
   Object.assign(appendRule, {
@@ -835,9 +856,21 @@ const generateColumns = (arr: Field[]) =>
   }))
 
 const loadData = () => {
+  // 上一次加载尚未结束时忽略重复触发，避免两次加载互相覆盖。
+  if (loading.value) return Promise.resolve(false)
+  const requestId = ++remoteLoadRequestId
   return new Promise<boolean>(resolve => {
     remoteExcelForm.value.validate(val => {
+      // 校验回调返回时，表单可能已被重置或重新打开，过期调用直接丢弃。
+      if (requestId !== remoteLoadRequestId) {
+        resolve(false)
+        return
+      }
       if (!val) {
+        resolve(false)
+        return
+      }
+      if (loading.value) {
         resolve(false)
         return
       }
@@ -852,15 +885,28 @@ const loadData = () => {
       loading.value = true
       loadRemoteFile(request)
         .then(async res => {
-          loading.value = false
+          // 表单已被重置/清空或已重新发起加载时，丢弃过期响应。
+          if (requestId !== remoteLoadRequestId) {
+            resolve(false)
+            return
+          }
+          loading.value = true
           uploadSuccess(res)
           if (isEdit.value && !isReplaceMode.value) {
             await loadAppendPreview(res)
+          }
+          if (requestId !== remoteLoadRequestId) {
+            resolve(false)
+            return
           }
           loading.value = false
           resolve(true)
         })
         .catch(error => {
+          if (requestId !== remoteLoadRequestId) {
+            resolve(false)
+            return
+          }
           state.excelData = []
           activeTab.value = ''
           tabList.value = []
@@ -932,9 +978,10 @@ const uploadSuccess = response => {
 
 const loadAppendPreview = async response => {
   if (!response?.data?.path) return
+  const requestId = ++appendPreviewRequestId
   invalidateValidationState()
-  appendRule.fileKey = response.data.path
-  appendRule.fileName =
+  const fileKey = response.data.path
+  const fileName =
     response.data?.sheets?.[0]?.fileName ||
     response.data?.fileName ||
     response.data?.excelLabel ||
@@ -944,6 +991,8 @@ const loadAppendPreview = async response => {
   if (isEdit.value && form.value.id) {
     try {
       const ruleRes = await getAppendRule(form.value.id)
+      // 规则获取期间又发起了新的加载请求，丢弃本次过期结果。
+      if (requestId !== appendPreviewRequestId) return
       if (ruleRes?.code === 0 && ruleRes.data) {
         form.value.configuration.excelAppendRule = JSON.stringify(ruleRes.data)
         confirmedMappings = (ruleRes.data?.sheets || []).flatMap(sheet =>
@@ -958,35 +1007,44 @@ const loadAppendPreview = async response => {
       // 读取已有规则失败时，按无确认映射处理
     }
   }
+  if (requestId !== appendPreviewRequestId) return
   return previewAppend({
     datasourceId: form.value.id || 0,
-    fileKey: response.data.path,
-    fileName: appendRule.fileName || undefined,
+    fileKey,
+    fileName: fileName || undefined,
     confirmedMappings,
     confirmedSheets
   }).then(pr => {
+    // 预览响应返回时，如果已经不是最新一次加载，则整份丢弃，避免旧响应覆盖新结果。
+    if (requestId !== appendPreviewRequestId) return
     if (pr?.code !== 0) return
     const sheetList = pr.data?.sheets || []
-    appendRule.fileFingerprint = pr.data?.fileFingerprint || ''
-    appendRule.sheets = sheetList
+    const mappings: Record<string, Record<string, string>> = {}
+    let missing = 0
+    for (const sheet of sheetList) {
+      const key = targetSheetKey(sheet)
+      mappings[key] = {}
+      for (const m of sheet.mappings || []) {
+        mappings[key][m.targetField] = m.sourceColumn
+      }
+      missing += (sheet.missingFields || []).length
+    }
+    // 文件标识、文件名、指纹、Sheet 与映射一次性原子切换，避免交叉拼接。
+    Object.assign(appendRule, {
+      fileKey,
+      fileName,
+      fileFingerprint: pr.data?.fileFingerprint || '',
+      sheets: sheetList,
+      mappings,
+      missingFields: missing,
+      dedupChecked: false,
+      dedupKeys: sheetList[0]?.primaryKeys?.length ? [...sheetList[0].primaryKeys] : [],
+      loaded: true
+    })
     for (const key of Object.keys(sourceSheetByTarget)) delete sourceSheetByTarget[key]
     for (const sheet of sheetList) {
       sourceSheetByTarget[targetSheetKey(sheet)] = sheet.sheetName || ''
     }
-    appendRule.mappings = {}
-    let missing = 0
-    for (const sheet of sheetList) {
-      const key = targetSheetKey(sheet)
-      appendRule.mappings[key] = {}
-      for (const m of sheet.mappings || []) {
-        appendRule.mappings[key][m.targetField] = m.sourceColumn
-      }
-      missing += (sheet.missingFields || []).length
-    }
-    appendRule.missingFields = missing
-    appendRule.dedupChecked = false
-    appendRule.dedupKeys = sheetList[0]?.primaryKeys?.length ? [...sheetList[0].primaryKeys] : []
-    appendRule.loaded = true
     const targetTabs = sheetList.map(sheet => ({
       value: targetSheetKey(sheet),
       label: targetSheetKey(sheet)

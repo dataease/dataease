@@ -2248,7 +2248,9 @@ export default {
       'Checking the original submission. The outcome is unknown. Please do not submit again.',
     aiUnconfirmed:
       'The submission could not be confirmed. Reopen this panel to check the task status.',
-    aiLatest: 'Latest task result',
+    aiAnalysis: 'Analysis basis',
+    aiRelationBasis: 'Table schemas, field names and types',
+    aiSemanticBasis: 'Table schemas and fields missing descriptions',
     aiDiagnosticExecution: 'Diagnostic ID (execution)',
     aiDiagnosticRequest: 'Diagnostic ID (request)',
     aiStatusCANCELLED: 'Task cancelled',
@@ -2287,6 +2289,7 @@ export default {
     aiReason_invalid_relation: 'The name, join type, cardinality or description was invalid.',
     aiReason_invalid_content: 'A description property was empty, too long or malformed.',
     aiNoResults: 'No joins to suggest.',
+    aiStatusSKIPPED: 'Skipped',
     aiStatusQUEUED: 'Task queued',
     aiStatusRUNNING: 'Task running',
     aiStatusSUCCESS: 'Task completed',

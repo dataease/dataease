@@ -44,6 +44,7 @@ import io.dataease.datasource.manage.DatasourceMetadataAccess;
 import io.dataease.datasource.manage.DatasourceSyncManage;
 import io.dataease.datasource.manage.EngineConfigManage;
 import io.dataease.datasource.manage.EngineManage;
+import io.dataease.datasource.security.JdbcConfigurationSupport;
 import io.dataease.datasource.security.JdbcUrlSecurityPolicy;
 import io.dataease.datasource.manage.DatasourceScheduleManage;
 import io.dataease.datasource.manage.DatasourceInvokeManage;
@@ -58,6 +59,7 @@ import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.constant.AuthEnum;
 import io.dataease.constant.BusiResourceEnum;
 import io.dataease.system.manage.CorePermissionManage;
+import io.dataease.datasource.type.Es;
 import io.dataease.datasource.type.H2;
 import io.dataease.datasource.type.Mysql;
 import io.dataease.datasource.type.Oracle;
@@ -377,6 +379,7 @@ public class DatasourceServer implements DatasourceApi {
             && !dataSourceDTO.getType().contains(DatasourceConfiguration.DatasourceType.API.name())
             && !dataSourceDTO.getType().contains(DatasourceConfiguration.DatasourceType.ExcelRemote.name())) {
             checkParams(dataSourceDTO.getConfiguration());
+            dataSourceDTO.setConfiguration(refreshJdbc(dataSourceDTO.getType(), dataSourceDTO.getConfiguration()));
         }
 
         dataSourceManage.checkName(dataSourceDTO);
@@ -462,6 +465,7 @@ public class DatasourceServer implements DatasourceApi {
                 requestDatasource.setEnableDataFill(null);
             }
             checkParams(dataSourceDTO.getConfiguration());
+            dataSourceDTO.setConfiguration(refreshJdbc(dataSourceDTO.getType(), dataSourceDTO.getConfiguration()));
         }
 
         dataSourceManage.checkName(dataSourceDTO);
@@ -539,8 +543,8 @@ public class DatasourceServer implements DatasourceApi {
     @Override
     public DatasourceDTO validate(BusiDsRequest busiDsRequest) throws DEException {
         if (busiDsRequest.getId() == null || busiDsRequest.getId() <= 0) {
-            // 新建数据源的校验请求：与 save 保持一致，校验目标目录的写入（管理）权限。
-            resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASOURCE, busiDsRequest.getPid());
+            // 新建数据源的校验请求：最终目录尚未确定，按是否存在可管理目录校验。
+            checkDatasourceCreationPermission();
         }
         DatasourceDTO dataSourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(dataSourceDTO, busiDsRequest);
@@ -1116,7 +1120,7 @@ public class DatasourceServer implements DatasourceApi {
                 }
             }
         }
-        if (coreDatasource != null) {
+        if (coreDatasource != null && editType == 1) {
             boolean allDataEmpty = excelFileData.getSheets().stream().allMatch(sheet ->
                 sheet != null && (sheet.getData() == null || CollectionUtils.isEmpty(sheet.getData()))
             );
@@ -1170,8 +1174,8 @@ public class DatasourceServer implements DatasourceApi {
         }
         Long datasourceId = request.getDatasourceId();
         if (datasourceId == null || datasourceId <= 0) {
-            // 新建远程 Excel 的加载请求：与 save 保持一致，校验目标目录的写入（管理）权限。
-            resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASOURCE, request.getPid());
+            // 新建远程 Excel 的加载请求：最终目录尚未确定，按是否存在可管理目录校验。
+            checkDatasourceCreationPermission();
             return;
         }
         if (!corePermissionManage.checkAuth(
@@ -1186,14 +1190,57 @@ public class DatasourceServer implements DatasourceApi {
         }
         Long datasourceId = request.getId();
         if (datasourceId == null || datasourceId <= 0) {
-            // 新建数据源时获取 schema：与 save 保持一致，校验目标目录的写入（管理）权限。
-            resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASOURCE, request.getPid());
+            // 新建数据源时获取 schema：最终目录尚未确定，按是否存在可管理目录校验。
+            checkDatasourceCreationPermission();
             return;
         }
         if (!corePermissionManage.checkAuth(
             new BusiPerCheckDTO(datasourceId, BusiResourceEnum.DATASOURCE, AuthEnum.MANAGE))) {
             throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
         }
+    }
+
+    /**
+     * 新建数据源阶段（尚未落库、最终目录未确定）的权限校验：
+     * 表单 pid 只是当前上下文，不能代表最终创建目录。
+     * 企业模式要求当前用户至少存在一个可管理的目录（与新建入口一致）；
+     * 社区模式没有资源权限模块，保持原有目标目录校验。
+     */
+    private void checkDatasourceCreationPermission() {
+        if (V3UserUtil.getUid() == null || V3UserUtil.getLink() != null) {
+            throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
+        }
+        // 社区模式没有资源权限模块，企业权限接口受许可证拦截，不能调用。
+        if (!LicenseUtil.licenseValid()) {
+            return;
+        }
+        InteractiveAuthApi auth = CommonBeanFactory.getBean(InteractiveAuthApi.class);
+        if (auth == null || !hasWritableDatasourceDirectory(auth)) {
+            throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
+        }
+    }
+
+    /**
+     * 是否存在当前用户可管理（MANAGE）的数据源目录。
+     */
+    private boolean hasWritableDatasourceDirectory(InteractiveAuthApi auth) {
+        BusiNodeRequest request = new BusiNodeRequest();
+        request.setBusiFlag(BusiResourceEnum.DATASOURCE.name());
+        request.setLeaf(false);
+        request.setWeight(AuthEnum.MANAGE.getWeight());
+        return hasWritableFolder(auth.resource(request));
+    }
+
+    private boolean hasWritableFolder(List<BusiNodeVO> nodes) {
+        if (nodes == null) return false;
+        for (BusiNodeVO node : nodes) {
+            if (node == null) continue;
+            if ((Boolean.FALSE.equals(node.getLeaf()) && node.getWeight() != null
+                && node.getWeight() >= AuthEnum.MANAGE.getWeight()) || hasWritableFolder(node.getChildren())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public ExcelAppendPreviewVO previewAppend(ExcelAppendPreviewRequest request) throws DEException {
@@ -1709,20 +1756,11 @@ public class DatasourceServer implements DatasourceApi {
             }
             originals = JsonUtil.parseList(stored.getConfiguration(), listTypeReference);
         } else {
-            // 新建 API 数据源的测试请求：与 save 保持一致，校验目标目录的写入（管理）权限。
+            // 新建 API 数据源的测试请求：最终目录尚未确定，按是否存在可管理目录校验。
             if (V3UserUtil.getUid() == null || V3UserUtil.getLink() != null) {
                 throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
             }
-            Long pid = null;
-            String pidStr = request.get("pid");
-            if (StringUtils.isNotBlank(pidStr)) {
-                try {
-                    pid = Long.valueOf(pidStr);
-                } catch (NumberFormatException e) {
-                    throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
-                }
-            }
-            resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASOURCE, pid);
+            checkDatasourceCreationPermission();
         }
         apiDefinition = restoreApiDefinition(apiDefinition, originals);
         apiDefinition.setType("table");
@@ -1773,23 +1811,58 @@ public class DatasourceServer implements DatasourceApi {
     @Resource
     private CorePermissionManage corePermissionManage;
 
-    /**
-     * Use the same representation for form output and credential-preservation checks.
-     */
     private String configurationForEdit(String type, String configuration) {
-        Configuration editable = switch (type) {
-            case "mysql" -> JsonUtil.parseObject(configuration, Mysql.class);
-            case "h2" -> JsonUtil.parseObject(configuration, H2.class);
-            case "oracle" -> JsonUtil.parseObject(configuration, Oracle.class);
-            case "sqlServer" -> JsonUtil.parseObject(configuration, Sqlserver.class);
-            default -> null;
-        };
-        if (editable == null) return configuration;
-        if (StringUtils.isBlank(editable.getUrlType())) {
-            editable.setUrlType("h2".equals(type) ? "jdbcUrl" : "hostName");
+        if (JdbcConfigurationSupport.beanClass(type) != null) {
+            DatasourceConfiguration editable = JdbcConfigurationSupport.parseTypedConfiguration(type, configuration);
+            if (editable == null) {
+                throw DEException.getException("Failed to parse datasource configuration");
+            }
+            if (StringUtils.isBlank(editable.getUrlType())) {
+                editable.setUrlType("h2".equalsIgnoreCase(type) ? "jdbcUrl" : "hostName");
+            }
+            if (StringUtils.isBlank(editable.getSshType())) {
+                editable.setSshType("password");
+            }
+            return JdbcConfigurationSupport.serializeOrThrow(editable);
         }
-        if (StringUtils.isBlank(editable.getSshType())) editable.setSshType("password");
-        return JsonUtil.toJSONString(editable).toString();
+        if ("es".equalsIgnoreCase(type)) {
+            if (StringUtils.isBlank(configuration)) {
+                return configuration;
+            }
+            Es es = JsonUtil.parseObject(configuration, Es.class);
+            if (es == null) {
+                throw DEException.getException("Failed to parse datasource configuration");
+            }
+            return JdbcConfigurationSupport.serializeOrThrow(es);
+        }
+        return configuration;
+    }
+
+    private String configurationForDisplay(String type, String configuration) {
+        return configurationForEdit(type, configuration);
+    }
+
+    /**
+     * 保存/更新时重新计算并写回 jdbc，避免 hostName 模式修改 host/port/dataBase 后
+     * 存储的 jdbc 仍是旧值。读取路径不调用本方法。
+     */
+    private String refreshJdbc(String type, String configurationJson) {
+        // 数据源插件（dm、hive 等）不属于内置 JDBC 类型，不解析、不改写配置，
+        // 由插件自身维护连接串；这里原样返回，避免主程序破坏插件配置结构。
+        if ("h2".equalsIgnoreCase(type)) {
+            return configurationJson;
+        }
+        JsonNode root = JsonUtil.parseObject(configurationJson, JsonNode.class);
+        if (!(root instanceof ObjectNode node)) {
+            return configurationJson;
+        }
+        // jdbcUrl 模式由 getJdbc() 现算，不覆盖用户自定义连接串。
+        String urlType = node.path("urlType").asText(null);
+        if (StringUtils.isNotBlank(urlType) && !"hostName".equalsIgnoreCase(urlType)) {
+            return configurationJson;
+        }
+        node.put("jdbc", "");
+        return node.toString();
     }
 
     private Long credentialSourceId(BusiDsRequest request) {
@@ -1916,6 +1989,9 @@ public class DatasourceServer implements DatasourceApi {
             DEException.throwException("Datasource type not supported.");
         }
         validateConfigurationIdentifiers(datasource);
+        if (!isNonJdbcDatasource(datasource.getType())) {
+            JdbcConfigurationSupport.validateJdbcConfiguration(datasource.getType(), datasource.getConfiguration());
+        }
     }
 
     private void validateConfigurationIdentifiers(DatasourceDTO datasource) {
@@ -2430,7 +2506,7 @@ public class DatasourceServer implements DatasourceApi {
                 Provider provider = ProviderFactory.getProvider(datasourceDTO.getType());
                 provider.hidePW(datasourceDTO);
             } else {
-                datasourceDTO.setConfiguration(configurationForEdit(datasourceDTO.getType(), datasourceDTO.getConfiguration()));
+                datasourceDTO.setConfiguration(configurationForDisplay(datasourceDTO.getType(), datasourceDTO.getConfiguration()));
             }
         }
         if (datasourceDTO.getType().contains(DatasourceConfiguration.DatasourceType.Excel.toString())) {
@@ -2460,6 +2536,10 @@ public class DatasourceServer implements DatasourceApi {
         DatasourceDTO datasourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(datasourceDTO, coreDatasource);
         try {
+            validateConfigurationIdentifiers(datasourceDTO);
+            if (!isNonJdbcDatasource(datasourceDTO.getType())) {
+                JdbcConfigurationSupport.validateJdbcConfiguration(datasourceDTO.getType(), datasourceDTO.getConfiguration());
+            }
             checkDatasourceStatus(datasourceDTO);
             if (!Arrays.asList("API", "Excel", "folder").contains(coreDatasource.getType()) && !coreDatasource.getType().contains(DatasourceConfiguration.DatasourceType.API.name()) && !coreDatasource.getType().contains(DatasourceConfiguration.DatasourceType.ExcelRemote.name())) {
                 if (ProviderFactory.getProvider(coreDatasource.getType()) instanceof CalciteProvider) {

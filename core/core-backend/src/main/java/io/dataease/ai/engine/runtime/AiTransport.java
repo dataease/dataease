@@ -82,6 +82,30 @@ public class AiTransport {
     public ChatResponse call(Connection connection, CoreAiSetting settings, Prompt prompt, long deadline, Runnable recheck) {
         return completion(connection, settings, prompt, deadline, recheck, null, null);
     }
+    ChatResponse streamBusiness(Connection connection, CoreAiSetting settings, Prompt prompt, long deadline,
+                                Runnable recheck, AiAuditManage.ModelCapture capture, AiRecovery recovery,
+                                java.util.function.Consumer<String> delta) {
+        var output = new StringBuilder();
+        var finished = new java.util.concurrent.CompletableFuture<Void>();
+        try (var stream = stream(true)) {
+            stream.businessCapture = capture;
+            stream.start(connection, settings, prompt, deadline, recheck, () -> {}, part -> {
+                output.append(part);
+                delta.accept(part);
+            }, () -> finished.complete(null), finished::completeExceptionally, recovery);
+            finished.get(Math.max(1, deadline - System.currentTimeMillis()), java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            throw AiErrors.error("cancelled");
+        } catch (java.util.concurrent.TimeoutException timeout) {
+            throw AiErrors.error("execution_timeout");
+        } catch (java.util.concurrent.ExecutionException failed) {
+            throw safeFailure(failed.getCause(), deadline);
+        }
+        return new ChatResponse(List.of(new org.springframework.ai.chat.model.Generation(
+                new org.springframework.ai.chat.messages.AssistantMessage(output.toString()))));
+    }
+
     public ChatResponse callModel(Connection connection, CoreAiSetting settings, Prompt prompt, long deadline,
                                   Runnable recheck, AiAuditManage.ModelCapture audit, AiRecovery recovery) {
         return recovery.model(deadline, () -> {
@@ -249,6 +273,8 @@ public class AiTransport {
     public final class Stream implements AutoCloseable {
         private final boolean includeUsage;
         private final boolean wholeReply;
+        private AiAuditManage.ModelCapture businessCapture;
+
         private Stream(boolean includeUsage, boolean wholeReply) {
             this.includeUsage = includeUsage;
             this.wholeReply = wholeReply;
@@ -320,7 +346,7 @@ public class AiTransport {
                                         }
                                         return Boolean.TRUE;
                                     });
-                        }, modelCapture(recovery), modelRequest, image));
+                        }, businessCapture != null ? businessCapture : modelCapture(recovery), modelRequest, image));
                         if (!cancellation.cancelled()) completed.run();
                     } catch (Throwable failure) {
                         if (!cancellation.cancelled()) failed.accept(safeFailure(failure, deadline));

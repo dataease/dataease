@@ -200,6 +200,7 @@ async function metadataDrawer(context, status, tables, submit) {
     'vue-clipboard3': () => ({}),
     '@/utils/emptyStateIcons': { emptyStateIcons: {} },
     '@/hooks/web/useCache': { useCache: () => ({ wsCache }) },
+    '@/hooks/web/useEmitt': { useEmitt: noop },
     '@/store/modules/user': { useUserStoreWithOut: () => user },
     '@/config/axios/error': errors,
     '@/api/aiService': service,
@@ -224,10 +225,18 @@ async function metadataDrawer(context, status, tables, submit) {
   const page = vue.effectScope()
   context.after(() => page.stop())
   dependencies['./metadataAiTasks'] = load(datasource + 'metadataAiTasks', dependencies, globals)
-  page.run(dependencies['./metadataAiTasks'].provideMetadataAiTasks)
+  const selected = vue.ref('11')
+  page.run(() => dependencies['./metadataAiTasks'].provideMetadataAiTasks(() => selected.value))
   const component = evaluate(script.content + '\n' + template.code, dependencies, globals)
   const mount = async props => {
     const events = []
+    page.run(() =>
+      vue.watch(
+        () => props.datasourceId,
+        id => (selected.value = id),
+        { flush: 'sync' }
+      )
+    )
     const scope = page.run(() => vue.effectScope())
     const state = scope.run(() =>
       vue.proxyRefs(
@@ -385,7 +394,7 @@ test('a failed metadata table refresh clears the pending open before a retry', a
   assert.equal(panel.drawer, false)
 })
 
-test('metadata tasks on two datasources announce their own results and refresh only the visible list', async context => {
+test('metadata polling pauses on datasource change and resumes immediately on return', async context => {
   const polls = []
   const drawer = await metadataDrawer(
     context,
@@ -401,26 +410,24 @@ test('metadata tasks on two datasources announce their own results and refresh o
   Object.assign(drawer.props, { datasourceId: '22', datasourceName: 'second' })
   await settle()
   await startMetadata(drawer)
-  // Return before a third datasource's initial status has arrived.
-  drawer.props.datasourceId = '33'
-  drawer.props.datasourceId = '22'
+  assert.equal(drawer.timers.size, 1)
+  await drawer.poll()
+  assert.deepEqual(polls, [['22', 'RELATION', 'task-22']])
+  Object.assign(drawer.props, { datasourceId: '11', datasourceName: 'demo' })
   await settle()
-  await drawer.open()
-  assert.equal(drawer.submitButton(), null)
-  await drawer.poll(2)
   assert.deepEqual(polls, [
-    ['11', 'RELATION', 'task-11'],
-    ['22', 'RELATION', 'task-22']
+    ['22', 'RELATION', 'task-22'],
+    ['11', 'RELATION', 'task-11']
   ])
   assert.deepEqual(
     drawer.messages.map(({ message }) => message),
     [
-      'demo · discover · aiStatusSUCCESS · aiRelationResult',
-      'second · discover · aiStatusFAILED · aiRelationResult'
+      'second · discover · aiStatusFAILED · aiRelationResult',
+      'demo · discover · aiStatusSUCCESS · aiRelationResult'
     ]
   )
-  assert.deepEqual(drawer.events, ['refresh'])
-  assert.equal(drawer.state.task.id, 'task-22')
+  assert.deepEqual(drawer.events, ['refresh', 'refresh'])
+  assert.equal(drawer.state.task.id, 'task-11')
   assert.equal(drawer.timers.size, 0)
 })
 
@@ -567,7 +574,7 @@ test('a running metadata task can be reopened without restarting the poll or sub
     available,
     async () => {
       submissions++
-      return { id: 'new', status: 'QUEUED', owned: true }
+      return { ...queued, summary: 'analysis', preview: 'A ↔ B' }
     }
   )
   await drawer.open()
@@ -581,6 +588,12 @@ test('a running metadata task can be reopened without restarting the poll or sub
   assert.deepEqual(ids, [undefined, undefined, 'new'])
   assert.deepEqual(drawer.events, ['refresh'])
   assert.equal(drawer.messages.length, 1)
+  assert.equal(drawer.state.reviewing, true)
+  assert.equal(drawer.state.task.summary, 'analysis')
+  assert.equal(drawer.state.task.preview, 'A ↔ B')
+  await drawer.submitButton().onClick()
+  await settle()
+  assert.equal(drawer.state.reviewing, false)
   assert.equal(drawer.submitButton().disabled, true)
   drawer.state.toggleAll()
   assert.equal(drawer.submitButton().disabled, false)
@@ -597,7 +610,7 @@ test('a temporary table failure preserves the latest metadata result until permi
   )
   await drawer.open()
   assert.equal(drawer.state.task.diagnosticId, '19')
-  assert.equal(drawer.result().props.class, 'metadata-ai-result')
+  assert.equal(drawer.result().type, vue.Comment)
   assert.equal(drawer.state.loadError, 'loadFailed')
   assert.equal(drawer.submitButton(), null)
   failure = denied('forbidden')

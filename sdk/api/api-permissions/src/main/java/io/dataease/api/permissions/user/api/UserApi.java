@@ -15,6 +15,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.Parameters;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -60,6 +61,8 @@ public interface UserApi {
 
 
     @Operation(summary = "查询个人信息")
+    @Parameter(name = "withRoleNames", in = ParameterIn.QUERY, description = "是否返回本人在当前组织已绑定的角色名称",
+            schema = @Schema(type = "boolean", defaultValue = "false"))
     @GetMapping("/personInfo")
     UserFormVO personInfo();
 

@@ -469,7 +469,6 @@ public class ExportCenterDownLoadManage {
             return;
         }
         try {
-            exportTarget.createParentDirectory();
             String clientIp = IPUtils.get();
             Object proxyObj = request.get("proxy");
             Long proxyOid = ObjectUtils.isNotEmpty(proxyObj) ? Long.parseLong(proxyObj.toString()) : null;
@@ -482,6 +481,8 @@ public class ExportCenterDownLoadManage {
             IPUtils.set(clientIp);
             LocaleContextHolder.setLocale(parseLocale(request));
             try {
+                // 入队成功后才创建导出目录；队列满被拒绝时不会留下孤儿目录。
+                exportTarget.createParentDirectory();
                 updateExportTask(exportTarget.taskId(), "IN_PROGRESS", null, null, null, null);
                 LogGridRequest logGridRequest = JsonUtil.parseObject(request.get("logGridRequest").toString(), LogGridRequest.class);
                 getLogApi().writeExcel(exportTarget.filePath(), logGridRequest, scope);
@@ -538,7 +539,6 @@ public class ExportCenterDownLoadManage {
     @DeLog(id = "#p2", ot = LogOT.EXPORT, st = LogST.DATASET)
     public void startDatasetTask(CoreExportTask exportTask, ExportTaskFileTarget exportTarget, Long exportFrom, DataSetExportRequest request) {
         try {
-            exportTarget.createParentDirectory();
             Long uid = V3UserUtil.getUid();
             Long proxyOid = V3UserUtil.getProxy().getProxyOid();
             String clientIp = IPUtils.get();
@@ -550,6 +550,8 @@ public class ExportCenterDownLoadManage {
                     V3UserUtil.setProxy(proxyOid);
                 }
                 IPUtils.set(clientIp);
+                // 入队成功后才创建导出目录；队列满被拒绝时不会留下孤儿目录。
+                exportTarget.createParentDirectory();
                 LicenseUtil.validate();
                 updateExportTask(exportTarget.taskId(), "IN_PROGRESS", null, null, null, null);
                 CoreDatasetGroup coreDatasetGroup = coreDatasetGroupRepository.findById(exportFrom).orElse(null);
@@ -792,7 +794,6 @@ public class ExportCenterDownLoadManage {
 
     public void startViewTask(CoreExportTask exportTask, ExportTaskFileTarget exportTarget, ChartExcelRequest request) {
         try {
-            exportTarget.createParentDirectory();
             Long uid = V3UserUtil.getUid();
             Long proxyOid = V3UserUtil.getProxy().getProxyOid();
             String clientIp = IPUtils.get();
@@ -804,6 +805,8 @@ public class ExportCenterDownLoadManage {
                     V3UserUtil.setProxy(proxyOid);
                 }
                 IPUtils.set(clientIp);
+                // 入队成功后才创建导出目录；队列满被拒绝时不会留下孤儿目录。
+                exportTarget.createParentDirectory();
                 LicenseUtil.validate();
                 updateExportTask(exportTarget.taskId(), "IN_PROGRESS", null, null, null, null);
                 wb = new SXSSFWorkbook();

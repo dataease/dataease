@@ -24,6 +24,15 @@ export interface MetadataAiResult {
 }
 
 export interface MetadataAiTask {
+  tables?: {
+    tableName: string
+    status: MetadataAiTask['status'] | 'SKIPPED'
+    summary?: string | null
+    preview?: string | null
+  }[]
+  preview?: string | null
+  summary?: string | null
+  revision?: number
   metadata?: MetadataAiResult | null
   id: string
   status: 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'PARTIAL' | 'FAILED' | 'CANCELLED'
@@ -71,7 +80,8 @@ export async function submitMetadataAiTask(
   tables: string[],
   submissionKey: string,
   current: () => boolean,
-  checking: () => void
+  checking: () => void,
+  waitForSelection?: () => Promise<void>
 ) {
   const url = path(id, kind)
   const submission = { submissionKey, tables: [...tables] }
@@ -95,6 +105,8 @@ export async function submitMetadataAiTask(
   if (!current()) return
   checking()
   while (current()) {
+    if (waitForSelection) await waitForSelection()
+    if (!current()) return
     try {
       const { data } = await request.post<Promise<{ data: MetadataAiTask | null }>>({
         url: `${url}/status`,

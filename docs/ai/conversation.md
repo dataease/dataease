@@ -668,6 +668,28 @@ SDK 的 `AiOwnerContext` 统一位于 `sdk/common/src/main/java/io/dataease/ai/s
 
 数据集作者从自定义 SQL 编辑器或计算字段抽屉打开助手。数据源维护者从数据源详情的「表关联」或「表与字段说明」提交后台任务。
 
+## 一次性生成 SQL 建议
+
+内部接口 `POST /ai/sql/generate`（默认站点路径 `/de2api/ai/sql/generate`）接收 JSON 请求体，例如 `{"datasourceId":"123","question":"按月统计订单数量"}`。数据源 ID 使用十进制字符串，问题不能为空白，最多 30,000 字符。
+
+- 支持 API Key 的站点可使用[ASK 认证](../../GLOSSARY.md#language)。调用方用用户中心的 Access Key 和 Secret Key，通过匹配服务端版本的 ASK 客户端为每次请求生成 `X-DE-ASK-TOKEN`，经站点网关调用。无需登录或传 `X-DE-TOKEN`。密钥原文不得写入请求体、日志或 URL。站点另有 HMAC 验签时仍须按其配置签名。
+- 普通登录继续使用 `X-DE-TOKEN`。社区模式沿用社区管理员登录。分享和嵌入身份不能调用此接口。
+
+网关认证后的 API Key 所属用户与普通登录用户共用 AI 使用资格、组织、数据源可见性和读取权限检查。执行和审计均归属实际认证的用户。后端不直接解析或信任客户端传入的 ASK 头。
+
+每次请求按空白单源编辑器首问处理，生成依据为 `NONE`，没有历史、变量或手动预览。服务端沿用正式助手的工具、单行预览、纠错和建议选择。正常响应的 `data` 包含本次 `executionId` 及以下字段。
+
+| status          | sql                  | sqlValidation                      |
+| --------------- | -------------------- | ---------------------------------- |
+| SUCCESS         | 最终选中的建议原文   | PREVIEW_PASS 或 NO_PREVIEW_ROWS    |
+| NO_SUGGESTION   | null                 | null                               |
+
+仅有解释、示例或澄清问题时，即使正文含有 SQL，也不会把正文交付为建议。预览通过只表示查询成功，`NO_PREVIEW_ROWS` 表示没有样本。接口不应用建议或保存数据集。受理拒绝、超时、中断及执行失败沿用现有错误响应。使用错误契约 2 时，可凭已留存的 `data.diagnosticId` 在「AI 服务 → 调用记录」排查。
+
+两种认证方式与编辑器共用 AI 服务的前台并发数（`interactiveMaxRunning`）及最长排队时间（`interactiveMaxWaitSeconds`）。接口没有独立的并发上限。名额已满时按配置排队，关闭等待或队列已满时拒绝受理。出队后开始计算执行期限。临时上下文不占编辑器会话名额，不支持订阅或恢复。
+
+同步请求在排队和执行期间都会占用服务端请求线程。批量调用时应限制在途请求数，为交互操作预留容量。客户端和网关的读取期限要覆盖排队与执行时间。断连未被服务端感知时，原执行仍可持续到期限。重新提交会开始独立执行。
+
 ## HTTP 契约与事件
 
 The shared SDK exposes `/ai/conversations`: `GET /resources`, `POST` to open a

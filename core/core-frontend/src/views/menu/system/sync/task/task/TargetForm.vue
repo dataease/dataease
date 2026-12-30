@@ -1059,14 +1059,14 @@ defineExpose({ validate, closeLoading })
         <span> {{ t('sync_task.define_mapping_field') }}</span>
       </template>
       <template v-slot:button>
-        <el-button
+        <el-button secondary
           style="margin-left: 12px"
           @click="batchDelMappingField"
           :disabled="!form.target.multipleSelection || form.target.multipleSelection?.length <= 0"
         >
           {{ t('sync_task.delete_field') }}
         </el-button>
-        <el-button @click="addMappingField">{{ t('sync_task.add_field') }}</el-button>
+        <el-button secondary @click="addMappingField">{{ t('sync_task.add_field') }}</el-button>
         <el-button @click="mappingAllSourceDsField" type="primary"
           >{{ t('sync_task.add_all_field') }}
         </el-button>

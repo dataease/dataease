@@ -36,6 +36,8 @@ public interface DatasourceMetadataAiApi {
     }
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     record MetadataDetail(Integer index, String table, String relatedTable, String field, String reason) {}
+    record TableProgress(String tableName, String status, String summary, String preview) {}
+
     record Task(String id, Status status, int written, int skipped, int failed, String errorCode, String errorMessage,
-                String stackTrace, boolean owned, String diagnosticId, Long refreshAt, MetadataResult metadata) {}
+                String stackTrace, boolean owned, String diagnosticId, Long refreshAt, MetadataResult metadata, String preview, String summary, long revision, List<TableProgress> tables) {}
 }
