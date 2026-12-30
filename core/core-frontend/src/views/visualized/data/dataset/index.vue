@@ -80,7 +80,7 @@ import { timestampFormatDate } from './form/util'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { XpackComponent } from '@/components/plugin'
 import { useCache } from '@/hooks/web/useCache'
-import { RefreshLeft } from '@element-plus/icons-vue'
+import icon_loading_outlined from '@/assets/svg/icon_loading_outlined.svg'
 import { iconFieldMap } from '@/components/icon-group/field-list'
 import { exportPermission, isFreeFolder } from '@/utils/utils'
 const { t } = useI18n()
@@ -468,7 +468,7 @@ const openMessageLoading = cb => {
       t('data_set.progress_and_download')
     ]),
     iconClass,
-    icon: h(RefreshLeft),
+    icon: h(icon_loading_outlined),
     showClose: true,
     customClass
   })

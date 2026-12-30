@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { RefreshLeft } from '@element-plus/icons-vue'
+import icon_loading_outlined from '@/assets/svg/icon_loading_outlined.svg'
 import { nextTick, ref, h, computed } from 'vue'
 import { ElButton, ElMessage } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
@@ -48,12 +48,12 @@ const callbackExportSuc = () => {
 const openMessageLoading = (text, type = 'success', cb) => {
   const customClass = `de-message-${type || 'success'} de-message-export`
   ElMessage({
-    message: h('p', null, [
+    message: h('p', { class: 'export-message-content' }, [
       h(
         'span',
         {
           title: t(text),
-          class: 'ellipsis m50-export'
+          class: 'm50-export'
         },
         t(text)
       ),
@@ -70,9 +70,10 @@ const openMessageLoading = (text, type = 'success', cb) => {
         t('data_export.export_center')
       )
     ]),
-    icon: type === 'loading' ? h(RefreshLeft) : '',
+    icon: type === 'loading' ? h(icon_loading_outlined) : '',
     type,
     showClose: true,
+    duration: 6000,
     customClass
   })
 }

@@ -504,9 +504,11 @@ strong {
   justify-content: center;
 }
 
-.de-message-export {
+.ed-message.de-message-export {
   min-width: 20px !important;
+  max-width: min(600px, calc(100% - 32px)) !important;
   padding: 16px 20px !important;
+  border-radius: 6px !important;
   display: flex;
   align-items: center;
   box-shadow: 0px 4px 8px 0px #1f23291a;
@@ -515,21 +517,42 @@ strong {
     font-family: var(--de-custom_font, 'PingFang');
     font-size: 14px;
     font-weight: 500;
-    line-height: 22px;
+    line-height: 20px;
     letter-spacing: 0px;
     text-align: left;
     color: #1f2329;
     display: flex;
     align-items: center;
+    min-width: 0;
+    margin-left: 24px;
     padding-right: 24px;
   }
 
+  .export-message-content {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    padding-right: 0;
+
+    .btn-text {
+      margin-left: -4px;
+    }
+  }
+
   .m50-export {
-    max-width: 200px;
+    display: -webkit-box;
+    max-width: 100%;
+    overflow: hidden;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    word-break: break-word;
   }
 
   .btn-text {
-    padding: 2px 4px;
+    padding: 0 4px;
+    height: 20px;
+    line-height: 20px;
 
     &:hover {
       background: var(--ed-color-primary-1a, #3370ff1a);
@@ -544,16 +567,26 @@ strong {
     right: 0;
     transform: translateY(0);
     color: #646a73;
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+
+    &:hover {
+      color: #646a73;
+      background: transparent !important;
+    }
   }
 
   .ed-message__icon {
+    position: absolute;
+    top: 18px;
+    left: 19px;
     height: 16px;
     width: 16px;
-    margin-right: 8px;
   }
 }
 
-.de-message-loading {
+.ed-message.de-message-loading {
   border: 1px solid var(--primary, #3370ff) !important;
   background: #f0f4ff !important;
   @keyframes circle {
