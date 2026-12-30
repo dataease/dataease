@@ -10,6 +10,7 @@ import networkErrorRaw from '@/assets/svg/empty-state/network-error.svg?raw'
 import noDataRaw from '@/assets/svg/empty-state/no-data.svg?raw'
 import noPermissionRaw from '@/assets/svg/empty-state/no-permission.svg?raw'
 import noResultsRaw from '@/assets/svg/empty-state/no-results.svg?raw'
+import noSearchResultsRaw from '@/assets/svg/empty-state/no-search-results.svg?raw'
 import relateTableRaw from '@/assets/svg/empty-state/relate-table.svg?raw'
 import selectLeftDashboardRaw from '@/assets/svg/empty-state/select-left-dashboard.svg?raw'
 import selectLeftResourceRaw from '@/assets/svg/empty-state/select-left-resource.svg?raw'
@@ -30,6 +31,7 @@ const rawIcons = {
   'no-data': noDataRaw,
   'no-permission': noPermissionRaw,
   'no-results': noResultsRaw,
+  'no-search-results': noSearchResultsRaw,
   'relate-table': relateTableRaw,
   'select-left-dashboard': selectLeftDashboardRaw,
   'select-left-resource': selectLeftResourceRaw,
