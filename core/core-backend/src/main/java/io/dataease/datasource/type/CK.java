@@ -1,5 +1,6 @@
 package io.dataease.datasource.type;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.dataease.datasource.security.JdbcUrlSecurityPolicy;
 import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
@@ -30,13 +31,24 @@ public class CK extends DatasourceConfiguration {
     private String sslCert;
     private String sslKey;
 
+    @JsonIgnore
     public String getJdbc() {
+        return buildAndValidateJdbc(true);
+    }
+
+    /** Validate the ClickHouse JDBC URL and policy without writing temp SSL certificate files to disk. */
+    public String validateJdbc() {
+        return buildAndValidateJdbc(false);
+    }
+
+    private String buildAndValidateJdbc(boolean materializeSslCerts) {
         String jdbcUrl;
         if (StringUtils.isNotEmpty(getUrlType()) && !getUrlType().equalsIgnoreCase("hostName")) {
             jdbcUrl = getJdbcUrl();
         } else {
             StringBuilder builder = new StringBuilder();
-            if (StringUtils.isEmpty(extraParams.trim())) {
+            String normalizedExtraParams = StringUtils.trimToEmpty(getExtraParams());
+            if (StringUtils.isEmpty(normalizedExtraParams)) {
                 builder.append("jdbc:clickhouse://")
                         .append(getLHost().trim())
                         .append(":")
@@ -51,7 +63,7 @@ public class CK extends DatasourceConfiguration {
                         .append("/")
                         .append(getDataBase().trim())
                         .append("?")
-                        .append(getExtraParams().trim());
+                        .append(normalizedExtraParams);
             }
             jdbcUrl = builder.toString();
         }
@@ -63,18 +75,18 @@ public class CK extends DatasourceConfiguration {
             if (!containsParam(jdbcUrl, "ssl")) {
                 jdbcUrl = appendParam(jdbcUrl, "ssl", "true");
             }
-            jdbcUrl = appendCertParam(jdbcUrl, "sslCA", sslCA, "ca");
-            jdbcUrl = appendCertParam(jdbcUrl, "sslCert", sslCert, "cert");
-            jdbcUrl = appendCertParam(jdbcUrl, "sslKey", sslKey, "key");
+            jdbcUrl = appendCertParam(jdbcUrl, "sslCA", sslCA, "ca", materializeSslCerts);
+            jdbcUrl = appendCertParam(jdbcUrl, "sslCert", sslCert, "cert", materializeSslCerts);
+            jdbcUrl = appendCertParam(jdbcUrl, "sslKey", sslKey, "key", materializeSslCerts);
         }
         return JdbcUrlSecurityPolicy.validate("ck", getDriver(), jdbcUrl, getExtraParams());
     }
 
-    private String appendCertParam(String jdbcUrl, String paramName, String certContent, String filePrefix) {
+    private String appendCertParam(String jdbcUrl, String paramName, String certContent, String filePrefix, boolean materializeSslCerts) {
         if (StringUtils.isBlank(certContent) || containsParam(jdbcUrl, paramName)) {
             return jdbcUrl;
         }
-        String certPath = writeTempCert(certContent, filePrefix);
+        String certPath = materializeSslCerts ? writeTempCert(certContent, filePrefix) : "/tmp/" + filePrefix + ".pem";
         return appendParam(jdbcUrl, paramName, certPath);
     }
 
