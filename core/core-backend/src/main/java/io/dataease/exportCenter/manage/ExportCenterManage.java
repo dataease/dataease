@@ -19,7 +19,6 @@ import io.dataease.dataset.manage.*;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
 import io.dataease.datasource.dao.auto.repository.QrtzSchedulerStateRepository;
-import io.dataease.datasource.manage.DatabaseTimeManage;
 import io.dataease.qrtz.dao.auto.repo.entity.QrtzSchedulerState;
 import io.dataease.exportCenter.dao.auto.entity.CoreExportDownloadTask;
 import io.dataease.exportCenter.util.ExportFileNameUtils;
@@ -66,11 +65,9 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.sql.Timestamp;
 import java.util.*;
 import java.util.concurrent.Future;
 import java.util.function.Function;
-import java.util.stream.Collectors;
 
 @Component
 @Transactional(rollbackFor = Exception.class)
@@ -98,9 +95,7 @@ public class ExportCenterManage implements BaseExportApi {
     private ExportTaskExecutionService exportTaskExecutionService;
     @Resource
     private QrtzSchedulerStateRepository qrtzSchedulerStateRepository;
-    @Resource
-    private DatabaseTimeManage databaseTimeManage;
-    private boolean isRecoveringOrphanExportTasks = false;
+    private static final long RECOVERY_GRACE_MILLIS = 60_000L;
     @Autowired(required = false)
     private DataFillingApi dataFillingApi = null;
     @Autowired(required = false)
@@ -170,15 +165,15 @@ public class ExportCenterManage implements BaseExportApi {
         }
         exportTask.setExportStatus("PENDING");
         exportTask.setExportProgress("0");
-        exportTask.setExportMachineName(hostName());
+        exportTask.setExportMachineName(exportNodeIdentity.exportInstanceId());
+        // 即使同一节点立即重试或时钟回拨，也能唯一标识本轮生成。
+        long previous = Objects.requireNonNullElse(exportTask.getExportTime(), 0L);
+        exportTask.setExportTime(Math.max(System.currentTimeMillis(), previous + 1));
+        exportTask.setMsg(null);
         if (SpreadsheetTaskParameters.TYPE.equals(exportTask.getExportFromType())) {
-            // 即使同一节点立即重试或时钟回拨，也能唯一标识本轮生成。
-            exportTask.setExportTime(Math.max(System.currentTimeMillis(), exportTask.getExportTime() + 1));
-            exportTask.setMsg(null);
             scheduleSpreadsheetTask(exportTask);
             return;
         }
-        exportTask.setExportTime(Math.max(System.currentTimeMillis(), exportTask.getExportTime() + 1));
         deleteExportTaskDirectory(resolveExportTaskDirectory(safeTaskId));
         if (exportTask.getExportFromType().equalsIgnoreCase("chart")) {
             ChartExcelRequest request = JsonUtil.parseObject(exportTask.getParams(), ChartExcelRequest.class);
@@ -276,14 +271,6 @@ public class ExportCenterManage implements BaseExportApi {
         }
     }
 
-    private String hostName() {
-        String instanceId = exportNodeIdentity.currentInstanceId();
-        if ("unknown".equals(instanceId)) {
-            DEException.throwException("请设置主机名！");
-        }
-        return instanceId;
-    }
-
     @Override
     public String addSpreadsheetTask(Long resourceId, String resourceName, SpreadsheetExportRequest request) {
         CoreExportTask task = new CoreExportTask();
@@ -296,7 +283,7 @@ public class ExportCenterManage implements BaseExportApi {
         task.setExportStatus("PENDING");
         task.setExportProgress("0");
         task.setExportTime(System.currentTimeMillis());
-        task.setExportMachineName(hostName());
+        task.setExportMachineName(exportNodeIdentity.exportInstanceId());
         saveSpreadsheetSnapshot(task, resourceName, request);
         coreExportTaskRepository.saveAndFlush(task);
         scheduleSpreadsheetTask(task);
@@ -406,7 +393,7 @@ public class ExportCenterManage implements BaseExportApi {
         exportTask.setExportProgress("0");
         exportTask.setExportTime(System.currentTimeMillis());
         exportTask.setParams(JsonUtil.toJSONString(request).toString());
-        exportTask.setExportMachineName(hostName());
+        exportTask.setExportMachineName(exportNodeIdentity.exportInstanceId());
         validateExportTaskId(exportTask.getId());
         coreExportTaskRepository.saveAndFlush(exportTask);
         scheduleChartTask(exportTask, request, busiFlag);
@@ -424,7 +411,7 @@ public class ExportCenterManage implements BaseExportApi {
         exportTask.setExportProgress("0");
         exportTask.setExportTime(System.currentTimeMillis());
         exportTask.setParams(JsonUtil.toJSONString(request).toString());
-        exportTask.setExportMachineName(hostName());
+        exportTask.setExportMachineName(exportNodeIdentity.exportInstanceId());
         validateExportTaskId(exportTask.getId());
         coreExportTaskRepository.saveAndFlush(exportTask);
         scheduleDatasetTask(exportTask, request);
@@ -443,7 +430,7 @@ public class ExportCenterManage implements BaseExportApi {
         exportTask.setExportProgress("0");
         exportTask.setExportTime(System.currentTimeMillis());
         exportTask.setParams(JsonUtil.toJSONString(request).toString());
-        exportTask.setExportMachineName(hostName());
+        exportTask.setExportMachineName(exportNodeIdentity.exportInstanceId());
         if (StringUtils.equals(exportFromType, "data_filling") || StringUtils.equals(exportFromType, "log")) {
             validateExportTaskId(exportTask.getId());
             coreExportTaskRepository.saveAndFlush(exportTask);
@@ -508,7 +495,7 @@ public class ExportCenterManage implements BaseExportApi {
 
     private void deleteTasks(List<CoreExportTask> tasks) {
         List<String> localTasks = new ArrayList<>();
-        String nodeId = exportNodeIdentity.currentInstanceId();
+        String nodeId = exportNodeIdentity.exportInstanceId();
         for (CoreExportTask task : tasks) {
             String id = validateExportTaskId(task.getId());
             resolveExportTaskDirectory(id);
@@ -658,47 +645,66 @@ public class ExportCenterManage implements BaseExportApi {
     }
 
     public void recoverOrphanExportTasks() {
-        if (isRecoveringOrphanExportTasks) {
+        var candidates = coreExportTaskRepository.findRecoveryCandidates();
+        if (candidates.isEmpty()) {
             return;
         }
-        isRecoveringOrphanExportTasks = true;
-        try {
-            doRecoverOrphanExportTasks();
-        } catch (Exception e) {
-            LogUtil.error(e);
-        } finally {
-            isRecoveringOrphanExportTasks = false;
-        }
-    }
-
-    /**
-     * 参考 DatasourceServer.updateStopJobStatus：用数据库时间 + Quartz 心跳判断存活节点，
-     * 周期性把失联节点上的未完成导出任务恢复为可重试或完成取消。
-     */
-    private void doRecoverOrphanExportTasks() {
-        Timestamp dbNow = databaseTimeManage.getCurrentDatabaseTime();
-        List<String> activeInstances = qrtzSchedulerStateRepository.findAll().stream()
-                .filter(state -> state.getLastCheckinTime() != null && state.getCheckinInterval() != null)
-                .filter(state -> state.getLastCheckinTime() + state.getCheckinInterval() + 1000 > dbNow.getTime())
-                .map(QrtzSchedulerState::getInstanceName)
-                .map(ExportNodeIdentity::normalizeQuartzInstanceName)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toList());
-
-        String currentNodeId = exportNodeIdentity.currentInstanceId();
-        for (CoreExportTask task : coreExportTaskRepository.findRecoveryCandidates()) {
-            String owner = task.getExportMachineName();
-            if (StringUtils.isBlank(owner) || owner.equals(currentNodeId)) {
+        String current = exportNodeIdentity.exportInstanceId();
+        String scheduler = exportNodeIdentity.schedulerName();
+        // 与 Quartz 心跳和 exportTime 使用同一时间基准，避免 JDBC 解析数据库本地时间时产生时区偏差。
+        long now = System.currentTimeMillis();
+        Set<String> live = new HashSet<>();
+        Map<String, Long> legacyHosts = new HashMap<>();
+        for (QrtzSchedulerState state : qrtzSchedulerStateRepository.findAll()) {
+            if (!scheduler.equals(state.getSchedName()) || state.getInstanceName() == null
+                    || state.getLastCheckinTime() == null || state.getCheckinInterval() == null
+                    || now - state.getLastCheckinTime() > state.getCheckinInterval() + RECOVERY_GRACE_MILLIS) {
                 continue;
             }
-            if (activeInstances.contains(ExportNodeIdentity.normalizeQuartzInstanceName(owner))) {
+            String instance = state.getInstanceName();
+            live.add(instance);
+            String host = ExportNodeIdentity.normalizeQuartzInstanceName(instance);
+            if (!current.equals(instance) && !host.equals(instance)) {
+                // 旧任务只记录主机名，提交后才启动的同名实例不可能是它的执行者。
+                long started = Long.parseLong(instance.substring(host.length()));
+                legacyHosts.merge(host, started, Math::min);
+            }
+        }
+        for (var task : candidates) {
+            String owner = task.getExportMachineName();
+            Long accepted = task.getExportTime();
+            Long legacyStart = legacyHosts.get(owner);
+            if (current.equals(owner) || live.contains(owner)
+                    || (accepted != null && accepted > now - RECOVERY_GRACE_MILLIS)
+                    || (legacyStart != null && (accepted == null || legacyStart <= accepted))) {
                 continue;
             }
             if (Boolean.TRUE.equals(task.getCancelFlag())) {
-                coreExportTaskRepository.takeOverCancelledTask(task.getId(), owner, currentNodeId);
+                coreExportTaskRepository.takeOverCancelledTask(task.getId(), owner, task.getExportTime(), current);
             } else {
-                coreExportTaskRepository.markExportTaskFailedIfOwned(task.getId(), owner, Translator.get("i18n_export_interrupted_retry"));
+                failInterruptedAttempt(task);
             }
+        }
+    }
+
+    // Quartz 巡检只在集群中的一个节点执行，线程句柄必须由各实例自行核对。
+    @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
+    public void recoverLocalExportTasks() {
+        long cutoff = System.currentTimeMillis() - RECOVERY_GRACE_MILLIS;
+        String current = exportNodeIdentity.exportInstanceId();
+        for (var task : coreExportTaskRepository.findLocalCandidates(current, cutoff)) {
+            var handle = exportTaskExecutionService.get(task.getId());
+            // 包括尚未出队和取消后仍未退出的线程。落库失败由下一轮继续补偿。
+            if (handle == null || handle.exited) {
+                failInterruptedAttempt(task);
+            }
+        }
+    }
+
+    private void failInterruptedAttempt(CoreExportTaskRepository.RecoveryCandidate task) {
+        if (coreExportTaskRepository.markExportTaskFailedIfOwned(task.getId(), task.getExportMachineName(),
+                task.getExportTime(), Translator.get("i18n_export_interrupted_retry")) > 0) {
+            LogUtil.warn("Recovered interrupted export task " + task.getId() + " owned by " + task.getExportMachineName());
         }
     }
 

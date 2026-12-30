@@ -57,9 +57,13 @@ import java.nio.charset.IllegalCharsetNameException;
 import java.nio.charset.UnsupportedCharsetException;
 import java.sql.*;
 import java.util.*;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.StampedLock;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -80,6 +84,9 @@ public class CalciteProvider extends Provider {
     // Only registry lookups and mutations hold this monitor. Never wait for a source or run SQL under it.
     private final Object schemaMonitor = new Object();
     private final ConcurrentMap<String, StampedLock> sourceLocks = new MapMaker().weakValues().makeMap();
+
+    // 按连接池实例限流。更换数据源后，新池有自己的限额，旧池不再被强引用。
+    private final ConcurrentMap<BasicDataSource, Semaphore> exportSlots = new MapMaker().weakKeys().makeMap();
 
     private static final class RegisteredPool extends BasicDataSource {
         private final String type;
@@ -1197,7 +1204,7 @@ public class CalciteProvider extends Provider {
 
     /** Only direct export queries use a cursor. Never replay a partially consumed query. */
     public boolean streamExport(JdbcExport.Plan plan, JdbcExport.Reader reader,
-                                java.util.function.BooleanSupplier cancelled) throws Exception {
+                                BooleanSupplier cancelled) throws Exception {
         DatasourceRequest request = plan.request();
         var mode = JdbcExport.candidate(request.getDsList());
         if (Boolean.TRUE.equals(request.getIsCross()) || mode == null) {
@@ -1206,17 +1213,41 @@ public class CalciteProvider extends Provider {
         var source = request.getDsList().values().iterator().next();
         request.setDatasource(source);
         var configuration = JsonUtil.parseObject(source.getConfiguration(), DatasourceConfiguration.class);
-        if (!mode.supports(configuration)) {
+        if (!mode.supports(configuration) || source.getId() == null) {
             return false;
         }
-        try (Connection connection = queryConnection(request)) {
-            if (!mode.supportsDriver(connection.getMetaData().getDriverName())) {
-                return false;
+        // 绑定本次查询的实际连接池。等待期间不持有连接和注册锁，也不切换到后来替换的池。
+        BasicDataSource pool = exportPool(source.getId());
+        if (pool.getMaxTotal() <= 1) {
+            return false;
+        }
+        Semaphore slots = exportSlots.computeIfAbsent(pool, p -> new Semaphore(p.getMaxTotal() - 1, true));
+        do {
+            checkExportPool(pool, cancelled);
+        } while (!slots.tryAcquire(250, TimeUnit.MILLISECONDS));
+        try {
+            // 等待期间任务可能已取消或连接池已替换，借连接前再次确认。
+            checkExportPool(pool, cancelled);
+            try (Connection connection = pool.getConnection()) {
+                if (!mode.supportsDriver(connection.getMetaData().getDriverName())) {
+                    return false;
+                }
+                return mode.read(connection, plan,
+                        part -> getStatement(source, connection, part, configuration, null),
+                        (statement, part) -> executeJdbcQuery(statement, part, configuration),
+                        rows -> rowCursor(rows, request), reader, cancelled);
             }
-            return mode.read(connection, plan,
-                    part -> getStatement(source, connection, part, configuration, null),
-                    (statement, part) -> executeJdbcQuery(statement, part, configuration),
-                    rows -> rowCursor(rows, request), reader, cancelled);
+        } finally {
+            slots.release();
+        }
+    }
+
+    private static void checkExportPool(BasicDataSource pool, BooleanSupplier cancelled) {
+        if (cancelled.getAsBoolean()) {
+            throw new CancellationException("Export stopped");
+        }
+        if (pool.isClosed()) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.CONFLICT, "i18n_error_conflict");
         }
     }
 
@@ -2945,16 +2976,28 @@ public class CalciteProvider extends Provider {
         }
     }
 
+    private BasicDataSource registeredPool(String alias) throws SQLException {
+        var root = take().unwrap(CalciteConnection.class).getRootSchema();
+        var source = registeredSchema(root, alias);
+        if (source == null) {
+            throw DEException.getException(Translator.get("i18n_check_datasource_connection"));
+        }
+        return (BasicDataSource) source.unwrap(JdbcSchema.class).getDataSource();
+    }
+
+    BasicDataSource exportPool(Long dsId) throws SQLException {
+        String alias = String.format(SQLConstants.SCHEMA, dsId);
+        try (var access = new SchemaAccess()) {
+            access.acquire(sourceLock(alias).asReadLock());
+            return registeredPool(alias);
+        }
+    }
+
     public Connection getConnectionFromPool(Long dsId) {
         String alias = String.format(SQLConstants.SCHEMA, dsId);
         try (var access = new SchemaAccess()) {
             access.acquire(sourceLock(alias).asReadLock());
-            var root = take().unwrap(CalciteConnection.class).getRootSchema();
-            var source = registeredSchema(root, alias);
-            if (source == null) {
-                throw DEException.getException(Translator.get("i18n_check_datasource_connection"));
-            }
-            var pool = (BasicDataSource) source.unwrap(JdbcSchema.class).getDataSource();
+            var pool = registeredPool(alias);
             pool.setMaxWaitMillis(5 * 1000);
             return pool.getConnection();
         } catch (Exception e) {

@@ -342,11 +342,7 @@ final class StreamingExcelWriter {
                     }
                     number = number.stripTrailingZeros();
                     int scale = Math.max(0, number.scale());
-                    double converted = number.doubleValue();
-                    // Excel only retains 15 significant digits. Keep identifiers and precise amounts as text.
-                    if (number.precision() <= 15 && Double.isFinite(converted)
-                            && (number.signum() == 0 || Math.abs(converted) >= Double.MIN_NORMAL)) {
-                        cell.setCellValue(converted);
+                    if (ExcelExportContentService.tryWriteNumber(cell, number)) {
                         cell.setCellStyle(styles[Math.min(scale, styles.length - 1)]);
                         return;
                     }

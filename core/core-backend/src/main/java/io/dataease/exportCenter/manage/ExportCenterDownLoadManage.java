@@ -96,6 +96,7 @@ import org.springframework.web.context.request.RequestContextHolder;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.math.BigDecimal;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
@@ -223,7 +224,7 @@ public class ExportCenterDownLoadManage {
      */
     private void pollCancelRequests() {
         List<CoreExportTask> cancelRequests = coreExportTaskRepository.findByCancelFlagTrue();
-        String nodeId = exportNodeIdentity.currentInstanceId();
+        String nodeId = exportNodeIdentity.exportInstanceId();
         for (CoreExportTask task : cancelRequests) {
             if (task.getExportMachineName() == null || !task.getExportMachineName().equals(nodeId)) {
                 continue;
@@ -231,7 +232,7 @@ public class ExportCenterDownLoadManage {
             ExportTaskExecutionService.CancelResult result = exportTaskExecutionService.cancel(task.getId());
             if (result == ExportTaskExecutionService.CancelResult.QUEUED_CANCELLED
                     || result == ExportTaskExecutionService.CancelResult.NOT_FOUND) {
-                cleanupCancelledTask(exportTarget(task.getId()), true);
+                cleanupCancelledTask(exportTarget(task.getId()));
             }
         }
     }
@@ -272,7 +273,7 @@ public class ExportCenterDownLoadManage {
     @Transactional(propagation = Propagation.SUPPORTS)
     public void startSpreadsheetTask(ExportTaskFileTarget target, long uid, long accepted) {
         String id = target.taskId();
-        String machine = exportNodeIdentity.currentInstanceId();
+        String machine = exportNodeIdentity.exportInstanceId();
         try {
             exportTaskExecutionService.submit(id, () -> generateSpreadsheetFile(target, machine, uid, accepted));
         } catch (java.util.concurrent.RejectedExecutionException e) {
@@ -397,6 +398,9 @@ public class ExportCenterDownLoadManage {
     }
 
     private void publishExcelFile(ExportTaskFileTarget target, Path partial, String machine, long uid, long accepted) throws IOException {
+        if (Files.size(partial) == 0) {
+            throw new IOException("Empty Excel export");
+        }
         var size = new ExportTaskFileTarget(target.taskId(), partial).readFileSize();
         var transaction = new TransactionTemplate(transactionManager);
         Path file = Path.of(target.filePath());
@@ -441,114 +445,37 @@ public class ExportCenterDownLoadManage {
 
     @DeLog(id = "#p2", ot = LogOT.EXPORT, st = LogST.DATA_FILLING)
     public void startDataFillingTask(CoreExportTask exportTask, ExportTaskFileTarget exportTarget, Long exportFrom, Long userId, HashMap<String, Object> request) {
-        if (ObjectUtils.isEmpty(getDataFillingApi())) {
-            return;
-        }
-        Long uid = V3UserUtil.getUid();
-        Long proxyOid = V3UserUtil.getProxy().getProxyOid();
-        try {
-            exportTaskExecutionService.submit(exportTarget.taskId(), () -> {
-            boolean started = false;
-            try {
-                LicenseUtil.set(null);
-                if (!LicenseUtil.validate() || !LicenseUtil.licenseValid()) {
-                    throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
-                }
-                started = transitionTask(exportTask, "PENDING", "IN_PROGRESS", null);
-                if (!started) {
-                    return;
-                }
-                exportTarget.createParentDirectory();
-                LocaleContextHolder.setLocale(parseLocale(request));
-                V3UserUtil.setUid(uid);
-                if (ObjectUtils.isNotEmpty(proxyOid) && proxyOid > 0) {
-                    V3UserUtil.setProxy(proxyOid);
-                }
-                Object orgObj = request.get("org");
-                Long org = ObjectUtils.isNotEmpty(orgObj) ? Long.parseLong(orgObj.toString()) : null;
-
-                List<DataFillFormTableDataSearchParam> searchParams = null;
-                if (request.get("searchParams") != null) {
-                    searchParams = JsonUtil.parseList(request.get("searchParams").toString(), new TypeReference<>() {
-                    });
-                }
-
-                getDataFillingApi().writeExcel(exportTarget.filePath(), new DataFillFormTableDataRequest()
-                        .setId(exportFrom)
-                        .setSearchParams(searchParams)
-                        .setWithoutLogs(true),
-                    userId, org);
-                if (isCancelled(exportTarget.taskId())) {
-                        cleanupCancelledTask(exportTarget);
-                    } else {
-                        updateExportTaskSuccess(exportTarget, "100");
-                    }
-            } catch (Exception e) {
-                LogUtil.error("Failed to export data", e);
-                if (isCancelled(exportTarget.taskId())) {
-                        cleanupCancelledTask(exportTarget);
-                    } else {
-                        transitionTask(exportTask, started ? "IN_PROGRESS" : "PENDING", "FAILED", e.getMessage());
-                    }
-            } finally {
-                LicenseUtil.set(null);
-                LocaleContextHolder.resetLocaleContext();
-                V3UserUtil.clear();
+        submitExcel(exportTask, exportTarget, partial -> {
+            LocaleContextHolder.setLocale(parseLocale(request));
+            Object orgObj = request.get("org");
+            Long org = ObjectUtils.isNotEmpty(orgObj) ? Long.parseLong(orgObj.toString()) : null;
+            List<DataFillFormTableDataSearchParam> searchParams = null;
+            if (request.get("searchParams") != null) {
+                searchParams = JsonUtil.parseList(request.get("searchParams").toString(), new TypeReference<>() {
+                });
             }
+            getDataFillingApi().writeExcel(partial.filePath(), new DataFillFormTableDataRequest()
+                    .setId(exportFrom)
+                    .setSearchParams(searchParams)
+                    .setWithoutLogs(true), userId, org);
         });
-        } catch (Exception e) {
-            LogUtil.error("Failed to enqueue data filling export task " + exportTarget.taskId(), e);
-            transitionTask(exportTask, "PENDING", "FAILED", e.getMessage());
-        }
     }
 
     public void startLogTask(CoreExportTask exportTask, ExportTaskFileTarget exportTarget, Long userId, HashMap<String, Object> request) {
-        if (ObjectUtils.isEmpty(getLogApi())) {
-            return;
-        }
         try {
-            String clientIp = IPUtils.get();
-            Object proxyObj = request.get("proxy");
-            Long proxyOid = ObjectUtils.isNotEmpty(proxyObj) ? Long.parseLong(proxyObj.toString()) : null;
-            final List<Long> scope = resolveLogScope(request);
-            exportTaskExecutionService.submit(exportTarget.taskId(), () -> {
-            V3UserUtil.setUid(userId);
-            if (ObjectUtils.isNotEmpty(proxyOid) && proxyOid > 0) {
-                V3UserUtil.setProxy(proxyOid);
-            }
-            IPUtils.set(clientIp);
-            LocaleContextHolder.setLocale(parseLocale(request));
-            boolean started = false;
-            try {
-                // 入队成功后才创建导出目录；队列满被拒绝时不会留下孤儿目录。
-                started = transitionTask(exportTask, "PENDING", "IN_PROGRESS", null);
-                if (!started) {
-                    return;
-                }
-                exportTarget.createParentDirectory();
-                LogGridRequest logGridRequest = JsonUtil.parseObject(request.get("logGridRequest").toString(), LogGridRequest.class);
-                getLogApi().writeExcel(exportTarget.filePath(), logGridRequest, scope);
-                if (isCancelled(exportTarget.taskId())) {
-                        cleanupCancelledTask(exportTarget);
-                    } else {
-                        updateExportTaskSuccess(exportTarget, "100");
-                    }
-            } catch (Exception e) {
-                LogUtil.error("Failed to export data", e);
-                if (isCancelled(exportTarget.taskId())) {
-                        cleanupCancelledTask(exportTarget);
-                    } else {
-                        transitionTask(exportTask, started ? "IN_PROGRESS" : "PENDING", "FAILED", e.getMessage());
-                    }
-            } finally {
-                LocaleContextHolder.resetLocaleContext();
-                IPUtils.remove();
-                V3UserUtil.clear();
-            }
-        });
+            // 兼容旧任务：在请求线程恢复原始组织范围和代理身份。
+            Object proxy = request.get("proxy");
+            Long proxyOid = ObjectUtils.isNotEmpty(proxy) ? Long.parseLong(proxy.toString()) : null;
+            List<Long> scope = resolveLogScope(request);
+            submitExcel(exportTask, exportTarget, proxyOid, partial -> {
+                LocaleContextHolder.setLocale(parseLocale(request));
+                LogGridRequest grid = JsonUtil.parseObject(request.get("logGridRequest").toString(), LogGridRequest.class);
+                getLogApi().writeExcel(partial.filePath(), grid, scope);
+            });
         } catch (Exception e) {
             LogUtil.error("Failed to enqueue log export task " + exportTarget.taskId(), e);
-            transitionTask(exportTask, "PENDING", "FAILED", e.getMessage());
+            coreExportTaskRepository.transitionExportAttempt(exportTask.getId(), exportTask.getExportMachineName(),
+                    exportTask.getExportTime(), "PENDING", "FAILED", e.getMessage());
         }
     }
 
@@ -583,13 +510,29 @@ public class ExportCenterDownLoadManage {
         void generate(ExportTaskFileTarget partial) throws Exception;
     }
 
+    private void validateExportService(String type) {
+        if ("log".equals(type)) {
+            if (getLogApi() == null) {
+                throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+            }
+            return;
+        }
+        boolean valid = LicenseUtil.validate();
+        if ("data_filling".equals(type) && (!valid || !LicenseUtil.licenseValid() || getDataFillingApi() == null)) {
+            throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+        }
+    }
+
     private void submitExcel(CoreExportTask task, ExportTaskFileTarget target, ExcelJob job) {
+        submitExcel(task, target, V3UserUtil.getProxy().getProxyOid(), job);
+    }
+
+    private void submitExcel(CoreExportTask task, ExportTaskFileTarget target, Long proxyOid, ExcelJob job) {
         String id = target.taskId();
         long accepted = task.getExportTime();
         String machine = task.getExportMachineName();
         long uid = task.getUserId();
         try {
-            Long proxyOid = V3UserUtil.getProxy().getProxyOid();
             String clientIp = IPUtils.get();
             exportTaskExecutionService.submit(id, () -> {
                 boolean started = false;
@@ -604,7 +547,7 @@ public class ExportCenterDownLoadManage {
                     }
                     IPUtils.set(clientIp);
                     LicenseUtil.set(null);
-                    LicenseUtil.validate();
+                    validateExportService(task.getExportFromType());
                     target.createParentDirectory();
                     Path partial = Files.createTempFile(Path.of(target.filePath()).getParent(), id + "-", ".part");
                     try {
@@ -627,6 +570,7 @@ public class ExportCenterDownLoadManage {
                     }
                 } finally {
                     LicenseUtil.set(null);
+                    LocaleContextHolder.resetLocaleContext();
                     IPUtils.remove();
                     V3UserUtil.clear();
                 }
@@ -779,8 +723,7 @@ public class ExportCenterDownLoadManage {
                         datasourceRequest.setDsList(dsMap);
                         datasourceRequest.setIsCross(coreDatasetGroup.getIsCross());
                         applyPreparedParams(datasourceRequest, sqlMap);
-                        Map<String, Object> previewData = datasetDataManage.buildPreviewData(provider.fetchResultField(datasourceRequest), allFields, desensitizationList, false);
-                        List<Map<String, Object>> data = (List<Map<String, Object>>) previewData.get("data");
+                        var data = datasetDataManage.buildExportRows(provider.fetchResultField(datasourceRequest), allFields, desensitizationList);
                         for (var values : data) {
                             Row row = detailsSheet.createRow(nextRow++);
                             for (int j = 0; j < allFields.size(); j++) {
@@ -1000,12 +943,6 @@ public class ExportCenterDownLoadManage {
         }
     }
 
-    // 日志和填报也可能被批量取消，不能用工作线程里的旧实体覆盖已提交的取消标记。
-    private boolean transitionTask(CoreExportTask task, String expected, String status, String message) {
-        return coreExportTaskRepository.transitionExportAttempt(task.getId(), task.getExportMachineName(),
-                task.getExportTime(), expected, status, message) > 0;
-    }
-
     private void downloadNotTableInfoData(ChartExcelRequest request, Workbook wb) {
         exportContentService.findExcelData(request);
         //给单元格设置样式
@@ -1053,23 +990,6 @@ public class ExportCenterDownLoadManage {
         }
     }
 
-    private boolean updateExportTaskSuccess(ExportTaskFileTarget exportTarget, String exportProgress) {
-        try {
-            ExportTaskFileTarget.FileSize fileSize = exportTarget.readFileSize();
-            int updated = coreExportTaskRepository.transitionExportTask(exportTarget.taskId(),
-                    "IN_PROGRESS", "SUCCESS", exportProgress, null, fileSize.size(), fileSize.unit());
-            if (updated == 0) {
-                // 已接受的取消或状态变化不能由后到的成功写入覆盖。
-                cleanupCancelledTask(exportTarget);
-                return false;
-            }
-            return true;
-        } catch (IOException e) {
-            DEException.throwException(e);
-            return false;
-        }
-    }
-
     private boolean isCancelled(String taskId) {
         ExportTaskExecutionService.ExportTaskHandle handle = exportTaskExecutionService.get(taskId);
         return handle == null
@@ -1078,10 +998,6 @@ public class ExportCenterDownLoadManage {
     }
 
     private void cleanupCancelledTask(ExportTaskFileTarget exportTarget) {
-        cleanupCancelledTask(exportTarget, true);
-    }
-
-    private void cleanupCancelledTask(ExportTaskFileTarget exportTarget, boolean retryOnFailure) {
         String taskId = exportTarget.taskId();
         try {
             Path exportBasePath = Paths.get(exportData_path).toAbsolutePath().normalize();
@@ -1106,10 +1022,8 @@ public class ExportCenterDownLoadManage {
             }
         } catch (IOException e) {
             LogUtil.error("Failed to cleanup cancelled export task " + taskId, e);
-            if (retryOnFailure) {
-                // 保留删除标记，下一轮继续清理文件和快照。
-                return;
-            }
+            // 保留删除标记，下一轮继续清理文件和快照。
+            return;
         }
         coreExportTaskRepository.deleteById(taskId);
     }
@@ -1282,8 +1196,7 @@ public class ExportCenterDownLoadManage {
                     datasourceRequest.setDsList(dsMap);
                     datasourceRequest.setIsCross(coreDatasetGroup.getIsCross());
                     applyPreparedParams(datasourceRequest, sqlMap);
-                    Map<String, Object> previewData = datasetDataManage.buildPreviewData(provider.fetchResultField(datasourceRequest), allFields, desensitizationList, false);
-                    List<Map<String, Object>> data = (List<Map<String, Object>>) previewData.get("data");
+                    var data = datasetDataManage.buildExportRows(provider.fetchResultField(datasourceRequest), allFields, desensitizationList);
                     if (p.equals(0L)) {
                         detailsSheet = wb.createSheet("数据" + s);
                         List<String> header = new ArrayList<>();
@@ -1334,13 +1247,7 @@ public class ExportCenterDownLoadManage {
                             if (rowData != null) {
                                 for (int j = 0; j < rowData.size(); j++) {
                                     Cell cell = row.createCell(j);
-                                    if (i == 0) {
-                                        cell.setCellValue(rowData.get(j));
-                                        cell.setCellStyle(cellStyle);
-                                        detailsSheet.setColumnWidth(j, 255 * 20);
-                                    } else {
-                                        setDatasetCellValue(cell, allFields.get(j), rowData.get(j), plainNumberCellStyle);
-                                    }
+                                    setDatasetCellValue(cell, allFields.get(j), rowData.get(j), plainNumberCellStyle);
 
                                 }
                             }
@@ -1368,19 +1275,17 @@ public class ExportCenterDownLoadManage {
     }
 
     private void setDatasetCellValue(Cell cell, DatasetTableFieldDTO field, String value, CellStyle plainNumberCellStyle) {
-        if ((field.getDeType().equals(DeTypeConstants.DE_INT)) && StringUtils.isNotEmpty(value)) {
+        boolean integer = Objects.equals(field.getDeType(), DeTypeConstants.DE_INT);
+        if ((integer || Objects.equals(field.getDeType(), DeTypeConstants.DE_FLOAT)) && StringUtils.isNotEmpty(value)) {
             try {
-                cell.setCellValue(Double.parseDouble(value));
-                cell.setCellStyle(plainNumberCellStyle);
-                return;
+                if (ExcelExportContentService.tryWriteNumber(cell, new BigDecimal(value))) {
+                    if (integer) {
+                        cell.setCellStyle(plainNumberCellStyle);
+                    }
+                    return;
+                }
             } catch (NumberFormatException ignored) {
-            }
-        }
-        if ((field.getDeType() == DeTypeConstants.DE_FLOAT) && StringUtils.isNotEmpty(value)) {
-            try {
-                cell.setCellValue(Double.parseDouble(value));
-                return;
-            } catch (NumberFormatException ignored) {
+                // 脱敏等非数值结果按原文导出。
             }
         }
         cell.setCellValue(value);

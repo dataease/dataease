@@ -1,20 +1,39 @@
 package io.dataease.exportCenter.manage;
 
 import io.dataease.utils.LogUtil;
+import jakarta.annotation.Resource;
+import org.quartz.Scheduler;
+import org.quartz.SchedulerException;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
 import java.net.InetAddress;
 
-/**
- * 导出任务的节点身份。
- * Quartz 实例名为 AUTO 生成的 hostname+timestamp；
- * 这里使用本机 hostname 作为稳定节点标识，避免每次重启的 hostname+timestamp 变化。
- * 恢复逻辑会把 hostname 与 QRTZ_SCHEDULER_STATE 中 AUTO 生成的 hostname+timestamp 实例名
- * 做匹配，判断节点是否存活。
- */
 @Component
 public class ExportNodeIdentity {
 
+    @Lazy
+    @Resource
+    private Scheduler scheduler;
+
+    /** 导出任务归属到进程，避免同名节点或重启后误认旧任务。 */
+    public String exportInstanceId() {
+        try {
+            return scheduler.getSchedulerInstanceId();
+        } catch (SchedulerException e) {
+            throw new IllegalStateException("Cannot determine export scheduler instance", e);
+        }
+    }
+
+    public String schedulerName() {
+        try {
+            return scheduler.getSchedulerName();
+        } catch (SchedulerException e) {
+            throw new IllegalStateException("Cannot determine export scheduler name", e);
+        }
+    }
+
+    // 数据源同步等既有调用仍需稳定的主机名。
     public String currentInstanceId() {
         try {
             return InetAddress.getLocalHost().getHostName();

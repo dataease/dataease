@@ -329,7 +329,10 @@ public class ExcelExportContentService {
                                         } else {
                                             row.getCell(j).setCellStyle(getNumericCellStyle(styleWorkbook, numericValue, numericStyles));
                                         }
-                                        setNumericCellValue(row.getCell(j), numericValue);
+                                        if (!tryWriteNumber(cell, numericValue)) {
+                                            cell.setCellValue(exportFields.get(j).getFormatterCfg() == null
+                                                    ? cellValObj.toString() : preciseDetailText(numericValue, formatterCfgDTO));
+                                        }
                                     } catch (Exception e) {
                                         cell.setCellValue(cellValObj.toString());
                                     }
@@ -337,9 +340,10 @@ public class ExcelExportContentService {
                                     Integer excelType = getExcelType(j, excelTypes, exportFields, viewInfo);
                                     if ((Objects.equals(excelType, DeTypeConstants.DE_INT) || Objects.equals(excelType, DeTypeConstants.DE_FLOAT)) && StringUtils.isNotEmpty(cellValObj.toString())) {
                                         BigDecimal numericValue = new BigDecimal(cellValObj.toString());
-                                        if ("metric-board".equals(viewInfo.getType()) && j < exportFields.size()
+                                        boolean percent = "metric-board".equals(viewInfo.getType()) && j < exportFields.size()
                                                 && exportFields.get(j).getFormatterCfg() != null
-                                                && "percent".equals(exportFields.get(j).getFormatterCfg().getType())) {
+                                                && "percent".equals(exportFields.get(j).getFormatterCfg().getType());
+                                        if (percent) {
                                             // Excel 以原始比率存储百分比，由单元格格式负责显示
                                             var formatter = exportFields.get(j).getFormatterCfg();
                                             cell.setCellStyle(autoFormatterStyles.computeIfAbsent("percent-" + j,
@@ -347,7 +351,10 @@ public class ExcelExportContentService {
                                         } else {
                                             cell.setCellStyle(getNumericCellStyle(styleWorkbook, numericValue, numericStyles));
                                         }
-                                        setNumericCellValue(cell, numericValue);
+                                        if (!tryWriteNumber(cell, numericValue)) {
+                                            cell.setCellValue(percent ? preciseDetailText(numericValue, exportFields.get(j).getFormatterCfg())
+                                                    : cellValObj.toString());
+                                        }
                                     } else if (cellValObj != null) {
                                         cell.setCellValue(cellValObj.toString());
                                     }
@@ -565,8 +572,16 @@ public class ExcelExportContentService {
         });
     }
 
-    private void setNumericCellValue(Cell cell, BigDecimal value) {
-        cell.setCellValue(value.stripTrailingZeros().doubleValue());
+    /** Excel 只保留 15 位有效数字。超出精度或数值范围时由调用方写入原文或带单位的文本。 */
+    public static boolean tryWriteNumber(Cell cell, BigDecimal value) {
+        BigDecimal number = value.stripTrailingZeros();
+        double converted = number.doubleValue();
+        if (number.precision() > 15 || !Double.isFinite(converted)
+                || (number.signum() != 0 && Math.abs(converted) < Double.MIN_NORMAL)) {
+            return false;
+        }
+        cell.setCellValue(converted);
+        return true;
     }
 
     private void createCell(TableHeader tableHeader, TableHeader.ColumnInfo column, Integer width, Integer depth, Sheet sheet, CellStyle cellStyle, Integer totalDepth, Map<String, Row> rowMap, List<ChartViewFieldDTO> xAxis) {

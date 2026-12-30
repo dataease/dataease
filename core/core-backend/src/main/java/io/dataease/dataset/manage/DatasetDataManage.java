@@ -615,6 +615,24 @@ public class DatasetDataManage {
 
     public Map<String, Object> buildPreviewData(Map<String, Object> data, List<DatasetTableFieldDTO> fields, Map<String, ColumnPermissionItem> desensitizationList, boolean isEncode) {
         Map<String, Object> map = new LinkedHashMap<>();
+        var dataObjectList = datasetRows(data, fields, desensitizationList, false);
+        if (isEncode) {
+            DatasetUtils.listEncode(fields);
+        }
+
+        map.put("fields", fields);
+        map.put("data", dataObjectList);
+        return map;
+    }
+
+    public List<LinkedHashMap<String, Object>> buildExportRows(Map<String, Object> data,
+                                                              List<DatasetTableFieldDTO> fields,
+                                                              Map<String, ColumnPermissionItem> masks) {
+        return datasetRows(data, fields, masks, true);
+    }
+
+    private List<LinkedHashMap<String, Object>> datasetRows(Map<String, Object> data, List<DatasetTableFieldDTO> fields,
+                                                            Map<String, ColumnPermissionItem> desensitizationList, boolean export) {
         List<String[]> dataList = (List<String[]>) data.get("data");
         List<LinkedHashMap<String, Object>> dataObjectList = new ArrayList<>();
         if (ObjectUtils.isNotEmpty(dataList)) {
@@ -623,12 +641,13 @@ public class DatasetDataManage {
                 if (row.length > 0) {
                     for (int j = 0; j < fields.size(); j++) {
                         String res = row[j];
-                        // 如果字段类型是数值类型的小数，则去除科学计数
-                        if (fields.get(j).getDeType() == 3 && StringUtils.containsIgnoreCase(res, "E")) {
+                        // 保留预览和脱敏的既有输入格式。导出普通字段时不提前舍入科学计数值。
+                        boolean masked = desensitizationList.containsKey(fields.get(j).getDataeaseName());
+                        if ((!export || masked) && fields.get(j).getDeType() == 3 && StringUtils.containsIgnoreCase(res, "E")) {
                             BigDecimal bigDecimal = new BigDecimal(res);
                             res = String.format("%.8f", bigDecimal);
                         }
-                        if (desensitizationList.keySet().contains(fields.get(j).getDataeaseName())) {
+                        if (masked) {
                             obj.put(fields.get(j).getDataeaseName(), ChartDataBuild.desensitizationValue(desensitizationList.get(fields.get(j).getDataeaseName()), String.valueOf(res)));
                         } else {
                             obj.put(ObjectUtils.isNotEmpty(fields.get(j).getDataeaseName()) ? fields.get(j).getDataeaseName() : fields.get(j).getOriginName(), res);
@@ -639,13 +658,7 @@ public class DatasetDataManage {
             }
         }
 
-        if (isEncode) {
-            DatasetUtils.listEncode(fields);
-        }
-
-        map.put("fields", fields);
-        map.put("data", dataObjectList);
-        return map;
+        return dataObjectList;
     }
 
     public void buildFieldName(Map<String, Object> sqlMap, List<DatasetTableFieldDTO> fields) {
