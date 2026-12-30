@@ -958,7 +958,7 @@ defineExpose({ taskFormVisible })
     </div>
     <div class="task-form-footer">
       <div class="editor-footer" style="flex: auto">
-        <el-button @click="cancelClick">{{ t('sync_datasource.cancel') }} </el-button>
+        <el-button secondary @click="cancelClick">{{ t('sync_datasource.cancel') }} </el-button>
         <el-button
           :disabled="formLoading || (isEdit && formState.id !== props.taskId)"
           v-show="activeStep > 0"

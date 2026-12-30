@@ -79,7 +79,7 @@ defineExpose({ openLog })
     <template #title>
       <div class="history-title">
         <span>{{ t('sync_task_log.details') }}</span>
-        <el-button v-if="readFailed" :loading="loading" @click="read()">{{
+        <el-button secondary v-if="readFailed" :loading="loading" @click="read()">{{
           t('sync_task_log.retry')
         }}</el-button>
       </div>

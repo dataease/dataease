@@ -758,7 +758,7 @@ defineExpose({
                 :maxlength="nameRules || nameRulesError ? undefined : nameMaxLength"
                 :placeholder="t('sync_task.please_enter')"
               ></el-input>
-              <el-button
+              <el-button secondary
                 v-if="
                   adjustmentMode &&
                   state.form.fieldSource &&
@@ -965,7 +965,7 @@ defineExpose({
     </template>
     <template #footer>
       <span class="dialog-footer">
-        <el-button @click="resetForm"> {{ t('sync_datasource.cancel') }}</el-button>
+        <el-button secondary @click="resetForm"> {{ t('sync_datasource.cancel') }}</el-button>
         <el-button
           type="primary"
           :loading="targetFieldFormLoading"
