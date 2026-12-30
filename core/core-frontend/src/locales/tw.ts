@@ -1454,6 +1454,8 @@ export default {
     sameMonthLastYear: '去年同月'
   },
   data_export: {
+    written_rows: '已寫入 {rows} 行',
+    generating_file: '正在產生檔案',
     export_center: '資料匯出中心',
     export_info: '檢視進度，進行下載',
     exporting: '背景匯出中，可前往',

@@ -126,20 +126,21 @@ public class ExportCenterManage implements BaseExportApi {
         deleteTask(exportTask);
     }
 
-    public void deleteAll(String type) {
-        if (!STATUS.contains(type)) {
-            DEException.throwException("无效的状态");
+    // Cancellation is visible immediately, even when another node still owns the files.
+    private Specification<CoreExportTask> visibleTasks(String status) {
+        if (!STATUS.contains(status)) {
+            DEException.throwException("Invalid status: " + status);
         }
-        Specification<CoreExportTask> spec = (root, query, cb) -> {
-            List<Predicate> predicates = new ArrayList<>();
-            predicates.add(cb.equal(root.get("userId"), V3UserUtil.getUid()));
-            if (!type.equalsIgnoreCase("ALL")) {
-                predicates.add(cb.equal(root.get("exportStatus"), type));
-            }
-            return cb.and(predicates.toArray(new Predicate[0]));
+        Long uid = V3UserUtil.getUid();
+        return (root, query, cb) -> {
+            Predicate visible = cb.and(cb.equal(root.get("userId"), uid),
+                    cb.or(cb.isNull(root.get("cancelFlag")), cb.isFalse(root.get("cancelFlag"))));
+            return "ALL".equals(status) ? visible : cb.and(visible, cb.equal(root.get("exportStatus"), status));
         };
+    }
 
-        List<CoreExportTask> exportTasks = coreExportTaskRepository.findAll(spec);
+    public void deleteAll(String type) {
+        List<CoreExportTask> exportTasks = coreExportTaskRepository.findAll(visibleTasks(type));
         exportTasks.parallelStream().forEach(this::deleteTask);
 
     }
@@ -186,19 +187,8 @@ public class ExportCenterManage implements BaseExportApi {
     }
 
     public PageResult<ExportTaskDTO> pager(int goPage, int pageSize, String status) {
-        if (!STATUS.contains(status)) {
-            DEException.throwException("Invalid status: " + status);
-        }
         Pageable pageable = PageRequest.of(goPage - 1, pageSize, Sort.by(Sort.Direction.DESC, "exportTime"));
-        Specification<CoreExportTask> spec = (root, query, cb) -> {
-            List<Predicate> predicates = new ArrayList<>();
-            predicates.add(cb.equal(root.get("userId"), V3UserUtil.getUid()));
-            if (!status.equalsIgnoreCase("ALL")) {
-                predicates.add(cb.equal(root.get("exportStatus"), status));
-            }
-            return cb.and(predicates.toArray(new Predicate[0]));
-        };
-        Page<ExportTaskDTO> pager = coreExportTaskRepository.findAll(spec, pageable).map(coreExportToDtoConverter);
+        Page<ExportTaskDTO> pager = coreExportTaskRepository.findAll(visibleTasks(status), pageable).map(coreExportToDtoConverter);
         pager.getContent().forEach(exportTask -> {
             if (status.equalsIgnoreCase("ALL") || status.equalsIgnoreCase(exportTask.getExportStatus())) {
                 setExportFromAbsName(exportTask);
@@ -220,15 +210,9 @@ public class ExportCenterManage implements BaseExportApi {
 
     public Map<String, Long> exportTasks() {
         Map<String, Long> result = new HashMap<>();
-        result.put("IN_PROGRESS", coreExportTaskRepository.countByUserIdAndExportStatus(V3UserUtil.getUid(), "IN_PROGRESS"));
-
-        result.put("SUCCESS", coreExportTaskRepository.countByUserIdAndExportStatus(V3UserUtil.getUid(), "SUCCESS"));
-
-        result.put("FAILED", coreExportTaskRepository.countByUserIdAndExportStatus(V3UserUtil.getUid(), "FAILED"));
-
-        result.put("PENDING", coreExportTaskRepository.countByUserIdAndExportStatus(V3UserUtil.getUid(), "PENDING"));
-
-        result.put("ALL", coreExportTaskRepository.countByUserId(V3UserUtil.getUid()));
+        for (String status : STATUS) {
+            result.put(status, coreExportTaskRepository.count(visibleTasks(status)));
+        }
         return result;
     }
 

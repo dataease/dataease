@@ -1,6 +1,7 @@
 package io.dataease.datasource.provider;
 
 import io.dataease.extensions.datasource.dto.DatasourceRequest;
+import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import lombok.extern.slf4j.Slf4j;
 
@@ -11,6 +12,7 @@ import java.sql.SQLFeatureNotSupportedException;
 import java.sql.SQLTimeoutException;
 import java.sql.Statement;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -19,31 +21,44 @@ import java.util.regex.Pattern;
 /** Driver-specific cursor settings for a single, dedicated export connection. */
 @Slf4j
 public enum JdbcExport {
-    BATCH(2048, false),
-    POSTGRES(8192, true),
-    PG_COMPATIBLE(2048, true),
-    ORACLE(32768, false);
+    MARIADB(2048, false, "mariadb"),
+    POSTGRES(8192, true, "postgresql"),
+    KINGBASE(2048, true, "kingbase"),
+    GAUSSDB(2048, true, "gaussdb"),
+    ORACLE(32768, false, "oracle"),
+    SQL_SERVER(2048, false, "sql server"),
+    CLICKHOUSE(2048, false, "clickhouse");
 
     private final int fetchSize;
     private final boolean transaction;
+    private final String driverName;
 
-    JdbcExport(int fetchSize, boolean transaction) {
+    JdbcExport(int fetchSize, boolean transaction, String driverName) {
         this.fetchSize = fetchSize;
         this.transaction = transaction;
+        this.driverName = driverName;
     }
 
-    static JdbcExport mode(String type, String driver) {
-        String name = driver == null ? "" : driver.toLowerCase(Locale.ROOT);
+    public static JdbcExport candidate(Map<Long, DatasourceSchemaDTO> sources) {
+        if (sources == null || sources.size() != 1) {
+            return null;
+        }
+        String type = sources.values().iterator().next().getType();
         return switch (type) {
-            case "mysql", "mariadb", "TiDB", "doris", "StarRocks" -> name.contains("mariadb") ? BATCH : null;
-            case "pg" -> name.contains("postgresql") ? POSTGRES : null;
-            case "kingbase" -> name.contains("kingbase") ? PG_COMPATIBLE : null;
-            case "gaussdb" -> name.contains("gaussdb") ? PG_COMPATIBLE : null;
-            case "oracle" -> name.contains("oracle") ? ORACLE : null;
-            case "sqlServer" -> name.contains("microsoft") && name.contains("sql server") ? BATCH : null;
-            case "ck" -> name.contains("clickhouse") ? BATCH : null;
-            default -> null;
+            case "mysql", "mariadb", "TiDB", "doris", "StarRocks" -> MARIADB;
+            case "pg" -> POSTGRES;
+            case "kingbase" -> KINGBASE;
+            case "gaussdb" -> GAUSSDB;
+            case "oracle" -> ORACLE;
+            case "sqlServer" -> SQL_SERVER;
+            case "ck" -> CLICKHOUSE;
+            case null, default -> null;
         };
+    }
+
+    boolean supportsDriver(String driver) {
+        String name = driver == null ? "" : driver.toLowerCase(Locale.ROOT);
+        return name.contains(driverName) && (this != SQL_SERVER || name.contains("microsoft"));
     }
 
     private static final Pattern BUFFERED = Pattern.compile(
@@ -109,14 +124,25 @@ public enum JdbcExport {
             log.info("Excel export driver={} fetchSize={} limit={}", this, fetchSize, plan.limit());
             try (var watch = new Watch(connection, statement, cancelled, timeout);
                  ResultSet rows = query.execute(statement, plan.request())) {
-                watch.fetched();
-                Cursor cursor = result.cursor(rows);
-                reader.read(() -> {
-                    watch.fetching();
-                    String[] row = cursor.next();
+                try {
                     watch.fetched();
-                    return row;
-                }, plan.limit());
+                    Cursor cursor = result.cursor(rows);
+                    reader.read(() -> {
+                        watch.fetching();
+                        String[] row = cursor.next();
+                        watch.fetched();
+                        return row;
+                    }, plan.limit());
+                } catch (Exception | Error failure) {
+                    // MariaDB drains unread packets in ResultSet.close(), even after cancel().
+                    // Discard this dedicated connection before the result set starts closing.
+                    if (this == MARIADB) {
+                        watch.discard();
+                    } else {
+                        watch.cancel();
+                    }
+                    throw failure;
+                }
             }
             return true;
         } finally {
@@ -132,11 +158,13 @@ public enum JdbcExport {
         }
     }
 
-    private static void abort(Connection connection) {
+    private static boolean abort(Connection connection) {
         try {
             connection.abort(Runnable::run);
+            return true;
         } catch (SQLException | RuntimeException e) {
             log.warn("Could not abort export connection", e);
+            return false;
         }
     }
 
@@ -144,6 +172,10 @@ public enum JdbcExport {
     // Only time JDBC waits, never time spent writing or compressing the workbook.
     private static final class Watch implements AutoCloseable {
         private final Thread watcher;
+        private final Connection connection;
+        private final Statement statement;
+        private boolean discarded;
+        private volatile Thread canceller;
         private volatile boolean timedOut;
         private volatile boolean stopped;
         private volatile long fetchingSince = System.nanoTime();
@@ -152,10 +184,12 @@ public enum JdbcExport {
             if (cancelled.getAsBoolean()) {
                 throw new CancellationException();
             }
+            this.connection = connection;
+            this.statement = statement;
             long timeout = TimeUnit.SECONDS.toNanos(seconds);
             watcher = Thread.startVirtualThread(() -> {
                 try {
-                    while (!cancelled.getAsBoolean()) {
+                    while (canceller == null && !cancelled.getAsBoolean()) {
                         long start = fetchingSince;
                         if (timeout > 0 && start != 0 && System.nanoTime() - start >= timeout) {
                             timedOut = true;
@@ -164,17 +198,33 @@ public enum JdbcExport {
                         Thread.sleep(100);
                     }
                     stopped = true;
-                    try {
-                        statement.cancel();
-                    } catch (SQLException e) {
-                        log.warn("Could not cancel export statement", e);
-                    }
+                    cancel();
                     Thread.sleep(1000);
-                    abort(connection);
+                    discard();
                 } catch (InterruptedException finished) {
                     Thread.currentThread().interrupt();
                 }
             });
+        }
+
+        synchronized boolean discard() {
+            if (!discarded) {
+                discarded = abort(connection);
+            }
+            return discarded;
+        }
+
+        // cancel() can itself block. Keep the watchdog free to abort a stuck driver.
+        synchronized void cancel() {
+            if (canceller == null && !discarded) {
+                canceller = Thread.startVirtualThread(() -> {
+                    try {
+                        statement.cancel();
+                    } catch (SQLException | RuntimeException e) {
+                        log.warn("Could not cancel export statement", e);
+                    }
+                });
+            }
         }
 
         void fetching() {
@@ -205,6 +255,23 @@ public enum JdbcExport {
                     watcher.join();
                 } catch (InterruptedException e) {
                     interrupted = true;
+                }
+            }
+            if (canceller != null) {
+                try {
+                    canceller.join(1000);
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+                if (canceller.isAlive() && !discard()) {
+                    // Drivers without abort support must finish cancel before the pool can reuse the connection.
+                    while (canceller.isAlive()) {
+                        try {
+                            canceller.join();
+                        } catch (InterruptedException e) {
+                            interrupted = true;
+                        }
+                    }
                 }
             }
             if (interrupted) {

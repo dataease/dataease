@@ -60,10 +60,12 @@ const tabList = ref([
     name: 'ALL'
   }
 ])
-let timer
+let timer: ReturnType<typeof setTimeout>
+let refreshId = 0
 const handleClose = () => {
   drawer.value = false
-  clearInterval(timer)
+  ++refreshId
+  clearTimeout(timer)
 }
 const { wsCache } = useCache()
 const desktop = wsCache.get('app.desktop')
@@ -75,18 +77,14 @@ const refreshOnExportFinished = debounce(() => {
 }, 300)
 
 onUnmounted(() => {
-  clearInterval(timer)
+  handleClose()
   refreshOnExportFinished.cancel()
 })
-const handleClick = tab => {
+const handleClick = (tab?: { paneName: string }) => {
   if (tab) {
     activeName.value = tab.paneName
-  }
-  clearInterval(timer)
-  if (activeName.value === 'IN_PROGRESS' && !isDataEaseBi.value && !appStore.getIsIframe) {
-    timer = setInterval(() => {
-      getExportTasks()
-    }, 5000)
+    state.paginationConfig.currentPage = 1
+    tableData.value = []
   }
   if (activeName.value === 'ALL') {
     description.value = t('data_export.no_file')
@@ -96,63 +94,74 @@ const handleClick = tab => {
     description.value = t('data_export.no_task')
   }
   drawerLoading.value = true
-  exportTasksRecords().then(res => {
-    tabList.value.forEach(item => {
-      if (item.name === 'ALL') {
-        item.label = t('data_set.all') + '(' + res.data.ALL + ')'
-      }
-      if (item.name === 'IN_PROGRESS') {
-        item.label = t('data_set.exporting') + '(' + res.data.IN_PROGRESS + ')'
-      }
-      if (item.name === 'SUCCESS') {
-        item.label = t('data_set.success') + '(' + res.data.SUCCESS + ')'
-      }
-      if (item.name === 'FAILED') {
-        item.label = t('data_set.fail') + '(' + res.data.FAILED + ')'
-      }
-      if (item.name === 'PENDING') {
-        item.label = t('data_set.waiting') + '(' + res.data.PENDING + ')'
-      }
-    })
-  })
-  exportTasks(state.paginationConfig.currentPage, state.paginationConfig.pageSize, activeName.value)
-    .then(res => {
-      state.paginationConfig.total = res.data.total
-      tableData.value = res.data.records
-    })
-    .finally(() => {
-      drawerLoading.value = false
-    })
+  getExportTasks()
 }
 
-const getExportTasks = () => {
-  exportTasksRecords().then(res => {
-    tabList.value.forEach(item => {
-      if (item.name === 'ALL') {
-        item.label = t('data_set.all') + '(' + res.data.ALL + ')'
+const getExportTasks = async (): Promise<void> => {
+  clearTimeout(timer)
+  const id = ++refreshId
+  const { currentPage, pageSize } = state.paginationConfig
+  const status = activeName.value
+  try {
+    const [counts, page] = await Promise.allSettled([
+      exportTasksRecords(),
+      exportTasks(currentPage, pageSize, status)
+    ])
+    if (id !== refreshId) return
+    if (counts.status === 'fulfilled') {
+      const labels: Record<string, string> = {
+        ALL: t('data_set.all'),
+        IN_PROGRESS: t('data_set.exporting'),
+        SUCCESS: t('data_set.success'),
+        FAILED: t('data_set.fail'),
+        PENDING: t('data_set.waiting')
       }
-      if (item.name === 'IN_PROGRESS') {
-        item.label = t('data_set.exporting') + '(' + res.data.IN_PROGRESS + ')'
+      tabList.value.forEach(tab => {
+        tab.label = labels[tab.name] + '(' + counts.value.data[tab.name] + ')'
+      })
+    }
+    if (page.status !== 'fulfilled') return
+    const { data } = page.value
+    state.paginationConfig.total = data.total
+    const lastPage = Math.max(1, Math.ceil(data.total / pageSize))
+    if (currentPage > lastPage) {
+      state.paginationConfig.currentPage = lastPage
+      return getExportTasks()
+    }
+    // Keep the current selection while a running task reports more rows.
+    const records = data.records
+    if (
+      records.length === tableData.value.length &&
+      records.every((row, i) => row.id === tableData.value[i].id)
+    ) {
+      records.forEach((row, i) => Object.assign(tableData.value[i], row))
+    } else {
+      tableData.value = records
+    }
+  } finally {
+    if (id === refreshId) {
+      drawerLoading.value = false
+      const running = tableData.value.some(row =>
+        ['PENDING', 'IN_PROGRESS'].includes(row.exportStatus)
+      )
+      if (
+        drawer.value &&
+        !isDataEaseBi.value &&
+        !appStore.getIsIframe &&
+        (status === 'IN_PROGRESS' || (status === 'ALL' && running))
+      ) {
+        timer = setTimeout(getExportTasks, 3000)
       }
-      if (item.name === 'SUCCESS') {
-        item.label = t('data_set.success') + '(' + res.data.SUCCESS + ')'
-      }
-      if (item.name === 'FAILED') {
-        item.label = t('data_set.fail') + '(' + res.data.FAILED + ')'
-      }
-      if (item.name === 'PENDING') {
-        item.label = t('data_set.waiting') + '(' + res.data.PENDING + ')'
-      }
-    })
-  })
-  exportTasks(
-    state.paginationConfig.currentPage,
-    state.paginationConfig.pageSize,
-    activeName.value
-  ).then(res => {
-    state.paginationConfig.total = res.data.total
-    tableData.value = res.data.records
-  })
+    }
+  }
+}
+
+const streamProgress = (row: { msg?: string; exportProgress: string }) => {
+  const count = /^rows:(\d+)$/.exec(row.msg || '')?.[1]
+  if (!count) return ''
+  return Number(row.exportProgress) === 98
+    ? t('data_export.generating_file')
+    : t('data_export.written_rows', { rows: Number(count).toLocaleString() })
 }
 
 useEmitt({
@@ -385,10 +394,12 @@ defineExpose({
               </div>
             </div>
             <div v-if="scope.row.exportStatus === 'FAILED'" class="red-line" />
-            <el-progress
-              v-if="scope.row.exportStatus === 'IN_PROGRESS'"
-              :percentage="+scope.row.exportProgress"
-            />
+            <template v-if="scope.row.exportStatus === 'IN_PROGRESS'">
+              <div v-if="streamProgress(scope.row)" class="stream-progress">
+                {{ streamProgress(scope.row) }}
+              </div>
+              <el-progress v-else :percentage="+scope.row.exportProgress" />
+            </template>
           </template>
         </el-table-column>
         <el-table-column prop="exportFromName" :label="$t('data_export.export_obj')" width="200" />
@@ -545,6 +556,13 @@ defineExpose({
 
     th.ed-table__cell.is-leaf {
       border-color: #e5e6eb;
+    }
+
+    .stream-progress {
+      padding-left: 28px;
+      font-size: 12px;
+      line-height: 20px;
+      color: #646a73;
     }
 
     .red-line {

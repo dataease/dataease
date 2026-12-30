@@ -47,11 +47,12 @@ public interface CoreExportTaskRepository extends JpaRepository<CoreExportTask, 
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     @Modifying
-    @Query("update CoreExportTask t set t.exportProgress = :progress "
+    @Query("update CoreExportTask t set t.exportProgress = :progress, t.msg = :message "
             + "where t.id = :id and t.exportMachineName = :machine and t.exportTime = :accepted "
             + "and t.exportStatus = 'IN_PROGRESS' and (t.cancelFlag is null or t.cancelFlag = false)")
     int progressExportAttempt(@Param("id") String id, @Param("machine") String machine,
-                              @Param("accepted") Long accepted, @Param("progress") String progress);
+                              @Param("accepted") Long accepted, @Param("progress") String progress,
+                              @Param("message") String message);
 
     /** 原子写入成功状态：只有仍处于 expected 且未取消的任务才能更新，防止后到的 SUCCESS 覆盖已接受的取消。 */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -67,18 +68,6 @@ public interface CoreExportTaskRepository extends JpaRepository<CoreExportTask, 
                              @Param("message") String message,
                              @Param("fileSize") Double fileSize,
                              @Param("fileSizeUnit") String fileSizeUnit);
-
-    default long countByUserIdAndExportStatus(Long userId, String exportStatus) {
-        Specification<CoreExportTask> spec = (root, query, cb) ->
-                cb.and(cb.equal(root.get("userId"), userId), cb.equal(root.get("exportStatus"), exportStatus));
-        return count(spec);
-    }
-
-    default long countByUserId(Long userId) {
-        Specification<CoreExportTask> spec = (root, query, criteriaBuilder) ->
-                criteriaBuilder.equal(root.get("userId"), userId);
-        return count(spec);
-    }
 
     default List<CoreExportTask> findByExportTimeLessThan(long threshold) {
         Specification<CoreExportTask> spec = (root, query, cb) ->

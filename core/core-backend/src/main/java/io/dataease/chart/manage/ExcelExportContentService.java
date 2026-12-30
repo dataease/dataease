@@ -665,6 +665,10 @@ public class ExcelExportContentService {
     }
 
     private CellStyle createCellStyle(Workbook workbook, FormatterCfgDTO formatter, String value) {
+        return createCellStyle(workbook, formatter, value, false);
+    }
+
+    private CellStyle createCellStyle(Workbook workbook, FormatterCfgDTO formatter, String value, boolean scientific) {
         CellStyle cellStyle = workbook.createCellStyle();
         DataFormat format = workbook.createDataFormat();
 
@@ -674,7 +678,7 @@ public class ExcelExportContentService {
         }
         String formatStr = "";
         if (formatter.getType().equals("auto")) {
-            formatStr = buildAutoNumberFormat(value);
+            formatStr = scientific ? "0.##############E+00" : buildAutoNumberFormat(value);
             switch (formatter.getUnit()) {
                 case 1000:
                     formatStr = formatStr + (formatter.getUnitLanguage().equalsIgnoreCase("ch") ? "\"千\"" : "\"K\"");
@@ -694,7 +698,7 @@ public class ExcelExportContentService {
                 default:
                     break;
             }
-            if (formatter.getThousandSeparator()) {
+            if (!scientific && formatter.getThousandSeparator()) {
                 formatStr = "#,##" + formatStr;
             }
             if (StringUtils.isNotEmpty(formatter.getSuffix())) {
@@ -757,6 +761,14 @@ public class ExcelExportContentService {
     }
 
     // A sheet with many distinct auto formats can exceed POI's 250-format budget.
+    // Keep decimal notation through 8 fractional digits plus the largest unit shift (10^9).
+    // The last style is scientific, so smaller amounts still carry their numeric value and unit.
+    private static final int SCIENTIFIC_STYLE = 18;
+
+    private int detailStyleCount(FormatterCfgDTO formatter) {
+        return "auto".equals(formatter.getType()) ? SCIENTIFIC_STYLE + 1 : 1;
+    }
+
     // Fall back before querying: the paged writer only allocates actually used scales.
     public boolean supportsDetailStyles(List<? extends DatasetTableFieldDTO> fields) {
         var formats = new java.util.HashSet<String>();
@@ -770,7 +782,7 @@ public class ExcelExportContentService {
             if (!StringUtils.equalsAny(formatter.getType(), "auto", "value", "percent")) {
                 return false;
             }
-            int count = "auto".equals(formatter.getType()) ? 16 : 1;
+            int count = detailStyleCount(formatter);
             for (int i = 0; i < count; i++) {
                 formats.add(buildFormatterStyleCacheKey(formatter, BigDecimal.ZERO.setScale(i).toPlainString()));
             }
@@ -785,16 +797,16 @@ public class ExcelExportContentService {
         return formatter == null ? new FormatterCfgDTO().setUnitLanguage(Lang.isChinese() ? "ch" : "en") : formatter;
     }
 
-    // DeferredSXSSF writes styles.xml before invoking the row generators. Register all
-    // formats the column can use up front and share them between sheets and columns.
+    // Share formats across columns and sheets. The preflight above counts the same keys.
     public CellStyle[] detailStyles(Workbook workbook, FormatterCfgDTO config, Map<String, CellStyle> cache) {
         var formatter = detailFormatter(config);
-        int count = "auto".equalsIgnoreCase(formatter.getType()) ? 16 : 1;
+        int count = detailStyleCount(formatter);
         CellStyle[] styles = new CellStyle[count];
         for (int scale = 0; scale < count; scale++) {
             String sample = BigDecimal.ZERO.setScale(scale).toPlainString();
             String key = buildFormatterStyleCacheKey(formatter, sample);
-            styles[scale] = cache.computeIfAbsent(key, ignored -> createCellStyle(workbook, formatter, sample));
+            boolean scientific = scale == SCIENTIFIC_STYLE;
+            styles[scale] = cache.computeIfAbsent(key, ignored -> createCellStyle(workbook, formatter, sample, scientific));
         }
         return styles;
     }

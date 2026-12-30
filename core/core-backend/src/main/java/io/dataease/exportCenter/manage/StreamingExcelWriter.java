@@ -30,8 +30,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
-import java.util.function.IntConsumer;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -43,7 +43,12 @@ final class StreamingExcelWriter {
     private static final Pattern EXCEL_ESCAPE = Pattern.compile("_(?=x[0-9a-fA-F]{4}_)");
     private final ExcelExportContentService formats;
     private final BooleanSupplier cancelled;
-    private final IntConsumer progress;
+    @FunctionalInterface
+    interface Progress {
+        void update(int percent, long writtenRows);
+    }
+
+    private final Progress progress;
     private final int sheetLimit;
     private long queryNanos;
     private long written;
@@ -53,9 +58,10 @@ final class StreamingExcelWriter {
     private long watermarkNanos;
     private long mergeNanos;
     private long sampledJvmHeapMax;
-    private int percent;
+    private long lastUpdate;
+    private int lastPercent;
 
-    StreamingExcelWriter(ExcelExportContentService formats, BooleanSupplier cancelled, IntConsumer progress, int sheetLimit) {
+    StreamingExcelWriter(ExcelExportContentService formats, BooleanSupplier cancelled, Progress progress, int sheetLimit) {
         this.formats = formats;
         this.cancelled = cancelled;
         this.progress = progress;
@@ -94,7 +100,8 @@ final class StreamingExcelWriter {
                     return false;
                 }
                 check();
-                reportProgress(98);
+                progress.update(98, written);
+                sampleHeap();
                 check();
                 finishParts(book, parts, ready, marks, merges);
             }
@@ -124,11 +131,19 @@ final class StreamingExcelWriter {
         }
     }
 
-    private void reportProgress(int current) {
-        if (current > percent) {
-            percent = current;
+    // Legacy clients expect a numeric upper-bound estimate. Show the actual row count to
+    // current clients, including long exports whose estimate stays below one percent.
+    private void reportRows(long limit) {
+        if (written != 1 && (written & 1023) != 0) {
+            return;
+        }
+        int percent = 1 + (int) (written * 96 / limit);
+        long now = System.nanoTime();
+        if (percent > lastPercent || now - lastUpdate >= TimeUnit.SECONDS.toNanos(2)) {
+            lastUpdate = now;
+            lastPercent = percent;
             sampleHeap();
-            progress.accept(current);
+            progress.update(percent, written);
         }
     }
 
@@ -251,8 +266,7 @@ final class StreamingExcelWriter {
                         }
                         cellNanos += System.nanoTime() - transformed;
                         written++;
-                        // The configured limit is an upper bound. Reserve 98 for EOF and 100 for publication.
-                        reportProgress(1 + (int) (written * 96 / limit));
+                        reportRows(limit);
                         if (r == sheetLimit) {
                             break;
                         }
@@ -329,10 +343,9 @@ final class StreamingExcelWriter {
                     double converted = number.doubleValue();
                     // Excel only retains 15 significant digits. Keep identifiers and precise amounts as text.
                     if (number.precision() <= 15 && Double.isFinite(converted)
-                            && (number.signum() == 0 || Math.abs(converted) >= Double.MIN_NORMAL)
-                            && (styles.length == 1 || scale < styles.length)) {
+                            && (number.signum() == 0 || Math.abs(converted) >= Double.MIN_NORMAL)) {
                         cell.setCellValue(converted);
-                        cell.setCellStyle(styles.length == 1 ? styles[0] : styles[scale]);
+                        cell.setCellStyle(styles[Math.min(scale, styles.length - 1)]);
                         return;
                     }
                 } catch (NumberFormatException | ArithmeticException ignored) {

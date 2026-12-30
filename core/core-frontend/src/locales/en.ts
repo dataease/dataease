@@ -1615,6 +1615,8 @@ export default {
     sameMonthLastYear: 'Same month last year'
   },
   data_export: {
+    written_rows: '{rows} rows written',
+    generating_file: 'Generating file',
     export_center: 'Data Export Center',
     export_info: 'Check progress and download',
     exporting: 'Background export in progress, you can go',

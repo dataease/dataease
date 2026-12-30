@@ -7,6 +7,7 @@ import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.chart.charts.impl.DefaultChartHandler;
 import io.dataease.constant.DeTypeConstants;
 import io.dataease.datasource.provider.CalciteProvider;
+import io.dataease.datasource.provider.JdbcExport;
 import io.dataease.engine.constant.ExtFieldConstant;
 import io.dataease.engine.sql.SQLProvider;
 import io.dataease.engine.trans.Dimension2SQLObj;
@@ -88,6 +89,9 @@ public class TableInfoHandler extends DefaultChartHandler {
             return null;
         }
         var dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
+        if (JdbcExport.candidate(dsMap) == null) {
+            return null;
+        }
         var allFields = (List<ChartViewFieldDTO>) filters.getContext().get("allFields");
         var request = new DatasourceRequest();
         fillDatasourceRequest(request, false, dsMap, sqlMap);

@@ -417,6 +417,7 @@ public class ExportCenterDownLoadManage {
                 owned.setFileSizeUnit(size.unit());
                 owned.setExportStatus("SUCCESS");
                 owned.setExportProgress("100");
+                owned.setMsg(null);
             });
         } catch (RuntimeException failure) {
             // A database commit may have succeeded despite a lost acknowledgement. Recheck ownership first.
@@ -713,7 +714,7 @@ public class ExportCenterDownLoadManage {
             dto.setSortFields(sortFields);
             DatasetOrder2SQLObj.getOrders(sqlMeta, dto.getSortFields(), allFields);
             long maximum = ExportCenterUtils.getExportLimit("dataset");
-            if (streamEnabled && !crossDs && dsMap.size() == 1 && provider instanceof CalciteProvider jdbc
+            if (streamEnabled && !crossDs && JdbcExport.candidate(dsMap) != null && provider instanceof CalciteProvider jdbc
                     && maximum > 0 && maximum <= Integer.MAX_VALUE) {
                 String query = SQLProvider.createQuerySQLWithLimit(sqlMeta, false, needOrder, false, 0, (int) maximum);
                 DatasourceRequest source = new DatasourceRequest();
@@ -902,7 +903,7 @@ public class ExportCenterDownLoadManage {
             limit -= limit % extractPageSize;
         }
         return new StreamingExcelWriter(excelExportContentService, () -> isCancelled(task.getId()),
-                percent -> reportProgress(task, percent), limit);
+                (percent, rows) -> reportProgress(task, percent, "rows:" + rows), limit);
     }
 
     private boolean streamDetail(ChartExcelRequest request, ExportTaskFileTarget target, CoreExportTask task) throws Exception {
@@ -948,8 +949,14 @@ public class ExportCenterDownLoadManage {
     }
 
     private void reportProgress(CoreExportTask task, int percent) {
+        reportProgress(task, percent, null);
+    }
+
+    // Only running streams carry a row count in the task message. Completion clears it,
+    // failure replaces it with the error, and the numeric API stays compatible.
+    private void reportProgress(CoreExportTask task, int percent, String message) {
         if (isCancelled(task.getId()) || coreExportTaskRepository.progressExportAttempt(task.getId(),
-                task.getExportMachineName(), task.getExportTime(), Integer.toString(percent)) == 0) {
+                task.getExportMachineName(), task.getExportTime(), Integer.toString(percent), message) == 0) {
             throw new java.util.concurrent.CancellationException("Export stopped");
         }
     }

@@ -1450,6 +1450,8 @@ export default {
     sameMonthLastYear: '去年同月'
   },
   data_export: {
+    written_rows: '已写入 {rows} 行',
+    generating_file: '正在生成文件',
     export_center: '数据导出中心',
     export_info: '查看进度，进行下载',
     exporting: '后台导出中,可前往',

@@ -1199,15 +1199,18 @@ public class CalciteProvider extends Provider {
     public boolean streamExport(JdbcExport.Plan plan, JdbcExport.Reader reader,
                                 java.util.function.BooleanSupplier cancelled) throws Exception {
         DatasourceRequest request = plan.request();
-        if (Boolean.TRUE.equals(request.getIsCross()) || request.getDsList().size() != 1) {
+        var mode = JdbcExport.candidate(request.getDsList());
+        if (Boolean.TRUE.equals(request.getIsCross()) || mode == null) {
             return false;
         }
         var source = request.getDsList().values().iterator().next();
         request.setDatasource(source);
         var configuration = JsonUtil.parseObject(source.getConfiguration(), DatasourceConfiguration.class);
+        if (!mode.supports(configuration)) {
+            return false;
+        }
         try (Connection connection = queryConnection(request)) {
-            var mode = JdbcExport.mode(source.getType(), connection.getMetaData().getDriverName());
-            if (mode == null || !mode.supports(configuration)) {
+            if (!mode.supportsDriver(connection.getMetaData().getDriverName())) {
                 return false;
             }
             return mode.read(connection, plan,
