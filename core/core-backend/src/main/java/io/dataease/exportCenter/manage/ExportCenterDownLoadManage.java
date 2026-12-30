@@ -711,7 +711,6 @@ public class ExportCenterDownLoadManage {
             }
             dto.setSortFields(sortFields);
             DatasetOrder2SQLObj.getOrders(sqlMeta, dto.getSortFields(), allFields);
-            String replaceSql = provider.rebuildSQL(SQLProvider.createQuerySQL(sqlMeta, false, false, false), sqlMeta, crossDs, dsMap);
             long maximum = ExportCenterUtils.getExportLimit("dataset");
             if (streamEnabled && !crossDs && dsMap.size() == 1 && provider instanceof CalciteProvider jdbc
                     && maximum > 0 && maximum <= Integer.MAX_VALUE) {
@@ -724,11 +723,12 @@ public class ExportCenterDownLoadManage {
                 var columns = new StreamingExcelWriter.Projection(allFields,
                         allFields.stream().map(DatasetTableFieldDTO::getName).toArray(String[]::new),
                         desensitizationList, Set.of(), false, false);
-                var plan = new JdbcExport.Plan(source, "SELECT COUNT(*) FROM (" + replaceSql + ") t_a_0", maximum);
+                var plan = new JdbcExport.Plan(source, maximum);
                 if (streamWriter(exportTask, false).write(partial, jdbc, plan, columns, watermarkImage())) {
                     return;
                 }
             }
+            String replaceSql = provider.rebuildSQL(SQLProvider.createQuerySQL(sqlMeta, false, false, false), sqlMeta, crossDs, dsMap);
             long count = datasetDataManage.getDatasetTotal(dto, replaceSql, null);
             long totalCount = Math.max(1L, Math.min(count, maximum));
             Long sheetCount = (totalCount / sheetLimit) + (totalCount % sheetLimit > 0 ? 1 : 0);
@@ -937,7 +937,7 @@ public class ExportCenterDownLoadManage {
                 && config.getEmptyDataFieldCtrl() != null ? new HashSet<>(config.getEmptyDataFieldCtrl()) : Set.of();
         boolean merge = !dataset && enabled(view, "tableCell", "mergeCells");
         var columns = new StreamingExcelWriter.Projection(fields, headers, query.masks(), zeros, true, merge);
-        var plan = new JdbcExport.Plan(query.request(), query.countSql(), copiedView.getResultCount());
+        var plan = new JdbcExport.Plan(query.request(), copiedView.getResultCount());
         return streamWriter(task, true).write(target, query.provider(), plan, columns, watermarkImage());
     }
 

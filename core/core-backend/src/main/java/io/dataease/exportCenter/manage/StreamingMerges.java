@@ -4,7 +4,6 @@ import org.apache.poi.ss.util.CellReference;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -81,36 +80,10 @@ final class StreamingMerges implements AutoCloseable {
         }
     }
 
-    boolean isEmpty() {
-        return parts.isEmpty();
-    }
-
-    boolean contains(String entry) {
-        return parts.containsKey(entry);
-    }
-
-    // These generated worksheets contain only page margins and an optional drawing after sheetData.
-    // Keep a bounded tail and fail closed if POI ever changes the template structure.
-    void insert(String entry, InputStream input, long length, OutputStream output, Runnable check) throws IOException {
-        byte[] buffer = new byte[65536];
-        long remaining = length;
-        while (remaining > buffer.length) {
-            check.run();
-            int bytes = (int) Math.min(buffer.length, remaining - buffer.length);
-            if (input.readNBytes(buffer, 0, bytes) != bytes) {
-                throw new IOException("Incomplete Excel worksheet");
-            }
-            output.write(buffer, 0, bytes);
-            remaining -= bytes;
+    void write(String entry, OutputStream output, Runnable check) throws IOException {
+        if (!parts.containsKey(entry)) {
+            return;
         }
-        int n = input.readNBytes(buffer, 0, (int) remaining);
-        String tag = "</sheetData>";
-        int offset = new String(buffer, 0, n, StandardCharsets.ISO_8859_1).lastIndexOf(tag);
-        if (n != remaining || offset < 0) {
-            throw new IOException("Invalid Excel worksheet footer");
-        }
-        offset += tag.length();
-        output.write(buffer, 0, offset);
         output.write("<mergeCells>".getBytes(StandardCharsets.UTF_8));
         try (var ranges = Files.newInputStream(parts.get(entry))) {
             byte[] chunk = new byte[65536];
@@ -121,7 +94,6 @@ final class StreamingMerges implements AutoCloseable {
             }
         }
         output.write("</mergeCells>".getBytes(StandardCharsets.UTF_8));
-        output.write(buffer, offset, n - offset);
     }
 
     @Override

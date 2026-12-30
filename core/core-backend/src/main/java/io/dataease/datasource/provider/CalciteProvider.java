@@ -1210,16 +1210,7 @@ public class CalciteProvider extends Provider {
             if (mode == null || !mode.supports(configuration)) {
                 return false;
             }
-            var count = new DatasourceRequest();
-            count.setDatasource(source);
-            count.setDsList(request.getDsList());
-            count.setIsCross(false);
-            count.setTotalPageFlag(true);
-            count.setQuery(plan.countSql());
-            if (CollectionUtils.isNotEmpty(request.getTableFieldWithValues())) {
-                count.setTableFieldWithValues(request.getTableFieldWithValues().stream().map(TableFieldWithValue::copy).toList());
-            }
-            return mode.read(connection, plan, count,
+            return mode.read(connection, plan,
                     part -> getStatement(source, connection, part, configuration, null),
                     (statement, part) -> executeJdbcQuery(statement, part, configuration),
                     rows -> rowCursor(rows, request), reader, cancelled);

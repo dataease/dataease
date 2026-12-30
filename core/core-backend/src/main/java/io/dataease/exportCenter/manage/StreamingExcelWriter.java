@@ -18,7 +18,8 @@ import org.apache.poi.ss.usermodel.IndexedColors;
 import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.streaming.DeferredSXSSFWorkbook;
 
-import java.io.BufferedOutputStream;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
@@ -32,9 +33,11 @@ import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import java.util.zip.ZipInputStream;
 
-/** One instance per export. POI pulls successive sheets from the same forward-only result set. */
+/** One instance per export. A single forward-only result set feeds successive sheets. */
 @Slf4j
 final class StreamingExcelWriter {
     private static final Pattern EXCEL_ESCAPE = Pattern.compile("_(?=x[0-9a-fA-F]{4}_)");
@@ -76,24 +79,24 @@ final class StreamingExcelWriter {
             return false;
         }
         Path file = Path.of(target.filePath());
-        Path raw = Files.createTempFile(file.getParent(), ".rows-", ".part");
-        Path stamped = null;
+        Path ready = Files.createTempFile(file.getParent(), ".xlsx-", ".part");
         long start = System.nanoTime();
-        try (var merges = new StreamingMerges(file.getParent())) {
-            var marks = watermark == null ? null : new StreamingWatermark(watermark);
-            boolean supported = provider.streamExport(plan, (cursor, total) -> {
-                queryNanos = System.nanoTime() - start;
-                writeRows(raw, cursor, total, projection, marks, merges);
-            }, cancelled);
-            if (!supported) {
-                return false;
-            }
-            check();
-            Path ready = raw;
-            if (marks != null || !merges.isEmpty()) {
-                stamped = Files.createTempFile(file.getParent(), ".xlsx-", ".part");
-                finishParts(raw, stamped, marks, merges);
-                ready = stamped;
+        try {
+            try (var merges = new StreamingMerges(file.getParent());
+                 var parts = new StreamingSheetParts(file.getParent(), this::check);
+                 var book = new DeferredSXSSFWorkbook()) {
+                var marks = watermark == null ? null : new StreamingWatermark(watermark);
+                boolean supported = provider.streamExport(plan, (cursor, limit) -> {
+                    queryNanos = System.nanoTime() - start;
+                    writeRows(book, parts, cursor, limit, projection, marks, merges);
+                }, cancelled);
+                if (!supported) {
+                    return false;
+                }
+                check();
+                reportProgress(98);
+                check();
+                finishParts(book, parts, ready, marks, merges);
             }
             check();
             try (ZipFile zip = new ZipFile(ready.toFile())) {
@@ -104,25 +107,28 @@ final class StreamingExcelWriter {
                     }
                 }
             }
+            check();
             Files.move(ready, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             sampleHeap();
             // DeferredSXSSF compresses while writing rows. Finalization includes the remaining ZIP and publication work.
             long elapsed = System.nanoTime() - start;
             long other = elapsed - queryNanos - readNanos - transformNanos - cellNanos - watermarkNanos - mergeNanos;
-            log.info("Excel export {} rows={} countQueries=1 detailQueries=1 prepareAndQueryMs={} readMs={} transformMs={} "
+            log.info("Excel export {} rows={} countQueries=0 detailQueries=1 prepareAndQueryMs={} readMs={} transformMs={} "
                             + "writeAndCompressMs={} watermarkMs={} insertMergesMs={} finalizeMs={} elapsedMs={} sampledJvmHeapMaxBytes={}",
                     target.taskId(), written, queryNanos / 1_000_000, readNanos / 1_000_000, transformNanos / 1_000_000,
                     cellNanos / 1_000_000, watermarkNanos / 1_000_000, mergeNanos / 1_000_000, other / 1_000_000,
                     elapsed / 1_000_000, sampledJvmHeapMax);
             return true;
         } finally {
-            try {
-                Files.deleteIfExists(raw);
-            } finally {
-                if (stamped != null) {
-                    Files.deleteIfExists(stamped);
-                }
-            }
+            Files.deleteIfExists(ready);
+        }
+    }
+
+    private void reportProgress(int current) {
+        if (current > percent) {
+            percent = current;
+            sampleHeap();
+            progress.accept(current);
         }
     }
 
@@ -131,38 +137,37 @@ final class StreamingExcelWriter {
         sampledJvmHeapMax = Math.max(sampledJvmHeapMax, runtime.totalMemory() - runtime.freeMemory());
     }
 
-    // DeferredSXSSF serializes the sheet template before it asks us for rows. Only rewrite
-    // the entries that need merge ranges or watermark anchors, copying the rest compressed.
-    private void finishParts(Path raw, Path target, StreamingWatermark marks, StreamingMerges merges) throws IOException {
-        try (var zip = org.apache.commons.compress.archivers.zip.ZipFile.builder().setPath(raw).get();
+    // Only the POI template is in memory. Row data, merge ranges and watermark anchors are streamed.
+    private void finishParts(DeferredSXSSFWorkbook book, StreamingSheetParts parts, Path target,
+                             StreamingWatermark marks, StreamingMerges merges) throws IOException {
+        var template = new ByteArrayOutputStream();
+        book.getXSSFWorkbook().write(template);
+        try (var zip = new ZipInputStream(new ByteArrayInputStream(template.toByteArray()));
              var out = new ZipArchiveOutputStream(target)) {
-            var entries = zip.getEntries();
-            while (entries.hasMoreElements()) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
                 check();
-                var entry = entries.nextElement();
                 String name = entry.getName();
-                if (merges.contains(name)) {
-                    out.putArchiveEntry(new ZipArchiveEntry(name));
-                    try (var input = zip.getInputStream(entry)) {
+                if (parts.contains(name)) {
+                    parts.writeSheet(out, name, zip.readAllBytes(), output -> {
                         long before = System.nanoTime();
-                        merges.insert(name, input, entry.getSize(), out, this::check);
+                        merges.write(name, output, this::check);
                         mergeNanos += System.nanoTime() - before;
-                    }
-                    out.closeArchiveEntry();
-                } else if (marks != null && marks.contains(name)) {
-                    out.putArchiveEntry(new ZipArchiveEntry(name));
-                    long before = System.nanoTime();
-                    marks.writeDrawing(out, name, this::check);
-                    watermarkNanos += System.nanoTime() - before;
-                    out.closeArchiveEntry();
+                    });
                 } else {
-                    try (var input = zip.getRawInputStream(entry)) {
-                        out.addRawArchiveEntry(entry, input);
+                    out.putArchiveEntry(new ZipArchiveEntry(name));
+                    if (marks != null && marks.contains(name)) {
+                        long before = System.nanoTime();
+                        marks.writeDrawing(out, name, this::check);
+                        watermarkNanos += System.nanoTime() - before;
+                    } else {
+                        zip.transferTo(out);
                     }
+                    out.closeArchiveEntry();
                 }
             }
-            if (marks != null && !marks.complete()) {
-                throw new IOException("Missing Excel watermark drawing");
+            if (!parts.complete() || (marks != null && !marks.complete())) {
+                throw new IOException("Incomplete Excel workbook");
             }
         }
     }
@@ -171,94 +176,100 @@ final class StreamingExcelWriter {
         return Math.toIntExact(Math.max(1, (total + sheetLimit - 1) / sheetLimit));
     }
 
-    private void writeRows(Path raw, JdbcExport.Cursor cursor, long total, Projection projection,
-                           StreamingWatermark marks, StreamingMerges merges) throws Exception {
-        try (var book = new DeferredSXSSFWorkbook()) {
-            book.setShouldCalculateSheetDimensions(false);
-            var header = book.createCellStyle();
-            var font = book.createFont();
-            font.setFontHeightInPoints((short) 12);
-            font.setBold(true);
-            header.setFont(font);
-            header.setFillForegroundColor(IndexedColors.GREY_25_PERCENT.getIndex());
-            header.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            List<Column> columns = columns(book, projection);
-            int mergeColumns = projection.merge() ? (int) projection.fields().stream()
-                    .map(ChartViewFieldDTO.class::cast).filter(field -> !field.isHide())
-                    .takeWhile(field -> !"q".equalsIgnoreCase(field.getGroupType())).count() : 0;
-            for (int i = 0; i < sheets(total); i++) {
-                check();
-                var sheet = book.createSheet("数据" + (i + 1));
-                var template = book.getXSSFWorkbook().getSheetAt(i);
-                int rows = (int) Math.min(sheetLimit, total - (long) i * sheetLimit);
-                template.setDimensionOverride(new CellRangeAddress(0, rows, 0, columns.size() - 1));
-                for (int j = 0; j < columns.size(); j++) {
-                    sheet.setColumnWidth(j, 255 * 20);
-                }
-                if (marks != null) {
-                    long before = System.nanoTime();
-                    marks.prepare(template, rows, columns.size());
-                    watermarkNanos += System.nanoTime() - before;
-                }
-                long offset = (long) i * sheetLimit;
-                String entry = template.getPackagePart().getPartName().getName().substring(1);
-                sheet.setRowGenerator(output -> {
-                    if (written != offset) {
-                        throw new IOException("Unexpected Excel sheet order");
-                    }
-                    var titles = output.createRow(0);
-                    for (int j = 0; j < columns.size(); j++) {
-                        Cell cell = titles.createCell(j);
-                        cell.setCellValue(text(columns.get(j).title()));
-                        cell.setCellStyle(header);
-                    }
-                    String[] visible = new String[columns.size()];
-                    try (var groups = merges.sheet(entry, mergeColumns)) {
-                        for (int r = 1; r <= rows; r++) {
-                            if ((written & 127) == 0) {
-                                check();
-                            }
-                            long before = System.nanoTime();
-                            String[] values;
-                            try {
-                                values = cursor.next();
-                            } catch (Exception failure) {
-                                throw new IOException("Failed to read Excel export row", failure);
-                            }
-                            if (values == null || values.length < projection.fields().size()) {
-                                throw new IOException("Export result changed during query");
-                            }
-                            long fetched = System.nanoTime();
-                            readNanos += fetched - before;
-                            for (int j = 0; j < columns.size(); j++) {
-                                Column column = columns.get(j);
-                                visible[j] = column.value(values[column.index()]);
-                                groups.visit(r + 1, j, visible[j]);
-                            }
-                            long transformed = System.nanoTime();
-                            transformNanos += transformed - fetched;
-                            var row = output.createRow(r);
-                            for (int j = 0; j < columns.size(); j++) {
-                                columns.get(j).write(row.createCell(j), visible[j]);
-                            }
-                            cellNanos += System.nanoTime() - transformed;
-                            int current = (int) (++written * 98 / total);
-                            if (current > percent) {
-                                percent = current;
-                                sampleHeap();
-                                progress.accept(current);
-                            }
-                        }
-                    }
-                });
+    private String[] nextRow(JdbcExport.Cursor cursor, long limit, int fieldCount) throws IOException {
+        long before = System.nanoTime();
+        String[] row;
+        try {
+            row = cursor.next();
+        } catch (Exception failure) {
+            throw new IOException("Failed to read Excel export row", failure);
+        }
+        readNanos += System.nanoTime() - before;
+        if (row != null) {
+            if (written >= limit) {
+                throw new IOException("Excel export exceeded its row limit");
             }
-            try (var out = new BufferedOutputStream(Files.newOutputStream(raw), 1 << 20)) {
-                book.write(out);
-            }
-            if (written != total || cursor.next() != null) {
-                throw new IOException("Export row count changed during query");
+            if (row.length < fieldCount) {
+                throw new IOException("Missing Excel export columns");
             }
         }
+        return row;
+    }
+
+    private void writeRows(DeferredSXSSFWorkbook book, StreamingSheetParts parts, JdbcExport.Cursor cursor,
+                           long limit, Projection projection, StreamingWatermark marks, StreamingMerges merges) throws IOException {
+        book.setShouldCalculateSheetDimensions(false);
+        var header = book.createCellStyle();
+        var font = book.createFont();
+        font.setFontHeightInPoints((short) 12);
+        font.setBold(true);
+        header.setFont(font);
+        header.setFillForegroundColor(IndexedColors.GREY_25_PERCENT.getIndex());
+        header.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+        List<Column> columns = columns(book, projection);
+        int mergeColumns = projection.merge() ? (int) projection.fields().stream()
+                .map(ChartViewFieldDTO.class::cast).filter(field -> !field.isHide())
+                .takeWhile(field -> !"q".equalsIgnoreCase(field.getGroupType())).count() : 0;
+        int fieldCount = projection.fields().size();
+        // One row of lookahead: an empty result gets a header, an exact multiple no extra sheet.
+        String[] next = nextRow(cursor, limit, fieldCount);
+        do {
+            check();
+            var sheet = book.createSheet("数据" + (book.getNumberOfSheets() + 1));
+            var template = book.getXSSFWorkbook().getSheetAt(book.getNumberOfSheets() - 1);
+            for (int j = 0; j < columns.size(); j++) {
+                sheet.setColumnWidth(j, 255 * 20);
+            }
+            long offset = written;
+            String[] first = next;
+            String entry = template.getPackagePart().getPartName().getName().substring(1);
+            sheet.setRowGenerator(output -> {
+                var titles = output.createRow(0);
+                for (int j = 0; j < columns.size(); j++) {
+                    Cell cell = titles.createCell(j);
+                    cell.setCellValue(text(columns.get(j).title()));
+                    cell.setCellStyle(header);
+                }
+                String[] visible = new String[columns.size()];
+                try (var groups = merges.sheet(entry, mergeColumns)) {
+                    String[] values = first;
+                    for (int r = 1; values != null; r++) {
+                        if ((written & 127) == 0) {
+                            check();
+                        }
+                        long fetched = System.nanoTime();
+                        for (int j = 0; j < columns.size(); j++) {
+                            Column column = columns.get(j);
+                            visible[j] = column.value(values[column.index()]);
+                            groups.visit(r + 1, j, visible[j]);
+                        }
+                        long transformed = System.nanoTime();
+                        transformNanos += transformed - fetched;
+                        var row = output.createRow(r);
+                        for (int j = 0; j < columns.size(); j++) {
+                            columns.get(j).write(row.createCell(j), visible[j]);
+                        }
+                        cellNanos += System.nanoTime() - transformed;
+                        written++;
+                        // The configured limit is an upper bound. Reserve 98 for EOF and 100 for publication.
+                        reportProgress(1 + (int) (written * 96 / limit));
+                        if (r == sheetLimit) {
+                            break;
+                        }
+                        values = nextRow(cursor, limit, fieldCount);
+                    }
+                }
+            });
+            parts.collect(entry, sheet);
+            int rows = Math.toIntExact(written - offset);
+            template.setDimensionOverride(new CellRangeAddress(0, rows, 0, columns.size() - 1));
+            if (marks != null) {
+                long before = System.nanoTime();
+                marks.prepare(template, rows, columns.size());
+                watermarkNanos += System.nanoTime() - before;
+            }
+            next = rows == sheetLimit ? nextRow(cursor, limit, fieldCount) : null;
+        } while (next != null);
     }
 
     private List<Column> columns(DeferredSXSSFWorkbook book, Projection projection) {

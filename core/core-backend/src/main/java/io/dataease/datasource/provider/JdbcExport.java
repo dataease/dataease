@@ -54,7 +54,7 @@ public enum JdbcExport {
                 && !BUFFERED.matcher(String.valueOf(configuration.getExtraParams())).find();
     }
 
-    public record Plan(DatasourceRequest request, String countSql, long limit) {
+    public record Plan(DatasourceRequest request, long limit) {
     }
 
     public interface Cursor {
@@ -62,7 +62,7 @@ public enum JdbcExport {
     }
 
     public interface Reader {
-        void read(Cursor cursor, long total) throws Exception;
+        void read(Cursor cursor, long limit) throws Exception;
     }
 
     interface StatementFactory {
@@ -77,8 +77,11 @@ public enum JdbcExport {
         Cursor cursor(ResultSet rows) throws Exception;
     }
 
-    boolean read(Connection connection, Plan plan, DatasourceRequest count, StatementFactory factory, Query query,
+    boolean read(Connection connection, Plan plan, StatementFactory factory, Query query,
                  ResultReader result, Reader reader, BooleanSupplier cancelled) throws Exception {
+        if (plan.limit() < 0) {
+            throw new SQLException("Negative export row limit");
+        }
         boolean changeAutoCommit = transaction && connection.getAutoCommit();
         if (changeAutoCommit) {
             try {
@@ -99,26 +102,11 @@ public enum JdbcExport {
                 }
                 statement.setFetchSize(fetchSize);
                 timeout = statement.getQueryTimeout();
-                if (this == POSTGRES && !preparePostgresSnapshot(connection, changeAutoCommit, timeout)) {
-                    return false;
-                }
             } catch (SQLFeatureNotSupportedException unsupported) {
                 return false;
             }
-            // Check cursor support before COUNT. The fallback must not repeat either query.
-            long total;
-            long start = System.nanoTime();
-            try (Statement counter = factory.open(count);
-                 var watch = new Watch(connection, counter, cancelled, timeout);
-                 ResultSet rows = query.execute(counter, count)) {
-                watch.check();
-                if (!rows.next()) {
-                    throw new SQLException("Missing export row count");
-                }
-                total = Math.min(rows.getLong(1), plan.limit());
-            }
-            log.info("Excel export driver={} fetchSize={} countMs={} rows={}", this, fetchSize,
-                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), total);
+            // From here on the cursor is the only source of rows. Never replay a failed query.
+            log.info("Excel export driver={} fetchSize={} limit={}", this, fetchSize, plan.limit());
             try (var watch = new Watch(connection, statement, cancelled, timeout);
                  ResultSet rows = query.execute(statement, plan.request())) {
                 watch.fetched();
@@ -128,7 +116,7 @@ public enum JdbcExport {
                     String[] row = cursor.next();
                     watch.fetched();
                     return row;
-                }, total);
+                }, plan.limit());
             }
             return true;
         } finally {
@@ -142,26 +130,6 @@ public enum JdbcExport {
                 }
             }
         }
-    }
-
-    private static boolean preparePostgresSnapshot(Connection connection, boolean ownsTransaction, int timeout)
-            throws SQLException {
-        int isolation = connection.getTransactionIsolation();
-        if (isolation == Connection.TRANSACTION_REPEATABLE_READ || isolation == Connection.TRANSACTION_SERIALIZABLE) {
-            return true;
-        }
-        boolean perStatement = isolation == Connection.TRANSACTION_READ_COMMITTED
-                || isolation == Connection.TRANSACTION_READ_UNCOMMITTED;
-        if (!ownsTransaction || !perStatement) {
-            return false;
-        }
-        // COUNT and the cursor need the same snapshot. SET TRANSACTION expires on rollback,
-        // so the pooled session keeps its original isolation level.
-        try (Statement setup = connection.createStatement()) {
-            setup.setQueryTimeout(timeout);
-            setup.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
-        }
-        return true;
     }
 
     private static void abort(Connection connection) {

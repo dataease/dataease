@@ -77,7 +77,7 @@ public class TableInfoHandler extends DefaultChartHandler {
         return (T) new CustomFilterResult(filterList, formatResult.getContext());
     }
 
-    public record DetailQuery(CalciteProvider provider, DatasourceRequest request, String countSql,
+    public record DetailQuery(CalciteProvider provider, DatasourceRequest request,
                               List<ChartViewFieldDTO> fields, Map<String, ColumnPermissionItem> masks) {
     }
 
@@ -92,10 +92,8 @@ public class TableInfoHandler extends DefaultChartHandler {
         var request = new DatasourceRequest();
         fillDatasourceRequest(request, false, dsMap, sqlMap);
         String originSql = detailSql(view, sqlMeta, fields, allFields, false, dsMap);
-        String countSql = "SELECT COUNT(*) FROM (" + SQLProvider.createQuerySQLNoSort(sqlMeta, false, view) + ") COUNT_TEMP";
-        String count = provider.rebuildSQL(countSql, sqlMeta, false, dsMap);
         request.setQuery(provider.rebuildSQL(originSql + " LIMIT " + view.getResultCount() + " OFFSET 0", sqlMeta, false, dsMap));
-        return new DetailQuery(jdbc, request, count, fields,
+        return new DetailQuery(jdbc, request, fields,
                 (Map<String, ColumnPermissionItem>) filters.getContext().get("desensitizationList"));
     }
 
