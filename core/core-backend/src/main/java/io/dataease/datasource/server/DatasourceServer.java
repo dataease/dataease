@@ -1206,6 +1206,10 @@ public class DatasourceServer implements DatasourceApi {
         if (V3UserUtil.getUid() == null || V3UserUtil.getLink() != null) {
             throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
         }
+        // 社区模式没有资源权限模块，企业权限接口受许可证拦截，不能调用。
+        if (!LicenseUtil.licenseValid()) {
+            return;
+        }
         InteractiveAuthApi auth = CommonBeanFactory.getBean(InteractiveAuthApi.class);
         if (auth == null || !hasWritableDatasourceDirectory(auth)) {
             throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
