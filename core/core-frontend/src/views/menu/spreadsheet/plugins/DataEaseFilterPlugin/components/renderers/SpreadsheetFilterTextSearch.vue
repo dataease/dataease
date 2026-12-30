@@ -6,7 +6,10 @@ import type {
   SpreadsheetFilterTextSearchClause,
   SpreadsheetFilterTextSearchValue
 } from '../../../../types/plugin'
-import { normalizeSpreadsheetFilterTextSearchClauses } from '../../utils/filter-condition-rules'
+import {
+  normalizeSpreadsheetFilterTextSearchClauses,
+  usesOnlySpreadsheetSqlParameters
+} from '../../utils/filter-condition-rules'
 
 const props = defineProps<{
   modelValue: unknown
@@ -35,8 +38,8 @@ const readValue = () => {
   const source = Array.isArray(value?.clauses)
     ? value.clauses
     : typeof props.modelValue === 'string'
-      ? [{ operator: 'like' as const, value: props.modelValue }]
-      : []
+    ? [{ operator: 'like' as const, value: props.modelValue }]
+    : []
   clauses.value = normalizeSpreadsheetFilterTextSearchClauses(
     source,
     props.condition.textSearchConditionType
@@ -70,25 +73,23 @@ const handleKeyEnter = (event: KeyboardEvent) => {
   commitValue()
 }
 
-watch(
-  () => [props.modelValue, props.condition.textSearchConditionType],
-  readValue,
-  { immediate: true, deep: true }
-)
+watch(() => [props.modelValue, props.condition.textSearchConditionType], readValue, {
+  immediate: true,
+  deep: true
+})
 </script>
 
 <template>
   <div class="spreadsheet-filter-text-search">
-    <template
-      v-for="(clause, index) in clauses"
-      :key="index"
-    >
+    <template v-for="(clause, index) in clauses" :key="index">
       <span v-if="index > 0" class="spreadsheet-filter-text-search__logic">
         {{ condition.textSearchConditionType === 'and' ? '且' : '或' }}
       </span>
       <div class="spreadsheet-filter-text-search__clause">
         <el-select
-          v-if="!condition.hideTextSearchConditionSwitch"
+          v-if="
+            !condition.hideTextSearchConditionSwitch && !usesOnlySpreadsheetSqlParameters(condition)
+          "
           :model-value="clause.operator"
           :disabled="disabled"
           :append-to="popperAppendTo"

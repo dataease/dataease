@@ -1,3 +1,4 @@
+import type { SpreadsheetFilterAvailableField } from '../plugins/DataEaseFilterPlugin/utils/events'
 import type { SpreadsheetFilterDisplayType, SpreadsheetQueryFilterItem } from './plugin'
 
 export interface SpreadsheetOuterParamsRuntime {
@@ -52,5 +53,6 @@ export interface SpreadsheetOuterParamsContext {
     datasetName?: string
     pluginType: 'detail' | 'pivot'
     fields: Array<{ id: string; name: string; deType?: number }>
+    sqlParameters?: SpreadsheetFilterAvailableField[]
   }>
 }

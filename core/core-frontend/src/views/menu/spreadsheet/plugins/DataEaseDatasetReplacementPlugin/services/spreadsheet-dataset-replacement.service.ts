@@ -6,6 +6,7 @@ import type {
   DatasetReplacementScope,
   DatasetUsage,
   DatasetUsageFragment,
+  FieldMapping,
   FieldUsage,
   ReplacementDraft,
   ReplacementField,
@@ -92,14 +93,16 @@ export class SpreadsheetDatasetReplacementService {
   ): void {
     mapping.target = target
     mapping.targetFields = targetFields
-    mapping.fields = mapping.source.fields.map(source => {
-      const matched = findAutoMatchedField(source, targetFields)
-      return {
+    const matchedFields: FieldMapping[] = []
+    for (const source of mapping.source.fields) {
+      const matched = findAutoMatchedField(source, targetFields, matchedFields)
+      matchedFields.push({
         source,
         target: matched,
         autoMatched: Boolean(matched)
-      }
-    })
+      })
+    }
+    mapping.fields = matchedFields
   }
 
   clearTargetDataset(mapping: DatasetMapping): void {
@@ -116,7 +119,7 @@ export class SpreadsheetDatasetReplacementService {
     if (!fieldMapping) {
       throw new Error(`Unknown source field: ${fieldKey}`)
     }
-    if (!isFieldCompatible(fieldMapping.source, target)) {
+    if (!isFieldCompatible(fieldMapping.source, target, mapping.fields)) {
       throw new Error(`Incompatible target field: ${target.id}`)
     }
 
@@ -241,7 +244,7 @@ export class SpreadsheetDatasetReplacementService {
     mapping.fields.forEach(fieldMapping => {
       if (!fieldMapping.target) {
         errors.push(`Target field is required for ${fieldMapping.source.name}`)
-      } else if (!isFieldCompatible(fieldMapping.source, fieldMapping.target)) {
+      } else if (!isFieldCompatible(fieldMapping.source, fieldMapping.target, mapping.fields)) {
         errors.push(`Target field is incompatible for ${fieldMapping.source.name}`)
       }
     })

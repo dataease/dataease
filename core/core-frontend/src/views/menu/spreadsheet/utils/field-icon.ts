@@ -6,7 +6,9 @@ import {
 import { fieldType } from '@/utils/attr'
 import type { FieldItemData } from '../types/plugin'
 
-type FieldIconSource = Pick<FieldItemData, 'deType' | 'extField' | 'groupType'>
+type FieldIconSource = Pick<FieldItemData, 'deType' | 'extField'> & {
+  groupType: FieldItemData['groupType'] | 'p'
+}
 
 export const getSpreadsheetFieldIcon = (field: FieldIconSource) => {
   const deType = field.deType ?? 0

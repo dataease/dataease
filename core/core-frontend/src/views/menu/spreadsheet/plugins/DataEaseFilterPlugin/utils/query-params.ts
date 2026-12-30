@@ -9,6 +9,7 @@ import type {
 } from '../../../types/plugin'
 import { enumSpreadsheetFilterValueObj } from '../../../api/filter-option'
 import { getSpreadsheetFilterEmptyValue } from './filter-values'
+import { hasInvalidParameterNumber, isNumberRangeReversed } from './sql-parameters'
 import { getTimeValueFormat } from './time-filter'
 import { normalizeSpreadsheetFilterTextSearchClauses } from './filter-condition-rules'
 import {
@@ -37,6 +38,8 @@ const toQueryValue = (
   rawValues: (string | number)[]
 ): unknown => {
   if (!rawValues.length) return getSpreadsheetFilterEmptyValue(condition)
+  // 首次取数不经过查询按钮。展示值映射到查询键后，先校验原值再转字符串。
+  if (hasInvalidParameterNumber(condition, rawValues)) throw invalidQueryValue(condition.name)
   const values = rawValues.map(String)
   if (condition.displayType === 'treeSelect') {
     const paths = values.map(value => value.split(value.includes('-de-') ? '-de-' : ','))
@@ -62,7 +65,7 @@ const toQueryValue = (
     if (
       values.length !== 2 ||
       values.some(value => !value.trim() || !Number.isFinite(Number(value))) ||
-      Number(values[0]) > Number(values[1])
+      isNumberRangeReversed(values)
     ) {
       throw invalidQueryValue(condition.name)
     }
@@ -159,12 +162,14 @@ export const applySpreadsheetQueryParamsToFilterConfig = async (
           values = values.map(rawValue => {
             const value = String(rawValue)
             if (rows.some(row => matchesSpreadsheetOuterParamOption(row[queryId], [value]))) {
-              return value
+              return rawValue
             }
             const row = rows.find(item =>
               matchesSpreadsheetOuterParamOption(item[displayId], [value])
             )
-            return row ? String(row[queryId]) : value
+            if (!row) return rawValue
+            const key = row[queryId]
+            return typeof key === 'number' ? key : String(key)
           })
         }
         condition.defaultValueEnabled = true

@@ -1,7 +1,5 @@
-import type {
-  FieldUsage,
-  ReplacementField
-} from '../types'
+import { matchesSpreadsheetSqlParameterType } from '../../DataEaseFilterPlugin/utils/sql-parameters'
+import type { FieldMapping, FieldUsage, ReplacementField } from '../types'
 
 type ComparableField = Pick<ReplacementField, 'name' | 'groupType' | 'deType' | 'type'>
 
@@ -15,7 +13,9 @@ const getTypeFamily = (field: Pick<ComparableField, 'deType' | 'type'>): string 
     return `de-type:${deType}`
   }
 
-  return `type:${String(field.type ?? '').trim().toLowerCase()}`
+  return `type:${String(field.type ?? '')
+    .trim()
+    .toLowerCase()}`
 }
 
 export const isSameFieldGroup = (
@@ -30,8 +30,19 @@ export const isCompatibleFieldType = (
 
 export const isFieldCompatible = (
   source: FieldUsage,
-  target: ReplacementField
+  target: ReplacementField,
+  mappings: FieldMapping[] = []
 ): boolean => {
+  if (source.groupType === 'p' || target.groupType === 'p') {
+    // SQL 参数的类型还包含时间粒度。不能映射到普通列，也不能让同一区域的起止参数指向同一变量。
+    if (!matchesSpreadsheetSqlParameterType(source, target)) return false
+    return !mappings.some(
+      item =>
+        item.source.key !== source.key &&
+        item.target?.id.toLowerCase() === target.id.toLowerCase() &&
+        item.source.componentIds.some(id => source.componentIds.includes(id))
+    )
+  }
   // 记录数是系统字段，只能承接原记录数，不能作为普通字段或副本的替换来源。
   if (target.id === 'count' || target.id === '-1') {
     return source.fieldId === 'count' || source.fieldId === '-1'
@@ -41,15 +52,18 @@ export const isFieldCompatible = (
 
 export const filterCompatibleFields = (
   source: FieldUsage,
-  candidates: ReplacementField[]
-): ReplacementField[] => candidates.filter(candidate => isFieldCompatible(source, candidate))
+  candidates: ReplacementField[],
+  mappings: FieldMapping[] = []
+): ReplacementField[] =>
+  candidates.filter(candidate => isFieldCompatible(source, candidate, mappings))
 
 export const findAutoMatchedField = (
   source: FieldUsage,
-  candidates: ReplacementField[]
+  candidates: ReplacementField[],
+  mappings: FieldMapping[] = []
 ): ReplacementField | undefined => {
-  const matches = candidates.filter(candidate =>
-    candidate.name === source.name && isFieldCompatible(source, candidate)
+  const matches = candidates.filter(
+    candidate => candidate.name === source.name && isFieldCompatible(source, candidate, mappings)
   )
   return matches.length === 1 ? matches[0] : undefined
 }

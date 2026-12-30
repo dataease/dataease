@@ -19,8 +19,10 @@ function getFilterLabels(filter: SpreadsheetQueryFilterItem, appliedValue: unkno
     const paths = items[0]?.subTree ? items.flatMap(item => item.subTree || []) : [tree]
     return paths.map(path => (path.items || []).flatMap(item => item.enumValue || []).join(' / '))
   }
-  if (filter.operator === 'between') {
-    // 时间条件转成时间戳后才发给后端，摘要沿用查询栏中已生效的日期粒度。
+  const parameter = filter.parameters?.[0]
+  const parameterRange = parameter && filter.operator === 'eq' && Array.isArray(appliedValue)
+  if (filter.operator === 'between' || parameter?.deType === 1 || parameterRange) {
+    // 起止参数拆开取数，摘要仍按查询栏粒度展示一个完整区间，避免显示时间戳。
     const values = Array.isArray(appliedValue) ? appliedValue : [appliedValue]
     return [values.join(' – ')]
   }

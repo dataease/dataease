@@ -21,11 +21,14 @@ import {
 import { FilterInstanceService } from './filter-instance.service'
 import { SpreadsheetFilterRuntimeService } from './filter-runtime.service'
 import { dispatchSpreadsheetFilterConfigChange } from '../utils/events'
+import { hasSpreadsheetSqlParameter } from '../utils/filter-condition-rules'
+import { getSpreadsheetFilterEmptyValue } from '../utils/filter-values'
 
 interface FieldReference {
   fieldId?: string | number
   fieldName?: string
   groupType?: ReplacementFieldGroup
+  parameterType?: string[]
   deType?: number
 }
 
@@ -53,6 +56,7 @@ const toUsageField = (
     fieldId: String(reference.fieldId),
     name: reference.fieldName || String(reference.fieldId),
     groupType: reference.groupType || inferred.groupType,
+    parameterType: reference.parameterType,
     deType: reference.deType ?? inferred.deType,
     occurrences: 1,
     metadataComplete: Boolean(
@@ -76,6 +80,7 @@ const replaceLinkedField = (
     fieldId: targetField.id,
     fieldName: targetField.name,
     groupType: targetField.groupType,
+    parameterType: targetField.parameterType,
     deType: targetField.deType
   }
 }
@@ -114,7 +119,7 @@ export class FilterDatasetReplacementAdapter implements DatasetReplacementAdapte
       this._replaceCondition(condition, mappings, componentIdSet)
     )
     const savedConfig = this._instanceService.set(unitId, config)
-    dispatchSpreadsheetFilterConfigChange(savedConfig)
+    this._notifyConfigChange(unitId, savedConfig)
   }
 
   restore(unitId: string, snapshot: unknown): void {
@@ -122,7 +127,19 @@ export class FilterDatasetReplacementAdapter implements DatasetReplacementAdapte
       unitId,
       snapshot as SpreadsheetFilterConfig
     )
-    dispatchSpreadsheetFilterConfigChange(restoredConfig)
+    this._notifyConfigChange(unitId, restoredConfig)
+  }
+
+  private _notifyConfigChange(unitId: string, config: SpreadsheetFilterConfig): void {
+    // 替换和回滚都会重建查询栏。参数沿用已执行值，只更新显示，不写入工作簿默认值。
+    const values = this._runtimeService.getValues(unitId)
+    const conditions = config.conditions.map(condition => {
+      if (!hasSpreadsheetSqlParameter(condition)) return condition
+      if (!Object.prototype.hasOwnProperty.call(values, condition.id)) return condition
+      const selectValue = values[condition.id] ?? getSpreadsheetFilterEmptyValue(condition)
+      return { ...condition, selectValue }
+    })
+    dispatchSpreadsheetFilterConfigChange({ ...config, conditions })
   }
 
   async refresh(
@@ -132,14 +149,14 @@ export class FilterDatasetReplacementAdapter implements DatasetReplacementAdapte
     snapshot?: unknown
   ): Promise<string[]> {
     const componentIdSet = new Set(componentIds)
-    const affectedDatasetIds = new Set(
-      mappings.map(mapping => mapping.source.dataset.id)
-    )
+    const affectedDatasetIds = new Set(mappings.map(mapping => mapping.source.dataset.id))
     const previousConfig = snapshot as SpreadsheetFilterConfig | undefined
-    const affectedConditionIds = (previousConfig || this._instanceService.get(unitId))
-      .conditions
-      .filter(condition =>
-        this._isConditionAffected(condition, componentIdSet, affectedDatasetIds)
+    const config = previousConfig || this._instanceService.get(unitId)
+    const affectedConditionIds = config.conditions
+      .filter(
+        condition =>
+          !hasSpreadsheetSqlParameter(condition) &&
+          this._isConditionAffected(condition, componentIdSet, affectedDatasetIds)
       )
       .map(condition => condition.id)
     this._runtimeService.clearValuesForConditions(unitId, affectedConditionIds)
@@ -277,7 +294,8 @@ export class FilterDatasetReplacementAdapter implements DatasetReplacementAdapte
       ...mapping,
       linkedFields: mapping.linkedFields.map(replaceLinkedFieldIfAffected)
     }))
-    if (replaced) {
+    // 参数按相同类型替换，保留已执行值，使共享条件的其他区域和导出与查询栏一致。
+    if (replaced && !hasSpreadsheetSqlParameter(next)) {
       next.selectValue = undefined
     }
     return next

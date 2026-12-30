@@ -40,7 +40,7 @@ const selectTarget = (fieldKey: string, targetId: string) => {
 }
 
 const getCompatibleTargetFields = (source: FieldUsage) =>
-  filterCompatibleFields(source, props.mapping.targetFields)
+  filterCompatibleFields(source, props.mapping.targetFields, props.mapping.fields)
 
 const getVisibleTargetFields = (source: FieldUsage) => {
   const text = (targetKeywords.value[source.key] || '').trim().toLowerCase()
@@ -100,7 +100,10 @@ const handleTargetVisibleChange = (fieldKey: string, visible: boolean) => {
                 <component :is="getSpreadsheetFieldIcon(item.source)" class="svg-icon" />
               </Icon>
             </el-icon>
-            <span class="field-name">{{ item.source.name }}</span>
+            <span class="field-name">
+              <template v-if="item.source.groupType === 'p'">[{{ t('dataset.param') }}]</template>
+              {{ item.source.name }}
+            </span>
           </div>
           <div v-if="mapping.target" class="mapping-connector"></div>
           <div v-else class="empty-mapping-connector"></div>
