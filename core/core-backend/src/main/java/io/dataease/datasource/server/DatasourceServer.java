@@ -1116,7 +1116,7 @@ public class DatasourceServer implements DatasourceApi {
                 }
             }
         }
-        if (coreDatasource != null) {
+        if (coreDatasource != null && editType == 1) {
             boolean allDataEmpty = excelFileData.getSheets().stream().allMatch(sheet ->
                 sheet != null && (sheet.getData() == null || CollectionUtils.isEmpty(sheet.getData()))
             );
