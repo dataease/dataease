@@ -204,7 +204,7 @@ defineExpose({
     </template>
     <template #footer>
       <span class="dialog-footer">
-        <el-button @click="closeDialog">{{ t('common.cancel') }}</el-button>
+        <el-button secondary @click="closeDialog">{{ t('common.cancel') }}</el-button>
         <el-button
           type="primary"
           :disabled="loadingDirectories || !state.tData.length || !request"

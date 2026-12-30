@@ -1,5 +1,8 @@
 package io.dataease.dataset.manage;
-import io.dataease.utils.LogUtil;
+import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
+import io.dataease.model.BusiNodeRequest;
+import io.dataease.model.BusiNodeVO;
+import io.dataease.utils.*;
 
 import io.dataease.api.chart.dto.DeSortField;
 import io.dataease.api.dataset.dto.*;
@@ -15,7 +18,9 @@ import io.dataease.commons.utils.SqlparserUtils;
 import io.dataease.constant.AuthEnum;
 import io.dataease.constant.BusiResourceEnum;
 import io.dataease.constant.SQLConstants;
+import io.dataease.dao.auto.entity.CoreDatasetGroup;
 import io.dataease.dao.auto.entity.CoreDatasource;
+import io.dataease.dataset.dao.auto.mapper.CoreDatasetGroupRepository;
 import io.dataease.dataset.constant.DatasetTableType;
 import io.dataease.dataset.utils.DatasetUtils;
 import io.dataease.dataset.utils.SqlUtils;
@@ -47,11 +52,9 @@ import io.dataease.extensions.view.dto.ChartExtRequest;
 import io.dataease.extensions.view.dto.ColumnPermissionItem;
 import io.dataease.extensions.view.dto.SqlVariableDetails;
 import io.dataease.i18n.Translator;
+import io.dataease.license.utils.LicenseUtil;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.system.manage.CorePermissionManage;
-import io.dataease.utils.BeanUtils;
-import io.dataease.utils.JsonUtil;
-import io.dataease.utils.TreeUtils;
 import jakarta.annotation.Resource;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -96,6 +99,8 @@ public class DatasetDataManage {
     private PluginManageApi pluginManage;
     @Resource
     private CorePermissionManage corePermissionManage;
+    @Resource
+    private CoreDatasetGroupRepository coreDatasetGroupRepository;
     @Autowired(required = false)
     private RowPermissionsApi rowPermissionsApi;
     @Resource
@@ -1310,5 +1315,58 @@ public class DatasetDataManage {
         }
         return nodes;
 
+    }
+
+    /**
+     * 预览数据权限：
+     * 已有数据集按真实数据集 ID 校验管理权限（与保存/编辑保持一致，行/列权限也按该 ID 生效）；
+     * 新建/复制草稿尚未落库、最终目录未确定，只要求存在至少一个可管理的数据集目录。
+     */
+    public void checkPreviewDataPermission(DatasetGroupInfoDTO datasetGroupInfoDTO) {
+        if (V3UserUtil.getUid() == null || V3UserUtil.getLink() != null) {
+            throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
+        }
+        Long id = datasetGroupInfoDTO == null ? null : datasetGroupInfoDTO.getId();
+        if (id != null && id > 0) {
+            CoreDatasetGroup dataset = coreDatasetGroupRepository.findById(id).orElse(null);
+            if (dataset == null || !"dataset".equalsIgnoreCase(dataset.getNodeType())
+                || !corePermissionManage.checkAuth(new BusiPerCheckDTO(id, BusiResourceEnum.DATASET, AuthEnum.MANAGE))) {
+                throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
+            }
+            return;
+        }
+        checkCreationPermission();
+    }
+
+    /** 新建/复制数据集草稿时的权限：当前用户至少存在一个可管理（MANAGE）的数据集目录。 */
+    public void checkCreationPermission() {
+        // 社区模式没有资源权限模块，企业权限接口受许可证拦截，不能调用。
+        if (!LicenseUtil.licenseValid()) {
+            return;
+        }
+        InteractiveAuthApi auth = CommonBeanFactory.getBean(InteractiveAuthApi.class);
+        if (auth == null || !hasWritableDirectory(auth)) {
+            throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
+        }
+    }
+
+    private boolean hasWritableDirectory(InteractiveAuthApi auth) {
+        BusiNodeRequest request = new BusiNodeRequest();
+        request.setBusiFlag(BusiResourceEnum.DATASET.name());
+        request.setLeaf(false);
+        request.setWeight(AuthEnum.MANAGE.getWeight());
+        return hasWritableFolder(auth.resource(request));
+    }
+
+    private boolean hasWritableFolder(List<BusiNodeVO> nodes) {
+        if (nodes == null) return false;
+        for (BusiNodeVO node : nodes) {
+            if (node == null) continue;
+            if ((Boolean.FALSE.equals(node.getLeaf()) && node.getWeight() != null
+                && node.getWeight() >= AuthEnum.MANAGE.getWeight()) || hasWritableFolder(node.getChildren())) {
+                return true;
+            }
+        }
+        return false;
     }
 }

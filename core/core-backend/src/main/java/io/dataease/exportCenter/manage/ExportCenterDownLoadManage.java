@@ -503,7 +503,6 @@ public class ExportCenterDownLoadManage {
             return;
         }
         try {
-            exportTarget.createParentDirectory();
             String clientIp = IPUtils.get();
             Object proxyObj = request.get("proxy");
             Long proxyOid = ObjectUtils.isNotEmpty(proxyObj) ? Long.parseLong(proxyObj.toString()) : null;
@@ -516,6 +515,8 @@ public class ExportCenterDownLoadManage {
             IPUtils.set(clientIp);
             LocaleContextHolder.setLocale(parseLocale(request));
             try {
+                // 入队成功后才创建导出目录；队列满被拒绝时不会留下孤儿目录。
+                exportTarget.createParentDirectory();
                 updateExportTask(exportTarget.taskId(), "IN_PROGRESS", null, null, null, null);
                 LogGridRequest logGridRequest = JsonUtil.parseObject(request.get("logGridRequest").toString(), LogGridRequest.class);
                 getLogApi().writeExcel(exportTarget.filePath(), logGridRequest, scope);
@@ -580,7 +581,6 @@ public class ExportCenterDownLoadManage {
         String machine = task.getExportMachineName();
         long uid = task.getUserId();
         try {
-            target.createParentDirectory();
             Long proxyOid = V3UserUtil.getProxy().getProxyOid();
             String clientIp = IPUtils.get();
             exportTaskExecutionService.submit(id, () -> {
@@ -597,6 +597,7 @@ public class ExportCenterDownLoadManage {
                     IPUtils.set(clientIp);
                     LicenseUtil.set(null);
                     LicenseUtil.validate();
+                    target.createParentDirectory();
                     Path partial = Files.createTempFile(Path.of(target.filePath()).getParent(), id + "-", ".part");
                     try {
                         job.generate(new ExportTaskFileTarget(id, partial));

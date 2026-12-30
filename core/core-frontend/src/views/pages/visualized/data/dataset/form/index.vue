@@ -441,7 +441,10 @@ let nodeInfo = {
 provideAssistantDataset(() => nodeInfo.id)
 
 const previewDataPermission = () => ({
-  pid: route.query.pid || nodeInfo.pid || undefined
+  id: nodeInfo.id || undefined,
+  pid: appStore.getIsDataEaseBi
+    ? embeddedStore.datasetPid
+    : route.query.pid || nodeInfo.pid || undefined
 })
 
 const defaultProps = {
@@ -2250,7 +2253,8 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
     </div>
     <dataset-table-details
       ref="tableDetails"
-      :dataset-pid="route.query.pid || nodeInfo.pid || undefined"
+      :dataset-id="previewDataPermission().id"
+      :dataset-pid="previewDataPermission().pid"
     />
     <div class="container dataset-db">
       <p
@@ -2468,7 +2472,8 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
             :field-options-text="fieldOptionsText"
             :field-type-drift="getFieldTypeDrift"
             :field-type-baseline="getFieldTypeDriftBaseline"
-            :dataset-pid="route.query.pid || nodeInfo.pid || undefined"
+            :dataset-id="previewDataPermission().id"
+            :dataset-pid="previewDataPermission().pid"
             @field-name="changeNodeFieldName"
             @field-type="changeNodeFieldType"
             @keep-field-type="confirmFieldTypeDriftById"
