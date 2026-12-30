@@ -32,6 +32,7 @@ import io.dataease.engine.trans.*;
 import io.dataease.engine.utils.SQLUtils;
 import io.dataease.engine.utils.Utils;
 import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.result.ResultCode;
 import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.constant.SqlPlaceholderConstants;
@@ -676,6 +677,7 @@ public class DatasetDataManage {
                     datasetTableFieldDTO.setGroupType("d");
                 }
             } else {
+                Utils.validateFieldAlias(dto.getDataeaseName());
                 datasetTableFieldDTO.setDataeaseName(dto.getDataeaseName());
                 datasetTableFieldDTO.setFieldShortName(dto.getFieldShortName());
             }
@@ -683,17 +685,15 @@ public class DatasetDataManage {
     }
 
     public List<String> getFieldEnumDs(EnumObj map) throws Exception {
-        DatasetTableFieldDTO field = map.getField();
         DatasetGroupInfoDTO datasetGroupInfoDTO = map.getDataset();
-        if (field == null) {
-            DEException.throwException(Translator.get("i18n_no_field"));
+        if (map.getField() == null || datasetGroupInfoDTO == null) {
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_no_field");
         }
-        List<DatasetTableFieldDTO> allFields = new ArrayList<>();
+        List<DatasetTableFieldDTO> allFields = datasetGroupInfoDTO.getAllFields();
+        DatasetTableFieldDTO field = Utils.requireDatasetField(map.getField().getId(), allFields);
 
         Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, new ChartExtRequest());
         String sql = (String) sqlMap.get("sql");
-
-        allFields.addAll(datasetGroupInfoDTO.getAllFields());
 
         Map<Long, DatasourceSchemaDTO> dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
         boolean crossDs = datasetGroupInfoDTO.getIsCross();

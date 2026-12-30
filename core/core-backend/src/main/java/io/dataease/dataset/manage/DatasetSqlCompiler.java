@@ -263,6 +263,7 @@ public class DatasetSqlCompiler {
         if (dataset.getAllFields() == null) return;
         for (DatasetTableFieldDTO field : dataset.getAllFields()) {
             if (field == null) DEException.throwException(Translator.get("i18n_sql_invalid"));
+            Utils.validateFieldAlias(field.getDataeaseName());
             if (!isPhysicalField(field)) continue;
             if (!tables.containsKey(field.getDatasetTableId())) {
                 DEException.throwException(Translator.get("i18n_sql_invalid"));
@@ -387,9 +388,12 @@ public class DatasetSqlCompiler {
     }
 
     private static String fieldAlias(DatasetTableFieldDTO field) {
-        return StringUtils.isEmpty(field.getDataeaseName())
-                ? TableUtils.fieldNameShort(field.getDatasetTableId() + "_" + field.getOriginName())
-                : field.getDataeaseName();
+        String alias = field.getDataeaseName();
+        if (StringUtils.isEmpty(alias)) {
+            return TableUtils.fieldNameShort(field.getDatasetTableId() + "_" + field.getOriginName());
+        }
+        Utils.validateFieldAlias(alias);
+        return alias;
     }
 
     // A root SELECT may expose the physical name directly. Joined children always emit AS.
@@ -483,7 +487,7 @@ public class DatasetSqlCompiler {
                         if (usesPhysicalName(datasourceType.getType(), true)) {
                             return table.getTableAlias() + "." + prefix + f.getOriginName() + suffix;
                         } else {
-                            return table.getTableAlias() + "." + prefix + f.getOriginName() + suffix + " AS " + prefix + alias + suffix;
+                            return table.getTableAlias() + "." + prefix + f.getOriginName() + suffix + " AS " + Utils.quoteFieldAlias(alias, prefix, suffix);
                         }
                     })
                     .toArray(String[]::new);
@@ -671,7 +675,7 @@ public class DatasetSqlCompiler {
                             }
                         }
                         projectedColumns.add(alias);
-                        return table.getTableAlias() + "." + prefix + f.getOriginName() + suffix + " AS " + prefix + alias + suffix;
+                        return table.getTableAlias() + "." + prefix + f.getOriginName() + suffix + " AS " + Utils.quoteFieldAlias(alias, prefix, suffix);
                     })
                     .toArray(String[]::new);
             checkedInfo.put(table.getTableAlias(), array);

@@ -78,6 +78,9 @@ public class DatasetDataServer implements DatasetDataApi {
         try {
             return datasetDataManage.getFieldEnumDs(map);
         } catch (Exception e) {
+            if (e instanceof DEException failure && failure.getCategory() == ErrorCategory.VALIDATION) {
+                throw failure;
+            }
             LogUtil.error(e);
             return null;
         }

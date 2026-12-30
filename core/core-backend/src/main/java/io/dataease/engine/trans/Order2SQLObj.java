@@ -5,6 +5,8 @@ import io.dataease.constant.DeTypeConstants;
 import io.dataease.engine.constant.ExtFieldConstant;
 import io.dataease.constant.SQLConstants;
 import io.dataease.engine.utils.Utils;
+import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.constant.SqlPlaceholderConstants;
 import io.dataease.extensions.datasource.dto.CalParam;
@@ -31,15 +33,24 @@ public class Order2SQLObj {
         if (ObjectUtils.isNotEmpty(sortFields)) {
             int step = originFields.size();
             for (int i = step; i < (step + sortFields.size()); i++) {
-                DeSortField deSortField = sortFields.get(i - step);
-                SQLObj order = buildSortField(deSortField, tableObj, i, originFields, isCross, dsMap, fieldParam, chartParam, pluginManage);
+                DeSortField sort = sortFields.get(i - step);
+                String direction = orderDirection(sort);
+                DatasetTableFieldDTO field = Utils.requireDatasetField(sort.getId(), originFields);
+                SQLObj order = buildSortField(field, direction, tableObj, i, originFields, isCross, dsMap, fieldParam, chartParam, pluginManage);
                 xOrders.add(order);
             }
             meta.setXOrders(xOrders);
         }
     }
 
-    private static SQLObj buildSortField(DeSortField f, SQLObj tableObj, int i, List<DatasetTableFieldDTO> originFields, boolean isCross, Map<Long, DatasourceSchemaDTO> dsMap, List<CalParam> fieldParam, List<CalParam> chartParam, PluginManageApi pluginManage) {
+    static String orderDirection(DeSortField sort) {
+        if (sort == null || !Utils.joinSort(sort.getOrderDirection())) {
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_sql_invalid");
+        }
+        return "asc".equalsIgnoreCase(sort.getOrderDirection()) ? "asc" : "desc";
+    }
+
+    private static SQLObj buildSortField(DatasetTableFieldDTO f, String direction, SQLObj tableObj, int i, List<DatasetTableFieldDTO> originFields, boolean isCross, Map<Long, DatasourceSchemaDTO> dsMap, List<CalParam> fieldParam, List<CalParam> chartParam, PluginManageApi pluginManage) {
         Map<String, String> paramMap = Utils.mergeParam(fieldParam, chartParam);
         String originField;
 
@@ -126,7 +137,7 @@ public class Order2SQLObj {
         SQLObj result = SQLObj.builder()
                 .orderField(String.format(SQLConstants.FIELD_DOT, originField))
                 .orderAlias(String.format(SQLConstants.FIELD_DOT, originField))
-                .orderDirection(f.getOrderDirection().equalsIgnoreCase("asc") ? "asc" : "desc").build();
+                .orderDirection(direction).build();
         return result;
     }
 

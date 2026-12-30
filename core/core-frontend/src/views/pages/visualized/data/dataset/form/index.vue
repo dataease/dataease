@@ -43,6 +43,7 @@ import { useCache } from '@/hooks/web/useCache'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import { ElIcon, ElMessageBox, ElMessage } from 'element-plus-secondary'
+import { presentError } from '@/config/axios/errorPresenter'
 import FixedSizeList from 'element-plus-secondary/es/components/virtual-list/src/components/fixed-size-list.mjs'
 import type { Action } from 'element-plus-secondary'
 import FieldMore from '@/views/visualized/data/dataset/form/FieldMore.vue'
@@ -1426,6 +1427,7 @@ const handleFieldschange = val => {
     ]
   }
   currentGroupField.deTypeOrigin = deType
+  enumValue.value = []
   if (deType !== 0) return
   enumValueLoading.value = true
   const arr = []
@@ -1433,8 +1435,11 @@ const handleFieldschange = val => {
   dfsNodeList(arr, datasetDrag.value.getNodeList())
   enumValueDs({ dataset: { union: arr, allFields: allfieldsCopy, isCross: isCross.value }, field })
     .then(res => {
-      enumValue.value = res || []
+      if (currentGroupField.originName === val) {
+        enumValue.value = res || []
+      }
     })
+    .catch(presentError)
     .finally(() => {
       enumValueLoading.value = false
     })
