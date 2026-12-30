@@ -539,8 +539,8 @@ public class DatasourceServer implements DatasourceApi {
     @Override
     public DatasourceDTO validate(BusiDsRequest busiDsRequest) throws DEException {
         if (busiDsRequest.getId() == null || busiDsRequest.getId() <= 0) {
-            // 新建数据源的校验请求：与 save 保持一致，校验目标目录的写入（管理）权限。
-            resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASOURCE, busiDsRequest.getPid());
+            // 新建数据源的校验请求：最终目录尚未确定，按是否存在可管理目录校验。
+            checkDatasourceCreationPermission();
         }
         DatasourceDTO dataSourceDTO = new DatasourceDTO();
         BeanUtils.copyBean(dataSourceDTO, busiDsRequest);
@@ -1170,8 +1170,8 @@ public class DatasourceServer implements DatasourceApi {
         }
         Long datasourceId = request.getDatasourceId();
         if (datasourceId == null || datasourceId <= 0) {
-            // 新建远程 Excel 的加载请求：与 save 保持一致，校验目标目录的写入（管理）权限。
-            resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASOURCE, request.getPid());
+            // 新建远程 Excel 的加载请求：最终目录尚未确定，按是否存在可管理目录校验。
+            checkDatasourceCreationPermission();
             return;
         }
         if (!corePermissionManage.checkAuth(
@@ -1186,14 +1186,51 @@ public class DatasourceServer implements DatasourceApi {
         }
         Long datasourceId = request.getId();
         if (datasourceId == null || datasourceId <= 0) {
-            // 新建数据源时获取 schema：与 save 保持一致，校验目标目录的写入（管理）权限。
-            resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASOURCE, request.getPid());
+            // 新建数据源时获取 schema：最终目录尚未确定，按是否存在可管理目录校验。
+            checkDatasourceCreationPermission();
             return;
         }
         if (!corePermissionManage.checkAuth(
             new BusiPerCheckDTO(datasourceId, BusiResourceEnum.DATASOURCE, AuthEnum.MANAGE))) {
             throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
         }
+    }
+
+    /**
+     * 新建数据源阶段（尚未落库、最终目录未确定）的权限校验：
+     * 表单 pid 只是当前上下文，不能代表最终创建目录。
+     * 企业模式要求当前用户至少存在一个可管理的目录（与新建入口一致）；
+     * 社区模式没有资源权限模块，保持原有目标目录校验。
+     */
+    private void checkDatasourceCreationPermission() {
+        if (V3UserUtil.getUid() == null || V3UserUtil.getLink() != null) {
+            throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
+        }
+        InteractiveAuthApi auth = CommonBeanFactory.getBean(InteractiveAuthApi.class);
+        if (auth == null || !hasWritableDatasourceDirectory(auth)) {
+            throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
+        }
+    }
+
+    /** 是否存在当前用户可管理（MANAGE）的数据源目录。 */
+    private boolean hasWritableDatasourceDirectory(InteractiveAuthApi auth) {
+        BusiNodeRequest request = new BusiNodeRequest();
+        request.setBusiFlag(BusiResourceEnum.DATASOURCE.name());
+        request.setLeaf(false);
+        request.setWeight(AuthEnum.MANAGE.getWeight());
+        return hasWritableFolder(auth.resource(request));
+    }
+
+    private boolean hasWritableFolder(List<BusiNodeVO> nodes) {
+        if (nodes == null) return false;
+        for (BusiNodeVO node : nodes) {
+            if (node == null) continue;
+            if ((Boolean.FALSE.equals(node.getLeaf()) && node.getWeight() != null
+                && node.getWeight() >= AuthEnum.MANAGE.getWeight()) || hasWritableFolder(node.getChildren())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public ExcelAppendPreviewVO previewAppend(ExcelAppendPreviewRequest request) throws DEException {
@@ -1709,20 +1746,11 @@ public class DatasourceServer implements DatasourceApi {
             }
             originals = JsonUtil.parseList(stored.getConfiguration(), listTypeReference);
         } else {
-            // 新建 API 数据源的测试请求：与 save 保持一致，校验目标目录的写入（管理）权限。
+            // 新建 API 数据源的测试请求：最终目录尚未确定，按是否存在可管理目录校验。
             if (V3UserUtil.getUid() == null || V3UserUtil.getLink() != null) {
                 throw new DEException(ResultCode.PERMISSION_NO_ACCESS.code(), ResultCode.PERMISSION_NO_ACCESS.message());
             }
-            Long pid = null;
-            String pidStr = request.get("pid");
-            if (StringUtils.isNotBlank(pidStr)) {
-                try {
-                    pid = Long.valueOf(pidStr);
-                } catch (NumberFormatException e) {
-                    throw DEException.of(io.dataease.exception.ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
-                }
-            }
-            resourceMoveStore.checkCreationDestination(BusiResourceEnum.DATASOURCE, pid);
+            checkDatasourceCreationPermission();
         }
         apiDefinition = restoreApiDefinition(apiDefinition, originals);
         apiDefinition.setType("table");
