@@ -1,24 +1,16 @@
 <script setup lang="ts">
 import type { Options } from '@popperjs/core'
-import { computed, onBeforeMount, onBeforeUnmount, ref, watch } from 'vue'
-import { debounce, isEqual } from 'lodash-es'
+import { computed } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import type {
   SpreadsheetFilterCondition,
   SpreadsheetFilterTreePath
 } from '../../../../types/plugin'
-import { getSpreadsheetFilterFieldTree } from '../../../../api/filter-option'
+import type { SpreadsheetFilterTreeNode } from '../../../../api/filter-option'
 import {
   normalizeSpreadsheetFilterTreePath,
   resolveSpreadsheetFilterTreeLevelValue
 } from '../../utils/filter-tree-values'
-import { filterSpreadsheetOuterParamTree } from '../../utils/outer-param-options'
-
-interface SourceTreeNode {
-  id: string | number
-  text?: string
-  children?: SourceTreeNode[]
-}
 
 interface TreeOption {
   value: string
@@ -27,6 +19,8 @@ interface TreeOption {
 }
 
 const props = defineProps<{
+  nodes: SpreadsheetFilterTreeNode[]
+  loading: boolean
   modelValue: unknown
   condition: SpreadsheetFilterCondition
   placeholder?: string
@@ -46,12 +40,7 @@ const defaultPlaceholder = computed(() => {
 
 const emit = defineEmits<{
   'update:modelValue': [value: SpreadsheetFilterTreePath | SpreadsheetFilterTreePath[] | undefined]
-  'options-ready': []
 }>()
-
-const loading = ref(false)
-const options = ref<TreeOption[]>([])
-let pathMap = new Map<string, SpreadsheetFilterTreePath>()
 
 const makeKey = (path: SpreadsheetFilterTreePath) =>
   path
@@ -59,7 +48,7 @@ const makeKey = (path: SpreadsheetFilterTreePath) =>
     .join('/')
 
 const mapOptions = (
-  nodes: SourceTreeNode[],
+  nodes: SpreadsheetFilterTreeNode[],
   targetPathMap: Map<string, SpreadsheetFilterTreePath>,
   parentPath: SpreadsheetFilterTreePath = []
 ): TreeOption[] =>
@@ -93,6 +82,12 @@ const normalizePaths = (value: unknown): SpreadsheetFilterTreePath[] => {
   return paths.map(normalizeSpreadsheetFilterTreePath)
 }
 
+const tree = computed(() => {
+  const paths = new Map<string, SpreadsheetFilterTreePath>()
+  const options = mapOptions(props.nodes, paths)
+  return { options, paths }
+})
+
 const selectedKeys = computed({
   get: () => {
     const keys = normalizePaths(props.modelValue).map(makeKey)
@@ -101,111 +96,18 @@ const selectedKeys = computed({
   set: value => {
     const keys = Array.isArray(value) ? value : value ? [value] : []
     const paths = keys
-      .map(key => pathMap.get(String(key)))
+      .map(key => tree.value.paths.get(String(key)))
       .filter((path): path is SpreadsheetFilterTreePath => !!path)
     emit('update:modelValue', props.condition.multiple ? paths : paths[0])
   }
 })
-
-const emitFirstItem = () => {
-  const first = options.value[0]
-  const firstPath = first ? pathMap.get(first.value) : undefined
-  let firstValue: SpreadsheetFilterTreePath | SpreadsheetFilterTreePath[] | undefined
-  if (firstPath) {
-    firstValue = props.condition.multiple ? [firstPath] : firstPath
-  } else {
-    firstValue = props.condition.multiple ? [] : undefined
-  }
-  if (!isEqual(props.modelValue, firstValue)) {
-    emit('update:modelValue', firstValue)
-  }
-}
-
-const optionRequestKey = computed(() =>
-  JSON.stringify([
-    props.condition.treeFields.map(field => field.fieldId).filter(Boolean),
-    props.condition.optionCountMode === 'all' ? 1 : 0,
-    props.condition.optionFilter
-  ])
-)
-
-const syncDefaultFirstItem = () => {
-  if (props.condition.defaultValueEnabled && props.condition.defaultValueFirstItem) {
-    emitFirstItem()
-  }
-}
-
-let loadSequence = 0
-
-const loadOptions = async () => {
-  const requestKey = optionRequestKey.value
-  const sequence = ++loadSequence
-  const fieldIds = props.condition.treeFields.map(field => field.fieldId).filter(Boolean)
-  if (!fieldIds.length) {
-    options.value = []
-    pathMap.clear()
-    loading.value = false
-    syncDefaultFirstItem()
-    emit('options-ready')
-    return
-  }
-  loading.value = true
-  try {
-    const values = await getSpreadsheetFilterFieldTree({
-      fieldIds,
-      resultMode: props.condition.optionCountMode === 'all' ? 1 : 0
-    })
-    if (sequence !== loadSequence || requestKey !== optionRequestKey.value) {
-      return
-    }
-    const nextPathMap = new Map<string, SpreadsheetFilterTreePath>()
-    const filteredOptions = filterSpreadsheetOuterParamTree(
-      (values || []) as SourceTreeNode[],
-      props.condition.optionFilter
-    )
-    options.value = mapOptions(filteredOptions, nextPathMap)
-    pathMap = nextPathMap
-    // 默认首项属于初始化结果，父组件会等待所有候选项就绪后再放行实例首次查询。
-    syncDefaultFirstItem()
-  } finally {
-    if (sequence === loadSequence && requestKey === optionRequestKey.value) {
-      loading.value = false
-      emit('options-ready')
-    }
-  }
-}
-
-const debounceLoadOptions = debounce(() => {
-  void loadOptions()
-}, 300)
-
-// 查询栏宿主已保证组件稳定挂载，首次加载直接执行，后续配置变化再防抖合并。
-onBeforeMount(() => {
-  void loadOptions()
-})
-
-onBeforeUnmount(() => {
-  debounceLoadOptions.cancel()
-  loadSequence += 1
-})
-
-watch(optionRequestKey, () => debounceLoadOptions())
-
-watch(
-  [
-    () => props.condition.defaultValueEnabled,
-    () => props.condition.defaultValueFirstItem,
-    () => props.condition.multiple
-  ],
-  syncDefaultFirstItem
-)
 </script>
 
 <template>
   <el-tree-select
     v-model="selectedKeys"
     class="spreadsheet-filter-tree-select"
-    :data="options"
+    :data="tree.options"
     :loading="loading"
     :disabled="disabled"
     :multiple="condition.multiple"

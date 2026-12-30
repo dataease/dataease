@@ -4,15 +4,18 @@ import { Operation } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { ElConfigProvider } from 'element-plus-secondary'
 import { useLocaleStoreWithOut } from '@/store/modules/locale'
+import { useI18n } from '@/hooks/web/useI18n'
 import type {
   SpreadsheetFilterCondition,
   SpreadsheetFilterTimeFilterRange
 } from '../../../../types/plugin'
 import SpreadsheetFilterRenderer from '../renderers/SpreadsheetFilterRenderer.vue'
 import SpreadsheetFilterTimeRangeDialog from './SpreadsheetFilterTimeRangeDialog.vue'
+import { getSpreadsheetFilterTimeGranularities } from '../../utils/filter-condition-rules'
 import {
   getSingleRelativeOptions,
   getRangeRelativeOptions,
+  isInvalidTimeRange,
   onPasteNumber,
   preventInvalidNumberKeys,
   resetTimeConditionOnGranularityChange,
@@ -20,11 +23,19 @@ import {
 } from '../../utils/time-filter'
 
 const localeStore = useLocaleStoreWithOut()
+const { t } = useI18n()
 const elLocale = computed(() => localeStore.getCurrentLocale.elLocale)
 
 const props = defineProps<{ condition: SpreadsheetFilterCondition }>()
 const rangePopoverVisible = ref(false)
 const isRange = computed(() => props.condition.displayType === 'timeRange')
+const granularityLabels = {
+  year: 'dynamic_time.year',
+  month: 'chart.y_M',
+  date: 'chart.y_M_d',
+  datetime: 'chart.y_M_d_H_m_s'
+}
+const granularityOptions = computed(() => getSpreadsheetFilterTimeGranularities(props.condition))
 const allUnits = [
   { label: '年', value: 'year' },
   { label: '月', value: 'month' },
@@ -35,8 +46,7 @@ const currentGranularity = computed(() =>
 )
 const baseGranularity = computed(() => currentGranularity.value.replace('range', ''))
 const units = computed(() => {
-  const count =
-    baseGranularity.value === 'year' ? 1 : baseGranularity.value === 'month' ? 2 : 3
+  const count = baseGranularity.value === 'year' ? 1 : baseGranularity.value === 'month' ? 2 : 3
   return allUnits.slice(0, count)
 })
 const relativeOptions = computed(() =>
@@ -103,14 +113,19 @@ watch(
   <el-config-provider :locale="elLocale" namespace="ed">
     <el-form-item label="时间粒度">
       <el-select v-if="!isRange" v-model="condition.timeGranularity">
-        <el-option label="年" value="year" /><el-option label="年月" value="month" />
-        <el-option label="年月日" value="date" /><el-option label="年月日时分秒" value="datetime" />
+        <el-option
+          v-for="unit in granularityOptions"
+          :key="unit"
+          :label="t(granularityLabels[unit])"
+          :value="unit"
+        />
       </el-select>
       <el-select v-else v-model="condition.timeRangeGranularity">
-        <el-option label="年" value="yearrange" /><el-option label="年月" value="monthrange" />
-        <el-option label="年月日" value="daterange" /><el-option
-          label="年月日时分秒"
-          value="datetimerange"
+        <el-option
+          v-for="unit in granularityOptions"
+          :key="unit"
+          :label="t(granularityLabels[unit])"
+          :value="`${unit}range`"
         />
       </el-select>
     </el-form-item>
@@ -275,9 +290,17 @@ watch(
             </div>
           </el-form-item>
         </template>
-        <el-form-item label="预览"
-          ><SpreadsheetFilterRenderer :model-value="dynamicPreview" :condition="condition" disabled
-        /></el-form-item>
+        <el-form-item label="预览">
+          <el-text v-if="isInvalidTimeRange(condition, dynamicPreview)" type="danger">
+            {{ t('spreadsheet.filter_time_range_invalid') }}
+          </el-text>
+          <SpreadsheetFilterRenderer
+            v-else
+            :model-value="dynamicPreview"
+            :condition="condition"
+            disabled
+          />
+        </el-form-item>
       </template>
     </template>
   </el-config-provider>

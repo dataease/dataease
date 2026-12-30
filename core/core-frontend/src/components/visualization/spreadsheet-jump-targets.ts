@@ -3,6 +3,7 @@ import { useI18n } from '@/hooks/web/useI18n'
 import type { BusiTreeNode } from '@/models/tree/TreeNode'
 import { findById, tree, SpreadsheetPublishStatus } from '@/views/menu/spreadsheet/api'
 import { findOuterParams } from '@/views/menu/spreadsheet/api/outer-params'
+import { getSqlParameterErrors } from '@/views/menu/spreadsheet/plugins/DataEaseFilterPlugin/utils/sql-parameters'
 import { loadSpreadsheetBindingContext } from '@/views/menu/spreadsheet/utils/binding-context'
 import type {
   SpreadsheetFilterConfig,
@@ -75,11 +76,19 @@ export const loadSpreadsheetJumpTargets = async (
       .map(plugin => [plugin.id, plugin] as const)
   )
   const selectableConditions = new Set<string>()
+  const parameterTargets = context.dataAreas.map(area => ({
+    pluginId: area.id,
+    datasetId: area.datasetId,
+    fields: area.sqlParameters || []
+  }))
   for (const resource of workbook.resources || []) {
     if (resource.name !== FILTER_PLUGIN_RESOURCE_NAME || !resource.data) continue
     const config = JSON.parse(resource.data) as SpreadsheetFilterConfig
     if (!config.visible) continue
+    // 发布版也要按编辑器的规则校验参数类型、重复绑定和区间配对。
+    const parameterErrors = getSqlParameterErrors(config.conditions, parameterTargets)
     for (const condition of config.conditions) {
+      if (parameterErrors.has(condition.id)) continue
       const linkedFields =
         condition.displayType === 'treeSelect'
           ? (condition.treeLevelMappings || []).flatMap(mapping => mapping.linkedFields || [])
@@ -89,12 +98,10 @@ export const loadSpreadsheetJumpTargets = async (
         linkedFields.length > 0 &&
         linkedFields.every(field => {
           const area = context.dataAreas.find(item => item.id === field.pluginId)
-          return (
-            area &&
-            regions.has(area.id) &&
-            (field.datasetId == null || String(field.datasetId) === area.datasetId) &&
-            area.fields.some(item => item.id === String(field.fieldId))
-          )
+          if (!area || !regions.has(area.id)) return false
+          if (field.datasetId != null && String(field.datasetId) !== area.datasetId) return false
+          if (field.groupType === 'p') return condition.displayType !== 'treeSelect'
+          return area.fields.some(item => item.id === String(field.fieldId))
         })
       if (valid) selectableConditions.add(condition.id)
     }

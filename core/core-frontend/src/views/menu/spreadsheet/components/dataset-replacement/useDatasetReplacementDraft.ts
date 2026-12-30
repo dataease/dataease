@@ -1,6 +1,8 @@
 import { computed, ref, shallowRef } from 'vue'
 import { getDsDetailsWithPerm } from '@/api/dataset'
 import { getFieldByDQ, type Field } from '@/api/chart'
+import { presentError } from '@/config/axios/errorPresenter'
+import { loadSpreadsheetSqlParameters } from '../../plugins/DataEaseFilterPlugin/utils/sql-parameters'
 import type {
   DatasetIdentity,
   DatasetMapping,
@@ -56,6 +58,7 @@ const loadDataset = async (datasetId: string, fieldOwnerIds: string[] = []): Pro
 
 export const useDatasetReplacementDraft = () => {
   const loading = ref(false)
+  const pendingParameters = ref(0)
   const submitting = ref(false)
   const error = ref('')
   const draft = ref<ReplacementDraft>()
@@ -63,7 +66,7 @@ export const useDatasetReplacementDraft = () => {
   const unitId = ref('')
 
   const complete = computed(() =>
-    Boolean(draft.value && service.value?.isComplete(draft.value))
+    Boolean(!pendingParameters.value && draft.value && service.value?.isComplete(draft.value))
   )
 
   const initialize = async (
@@ -97,12 +100,35 @@ export const useDatasetReplacementDraft = () => {
     }
   }
 
-  const selectTargetDataset = (
+  const selectTargetDataset = async (
     mapping: DatasetMapping,
     dataset: DatasetIdentity,
     fields: ReplacementField[]
-  ): void => {
-    service.value?.setTargetDataset(mapping, dataset, fields)
+  ): Promise<void> => {
+    if (!mapping.source.fields.some(field => field.groupType === 'p')) {
+      service.value?.setTargetDataset(mapping, dataset, fields)
+      return
+    }
+    // 等待目标参数时撤销旧映射，快速切换或清空后忽略过期响应。
+    service.value?.clearTargetDataset(mapping)
+    const pendingFields = mapping.fields
+    pendingParameters.value++
+    try {
+      const parameters = await loadSpreadsheetSqlParameters([dataset.id])
+      if (mapping.fields !== pendingFields) return
+      const candidates = (parameters.get(dataset.id) || []).map<ReplacementField>(parameter => ({
+        id: String(parameter.fieldId),
+        name: parameter.fieldName,
+        groupType: 'p',
+        deType: parameter.deType,
+        parameterType: parameter.parameterType
+      }))
+      service.value?.setTargetDataset(mapping, dataset, [...fields, ...candidates])
+    } catch (e) {
+      if (mapping.fields === pendingFields) presentError(e)
+    } finally {
+      pendingParameters.value--
+    }
   }
 
   const selectTargetField = (
@@ -130,7 +156,7 @@ export const useDatasetReplacementDraft = () => {
   }
 
   return {
-    loading,
+    loading: computed(() => loading.value || pendingParameters.value > 0),
     submitting,
     error,
     draft,

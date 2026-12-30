@@ -34,20 +34,21 @@ export const getSpreadsheetFilterEnumValue = async (
   return request.post({ url: '/datasetData/enumValue', data }).then(res => res?.data || [])
 }
 
-type FieldTreeNode = {
+export interface SpreadsheetFilterTreeNode {
+  id: string | number
   text?: string | null
-  children?: FieldTreeNode[]
+  children?: SpreadsheetFilterTreeNode[]
 }
 
 // 沿用仪表板规则，对每一级的同级节点按显示名称排序。
-const sortFieldTree = (nodes: FieldTreeNode[]): FieldTreeNode[] =>
+const sortFieldTree = (nodes: SpreadsheetFilterTreeNode[]): SpreadsheetFilterTreeNode[] =>
   sortBy(nodes, node => (node.text ?? '').toLowerCase()).map(node =>
     node.children?.length ? { ...node, children: sortFieldTree(node.children) } : node
   )
 
 export const getSpreadsheetFilterFieldTree = async (
   data: SpreadsheetFilterTreeValueRequest
-): Promise<Record<string, unknown>[]> => {
+): Promise<SpreadsheetFilterTreeNode[]> => {
   return request
     .post({ url: '/datasetData/getFieldTree', data })
     .then(res => sortFieldTree(res?.data || []))

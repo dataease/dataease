@@ -136,7 +136,7 @@ export class SpreadsheetLinkJumpService extends Disposable {
     if (!this.ready) return undefined
     return this.ready.then(async () => {
       if (this._disposed) throw invalidJumpParams()
-      const queryValues: Record<string, { self: string[] }> = Object.create(null)
+      const queryValues: Record<string, { self: (string | number)[] }> = Object.create(null)
       for (const [conditionId, field] of this.queryFields) {
         const condition = config.conditions.find(item => item.id === conditionId)
         if (!condition) throw new Error(useI18n().t('spreadsheet.outer_params_invalid_target'))
@@ -148,7 +148,11 @@ export class SpreadsheetLinkJumpService extends Disposable {
               : 'visualization.time_only_query_linkage_unsupported'
           throw new Error(useI18n().t(key))
         }
-        let values = [String(field.value)]
+        // 数字参数保留原始类型，由查询条件校验不安全的整数；日期仍沿用原有格式。
+        const numeric =
+          condition.displayType === 'numberSelect' || condition.displayType === 'numberRange'
+        const value = numeric && typeof field.value === 'number' ? field.value : String(field.value)
+        let values = [value]
         if (condition.displayType === 'timeRange' && Array.isArray(field.timeValue)) {
           // 历史日期毫秒数可能不足十三位或为负数，不能转字符串后再猜测时间戳格式。
           values = field.timeValue.map(value => {
@@ -156,7 +160,7 @@ export class SpreadsheetLinkJumpService extends Disposable {
             return value
           })
         } else if (['numberRange', 'timeRange'].includes(condition.displayType)) {
-          values = [String(field.value), String(field.value)]
+          values = [value, value]
         } else if (condition.displayType === 'textSearch') {
           // 文本搜索沿用仪表板赋值规则，只替换第一个条件，保留已配置的第二个条件。
           values = normalizeSpreadsheetFilterTextSearchClauses(

@@ -1,10 +1,20 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { SpreadsheetFilterCondition } from '../../../../types/plugin'
-import { normalizeSpreadsheetFilterTextSearchClauses } from '../../utils/filter-condition-rules'
+import {
+  hasSpreadsheetSqlParameter,
+  normalizeSpreadsheetFilterTextSearchClauses,
+  usesOnlySpreadsheetSqlParameters
+} from '../../utils/filter-condition-rules'
 
 const props = defineProps<{
   condition: SpreadsheetFilterCondition
 }>()
+
+const onlyParameters = computed(() => usesOnlySpreadsheetSqlParameters(props.condition))
+const hideOperator = computed(
+  () => onlyParameters.value || props.condition.hideTextSearchConditionSwitch
+)
 
 const conditionTypeOptions = [
   { label: '单条件', value: 'single' },
@@ -27,23 +37,19 @@ const handleConditionTypeChange = () => {
 
 <template>
   <el-form-item label="条件类型">
-    <el-radio-group
-      v-model="condition.textSearchConditionType"
-      @change="handleConditionTypeChange"
-    >
+    <el-radio-group v-model="condition.textSearchConditionType" @change="handleConditionTypeChange">
       <el-radio
         v-for="option in conditionTypeOptions"
         :key="option.value"
         :label="option.value"
+        :disabled="option.value !== 'single' && hasSpreadsheetSqlParameter(condition)"
       >
         {{ option.label }}
       </el-radio>
     </el-radio-group>
   </el-form-item>
-  <el-form-item label="">
-    <el-checkbox v-model="condition.hideTextSearchConditionSwitch">
-      隐藏条件切换
-    </el-checkbox>
+  <el-form-item v-if="!onlyParameters" label="">
+    <el-checkbox v-model="condition.hideTextSearchConditionSwitch"> 隐藏条件切换 </el-checkbox>
   </el-form-item>
   <el-form-item label="设置默认值" class="spreadsheet-filter-text-search-config__default-item">
     <div class="spreadsheet-filter-text-search-config__clauses">
@@ -52,14 +58,14 @@ const handleConditionTypeChange = () => {
         :key="index"
         :class="[
           'spreadsheet-filter-text-search-config__clause',
-          condition.hideTextSearchConditionSwitch && 'is-operator-hidden'
+          hideOperator && 'is-operator-hidden'
         ]"
       >
         <span class="spreadsheet-filter-text-search-config__logic">
           {{ index > 0 ? (condition.textSearchConditionType === 'and' ? '且' : '或') : '' }}
         </span>
         <el-select
-          v-if="!condition.hideTextSearchConditionSwitch"
+          v-if="!hideOperator"
           v-model="clause.operator"
           class="spreadsheet-filter-text-search-config__operator"
         >
@@ -70,10 +76,7 @@ const handleConditionTypeChange = () => {
             :value="option.value"
           />
         </el-select>
-        <el-input
-          v-model="clause.value"
-          class="spreadsheet-filter-text-search-config__value"
-        />
+        <el-input v-model="clause.value" class="spreadsheet-filter-text-search-config__value" />
       </div>
     </div>
   </el-form-item>

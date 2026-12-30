@@ -3,7 +3,8 @@ import type {
   SpreadsheetFilterDisplayType,
   SpreadsheetFilterLinkedField,
   SpreadsheetFilterTextSearchClause,
-  SpreadsheetFilterTextSearchConditionType
+  SpreadsheetFilterTextSearchConditionType,
+  SpreadsheetFilterTimeGranularity
 } from '../../../types/plugin'
 
 export interface SpreadsheetFilterDisplayTypeOption {
@@ -47,6 +48,45 @@ const LEGACY_DISPLAY_TYPE_MAP: Record<string, SpreadsheetFilterDisplayType> = {
 }
 
 const DISPLAY_TYPE_VALUES = DISPLAY_TYPE_OPTIONS.map(option => option.value)
+
+export const hasSpreadsheetSqlParameter = (condition?: SpreadsheetFilterCondition): boolean =>
+  !!condition?.linkedFields.some(field => field.groupType === 'p')
+
+// SQL 已定义匹配方式，只有同时绑定普通字段时才需要向用户展示匹配选项。
+export const usesOnlySpreadsheetSqlParameters = (condition: SpreadsheetFilterCondition) =>
+  condition.linkedFields.length > 0 &&
+  condition.linkedFields.every(field => field.groupType === 'p')
+
+const hasMixedBindings = (condition?: SpreadsheetFilterCondition) =>
+  !!condition &&
+  hasSpreadsheetSqlParameter(condition) &&
+  !usesOnlySpreadsheetSqlParameters(condition)
+
+const isDateParameter = (field: SpreadsheetFilterLinkedField) =>
+  field.groupType === 'p' && Number(field.deType) === 1
+
+export const getSpreadsheetSqlParameterGranularity = (
+  condition?: SpreadsheetFilterCondition
+): SpreadsheetFilterTimeGranularity | undefined => {
+  const dateParameter = condition?.linkedFields.find(isDateParameter)
+  switch (dateParameter?.parameterType?.[0]) {
+    case 'DATETIME-YEAR':
+      return 'year'
+    case 'DATETIME-YEAR-MONTH':
+      return 'month'
+    case 'DATETIME-YEAR-MONTH-DAY':
+      return 'date'
+    case 'DATETIME':
+      return 'datetime'
+  }
+}
+
+// 与仪表板一致，控件可以选更粗的时间粒度，但不能比 SQL 参数更细。
+export const getSpreadsheetFilterTimeGranularities = (condition: SpreadsheetFilterCondition) => {
+  const units: SpreadsheetFilterTimeGranularity[] = ['year', 'month', 'date', 'datetime']
+  const limit = getSpreadsheetSqlParameterGranularity(condition)
+  return limit ? units.slice(0, units.indexOf(limit) + 1) : units
+}
 
 export const normalizeSpreadsheetFilterTextSearchClauses = (
   clauses: Partial<SpreadsheetFilterTextSearchClause>[] | undefined,
@@ -99,9 +139,14 @@ export const getSpreadsheetFilterFieldTypeState = (
   const getCompatibilityType = (field?: SpreadsheetFilterLinkedField) =>
     [2, 3].includes(Number(field?.deType)) ? 'number-2-3' : String(field?.deType ?? '')
   const firstCompatibilityType = getCompatibilityType(fields[0])
-  const hasMixedType = fields
-    .slice(1)
-    .some(field => getCompatibilityType(field) !== firstCompatibilityType)
+  // 普通日期字段不限制参数格式；多个 SQL 日期参数需要使用同一种格式。
+  const dateFormats = fields.filter(isDateParameter).map(field => {
+    const [type, format] = field.parameterType || []
+    return format || type
+  })
+  const hasMixedType =
+    new Set(dateFormats).size > 1 ||
+    fields.slice(1).some(field => getCompatibilityType(field) !== firstCompatibilityType)
   return {
     hasField: !!fields.length,
     hasMixedType,
@@ -113,17 +158,19 @@ export const getSpreadsheetFilterDisplayTypeOptions = (
   condition?: SpreadsheetFilterCondition
 ): SpreadsheetFilterDisplayTypeOption[] => {
   const typeState = getSpreadsheetFilterFieldTypeState(condition?.linkedFields)
+  const hasParameter = hasSpreadsheetSqlParameter(condition)
+  const mixedBindings = hasMixedBindings(condition)
   return DISPLAY_TYPE_OPTIONS.map(option => ({
     label: option.label,
     value: option.value,
-    disabled: !typeState.hasField || typeState.hasMixedType || !option.kinds.includes(typeState.fieldKind!)
+    disabled:
+      !typeState.hasField ||
+      typeState.hasMixedType ||
+      !option.kinds.includes(typeState.fieldKind!) ||
+      (hasParameter && option.value === 'treeSelect') ||
+      (mixedBindings && option.value === 'numberRange')
   }))
 }
-
-export const getFirstEnabledSpreadsheetFilterDisplayType = (
-  condition?: SpreadsheetFilterCondition
-): SpreadsheetFilterDisplayType | undefined =>
-  getSpreadsheetFilterDisplayTypeOptions(condition).find(option => !option.disabled)?.value
 
 export const isSpreadsheetFilterSelectType = (displayType?: SpreadsheetFilterDisplayType) =>
   ['textSelect', 'numberSelect'].includes(displayType || 'textSelect')
@@ -165,9 +212,7 @@ export const isSpreadsheetFilterDatasetFieldAllowed = (
   if (kind === 'number') {
     return role === 'query' ? [2, 3, 4].includes(deType) : [0, 2, 3, 4].includes(deType)
   }
-  return role === 'query'
-    ? [0, 7].includes(deType)
-    : [0, 2, 3, 4, 7].includes(deType)
+  return role === 'query' ? [0, 7].includes(deType) : [0, 2, 3, 4, 7].includes(deType)
 }
 
 export const filterSpreadsheetFilterDatasetFields = <T extends SpreadsheetFilterDatasetFieldLike>(
@@ -180,26 +225,39 @@ export const normalizeSpreadsheetFilterConditionByRules = (
   condition: SpreadsheetFilterCondition
 ): SpreadsheetFilterCondition => {
   condition.displayType = normalizeSpreadsheetFilterDisplayType(condition.displayType)
-  condition.textSearchConditionType = ['and', 'or'].includes(condition.textSearchConditionType)
-    ? condition.textSearchConditionType
-    : 'single'
+  const displayOptions = getSpreadsheetFilterDisplayTypeOptions(condition)
+  const enabledTypes = displayOptions.filter(option => !option.disabled).map(option => option.value)
+  // 选择新字段后暂时出现混用时，保留原数值范围供用户修正，避免静默丢失结束参数。
+  const keepRange =
+    condition.displayType === 'numberRange' &&
+    hasMixedBindings(condition) &&
+    enabledTypes.includes('numberSelect')
+  if (!keepRange && enabledTypes.length && !enabledTypes.includes(condition.displayType)) {
+    condition.displayType = enabledTypes[0]
+  }
+  // 从范围控件切回单值时只保留起点参数，避免一次选择仍写入两个变量。
+  if (
+    !['timeRange', 'numberRange'].includes(condition.displayType) &&
+    condition.linkedFields.some(field => field.rangeEnd)
+  ) {
+    condition.linkedFields = condition.linkedFields.filter(field => !field.rangeEnd)
+  }
+  const hasParameter = hasSpreadsheetSqlParameter(condition)
+  if (hasParameter || !['and', 'or'].includes(condition.textSearchConditionType)) {
+    condition.textSearchConditionType = 'single'
+  }
   condition.textSearchDefaultClauses = normalizeSpreadsheetFilterTextSearchClauses(
     condition.textSearchDefaultClauses,
     condition.textSearchConditionType
   )
-  condition.timeGranularity = ['year', 'month', 'date', 'datetime'].includes(
-    condition.timeGranularity
-  )
-    ? condition.timeGranularity
-    : 'date'
-  condition.timeRangeGranularity = [
-    'yearrange',
-    'monthrange',
-    'daterange',
-    'datetimerange'
-  ].includes(condition.timeRangeGranularity)
-    ? condition.timeRangeGranularity
-    : 'daterange'
+  const units = getSpreadsheetFilterTimeGranularities(condition)
+  const fallback = getSpreadsheetSqlParameterGranularity(condition) || 'date'
+  if (!units.includes(condition.timeGranularity)) {
+    condition.timeGranularity = fallback
+  }
+  if (!units.some(unit => `${unit}range` === condition.timeRangeGranularity)) {
+    condition.timeRangeGranularity = `${fallback}range`
+  }
   condition.timeDefaultType = condition.timeDefaultType === 'dynamic' ? 'dynamic' : 'fixed'
   condition.timeDynamicDefault ||= {
     offset: { value: 0, unit: 'day', direction: 'before', relativeToCurrent: 'custom' }
@@ -215,8 +273,9 @@ export const normalizeSpreadsheetFilterConditionByRules = (
     order
   }))
   const treeFieldIds = new Set(condition.treeFields.map(field => String(field.fieldId)))
-  condition.treeLevelMappings = (condition.treeLevelMappings || [])
-    .filter(mapping => treeFieldIds.has(String(mapping.treeFieldId)))
+  condition.treeLevelMappings = (condition.treeLevelMappings || []).filter(mapping =>
+    treeFieldIds.has(String(mapping.treeFieldId))
+  )
   if (condition.treeFields.length) {
     const firstTreeFieldId = condition.treeFields[0].fieldId
     const firstMapping = condition.treeLevelMappings.find(
@@ -231,12 +290,16 @@ export const normalizeSpreadsheetFilterConditionByRules = (
       })
     }
   }
-  const firstEnabledDisplayType = getFirstEnabledSpreadsheetFilterDisplayType(condition)
-  const displayTypeDisabled = getSpreadsheetFilterDisplayTypeOptions(condition).some(
-    option => option.value === condition.displayType && option.disabled
-  )
-  if (firstEnabledDisplayType && displayTypeDisabled) {
-    condition.displayType = firstEnabledDisplayType
+  if (
+    hasParameter &&
+    shouldShowSpreadsheetFilterOptionSource(condition) &&
+    condition.optionSource === 'auto'
+  ) {
+    // 参数不对应可枚举的物理列，需要指定选项数据集或手工输入。
+    condition.optionSource = 'dataset'
+    condition.defaultValue = condition.multiple ? [] : ''
+    condition.defaultValueFirstItem = false
+    condition.selectValue = undefined
   }
   if (!shouldShowSpreadsheetFilterOptionSource(condition)) {
     condition.optionSource = 'auto'

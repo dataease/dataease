@@ -84,7 +84,8 @@ export interface SpreadsheetQueryFilterItem {
   fieldId: string | number
   operator: string
   value: string[]
-  parameters: unknown[]
+  parameters: Array<{ id: string; deType: number; type: string[] }>
+  timeZone?: string
   isTree: boolean
   customFilter?: FilterTree
 }
@@ -232,8 +233,11 @@ export interface SpreadsheetFilterLinkedField {
   fieldName: string
   datasetId?: string | number
   datasetName?: string
-  groupType?: 'd' | 'q'
+  groupType?: 'd' | 'q' | 'p'
   deType?: number
+  parameterType?: string[]
+  // 区间参数在同一数据区域保存两条绑定，只有第二条取结束值。
+  rangeEnd?: boolean
 }
 
 export interface SpreadsheetFilterConfig extends PluginConfig {

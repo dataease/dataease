@@ -52,13 +52,19 @@ import {
   type SpreadsheetFilterSaveConfigPayload
 } from '../utils/events'
 import { useEmitt } from '@/hooks/web/useEmitt'
+import { presentError } from '@/config/axios/errorPresenter'
+import { ElMessage } from 'element-plus-secondary'
 import { SPREADSHEET_EVENTS } from '../../../utils/events'
 import { h, render } from 'vue'
 import { SpreadsheetModeService } from '../../../services/spreadsheet-mode.service'
 import { cloneDeep } from 'lodash-es'
 import {
   getSpreadsheetFilterInitialValues,
+  getSpreadsheetFilterValidationIssue,
+  getSpreadsheetFilterValidationMessage,
+  resolveConditionDefaultValue,
   resolveSpreadsheetFilterValues,
+  usesSpreadsheetFilterFirstItem,
   type SpreadsheetFilterValueMap
 } from '../utils/filter-values'
 
@@ -68,6 +74,7 @@ const { emitter } = useEmitt()
 export class DataEaseFilterController extends Disposable {
   private readonly _valuesReadyResolvers = new Map<string, () => void>()
   private readonly _pendingInitialConfigs = new Map<string, SpreadsheetFilterConfig>()
+  private _saveSequence = 0
 
   constructor(
     @Inject(Injector) private readonly _injector: Injector,
@@ -157,6 +164,10 @@ export class DataEaseFilterController extends Disposable {
         render(
           h(SpreadsheetQueryBar, {
             mode,
+            getAppliedValues: () => {
+              const unitId = this._getCurrentUnitId()
+              return unitId ? this._spreadsheetFilterRuntimeService.getValues(unitId) : {}
+            },
             isInitialValuesPending: () => this._getPendingValuesUnitId() !== undefined,
             onInitialValuesReady: values => this._handleValuesReady(values)
           }),
@@ -246,8 +257,30 @@ export class DataEaseFilterController extends Disposable {
     )
   }
 
-  private _initializeValues(unitId: string, loadedConfig: SpreadsheetFilterConfig): Promise<void> {
+  private async _initializeValues(
+    unitId: string,
+    loadedConfig: SpreadsheetFilterConfig
+  ): Promise<void> {
     const values = getSpreadsheetFilterInitialValues(loadedConfig)
+    // 隐藏的条件也参与取数，但没有控件触发 options-ready，需单独解析当前首项。
+    const hiddenDefaults = loadedConfig.conditions.filter(
+      condition =>
+        loadedConfig.visible && !condition.visible && usesSpreadsheetFilterFirstItem(condition)
+    )
+    if (hiddenDefaults.length) {
+      this._pendingInitialConfigs.set(unitId, loadedConfig)
+      await Promise.all(
+        hiddenDefaults.map(async condition => {
+          try {
+            values[condition.id] = await resolveConditionDefaultValue(condition)
+          } catch (error) {
+            if (this._pendingInitialConfigs.get(unitId) === loadedConfig) presentError(error)
+          }
+        })
+      )
+      if (this._disposed || this._pendingInitialConfigs.get(unitId) !== loadedConfig) return
+      this._pendingInitialConfigs.delete(unitId)
+    }
     const config = this._filterInstanceService.setConfigForUnit(
       unitId,
       this._withSelectValues(loadedConfig, values)
@@ -256,7 +289,14 @@ export class DataEaseFilterController extends Disposable {
     const valuesReady = this._createValuesReady(unitId, config)
     dispatchSpreadsheetFilterVisibleChange(config.visible)
     dispatchSpreadsheetFilterConfigChange(config)
-    return valuesReady
+    await valuesReady
+    if (this._disposed || !config.visible) return
+    const current = this._filterInstanceService.get(unitId)
+    if (!current.visible) return
+    // 释放等待后仍允许用户修正条件，实际取数由运行时按区域拦截，避免永久卡在初始化。
+    const applied = this._spreadsheetFilterRuntimeService.getValues(unitId)
+    const issue = getSpreadsheetFilterValidationIssue(current, applied)
+    if (issue) ElMessage.warning(getSpreadsheetFilterValidationMessage(issue))
   }
 
   private _initEventListeners(): void {
@@ -313,18 +353,37 @@ export class DataEaseFilterController extends Disposable {
     if (!unitId) {
       return
     }
-    const affectedPluginIds = this._spreadsheetFilterRuntimeService.getAffectedPluginIds(unitId)
-    const normalizedConfig = this._filterInstanceService.setConfigForUnit(unitId, payload.config)
-    // 与仪表板一致，保存查询组件后不沿用运行态选择：有默认值恢复默认值，无默认值清空。
-    const values = await resolveSpreadsheetFilterValues(normalizedConfig, {}, false)
-    if (this._filterInstanceService.get(unitId) !== normalizedConfig) {
-      return
+    const sequence = ++this._saveSequence
+    const normalizedConfig = this._filterInstanceService.normalize(payload.config)
+    let values = payload.values
+    if (!values) {
+      // 样式面板也会触发保存。默认值就绪前不替换已生效的配置，过期请求不再写回。
+      const previous = this._filterInstanceService.get(unitId)
+      try {
+        values = await resolveSpreadsheetFilterValues(normalizedConfig, {}, false)
+      } catch (error) {
+        if (!this._disposed && sequence === this._saveSequence) presentError(error)
+        return
+      }
+      if (
+        this._disposed ||
+        sequence !== this._saveSequence ||
+        this._filterInstanceService.get(unitId) !== previous
+      )
+        return
+      const issue = getSpreadsheetFilterValidationIssue(normalizedConfig, values)
+      if (issue) {
+        ElMessage.warning(getSpreadsheetFilterValidationMessage(issue))
+        return
+      }
     }
+    const affectedPluginIds = this._spreadsheetFilterRuntimeService.getAffectedPluginIds(unitId)
     const savedConfig = this._filterInstanceService.setConfigForUnit(
       unitId,
       this._withSelectValues(normalizedConfig, values)
     )
     this._spreadsheetFilterRuntimeService.setValues(unitId, values)
+    this._resolveValuesReady(unitId)
     const nextAffectedPluginIds = this._spreadsheetFilterRuntimeService.getAffectedPluginIds(unitId)
     dispatchSpreadsheetFilterConfigChange(savedConfig)
     dispatchSpreadsheetFilterVisibleChange(savedConfig.visible)
@@ -341,11 +400,7 @@ export class DataEaseFilterController extends Disposable {
     const requiresOptions =
       config.visible &&
       config.conditions.some(
-        condition =>
-          condition.visible &&
-          condition.defaultValueEnabled &&
-          condition.defaultValueFirstItem &&
-          ['textSelect', 'numberSelect', 'treeSelect'].includes(condition.displayType)
+        condition => condition.visible && usesSpreadsheetFilterFirstItem(condition)
       )
     if (!requiresOptions) {
       return Promise.resolve()
@@ -420,10 +475,11 @@ export class DataEaseFilterController extends Disposable {
     )
     dispatchSpreadsheetFilterConfigChange(savedConfig)
     dispatchSpreadsheetFilterVisibleChange(savedConfig.visible)
+    // 配置事件可能同步完成了剩余首项，刷新必须使用刚提交的值，避免再写回删除前的空值。
     dispatchSpreadsheetFilterQuery({
       unitId,
-      config: savedConfig,
-      values,
+      config: this._filterInstanceService.get(unitId),
+      values: this._spreadsheetFilterRuntimeService.getValues(unitId),
       affectedPluginIds: this._mergeIds(affectedPluginIds, nextAffectedPluginIds)
     })
   }
@@ -438,6 +494,7 @@ export class DataEaseFilterController extends Disposable {
       return
     }
     const savedConfig = this._filterInstanceService.setVisibleForUnit(unitId, false)
+    this._resolveValuesReady(unitId)
     this._spreadsheetFilterRuntimeService.clearValues(unitId)
     dispatchSpreadsheetFilterConfigChange(savedConfig)
     dispatchSpreadsheetFilterVisibleChange(false)

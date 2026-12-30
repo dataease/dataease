@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
 import dayjs from 'dayjs'
-import { ElMessage } from 'element-plus-secondary'
+import { ElMessage, messageDefaults } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
 import { presentError } from '@/config/axios/errorPresenter'
 import { useLocaleStoreWithOut } from '@/store/modules/locale'
@@ -17,6 +17,7 @@ import {
   type ExportSource
 } from '../excel-export/api'
 import { captureExportFilters, getExportFilterValuesBySheet } from '../excel-export/runtime'
+import { SpreadsheetFilterValidationError } from '../plugins/DataEaseFilterPlugin/services/filter-runtime.service'
 
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{
@@ -131,7 +132,26 @@ function toggleMatching(check: unknown) {
   selected.value = [...selection]
 }
 
+let lastFilterError: { message: string; shownAt: number } | undefined
+function presentExportError(error: unknown, fallback: string) {
+  if (!(error instanceof SpreadsheetFilterValidationError)) {
+    presentError(error, fallback)
+    return
+  }
+  // 摘要和提交均需校验，同一条提示显示期间不再重复弹出。
+  const now = Date.now()
+  if (
+    lastFilterError?.message === error.message &&
+    now - lastFilterError.shownAt < messageDefaults.duration
+  ) {
+    return
+  }
+  lastFilterError = { message: error.message, shownAt: now }
+  presentError(error, error.message)
+}
+
 watch(visible, async (opened, _, onCleanup) => {
+  lastFilterError = undefined
   filterValues.value = new Map()
   const instance = props.sheet?.getUniverInstance()
   if (!opened || !instance) return
@@ -142,7 +162,7 @@ watch(visible, async (opened, _, onCleanup) => {
     const values = await getExportFilterValuesBySheet(instance)
     if (active) filterValues.value = values
   } catch (error) {
-    if (active) presentError(error, t('spreadsheet.load_error'))
+    if (active) presentExportError(error, t('spreadsheet.load_error'))
   }
 })
 
@@ -192,7 +212,7 @@ async function submit() {
     visible.value = false
     ElMessage.success(tr('submitted'))
   } catch (error) {
-    presentError(error, tr('failed'))
+    presentExportError(error, tr('failed'))
   } finally {
     submitting.value = false
   }
