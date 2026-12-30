@@ -198,6 +198,7 @@ async function metadataDrawer(context, status, tables, submit) {
     },
     'vue-uuid': { uuid: { v4: () => 'key' } },
     'vue-clipboard3': () => ({}),
+    '@/assets/svg/icon_search-outline_outlined.svg': {},
     '@/utils/emptyStateIcons': { emptyStateIcons: {} },
     '@/hooks/web/useCache': { useCache: () => ({ wsCache }) },
     '@/hooks/web/useEmitt': { useEmitt: noop },
