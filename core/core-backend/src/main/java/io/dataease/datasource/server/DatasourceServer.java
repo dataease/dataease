@@ -379,6 +379,7 @@ public class DatasourceServer implements DatasourceApi {
             && !dataSourceDTO.getType().contains(DatasourceConfiguration.DatasourceType.API.name())
             && !dataSourceDTO.getType().contains(DatasourceConfiguration.DatasourceType.ExcelRemote.name())) {
             checkParams(dataSourceDTO.getConfiguration());
+            dataSourceDTO.setConfiguration(refreshJdbc(dataSourceDTO.getType(), dataSourceDTO.getConfiguration()));
         }
 
         dataSourceManage.checkName(dataSourceDTO);
@@ -464,6 +465,7 @@ public class DatasourceServer implements DatasourceApi {
                 requestDatasource.setEnableDataFill(null);
             }
             checkParams(dataSourceDTO.getConfiguration());
+            dataSourceDTO.setConfiguration(refreshJdbc(dataSourceDTO.getType(), dataSourceDTO.getConfiguration()));
         }
 
         dataSourceManage.checkName(dataSourceDTO);
@@ -1218,7 +1220,9 @@ public class DatasourceServer implements DatasourceApi {
         }
     }
 
-    /** 是否存在当前用户可管理（MANAGE）的数据源目录。 */
+    /**
+     * 是否存在当前用户可管理（MANAGE）的数据源目录。
+     */
     private boolean hasWritableDatasourceDirectory(InteractiveAuthApi auth) {
         BusiNodeRequest request = new BusiNodeRequest();
         request.setBusiFlag(BusiResourceEnum.DATASOURCE.name());
@@ -1836,6 +1840,29 @@ public class DatasourceServer implements DatasourceApi {
 
     private String configurationForDisplay(String type, String configuration) {
         return configurationForEdit(type, configuration);
+    }
+
+    /**
+     * 保存/更新时重新计算并写回 jdbc，避免 hostName 模式修改 host/port/dataBase 后
+     * 存储的 jdbc 仍是旧值。读取路径不调用本方法。
+     */
+    private String refreshJdbc(String type, String configurationJson) {
+        // 数据源插件（dm、hive 等）不属于内置 JDBC 类型，不解析、不改写配置，
+        // 由插件自身维护连接串；这里原样返回，避免主程序破坏插件配置结构。
+        if ("h2".equalsIgnoreCase(type)) {
+            return configurationJson;
+        }
+        JsonNode root = JsonUtil.parseObject(configurationJson, JsonNode.class);
+        if (!(root instanceof ObjectNode node)) {
+            return configurationJson;
+        }
+        // jdbcUrl 模式由 getJdbc() 现算，不覆盖用户自定义连接串。
+        String urlType = node.path("urlType").asText(null);
+        if (StringUtils.isNotBlank(urlType) && !"hostName".equalsIgnoreCase(urlType)) {
+            return configurationJson;
+        }
+        node.put("jdbc", "");
+        return node.toString();
     }
 
     private Long credentialSourceId(BusiDsRequest request) {
