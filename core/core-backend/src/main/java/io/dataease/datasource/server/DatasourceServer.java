@@ -466,6 +466,7 @@ public class DatasourceServer implements DatasourceApi {
             }
             checkParams(dataSourceDTO.getConfiguration());
             dataSourceDTO.setConfiguration(refreshJdbc(dataSourceDTO.getType(), dataSourceDTO.getConfiguration()));
+            requestDatasource.setConfiguration(dataSourceDTO.getConfiguration());
         }
 
         dataSourceManage.checkName(dataSourceDTO);
@@ -1847,16 +1848,16 @@ public class DatasourceServer implements DatasourceApi {
      * 存储的 jdbc 仍是旧值。读取路径不调用本方法。
      */
     private String refreshJdbc(String type, String configurationJson) {
-        // 数据源插件（dm、hive 等）不属于内置 JDBC 类型，不解析、不改写配置，
-        // 由插件自身维护连接串；这里原样返回，避免主程序破坏插件配置结构。
         if ("h2".equalsIgnoreCase(type)) {
+            return configurationJson;
+        }
+        if (JdbcConfigurationSupport.beanClass(type) == null && !(type.equalsIgnoreCase("dm") || type.equalsIgnoreCase("hive"))) {
             return configurationJson;
         }
         JsonNode root = JsonUtil.parseObject(configurationJson, JsonNode.class);
         if (!(root instanceof ObjectNode node)) {
             return configurationJson;
         }
-        // jdbcUrl 模式由 getJdbc() 现算，不覆盖用户自定义连接串。
         String urlType = node.path("urlType").asText(null);
         if (StringUtils.isNotBlank(urlType) && !"hostName".equalsIgnoreCase(urlType)) {
             return configurationJson;
