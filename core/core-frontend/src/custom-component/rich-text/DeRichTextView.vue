@@ -8,7 +8,14 @@
     @click="onClick"
     :style="richTextStyle"
   >
-    <chart-error v-if="isError" :err-msg="errMsg" />
+    <chart-error
+      v-if="isError"
+      :err-msg="errMsg"
+      :message-key="messageKey"
+      :annual-title="view?.title"
+      :dark="themes === 'dark'"
+      :retry="retry"
+    />
     <editor
       v-if="editShow && !isError"
       v-model="myValue"
@@ -62,7 +69,7 @@ import { computed, nextTick, reactive, ref, toRefs, watch, onMounted, PropType }
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import eventBus from '@/utils/eventBus'
 import { guid } from '@/views/visualized/data/dataset/form/util'
-import { useChartDataLoader } from '@/hooks/web/useChartDataLoader'
+import { useChartDataLoader, useChartQueryFailure } from '@/hooks/web/useChartDataLoader'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { provideChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
 import { storeToRefs } from 'pinia'
@@ -75,10 +82,8 @@ import { mappingColorCustom } from '@/views/chart/components/js/panel/common/com
 import { CHART_FONT_FAMILY_ORIGIN } from '@/views/chart/components/editor/util/chart'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
 const snapshotStore = snapshotStoreWithOut()
-const errMsg = ref('')
 const dvMainStore = dvMainStoreWithOut()
 const { mobileInPc } = storeToRefs(dvMainStore)
-const isError = ref(false)
 const appearanceStore = useAppearanceStoreWithOut()
 import { useI18n } from '@/hooks/web/useI18n'
 const { t } = useI18n()
@@ -145,6 +150,8 @@ const chartRuntime = provideChartRuntimeCache(
   () => props.view as Chart,
   () => props.showPosition
 )
+const failure = useChartQueryFailure(chartRuntime, () => props.showPosition)
+const { isError, errMsg, messageKey, retry } = failure
 const tinymceId =
   'tinymce-view-' +
   element.value.id +
@@ -419,6 +426,13 @@ const assignment = (templateHtml: string) => {
   if (!templateHtml) return ''
 
   const template = parseRichTextHtml(templateHtml)
+  const year = String(state.viewDataInfo?.data?.resolvedReportYear || '')
+  if (/^(19|20|21)\d{2}$/.test(year)) {
+    const labels = template.content.querySelectorAll('.de-report .dr-report-year')
+    labels.forEach(label => {
+      label.textContent = year + ' · ' + label.textContent
+    })
+  }
   const thresholdStyleInfo = conditionAdaptor(state.viewDataInfo)
   const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT)
   const textNodes: Text[] = []
@@ -654,12 +668,15 @@ const checkCompareCalc = view => {
 
 const getData = useChartDataLoader()
 const dataQuery = useLatestQuery('chart-data')
-const invalidateQuery = () => dataQuery.invalidate()
+const invalidateQuery = () => {
+  dataQuery.invalidate()
+  failure.clear()
+}
 
 const calcData = (view: Chart, callback) => {
   const request = dataQuery.start()
   try {
-    isError.value = false
+    failure.clear()
     updateEmptyValue(view)
     if (view.tableId || view['dataFrom'] === 'template') {
       const v = JSON.parse(JSON.stringify(view))
@@ -667,12 +684,18 @@ const calcData = (view: Chart, callback) => {
         v.resultCount = 1
         v.resultMode = 'custom'
       }
+      const report = (message?: string, key?: string) => {
+        state.data = null
+        state.viewDataInfo = null
+        state.totalItems = 0
+        clearFields()
+        failure.capture(request, message, () => calcData(v, undefined), key)
+      }
       return getData(v, request)
         .then(res => {
           if (!request.isCurrent()) return
           if (res.code && res.code !== 0) {
-            isError.value = true
-            errMsg.value = res.msg
+            report(res.msg, res.messageKey)
           } else {
             state.data = res?.data
             state.viewDataInfo = res
@@ -695,6 +718,7 @@ const calcData = (view: Chart, callback) => {
         })
         .catch(() => {
           if (!request.isCurrent()) return
+          report()
           nextTick(() => {
             if (!request.isCurrent()) return
             initReady.value = true
@@ -735,11 +759,15 @@ const calcData = (view: Chart, callback) => {
   }
 }
 
-const initCurFields = chartDetails => {
+const clearFields = () => {
   dataRowFiledName.value = []
   dataRowSelect.value = {}
   dataRowNameSelect.value = {}
   dataRowNameSelectSource.value = {} // 记录原格式，部分数字是经过格式化的，再匹配颜色时会有问题
+}
+
+const initCurFields = chartDetails => {
+  clearFields()
   if (chartDetails.data && chartDetails.data.sourceFields) {
     const checkAllAxisStr =
       JSON.stringify(chartDetails.xAxis) +

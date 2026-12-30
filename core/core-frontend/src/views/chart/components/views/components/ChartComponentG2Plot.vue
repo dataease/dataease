@@ -539,7 +539,7 @@ const checkSelected = param => {
  */
 
 const failure = useChartQueryFailure(chartRuntime, () => props.showPosition)
-const { isError, errMsg, retrying, retry } = failure
+const { isError, errMsg, messageKey, retrying, retry } = failure
 const loadChartData = useChartDataLoader()
 const observeChart = inject(chartRenderedKey, undefined)
 const dataQuery = useLatestQuery('chart-data')
@@ -564,13 +564,13 @@ const calcData = async (view, callback, autoRefresh = false) => {
     if (view.tableId || view['dataFrom'] === 'template') {
       failure.clear()
       const v = JSON.parse(JSON.stringify(view))
-      const report = (message?: string) =>
-        failure.capture(request, message, () => calcData(v, undefined, false))
+      const report = (message?: string, key?: string) =>
+        failure.capture(request, message, () => calcData(v, undefined, false), key)
       return loadChartData(v, request)
         .then(async res => {
           if (!request.isCurrent()) return
           if (res.code && res.code !== 0) {
-            report(res.msg)
+            report(res.msg, res.messageKey)
             complete()
           } else {
             if (mockRefreshResponse) {
@@ -1521,7 +1521,7 @@ onBeforeUnmount(() => {
       class="canvas-content"
       :id="containerId"
     ></div>
-    <chart-error v-if="isError" :err-msg="errMsg" :retry="retry" />
+    <chart-error v-if="isError" :err-msg="errMsg" :message-key="messageKey" :retry="retry" />
   </div>
 </template>
 

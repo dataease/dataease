@@ -50,42 +50,94 @@ const isCountAggregation = (aggregation?: string) =>
 
 export const isCountMetric = (metric?: AuthoringMetric) => isCountAggregation(metric?.aggregation)
 
+// Keep the same scale contract as AuthoringDisplayUnit and NativeAuthoringChart.
+export function storedUnit(name: string) {
+  const text = (name || '')
+    .trimEnd()
+    .replaceAll('（', '(')
+    .replaceAll('）', ')')
+    .replaceAll('％', '%')
+  const match = /(?:\(([^()]{1,32})\)|\[([^[\]]{1,32})\])$/.exec(text)
+  return (match?.[1] || match?.[2] || '').trim()
+}
+
+function splitUnit(unit: string) {
+  const match =
+    /^(万亿|百万|亿|万|千(?!瓦|克|米|焦|伏|安|赫|欧|卡|牛|升|帕|分)|[KMB](?=$|[^a-zA-Z]))(.*)$/.exec(
+      unit
+    )
+  const prefix = match?.[1] || ''
+  const factor =
+    {
+      千: 1000,
+      万: 10000,
+      百万: 1000000,
+      亿: 100000000,
+      万亿: 1000000000000,
+      K: 1000,
+      M: 1000000,
+      B: 1000000000
+    }[prefix] || 1
+  return { factor, suffix: match ? match[2].trimStart() : unit, english: /[KMB]/.test(prefix) }
+}
+
+// Low-level AI edits target the same native slots as full chart generation.
+// Derive the numerator once after all scale, suffix and language edits.
+export function syncStoredScale(field: Axis, format: Axis['formatterCfg']) {
+  if (!field || !format) return
+  const display = authoringUnit(format)
+  const source = splitUnit(storedUnit(field.name))
+  const target = splitUnit(display)
+  const compatible = !target.suffix || target.suffix === source.suffix
+  // A magnitude may already be part of the suffix (unit=1). Only apply
+  // the portion of the conversion not covered by the native divisor.
+  const multiplier = (source.factor * (format.unit || 1)) / target.factor
+  if (
+    display &&
+    format.type !== 'percent' &&
+    !isCountAggregation(field.summary) &&
+    compatible &&
+    multiplier !== 1
+  ) {
+    format.sourceUnit = multiplier
+  } else {
+    delete format.sourceUnit
+  }
+}
+
+export function unitConversion(source: string, display: string) {
+  const target = splitUnit(display)
+  const raw = splitUnit(source)
+  const exact = display === source
+  const native = target.factor <= 1000000000
+  const multiplier = !target.suffix || target.suffix === raw.suffix ? raw.factor : 1
+  const scale = native ? multiplier : multiplier / target.factor
+  return {
+    suffix: exact || !native ? display : target.suffix,
+    ...(!exact && scale !== 1 && { sourceUnit: scale }),
+    ...(!exact &&
+      native &&
+      target.factor > 1 && {
+        unit: target.factor,
+        unitLanguage: target.english ? 'en' : 'ch',
+        explicitUnitLanguage: true
+      })
+  }
+}
+
 export function axisFor(field: AuthoringField, dateStyle?: string, metric?: AuthoringMetric) {
   const valueFormat = {
     ...formatterItem,
     ...(metric?.unit && { type: 'value', suffix: metric.unit })
   }
-  // Mirror AuthoringDisplayUnit. A source already expressed in the display unit
-  // (e.g. 金额（万元）) must not be divided again. Counts use the scale of the result.
-  const source = (field.name || '')
-    .trimEnd()
-    .replaceAll('（', '(')
-    .replaceAll('）', ')')
-    .replaceAll('％', '%')
-  const stored =
-    !!metric?.unit &&
-    !isCountMetric(metric) &&
-    (source.endsWith(`(${metric.unit})`) || source.endsWith(`[${metric.unit}]`))
-  const scaledUnit =
-    !stored && /^(百万|亿|万|千|[KMB](?=$|[^a-zA-Z]))(.*)$/.exec(metric?.unit || '')
-  if (scaledUnit)
-    Object.assign(valueFormat, {
-      unit: {
-        千: 1000,
-        万: 10000,
-        百万: 1000000,
-        亿: 100000000,
-        K: 1000,
-        M: 1000000,
-        B: 1000000000
-      }[scaledUnit[1]],
-      unitLanguage: /[KMB]/.test(scaledUnit[1]) ? 'en' : 'ch',
-      explicitUnitLanguage: true,
-      suffix: scaledUnit[2]
-    })
-  if (!scaledUnit && metric?.unit && metric.unit !== '%' && isCountMetric(metric))
-    valueFormat.decimalCount = 0
-  const points = field.percentPoints ?? metric?.percentPoints ?? (stored ? true : undefined)
+  const stored = !isCountMetric(metric) ? storedUnit(field.name) : ''
+  const display = metric?.unit || ''
+  if (display && display !== '%') {
+    const conversion = unitConversion(stored, display)
+    Object.assign(valueFormat, conversion)
+    if (isCountMetric(metric) && !conversion.unit) valueFormat.decimalCount = 0
+  }
+  const points = field.percentPoints ?? metric?.percentPoints ?? (stored === '%' ? true : undefined)
   if (valueFormat.suffix === '%' && points !== true) {
     Object.assign(valueFormat, {
       type: points === false ? 'percent' : 'auto',
@@ -178,6 +230,18 @@ export function buildFilters(filters: AuthoringChart['filters'], dataset: Author
         { ...item, term: 'le', value: filter.values[1] }
       ]
     }
+    if (filter.latestCompleteYear?.length) {
+      if (op !== 'eq' || filter.values.length !== 1) invalidChart(field.name)
+      const fields = filter.latestCompleteYear.map(id => fieldFor(dataset, id).id)
+      return [
+        {
+          ...item,
+          term: op,
+          value: filter.values[0],
+          latestCompleteYear: { year: filter.values[0], field: field.id, fields }
+        }
+      ]
+    }
     if (['eq', 'not_eq'].includes(op) && filter.values.length === 1)
       return [{ ...item, term: op, value: filter.values[0] }]
     return invalidChart(field.name)
@@ -185,9 +249,58 @@ export function buildFilters(filters: AuthoringChart['filters'], dataset: Author
   return items.length ? { logic: 'and', items } : {}
 }
 
+const sharedValueLabels = new Set([
+  'bar-group',
+  'bar-stack',
+  'bar-group-stack',
+  'bar-stack-horizontal',
+  'waterfall'
+])
+
+// Labels can have their own rounding and thousands separator. Replace the
+// entire scale together so a previous sourceUnit cannot survive a unit reset.
+function labelScale(current: Partial<BaseFormatter> | undefined, format: BaseFormatter) {
+  const next = cloneDeep(format)
+  if (current?.decimalCount != null) next.decimalCount = current.decimalCount
+  if (current?.thousandSeparator != null) next.thousandSeparator = current.thousandSeparator
+  if (current?.showTotalPercent != null) next.showTotalPercent = current.showTotalPercent
+  return next
+}
+
+function syncMetricLabels(view: ChartObj, metrics: Axis[], changedFields: ReadonlySet<Axis>) {
+  const label = view.customAttr?.label
+  if (!label || view.type.startsWith('percentage-')) return
+  if (
+    metrics.length === 1 &&
+    sharedValueLabels.has(view.type) &&
+    changedFields.has(metrics[0]) &&
+    metrics[0].formatterCfg
+  ) {
+    label.labelFormatter = labelScale(label.labelFormatter, metrics[0].formatterCfg)
+  }
+  for (const row of label.seriesLabelFormatter || []) {
+    if (!row.id) continue
+    const id = String(row.id)
+    const seriesId = String(row.seriesId || id)
+    // Mix charts can use the same field on both axes. An old unqualified
+    // label is safe to update only when its binding is unambiguous.
+    const axes = (['yAxis', 'yAxisExt'] as const).filter(axis =>
+      seriesId !== id ? seriesId === id + '-' + axis : !row.axisType || row.axisType === axis
+    )
+    const matches = axes.flatMap(axis =>
+      (view[axis] || []).filter(field => String(field.id) === id)
+    )
+    const field = matches[0]
+    if (matches.length === 1 && changedFields.has(field) && field.formatterCfg) {
+      row.formatterCfg = labelScale(row.formatterCfg, field.formatterCfg)
+    }
+  }
+}
+
 export function applyMetricFormats(view: ChartObj, changedFields?: ReadonlySet<Axis>) {
   const metrics = [...(view.yAxis || []), ...(view.yAxisExt || [])]
   if (!metrics.some(field => authoringUnit(field.formatterCfg))) return
+  if (changedFields) syncMetricLabels(view, metrics, changedFields)
   // Gauge and liquid render their value with independent label formatters.
   // Keep the percentage formatter separate from a physical unit such as 元.
   const primary = view.yAxis?.[0]
@@ -197,7 +310,12 @@ export function applyMetricFormats(view: ChartObj, changedFields?: ReadonlySet<A
     if (view.type === 'liquid') label.quotaLabelFormatter = cloneDeep(primary.formatterCfg)
   }
   for (const [axis, fields] of [
-    [view.type === 'bar-horizontal' ? view.customStyle.xAxis : view.customStyle.yAxis, view.yAxis],
+    [
+      ['bar-horizontal', 'bar-stack-horizontal'].includes(view.type)
+        ? view.customStyle.xAxis
+        : view.customStyle.yAxis,
+      view.yAxis
+    ],
     [view.customStyle.yAxisExt, view.yAxisExt]
   ] as const) {
     if (
@@ -208,8 +326,8 @@ export function applyMetricFormats(view: ChartObj, changedFields?: ReadonlySet<A
     )
       continue
     const format = cloneDeep(fields[0].formatterCfg)
-    // Count values are integers, but an automatic axis can have half-step ticks.
-    // Keep precision for ticks only. Labels and tooltips still format the actual count.
+    // The automatic scale must adapt after filtering. Keep its domain and
+    // allow native count axes to skip ticks between two possible counts.
     if (
       axis.axisValue?.auto !== false &&
       format?.type === 'value' &&
@@ -218,6 +336,7 @@ export function applyMetricFormats(view: ChartObj, changedFields?: ReadonlySet<A
       fields.every(field => isCountAggregation(field.summary))
     ) {
       format.type = 'auto'
+      format.wholeCountTicks = true
     }
     axis.axisLabelFormatter = format
   }

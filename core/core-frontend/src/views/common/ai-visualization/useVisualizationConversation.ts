@@ -141,6 +141,7 @@ export function useVisualizationConversation(
         visualization.targetId
       ])
       const routed =
+        visualization.action === 'guide' ||
         visualization.action === 'route' ||
         visualization.action === 'illustrate' ||
         !!visualization.route
@@ -377,7 +378,12 @@ export function useVisualizationConversation(
             : t('failed')
           throw visualizationExecutionError(message, execution.executionId)
         }
+        // The capability probe gets a new foreground window. Derive the
+        // duration from server times only, independent of client clock skew.
+        const start = terminal.startedAt ?? execution.startedAt
+        const end = terminal.deadline ?? execution.deadline
         const proof: AuthoringProof = {
+          reviewTimeoutMs: start && end > start ? end - start : undefined,
           sessionId,
           executionId: execution.executionId,
           contextVersion: session.contextVersion,

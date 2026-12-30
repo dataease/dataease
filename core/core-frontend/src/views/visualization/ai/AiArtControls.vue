@@ -5,15 +5,26 @@ import { materialContext } from '@/api/material'
 import MaterialPickerButton from '@/components/material/MaterialPickerButton.vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { referencePalette, type useArtPreference } from './artPreference'
+import AiDesignLibrary from './AiDesignLibrary.vue'
+import type { usePageGuidance } from './usePageGuidance'
 
 const props = defineProps<{
   model: ReturnType<typeof useArtPreference>
+  guide: ReturnType<typeof usePageGuidance>
+  blank: boolean
   dark: boolean
   disabled: boolean
 }>()
 const { t } = useI18n('ai_authoring')
 const { reference, saved, failed, canUndo } = props.model
 const palette = computed(() => reference.value ?? saved.value?.palette)
+const styleLabel = computed(() => {
+  if (props.blank && props.guide.mode.value === 'image') return t('planning.imageReady')
+  const design = props.blank && props.guide.library.current.value
+  if (design) return t('planning.cases.' + design.designCase)
+  if (reference.value) return t('art.colors')
+  return t(saved.value ? 'art.remembered' : 'art.style')
+})
 const root = ref<HTMLElement>()
 const show = ref(false)
 const loading = ref(false)
@@ -43,6 +54,7 @@ watch([saved, failed], () => {
 })
 async function select(asset: string) {
   if (props.disabled) return
+  props.guide.removeReference()
   task?.abort()
   const controller = new AbortController()
   task = controller
@@ -65,7 +77,7 @@ async function select(asset: string) {
     <button
       type="button"
       class="style-button"
-      :class="{ selected: saved || reference }"
+      :class="{ selected: saved || reference || (blank && guide.library.current.value) }"
       :title="t('art.style')"
       :aria-label="t('art.style')"
       :aria-expanded="show"
@@ -88,20 +100,19 @@ async function select(asset: string) {
           <circle cx="14.6" cy="9.3" r="1.25" />
         </g>
       </svg>
-      <span class="style-label">{{
-        t(reference ? 'art.colors' : saved ? 'art.remembered' : 'art.style')
-      }}</span>
+      <span class="style-label">{{ styleLabel }}</span>
     </button>
     <div v-show="show" role="group" :aria-label="t('art.style')" class="style-panel">
+      <AiDesignLibrary :guide="guide" :blank="blank" :loading="loading" @choose="show = false" />
       <div class="row">
         <strong>{{ t('art.reference') }}</strong>
         <MaterialPickerButton
           :themes="dark ? 'dark' : 'light'"
-          :disabled="loading || disabled"
+          :disabled="loading || disabled || guide.pending.value === 'reference'"
           @select="select"
         />
       </div>
-      <p>{{ t('art.referenceHint') }}</p>
+      <p v-if="!guide.mode.value">{{ t('art.referenceHint') }}</p>
       <p v-if="loading || error || failed" role="status">
         {{ t(loading ? 'art.reading' : error ? 'art.badReference' : 'art.cannotSave') }}
       </p>
@@ -114,7 +125,7 @@ async function select(asset: string) {
             :title="color"
           />
         </span>
-        <button type="button" @click="reference = undefined">{{ t('art.remove') }}</button>
+        <button type="button" @click="guide.removeReference()">{{ t('art.remove') }}</button>
       </div>
       <div class="row bottom">
         <strong>{{ t(saved ? 'art.remembered' : 'art.preference') }}</strong>
@@ -179,7 +190,10 @@ async function select(asset: string) {
   bottom: calc(100% + 8px);
   inset-inline-start: -80px;
   z-index: 6;
-  width: 252px;
+  width: min(294px, calc(100vw - 54px));
+  max-height: min(60vh, 540px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 12px;
   border-radius: 10px;
   border: 1px solid var(--line);

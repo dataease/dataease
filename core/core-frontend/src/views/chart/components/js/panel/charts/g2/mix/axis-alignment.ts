@@ -7,6 +7,7 @@ type MixAxisRange = { domain: number[]; ticks: number[] }
 export interface MixAxisState {
   auto: [boolean, boolean]
   column: boolean
+  wholeCount?: [boolean, boolean]
   domains?: [number[], number[]]
   preserve: [boolean, boolean]
   fixed?: [MixAxisRange | undefined, MixAxisRange | undefined]
@@ -60,9 +61,13 @@ const getNiceStep = (value: number): number => {
 /**
  * 固定区间数时只扩大自动轴，保留数据并使用易读的刻度步长
  */
-const fitAxisRange = (range: MixAxisRange, intervals: number): MixAxisRange | undefined => {
+const fitAxisRange = (
+  range: MixAxisRange,
+  intervals: number,
+  whole = false
+): MixAxisRange | undefined => {
   const [min, max] = range.domain
-  let step = getNiceStep((max - min) / intervals)
+  let step = Math.max(whole ? 1 : 0, getNiceStep((max - min) / intervals))
   if (min < 0 && max > 0 && intervals === 1) {
     step = getNiceStep(Math.max(-min, max))
     return Number.isFinite(step) && step > 0
@@ -153,11 +158,27 @@ export const prepareMixAxisAlignment = (
       const domain = scale.getOptions().domain as number[]
       // 全零自动轴需要有效范围，否则唯一的零刻度会落在轴中点并跳过双轴对齐
       if (domain?.length === 2 && domain.every(value => value === 0)) {
-        scale.update({ domain: [0, 1], nice: false })
-        const range = getAxisRange(scale)
-        if (range) {
-          setAxisRange(axes[index], index, range)
+        if (axisState.wholeCount?.[index]) {
+          setAxisRange(axes[index], index, { domain: [0, 1], ticks: [0, 1] })
+        } else {
+          scale.update({ domain: [0, 1], nice: false })
+          const range = getAxisRange(scale)
+          if (range) setAxisRange(axes[index], index, range)
         }
+        return
+      }
+      // 组合图的两侧按同一组下标抽稀。不能只隐藏小数标签，否则可能整轴消失。
+      // 在测量前按当前数据重算计数轴，保留柱线图共同的零基线。
+      if (axisState.wholeCount?.[index]) {
+        const range = getAxisRange(scale)
+        if (!range) return
+        const [start, end] = range.domain
+        const min = axisState.column && index === 1 && start > 0 ? 0 : Math.floor(start)
+        if (min === start && range.ticks.every(Number.isInteger)) return
+        const max = Math.ceil(end)
+        const intervals = Math.min(max - min, range.ticks.length - 1)
+        const count = fitAxisRange({ ...range, domain: [min, max] }, intervals, true)
+        if (count) setAxisRange(axes[index], index, count)
       }
     }
   })
@@ -178,8 +199,13 @@ export const prepareMixAxisAlignment = (
     return []
   }
   const ranges: [MixAxisRange, MixAxisRange] = [left, right]
-  // 两侧自动时左轴作为参照，单侧手动时保留手动轴，只调整另一侧
-  const referenceIndex = state.auto[1] ? 0 : 1
+  // 两侧自动时优先左轴。小计数轴的可用整数刻度较少时以它为参照，避免拉大空白。
+  const sparseCounts =
+    state.auto[0] &&
+    !state.fixed?.[0] &&
+    state.wholeCount?.[1] &&
+    right.ticks.length < left.ticks.length
+  const referenceIndex = !state.auto[1] || sparseCounts ? 1 : 0
   const targetIndex = referenceIndex === 0 ? 1 : 0
   const intervals = ranges[referenceIndex].ticks.length - 1
   const target = ranges[targetIndex]
@@ -199,9 +225,16 @@ export const prepareMixAxisAlignment = (
       state.column && targetIndex === 1 && target.domain[0] > 0
         ? [0, target.domain[1]]
         : target.domain
-    fitted = fitAxisRange({ ...target, domain }, intervals)
+    const aligned =
+      state.wholeCount?.[targetIndex] &&
+      domain === target.domain &&
+      target.ticks.length === intervals + 1 &&
+      target.ticks.every(Number.isInteger)
+    fitted = aligned
+      ? target
+      : fitAxisRange({ ...target, domain }, intervals, state.wholeCount?.[targetIndex])
   }
-  if (!fitted) {
+  if (!fitted || (state.wholeCount?.[targetIndex] && !fitted.ticks.every(Number.isInteger))) {
     return []
   }
   ranges[targetIndex] = fitted

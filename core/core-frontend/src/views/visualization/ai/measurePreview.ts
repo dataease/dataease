@@ -2,6 +2,7 @@ import type { Chart as G2Chart } from '@antv/g2'
 import type { AuthoringRenderBox } from '@/api/visualization/authoringTypes'
 import { measuredContrast } from './renderContrast'
 import type { NativePreviewScene } from './nativePreviewScene'
+import { measureReading } from './reportMeasurements'
 import { measureAesthetics } from './renderAesthetics'
 
 type Metrics = AuthoringRenderBox['metrics']
@@ -40,7 +41,7 @@ function pointOverlap(mark: Bounds, ticks: Bounds[]) {
 
 // Canvas text has no DOM nodes. Read G2's final display list, without serializing any
 // label, category, query result or screenshot. Unsupported renderers leave metrics absent.
-function plotMeasurements(chart: G2Chart): Metrics {
+function plotMeasurements(chart: G2Chart, ranking: boolean): Metrics {
   const doc = chart.getContext().canvas?.document
   if (!doc) return {}
   const metrics: Metrics = {}
@@ -113,6 +114,10 @@ function plotMeasurements(chart: G2Chart): Metrics {
     }
   }
   metrics.labelCollisions = measure('label')
+  // A horizontal ranking with a hidden numeric axis has one category for
+  // every visible value. Missing alternating ticks are not a collision.
+  if (ranking && metrics.visibleLabels && ticks.length < metrics.visibleLabels)
+    metrics.rankSkipped = 1
   measure('legend-category-item-label')
   if (sizes.length) metrics.labelPx = Math.min(...sizes)
   return metrics
@@ -132,7 +137,7 @@ function overflow(box: Bounds, frame: Bounds) {
   )
 }
 
-function measureContents(el: HTMLElement, chart?: G2Chart) {
+function measureContents(el: HTMLElement, chart?: G2Chart, ranking = false) {
   const metrics: Metrics = {}
   const frame = el.getBoundingClientRect()
   const title = el.querySelector<HTMLElement>('.title-content p.ellipsis')
@@ -200,7 +205,7 @@ function measureContents(el: HTMLElement, chart?: G2Chart) {
     )
   if (chart) {
     try {
-      Object.assign(metrics, plotMeasurements(chart))
+      Object.assign(metrics, plotMeasurements(chart, ranking))
     } catch {
       // Nonstandard plugins and unmounted plots may not expose a display list.
     }
@@ -231,15 +236,23 @@ export async function measurePreview(
   const origin = root.getBoundingClientRect()
   const boxes = Array.from(root.children, (item): AuthoringRenderBox => {
     const rect = item.getBoundingClientRect()
+    const id = item.getAttribute('data-component-id') || ''
+    const view = canvas?.canvasViewInfo[id]
+    const ranking =
+      view?.type === 'bar-horizontal' &&
+      !view.customStyle?.xAxis?.show &&
+      !!view.customStyle?.yAxis?.axisLabel?.show &&
+      !!view.customAttr?.basicStyle?.rankBands
     return {
-      id: item.getAttribute('data-component-id') || '',
+      id,
       x: Math.round(rect.left - origin.left),
       y: Math.round(rect.top - origin.top),
       width: Math.round(rect.width),
       height: Math.round(rect.height),
-      metrics: measureContents(item as HTMLElement, charts.get(item))
+      metrics: measureContents(item as HTMLElement, charts.get(item), ranking)
     }
   })
+  measureReading(root, boxes, canvas)
   if (canvas) await measureAesthetics(root, canvas, boxes)
   return boxes
 }

@@ -16,6 +16,7 @@ declare interface Chart {
   refreshTime: number
   refreshUnit: string
   data: {
+    resolvedReportYear?: string
     data: any[]
     series?: any[]
     dynamicAssistLines?: AssistLine[]
@@ -110,6 +111,8 @@ declare interface BaseFormatter {
    */
   unitLanguage: 'ch' | 'en'
   explicitUnitLanguage?: boolean
+  sourceUnit?: number
+  wholeCountTicks?: boolean
   unit: number
   /**
    * 单位后缀

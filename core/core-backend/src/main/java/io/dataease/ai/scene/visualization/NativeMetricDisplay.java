@@ -1,6 +1,7 @@
 package io.dataease.ai.scene.visualization;
 
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
+import io.dataease.chart.util.AuthoringDisplayUnit;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
 
 import java.util.*;
@@ -8,7 +9,6 @@ import java.util.*;
 /** Expands a model-requested format into the native display slots of a single bound metric. */
 record NativeMetricDisplay(String id, String fieldName, String fieldId, String suffix, Object divisor) {
     private static final String FIELD = "/yAxis/0/formatterCfg/";
-    private static final String AXIS = "/customStyle/yAxis/";
     private static final String TOOLTIP = "/customAttr/tooltip/";
     private static final String LABEL = "/customAttr/label/";
 
@@ -32,12 +32,19 @@ record NativeMetricDisplay(String id, String fieldName, String fieldId, String s
     }
 
     NativeChange change(NativeItem item, Component chart, Map<String, Object> cells, NativeNumberFormat format) {
-        format.verifyScale(suffix, divisor);
+        String target = format.displayUnit();
+        if (!AuthoringDisplayUnit.compatible(fieldName, target, null))
+            throw new InvalidAnswer("目标单位与字段的原始单位不同，不能仅靠更改后缀完成换算。");
+        // A stored scale such as 万元 is not an arbitrary previous suffix.
+        if (!AuthoringDisplayUnit.alreadyIn(fieldName, suffix, null)
+                || !AuthoringDisplayUnit.sameBase(fieldName, target)) format.verifyScale(suffix, divisor);
         var values = new LinkedHashMap<String, Object>();
         addGroup(values, cells, FIELD, format);
         updateTitleUnit(values, cells, format);
-        if (!Boolean.FALSE.equals(cells.get(AXIS + "show")) && !Boolean.FALSE.equals(cells.get(AXIS + "axisLabel/show")))
-            addGroup(values, cells, AXIS + "axisLabelFormatter/", format);
+        String axis = Set.of("bar-horizontal", "bar-stack-horizontal").contains(item.chartType())
+                ? "/customStyle/xAxis/" : "/customStyle/yAxis/";
+        if (!Boolean.FALSE.equals(cells.get(axis + "show")) && !Boolean.FALSE.equals(cells.get(axis + "axisLabel/show")))
+            addGroup(values, cells, axis + "axisLabelFormatter/", format);
         if (Boolean.TRUE.equals(cells.get(TOOLTIP + "show")))
             addSeries(values, cells, item, TOOLTIP + "seriesTooltipFormatter/", TOOLTIP + "tooltipFormatter/",
                     chart.axes().getOrDefault("/extTooltip", List.of()).isEmpty(), fieldId, format);

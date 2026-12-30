@@ -1,6 +1,7 @@
 package io.dataease.ai.scene.visualization;
 
 import io.dataease.ai.support.AiErrors;
+import io.dataease.chart.util.AuthoringDisplayUnit;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
 
@@ -66,7 +67,12 @@ final class VisualizationPlanValidator {
 
     /** Keep independent, valid charts when the model proposes an unbindable chart or query. */
     Plan review(Plan proposed, boolean repairBindings) {
+        return review(proposed, repairBindings, true);
+    }
+
+    Plan review(Plan proposed, boolean repairBindings, boolean initial) {
         check(proposed != null);
+        var mode = initial && newChart() && opening.plan() == null ? ChartMode.GENERATED : ChartMode.STANDARD;
         var invalid = new ArrayList<String>();
         var reviewed = new ArrayList<Chart>();
         var blocked = new HashSet<String>();
@@ -74,7 +80,7 @@ final class VisualizationPlanValidator {
         for (var item : items(proposed.charts(), 64)) {
             String key = key(item.key());
             try {
-                Chart chart = chart(rawDetail(item, proposed.charts(), warnings), false);
+                Chart chart = chart(rawDetail(item, proposed.charts(), warnings), false, mode, true);
                 if (!chart.questions().isEmpty()) blocked.add(key);
                 reviewed.add(chart);
             } catch (AiErrors.Failure invalidBinding) {
@@ -326,10 +332,10 @@ final class VisualizationPlanValidator {
         return chart(c, application, ChartMode.STANDARD, !application);
     }
 
-    private enum ChartMode { STANDARD, NATIVE, DETAIL_POINTS }
+    private enum ChartMode { GENERATED, STANDARD, NATIVE, DETAIL_POINTS }
 
     private Chart chart(Chart c, boolean application, ChartMode mode, boolean modelResponse) {
-        boolean nativeType = mode != ChartMode.STANDARD;
+        boolean nativeType = mode == ChartMode.NATIVE || mode == ChartMode.DETAIL_POINTS;
         String key = key(c.key());
         String title = text(c.title(), 100);
         String type = nativeType || "brief".equals(c.type()) && ScreenReportCompiler.supported(opening)
@@ -394,6 +400,21 @@ final class VisualizationPlanValidator {
             else if (f.deType() != 2 && f.deType() != 3) check("count".equals(agg) || "count_distinct".equals(agg));
             else check(AGGREGATIONS.contains(agg));
             String unit = optional(m.unit(), 32);
+            if (modelResponse && unit != null) unit = unit.replace('％', '%');
+            // A generated native chart has no separate unit element. Keep
+            // the field's declared scale if the planner omitted the unit.
+            // Rich-text cells already render that annotation separately.
+            // Run once, before normalization turns an explicit "" into null.
+            if (mode == ChartMode.GENERATED && !"brief".equals(type) && m.unit() == null)
+                unit = AuthoringDisplayUnit.declaredUnit(f.name(), agg);
+            if (!AuthoringDisplayUnit.compatible(f.name(), unit, agg)) {
+                if (modelResponse) throw new InvalidAnswer("指标的字段单位与展示单位不兼容。保留原始单位，不能改币种或物理量。");
+                check(false);
+            }
+            // Report shorthand has no unit slot. Only inherit a positive
+            // scale proof. An arbitrary division is not necessarily a rate.
+            if (modelResponse && "brief".equals(type) && unit == null && Boolean.TRUE.equals(f.percentPoints())
+                    && !"count".equals(agg) && !"count_distinct".equals(agg)) unit = "%";
             Boolean scale = m.percentPoints();
             if (modelResponse && !"%".equals(unit) && Boolean.FALSE.equals(scale)) scale = null;
             if (scale != null) check("%".equals(unit) && (f.percentPoints() == null || scale.equals(f.percentPoints())));
@@ -434,7 +455,19 @@ final class VisualizationPlanValidator {
                     catch (NumberFormatException invalid) { throw AiErrors.error("invalid"); }
                 }
             }
-            filters.add(new Filter(bound.id(), op, values));
+            var annual = f.latestCompleteYear();
+            if (annual != null) {
+                check(!modelResponse && "eq".equals(op) && Set.of(0, 2).contains(bound.deType())
+                        && io.dataease.chart.util.AnnualSnapshot.valid(values.getFirst())
+                        && !annual.isEmpty() && annual.size() <= io.dataease.chart.util.AnnualSnapshot.MAX_FIELDS
+                        && new HashSet<>(annual).size() == annual.size());
+                for (var requiredId : annual) {
+                    var required = field(ds, requiredId);
+                    check(!requiredId.equals(bound.id()) && !"-1".equals(requiredId) && !required.agg()
+                            && !required.parameterized() && Set.of(2, 3).contains(required.deType()));
+                }
+            }
+            filters.add(new Filter(bound.id(), op, values, annual));
         }
         if (c.limit() != null) {
             check((newChart() || nativeType) && !"indicator".equals(type)

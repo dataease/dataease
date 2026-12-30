@@ -13,7 +13,11 @@ import {
 import { useI18n } from '@/hooks/web/useI18n'
 import { flow, hexColorToRGBA, hexToRgba, parseJson } from '@/views/chart/components/js/util'
 import { cloneDeep, defaultsDeep, filter, find, isEmpty } from 'lodash-es'
-import { valueFormatter } from '@/views/chart/components/js/formatter'
+import {
+  countAxisTicks,
+  valueAxisTick,
+  valueFormatter
+} from '@/views/chart/components/js/formatter'
 import {
   ASSIST_LINE_STYLE,
   configAxisLengthLimit,
@@ -781,7 +785,7 @@ export class Bar extends G2ChartView<ViewSpec, G2Column> {
         labelOpacity: 1,
         labelFormatter: value => {
           if (axisType === 'yAxis') {
-            return valueFormatter(value, axis.axisLabelFormatter)
+            return valueAxisTick(value, axis, chart)
           }
           if (this.supportAxisLengthLimit(axisType)) {
             return formatAxisLabelWithLengthLimit(value, axis.axisLabel.lengthLimit)
@@ -803,7 +807,8 @@ export class Bar extends G2ChartView<ViewSpec, G2Column> {
         ...label,
         labelAutoHide: true,
         labelAutoRotate: false,
-        ...this.getAxisLabelStyle(axis)
+        ...this.getAxisLabelStyle(axis),
+        ...(axisType === 'yAxis' && countAxisTicks(axis, chart))
       }
       return x
     }

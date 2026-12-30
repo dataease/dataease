@@ -39,25 +39,18 @@ final class PageSpecCompiler {
             sources.add(dataset);
         }
         if (sources.size() == 1) normalizeSingleSource((ObjectNode) spec, sources.iterator().next(), aliases);
+        var localMetrics = chartDictionaries((ObjectNode) spec, sources, aliases);
         for (var item : page.path("charts")) {
             var chart = (ObjectNode) item;
             var dataset = chart.path("datasetId").textValue();
             if (dataset == null) continue;
-            var metrics = spec.path("metrics").path(dataset);
-            if (chart.get("metrics") instanceof ArrayNode bindings) {
-                for (int i = 0; i < bindings.size(); i++) {
-                    String key = bindings.path(i).textValue();
-                    if (key == null) continue;
-                    var metric = metrics.path(key);
-                    require(!metric.isMissingNode(), "图表引用的公共指标必须定义在 pageSpec.metrics 的对应数据集下，"
-                            + "例如 {\"metrics\":{\"D1\":{\"v1\":{\"fieldId\":\"D1F1\",\"aggregation\":\"sum\"}}}}。");
-                    verify(metric, dataset, aliases);
-                    bindings.set(i, metric.deepCopy());
-                }
-            }
+            var local = localMetrics.remove(chart.path("key").asText(""));
+            var metrics = local == null ? spec.path("metrics").path(dataset) : local;
+            expandMetrics(chart, metrics, dataset, aliases, local != null);
             var filters = spec.path("commonFilters").get(dataset);
             if (filters != null) expandFilters(chart, filters, dataset, aliases);
         }
+        require(localMetrics.isEmpty(), "指标字典必须属于本页实际制图的数据集或图表。");
         for (String field : List.of("commonFilters", "metrics")) {
             if (!spec.has(field)) continue;
             var group = spec.get(field);
@@ -73,6 +66,48 @@ final class PageSpecCompiler {
                 }
             });
         }
+    }
+
+    private static void expandMetrics(ObjectNode chart, JsonNode metrics, String dataset,
+                                      Map<String, String> aliases, boolean chartScoped) {
+        if (chart.get("metrics") instanceof ArrayNode bindings) {
+            for (int i = 0; i < bindings.size(); i++) {
+                String key = bindings.path(i).textValue();
+                if (key == null) continue;
+                var metric = metrics.path(key);
+                require(!metric.isMissingNode(), "图表引用的公共指标必须定义在 pageSpec.metrics 的对应数据集下，"
+                        + "例如 {\"metrics\":{\"D1\":{\"v1\":{\"fieldId\":\"D1F1\",\"aggregation\":\"sum\"}}}}。");
+                verify(metric, dataset, aliases);
+                bindings.set(i, metric.deepCopy());
+            }
+        }
+        if (chartScoped) {
+            // A chart-specific group can only describe bindings in that chart.
+            var bound = new HashSet<JsonNode>();
+            chart.path("metrics").forEach(bound::add);
+            for (var metric : metrics) {
+                verify(metric, dataset, aliases);
+                require(bound.contains(metric), "按图定义的指标与图内口径不一致，请使用相同的字段、聚合和单位。");
+            }
+        }
+    }
+
+    // Some responses repeat each chart's bindings under its own key. Keep those
+    // namespaces separate: the same short name can mean a different metric per chart.
+    private static Map<String, JsonNode> chartDictionaries(ObjectNode spec, Set<String> sources,
+                                                            Map<String, String> aliases) {
+        var metrics = spec.path("metrics");
+        var local = new HashMap<String, JsonNode>();
+        if (!metrics.isObject() || sources.stream().anyMatch(metrics::has)) return local;
+        metrics.properties().forEach(entry -> {
+            String key = entry.getKey();
+            var group = entry.getValue();
+            require(!key.isBlank() && !aliases.containsKey(key) && !key.matches("D[0-9]+")
+                    && group.isObject() && !group.isEmpty(), "公共指标须按数据集定义，图内单独的指标须对应图表。");
+            local.put(key, group);
+        });
+        spec.remove("metrics");
+        return local;
     }
 
     // The dataset level is occasionally omitted on single-source pages. Restore

@@ -63,15 +63,18 @@ final class NativeFilterSuggestions {
 
     // Check new bindings after native expansion. Retained controls, confirmed
     // field picks and previously approved defaults are never widened here.
-    boolean restrictedNewQuery(Plan plan) {
+    boolean restrictedNewQuery(Plan plan, CreationFindings findings) {
         if (opening.filterChoice() != null || opening.chartChoice() != null || opening.plan() != null
                 || !plan.questions().isEmpty()) return false;
         if ("create".equals(opening.action()) && plan.queries() != null) {
             for (var query : plan.queries()) {
                 if (query.defaults() != null && !query.defaults().isEmpty()) return true;
+                // The planner may already have excluded the same historical
+                // series that the annual binding will preserve at delivery.
+                var preserved = CreationYear.preservedSeries(query, plan, findings);
                 if (query.targets() != null && plan.charts().stream().anyMatch(chart ->
                         Objects.equals(chart.datasetId(), query.datasetId()) && !query.targets().contains(chart.key())
-                                && !CreationContentReview.fixedValue(chart, query.fieldId())))
+                                && !preserved.contains(chart.key()) && !CreationContentReview.fixedValue(chart, query.fieldId())))
                     return true;
             }
         }

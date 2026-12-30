@@ -115,7 +115,25 @@ final class CreationPlanRevision {
         return read(mapper, answer, CreationSurface.of(target, null), prior);
     }
 
+    // The editor owns the design surface. Echoing its orientation supplies no
+    // analytical layout change. A conflicting direction still needs correction.
+    private static void presentation(ObjectNode answer, CreationSurface surface, Plan prior) {
+        var layout = answer.path("layout").asText("");
+        boolean sameOrientation = "landscape".equals(layout) && surface.width() > surface.height()
+                || "portrait".equals(layout) && surface.height() > surface.width();
+        if (sameOrientation) {
+            answer.put("layout", prior == null ? "keep" : prior.layout());
+        } else if (!layout.isBlank() && !VisualizationPlanValidator.LAYOUTS.contains(layout)) {
+            throw new InvalidAnswer("layout 描述分析布局，只能用 keep、overview、comparison 或 trend。"
+                    + "画布方向由编辑器决定。没有指定分析布局时用 keep，保留已确定的数据绑定和查询条件。");
+        }
+        var theme = answer.path("theme").asText("");
+        if (!theme.isBlank() && !VisualizationPlanValidator.CREATION_THEMES.contains(theme))
+            throw new InvalidAnswer("theme 只能用 keep、business、teal、light 或 dark。请保留原图表、数据和筛选。");
+    }
+
     static Plan read(ObjectMapper mapper, ObjectNode answer, CreationSurface surface, Plan prior) throws JsonProcessingException {
+        presentation(answer, surface, prior);
         // Presentation and material references are bound by the design pass, never by content JSON.
         answer.remove(List.of("design", "visualBrief", "materialName", "cardMaterials",
                 "headerIllustration", "backdrop", "drawing"));

@@ -25,9 +25,9 @@ import {
   getLineDash,
   setGradientColor
 } from '@/views/chart/components/js/panel/common/common_antv'
-import { valueFormatter } from '@/views/chart/components/js/formatter'
+import { countAxisTicks, valueAxisTick } from '@/views/chart/components/js/formatter'
 import { defaultsDeep } from 'lodash-es'
-import { rankBands } from './rankBands'
+import { outsideLabelWidth, rankBands } from './rankBands'
 
 const { t } = useI18n()
 /**
@@ -156,7 +156,10 @@ export class HorizontalBar extends Bar {
         // it back over the bar. Unset for existing charts.
         ...(gap &&
           newLabel.dx === gap && {
-            paddingRight: Math.max(Number(tmpOptions.paddingRight) || 0, 52 + gap)
+            paddingRight: Math.max(
+              Number(tmpOptions.paddingRight) || 0,
+              gap + Math.max(52, Math.min(136, outsideLabelWidth(tmpOptions, chart) + 6))
+            )
           }),
         children: [{ ...children[0], labels: [newLabel] }, ...children.slice(1)]
       }
@@ -262,7 +265,7 @@ export class HorizontalBar extends Bar {
         labelOpacity: 1,
         labelFormatter: value => {
           if (axisType === 'xAxis') {
-            return valueFormatter(value, axis.axisLabelFormatter)
+            return valueAxisTick(value, axis, chart)
           }
           const lengthLimit = axis.axisLabel.lengthLimit
           const valueText = value === null || value === undefined ? value : `${value}`
@@ -286,7 +289,8 @@ export class HorizontalBar extends Bar {
         ...label,
         labelAutoHide: true,
         labelAutoRotate: false,
-        ...this.getAxisLabelStyle(axis)
+        ...this.getAxisLabelStyle(axis),
+        ...(axisType === 'xAxis' && countAxisTicks(axis, chart))
       }
       return x
     }

@@ -103,7 +103,7 @@ function preserveArtwork(doc: Document, clone: HTMLElement) {
 
 // Same big-endian RGB565 wire format as masked previews. Encode independently
 // aligned chunks to bound temporary allocations and avoid a large argument list.
-function encode(bitmap: HTMLCanvasElement): ReviewPixels | undefined {
+export function encodeReviewPixels(bitmap: HTMLCanvasElement): ReviewPixels | undefined {
   const { width, height } = bitmap
   if (
     Math.min(width, height) < 32 ||
@@ -139,7 +139,9 @@ function encode(bitmap: HTMLCanvasElement): ReviewPixels | undefined {
 // G2 canvases, table cells, query values, visible artwork and page backgrounds.
 export async function originalReviewPreview(
   root: HTMLElement,
-  scene: NativePreviewScene
+  scene: NativePreviewScene,
+  _plots?: unknown,
+  detailId?: string
 ): Promise<ReviewPixels | undefined> {
   if (!matchesPage(root, scene)) return
   await waitForResourceImages(root)
@@ -151,10 +153,17 @@ export async function originalReviewPreview(
     Math.sqrt(maxPixels / (width * height))
   )
   if (Math.min(width, height) * scale < 32) return
+  const target =
+    detailId && scale < 0.9
+      ? Array.from(root.children).find(el => el.getAttribute('data-component-id') === detailId)
+      : undefined
+  const renderScale = target
+    ? Math.min(1, 2560 / Math.max(width, height), Math.sqrt(4000000 / (width * height)))
+    : scale
   const bitmap = await html2canvas(root, {
     width,
     height,
-    scale,
+    scale: renderScale,
     backgroundColor: scene.type === 'dashboard' ? '#f5f6f7' : '#1a1a1a',
     allowTaint: false,
     useCORS: true,
@@ -171,5 +180,39 @@ export async function originalReviewPreview(
     root.offsetHeight !== Math.round(height)
   )
     return
-  return encode(bitmap)
+  if (!target || !target.isConnected || !root.contains(target) || renderScale <= scale)
+    return encodeReviewPixels(bitmap)
+  const pixels = sample(bitmap, 0, 0, bitmap.width, bitmap.height, scale / renderScale)
+  if (!pixels) return
+  // The inset is sampled from the very same render as the full frame.
+  // Never capture the outer document, and never accept coordinates from a caller.
+  const box = target.getBoundingClientRect()
+  const origin = root.getBoundingClientRect()
+  const x = Math.max(0, Math.floor((box.left - origin.left) * renderScale))
+  const y = Math.max(0, Math.floor((box.top - origin.top) * renderScale))
+  const w = Math.min(bitmap.width - x, Math.round(box.width * renderScale))
+  const h = Math.min(bitmap.height - y, Math.round(box.height * renderScale))
+  if (w >= 32 && h >= 32) {
+    const zoom = Math.min(1, 1024 / Math.max(w, h), Math.sqrt(393216 / (w * h)))
+    if (zoom * renderScale > scale * 1.1) pixels.detail = sample(bitmap, x, y, w, h, zoom)
+  }
+  return pixels
+}
+
+function sample(
+  bitmap: HTMLCanvasElement,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  scale: number
+) {
+  const target = document.createElement('canvas')
+  target.width = Math.floor(w * scale)
+  target.height = Math.floor(h * scale)
+  const ctx = target.getContext('2d')
+  if (!ctx) return
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(bitmap, x, y, w, h, 0, 0, target.width, target.height)
+  return encodeReviewPixels(target)
 }

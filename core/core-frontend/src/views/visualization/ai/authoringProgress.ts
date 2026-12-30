@@ -13,6 +13,8 @@ type SpecialistAction = 'compose' | 'filters' | 'interactions' | 'style'
 const delegateStages = {
   VISUALIZATION_ANALYSIS_PLAN: 'analysisPlan',
   VISUALIZATION_PROFILING: 'profiling',
+  VISUALIZATION_METRIC_GROUPS: 'metricGroups',
+  VISUALIZATION_SECTIONS: 'reviewSections',
   VISUALIZATION_REPLAN: 'replan',
   VISUALIZATION_CONFIRM_INDICATORS: 'confirmIndicators',
   VISUALIZATION_CONTRIBUTION: 'contribution',

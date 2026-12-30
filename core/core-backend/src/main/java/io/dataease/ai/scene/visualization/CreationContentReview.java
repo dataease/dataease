@@ -7,7 +7,6 @@ import io.dataease.api.ai.conversation.AiVisualizationDtos.Chart;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Dataset;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Filter;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Plan;
-import io.dataease.api.ai.conversation.AiVisualizationDtos.Query;
 
 import java.util.*;
 import java.util.stream.Collectors;
@@ -19,7 +18,6 @@ import java.util.stream.Collectors;
 final class CreationContentReview {
     private CreationContentReview() { }
 
-    private record Indicator(String dataset, String field, String aggregation, Set<Filter> filters, Set<String> controls) { }
 
     // Check the first page only. A follow-up may intentionally remove the last chart of a dataset.
     // Chart bindings have been decoded. An unused source is identified by its alias, never by
@@ -63,6 +61,10 @@ final class CreationContentReview {
     }
 
     static void check(Plan plan, String request, boolean quotedScope) {
+        check(plan, request, quotedScope, false);
+    }
+
+    static void check(Plan plan, String request, boolean quotedScope, boolean intentionalRepeat) {
         var charts = plan.charts();
         var issues = new ArrayList<String>();
         // A composition panel displays one heading for both its bound text and its ring.
@@ -79,22 +81,7 @@ final class CreationContentReview {
             issues.add("不同数据集存在同名图表。整页按业务问题分工，避免为每个来源复制一套相同的图。"
                     + "保留每个所选集的有效分析和用户指定的全部内容，同一指标跨集比较时用简短、真实的来源限定词区分。"
                     + "如作者明确要求同名则保留原题，同步更新筛选目标和布局要求。");
-        var seen = new HashMap<Indicator, Integer>();
-        for (int i = 0; i < charts.size(); i++) {
-            var chart = charts.get(i);
-            if (!"indicator".equals(chart.type()) || chart.metrics().size() != 1 || !chart.dimensions().isEmpty()) continue;
-            var metric = chart.metrics().getFirst();
-            var controls = plan.queries().stream().filter(query -> query.targets().contains(chart.key()))
-                    .map(Query::key).collect(Collectors.toSet());
-            var key = new Indicator(chart.datasetId(), metric.fieldId(), metric.aggregation(), Set.copyOf(chart.filters()), controls);
-            var first = seen.putIfAbsent(key, i);
-            if (first != null) {
-                issues.add("charts[" + first + "] 与 charts[" + i + "] 是相同数据源、字段、聚合和筛选范围的指标卡。"
-                        + "除非作者明确要求重复展示，保留一张，其余换成可计算的互补指标。不能只改标题、单位或编造公式。"
-                        + "若无合适指标，去掉自行补充的重复卡并同步更新 queries.targets。");
-                break;
-            }
-        }
+        if (!intentionalRepeat) CreationValueReview.suggest(plan);
         if (!quotedScope && unconfirmedScope(charts, Objects.toString(request, "")))
             issues.add("同一固定 filters 条件限制了整页数据，原话中未找到对应取值。字段说明和枚举只说明有哪些值。"
                     + "请移除自行添加的限制，同步修正标题、basis 和建议，保留交互查询。"
@@ -123,15 +110,40 @@ final class CreationContentReview {
         }
     }
 
-    // A first draft has no previous selection to inherit. Different invented values
-    // across charts can bypass an identical-page-filter check and silently produce zeroes.
+    private static boolean retained(Chart prior, Filter filter) {
+        return prior.filters() != null && prior.filters().stream().anyMatch(old ->
+                CreationAnalysisPlan.sameFilters(List.of(old), List.of(filter)));
+    }
+
     static void checkNewFilters(List<Chart> charts, String request) {
+        checkNewFilters(charts, request, null);
+    }
+
+    static void checkNewFilters(List<Chart> charts, String request, String quote) {
+        checkNewFilters(charts, request, quote, null);
+    }
+
+    // Only use a preview already matched to a live authorized turn. A chart
+    // can inherit its own local conditions, or the common dataset scope, never
+    // a condition from a different section or a same-named field elsewhere.
+    static void checkNewFilters(List<Chart> charts, String request, String quote, Plan pending) {
+        var historical = new HashMap<String, List<Chart>>();
+        if (CreationLayoutAgent.eligible(pending)) {
+            for (var prior : pending.charts())
+                historical.computeIfAbsent(prior.datasetId(), key -> new ArrayList<>()).add(prior);
+        }
         String text = Objects.toString(request, "");
+        boolean quoted = quote != null && !quote.isBlank() && text.contains(quote);
         for (int i = 0; i < charts.size(); i++) {
             var chart = charts.get(i);
             if (chart.filters() == null || chart.questions() != null && !chart.questions().isEmpty()) continue;
+            var prior = historical.getOrDefault(chart.datasetId(), List.of());
             for (var filter : chart.filters()) {
-                if (filter.values().stream().allMatch(text::contains)) continue;
+                if (!prior.isEmpty() && (prior.stream().allMatch(p -> retained(p, filter))
+                        || prior.stream().anyMatch(p -> p.key().equals(chart.key()) && retained(p, filter)))) continue;
+                if (quoted && "period".equals(filter.operator()) && filter.periodGranularity() != null) continue;
+                String evidence = quoted ? quote : text;
+                if (filter.values().stream().allMatch(value -> !value.isBlank() && evidence.contains(value))) continue;
                 throw new InvalidAnswer("charts[" + i + "].filters 含本轮未给出的固定取值。请一并核对所有图表。"
                         + "不要按字段名或示例猜测状态、分类等数据值。需要对比时按原字段分组，保留整页可切换的查询，"
                         + "移除自行添加的固定限制并同步修正标题和依据。若原话明确要求限定统计范围，"
@@ -172,7 +184,7 @@ final class CreationContentReview {
     // contain several distinct values and remain eligible for interaction.
     static boolean fixedValue(Chart chart, String field) {
         return chart.filters() != null && chart.filters().stream().anyMatch(filter ->
-                field.equals(filter.fieldId()) && Set.of("eq", "in").contains(filter.operator())
+                filter.latestCompleteYear() == null && field.equals(filter.fieldId()) && Set.of("eq", "in").contains(filter.operator())
                         && filter.values().size() == 1);
     }
 
@@ -181,7 +193,7 @@ final class CreationContentReview {
             if (query.defaults().isEmpty()) continue;
             for (var chart : plan.charts()) {
                 if (!query.targets().contains(chart.key()) || !query.datasetId().equals(chart.datasetId())) continue;
-                if (chart.filters().stream().anyMatch(filter -> query.fieldId().equals(filter.fieldId())
+                if (chart.filters().stream().anyMatch(filter -> filter.latestCompleteYear() == null && query.fieldId().equals(filter.fieldId())
                         && Set.of("eq", "in", "between").contains(filter.operator())
                         && filter.values().equals(query.defaults()))) return true;
             }

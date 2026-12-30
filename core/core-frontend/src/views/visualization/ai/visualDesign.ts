@@ -11,6 +11,7 @@ import type {
   NativeEditChange,
   NativeEditContext
 } from '@/api/visualization/authoringTypes'
+import { reportDesign } from './reportDesign'
 import { fields, type Field } from './visualDesignFields'
 import chartViewManager from '@/views/chart/components/js/panel'
 import { syncShapeItemStyle } from '@/utils/style'
@@ -18,8 +19,12 @@ import { rememberVerifiedGrid } from '@/utils/dashboardGridPosition'
 import { nativeEditable, nativeEditContext, applyNativeFields } from './nativeEdit'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
 import { validComposition, type ReviewGrid } from './renderComposition'
+import { tableBandHeight } from './creationGeometry'
+import { donutFloor } from './creationReading'
 import { prepareRenderRepairs, readingSize } from './renderRepairs'
 import { numberRatio } from './creationGeometry'
+import { colorContrast } from './renderContrast'
+import { headerInk } from '@/custom-component/de-decoration/page-header/headerInk'
 
 type Tile = NativeCanvasSnapshot['componentData'][number]
 type NativeItem = NativeEditContext['items'][number]
@@ -60,8 +65,9 @@ function present(
   const basic = controls?.['basic-style-selector'] ?? controls?.['dual-basic-style-selector']
   const style: DesignStyle = {}
   for (const [key, field] of Object.entries(fields)) {
-    if ((field.scope === 'canvasStyleData') !== !item) continue
+    if (field.scope === 'report' || (field.scope === 'canvasStyleData') !== !item) continue
     if (fixedFont && key.endsWith('Size') && key !== 'pointSize') continue
+    if (key === 'palette' && chart?.customAttr?.basicStyle?.seriesColor?.length) continue
     if (item?.colorThreshold && ['palette', 'numberColor', 'unitColor'].includes(key)) continue
     const values = item
       ? field.scope === 'componentData'
@@ -139,11 +145,55 @@ function closeGridSeams(tiles: Tile[], moved: Set<Tile>, grid: ReviewGrid) {
   }
 }
 
+// The whole-screen area tolerance is too coarse for a short row of KPIs.
+// Keep an evenly spaced full-width strip flush when its cards stay together.
+// Free-standing, overlaid or explicitly positioned emphasis cards stay independent.
+function cardGap(tiles: Tile[], request: DesignReview, current: DesignRect[]) {
+  const strips = new Map<number, number[]>()
+  request.items.forEach(({ rect, fixed }, i) => {
+    if (fixed || tiles[i].innerType !== 'indicator') return
+    const row = strips.get(rect[1]) ?? []
+    row.push(i)
+    strips.set(rect[1], row)
+  })
+  const right = (r: DesignRect) => r[0] + r[2]
+  for (const row of strips.values()) {
+    if (row.length < 2) continue
+    const prior = row.map(i => request.items[i].rect).sort((a, b) => a[0] - b[0])
+    const first = prior[0]
+    const end = right(prior[prior.length - 1])
+    if (end - first[0] < request.width * 0.9) continue
+    const gap = prior[1][0] - right(first)
+    if (gap < 0 || gap > request.width * 0.03) continue
+    if (
+      prior.some(
+        (r, i) =>
+          r[3] !== first[3] ||
+          Math.abs(r[2] - first[2]) > 1 ||
+          (i > 0 && Math.abs(r[0] - right(prior[i - 1]) - gap) > 1)
+      )
+    )
+      continue
+    const next = row.map(i => current[i]).sort((a, b) => a[0] - b[0])
+    if (next.some(r => r[1] !== next[0][1] || r[3] !== next[0][3])) continue
+    // A genuine rearrangement can fill the rest of the band with a new peer.
+    if (current.some((r, i) => !row.includes(i) && r[1] === next[0][1] && r[3] === next[0][3]))
+      continue
+    if (
+      next[0][0] > first[0] + 1 ||
+      right(next[next.length - 1]) < end - 1 ||
+      next.some((r, i) => i > 0 && r[0] - right(next[i - 1]) > Math.max(2 * gap, gap + 8))
+    )
+      return row.map(i => request.items[i].id)
+  }
+}
+
 function geometry(
   before: NativeCanvasSnapshot,
   draft: NativeCanvasSnapshot,
   request: DesignReview,
-  grid?: ReviewGrid
+  grid?: ReviewGrid,
+  regrouped?: ReadonlySet<string>
 ): DesignRejection | undefined {
   const source = request.items
   const current = draft.componentData.map(c => rect(c, grid))
@@ -152,6 +202,9 @@ function geometry(
     const { id, fixed, anchor, rect: original } = source[i]
     const [x, y, w, h] = box
     if (isEqual(original, box)) continue
+    // Group reflow is bounded by the original bands. Its inset layers are
+    // checked against their own host and the full intersection graph below.
+    if (regrouped?.has(id)) continue
     if (fixed) return { feedback: 'fixed', affected: [id] }
     if (
       box.some(value => !Number.isSafeInteger(value)) ||
@@ -180,14 +233,38 @@ function geometry(
       h < Math.min(original[3], (chart ? 150 : 48) / scale.height)
     )
       return { feedback: 'small', affected: [id] }
+    // Table scrollbars are not DOM clipping. Shrinking a short table can
+    // hide half of its records even when the reduced screenshot looks tidy.
+    if (chart && ['table-info', 'table-normal'].includes(tile.innerType)) {
+      const floor = grid ? tableBandHeight(grid.columns, scale.height) : 240
+      const compact = before.canvasViewInfo[id]?.customAttr?.tableCell?.tableItemHeight < 36
+      if (h < (compact ? original[3] : Math.min(original[3], Math.ceil(floor / scale.height))))
+        return { feedback: 'small', affected: [id] }
+    }
+    // Once a pie is height-bound, widening its card without adding any
+    // height creates empty space at the expense of the neighbouring plot.
+    if (
+      grid &&
+      ['pie', 'pie-donut'].includes(tile.innerType) &&
+      w > original[2] * 1.15 &&
+      h <= original[3] &&
+      w * scale.width > 3.5 * h * scale.height
+    )
+      return { feedback: 'gap', affected: [id] }
     const hit = current.findIndex((other, j) => i !== j && linked(box, other))
     if (hit !== -1) return { feedback: 'overlap', affected: [id, source[hit].id] }
     delta += w * h - original[2] * original[3]
   }
   if (!validComposition(draft, before, grid)) return { feedback: 'bounds' }
-  // A dashboard may end earlier, provided it has no additional holes. A screen
-  // can redistribute a limited amount of whitespace around the focal point.
+  if (!grid) {
+    const affected = cardGap(before.componentData, request, current)
+    if (affected) return { feedback: 'gap', affected }
+  }
+  // A long dashboard may become more compact, but never uncover part of
+  // the first viewport. Native dashboard cells keep their height in full screen.
   const height = Math.max(...current.map(r => r[1] + r[3]))
+  if (grid && height < Math.min(request.height, Math.floor(grid.columns / 2)))
+    return { feedback: 'gap' }
   const minimum = grid
     ? request.width * (height - request.height)
     : -0.08 * request.width * request.height
@@ -215,6 +292,21 @@ function legible(
   if (!numberOverflow) protect('numberSize', numberPx, box.height * numberRatio)
   for (const key of ['xSize', 'ySize', 'legendSize', 'labelSize'])
     protect(key, labelPx, target.labelSize)
+  const floor = donutFloor(box.metrics)
+  const { pieRadius, donutHole } = offered
+  if (floor && typeof pieRadius === 'number' && typeof donutHole === 'number') {
+    // Judge the width of the colored ring, not either radius in isolation.
+    const radius =
+      typeof result.pieRadius === 'number'
+        ? Math.max(result.pieRadius, Math.min(pieRadius, floor.radius))
+        : pieRadius
+    const thickness = Math.min(floor.thickness, pieRadius - donutHole)
+    if (typeof result.pieRadius === 'number') result.pieRadius = radius
+    if (typeof result.donutHole === 'number')
+      result.donutHole = Math.min(result.donutHole, radius - thickness)
+    else if (typeof result.pieRadius === 'number')
+      result.pieRadius = Math.max(radius, donutHole + thickness)
+  }
   return result
 }
 
@@ -225,8 +317,35 @@ function changes(offered: DesignStyle, values: DesignStyle, id?: string): Native
       if (!Object.hasOwn(offered, key) || !Object.hasOwn(fields, key) || !valid(fields[key], value))
         throw Error('Invalid presentation field')
       const { scope, path } = fields[key]
+      if (scope === 'report') throw Error('Report controls cannot set native fields')
       return { op: 'set', scope, id, values: { [path]: value } }
     })
+}
+
+// The native header draws a separate light or dark gradient over its
+// component background. Match both layers when trying a new heading palette.
+// Keep all changes in the isolated proposal and the normal native field checks.
+function matchHeader(
+  item: NativeItem,
+  previous: DesignStyle,
+  patch: DesignStyle,
+  edits: NativeEditChange[]
+) {
+  if (item.chartType !== 'DePageHeader' || (!patch.surface && !patch.headingInk)) return true
+  const surface = patch.surface ?? previous.surface
+  const ink = patch.headingInk ?? previous.headingInk
+  const current = item.values['/propValue/night']
+  if (!color(surface) || !color(ink) || typeof current !== 'boolean') return true
+  if ((colorContrast(ink, surface) ?? 0) < 3) return false
+  const night =
+    (colorContrast(headerInk(true), surface) ?? 0) > (colorContrast(headerInk(false), surface) ?? 0)
+  if (current !== night) {
+    const values: Record<string, string | boolean> = { '/propValue/night': night }
+    // Changing just the mode normally resets the foreground to the theme default.
+    if (ink === previous.headingInk) values['/style/color1'] = ink
+    edits.push({ op: 'set', scope: 'componentData', id: item.id, values })
+  }
+  return true
 }
 
 export interface DesignTrial<T> {
@@ -259,6 +378,7 @@ export function designSpace<T extends NativeCanvasSnapshot>(
     { width, height },
     true
   )
+  const groups = !grid ? reportDesign(tiles, fixedFont, fixedLayoutIds) : undefined
   const repairs = prepareRenderRepairs(page, boxes, grid, fixedFont, fixedLayoutIds, true)
   const request: DesignReview = {
     round,
@@ -268,8 +388,17 @@ export function designSpace<T extends NativeCanvasSnapshot>(
     items: context.items.map((item, i) => {
       const c = tiles[i]
       const empty = measured.get(item.id)?.metrics.empty
+      // A report's frame, corners and internal spacing live inside its rich text.
+      // A second padding on the native wrapper would misalign the visible panel
+      // and the chart / illustration positioned on top of it.
+      const content = c.innerType === 'rich-text' ? c.propValue?.textValue : undefined
+      const frame =
+        typeof content === 'string' &&
+        content.startsWith('<div class="dr-') &&
+        content.includes(' de-report')
       const anchor = anchors?.get(item.id)
       const fixed =
+        frame ||
         !nativeEditable(c) ||
         !!empty ||
         !!c.style.rotate ||
@@ -281,7 +410,9 @@ export function designSpace<T extends NativeCanvasSnapshot>(
         fixed,
         anchor: fixed ? undefined : anchor,
         style:
-          nativeEditable(c) && !empty
+          frame && !empty
+            ? groups?.styles.get(item.id) || {}
+            : nativeEditable(c) && !empty && !frame
             ? present(context, fixedFont, item, page.canvasViewInfo[item.id])
             : {}
       }
@@ -296,6 +427,7 @@ export function designSpace<T extends NativeCanvasSnapshot>(
     const edits = changes(request.canvas, decision.canvas)
     const seen = new Set<string>()
     const moved = new Set<Tile>()
+    const reportEdits = new Map<string, DesignStyle>()
     for (const edit of decision.edits) {
       const i = request.items.findIndex(c => c.id === edit.id)
       if (i < 0 || seen.has(edit.id)) return { feedback: 'invalid' }
@@ -304,7 +436,24 @@ export function designSpace<T extends NativeCanvasSnapshot>(
       const target = draft.componentData[i]
       const box = measured.get(item.id)
       if (!box) return { feedback: 'unmeasured', affected: [item.id] }
-      edits.push(...changes(item.style, legible(edit.style, item.style, box, sizing), item.id))
+      if (groups?.styles.has(item.id)) {
+        if (
+          edit.rect ||
+          Object.entries(edit.style).some(
+            ([key, value]) =>
+              !Object.hasOwn(item.style, key) ||
+              fields[key]?.scope !== 'report' ||
+              !valid(fields[key], value)
+          )
+        )
+          return { feedback: 'invalid', affected: [item.id] }
+        reportEdits.set(item.id, edit.style)
+        continue
+      }
+      const patch = legible(edit.style, item.style, box, sizing)
+      edits.push(...changes(item.style, patch, item.id))
+      if (!matchHeader(context.items[i], item.style, patch, edits))
+        return { feedback: 'contrast', affected: [item.id] }
       if (!edit.rect) continue
       if (
         item.fixed ||
@@ -318,9 +467,12 @@ export function designSpace<T extends NativeCanvasSnapshot>(
       } else Object.assign(target.style, { left: x, top: y, width: w, height: h })
       moved.add(target)
     }
-    const layout = moved.size > 0
+    const regrouped = reportEdits.size ? groups?.apply(draft.componentData, reportEdits) : undefined
+    if (reportEdits.size && !regrouped)
+      return { feedback: 'bounds', affected: [...reportEdits.keys()] }
+    const layout = moved.size > 0 || !!regrouped?.size
     if (grid && layout) closeGridSeams(draft.componentData, moved, grid)
-    const issue = geometry(page, draft, request, grid)
+    const issue = geometry(page, draft, request, grid, regrouped)
     if (issue) return issue
     if (grid && layout)
       rememberVerifiedGrid(draft.canvasStyleData, 'canvas-main', draft.componentData)
@@ -331,7 +483,7 @@ export function designSpace<T extends NativeCanvasSnapshot>(
       if (result.calc.size || result.resized.size) return { feedback: 'invalid' }
     }
     if (isEqual(page, draft)) return { feedback: 'repeat' }
-    return { draft, actions, layout, style: !!edits.length }
+    return { draft, actions, layout, style: !!edits.length || !!reportEdits.size }
   }
   return { request, options: repairs?.options ?? [], trial }
 }

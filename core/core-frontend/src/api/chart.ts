@@ -158,7 +158,7 @@ export const getData = async (data, queryRequest?: QueryRequest): Promise<ChartQ
     .catch(error => {
       if (!chartError || error !== chartError) throw error
       // 复用图表已有的非零业务码展示分支，兼容非 2xx 错误响应
-      return { code: chartError.code, msg: chartError.message }
+      return { code: chartError.code, msg: chartError.message, messageKey: chartError.messageKey }
     })
 }
 

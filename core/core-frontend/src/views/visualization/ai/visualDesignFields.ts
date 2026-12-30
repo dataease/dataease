@@ -1,7 +1,7 @@
 import { unset } from 'lodash-es'
 import catalog from '../../../../../../sdk/api/api-base/src/main/resources/ai/visualization-design-fields.json?raw'
 export type Field = {
-  scope: 'canvasStyleData' | 'componentData' | 'canvasViewInfo'
+  scope: 'canvasStyleData' | 'componentData' | 'canvasViewInfo' | 'report'
   path: string
   kind: 'integer' | 'boolean' | 'enum' | 'color' | 'colors'
   options?: string[]

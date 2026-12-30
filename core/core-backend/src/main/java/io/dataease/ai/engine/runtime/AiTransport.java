@@ -272,8 +272,13 @@ public class AiTransport {
     /** One controlled interactive upstream stream. No default WebClient, retry or model-side tool execution. */
     public final class Stream implements AutoCloseable {
         private final boolean includeUsage;
+        private final boolean wholeReply;
         private AiAuditManage.ModelCapture businessCapture;
-        private Stream(boolean includeUsage) { this.includeUsage = includeUsage; }
+
+        private Stream(boolean includeUsage, boolean wholeReply) {
+            this.includeUsage = includeUsage;
+            this.wholeReply = wholeReply;
+        }
         private final RequestCancellation cancellation = new RequestCancellation();
         private Future<?> future;
         private boolean started, closed;
@@ -306,7 +311,7 @@ public class AiTransport {
                             var options = (org.springframework.ai.openai.OpenAiChatOptions) prompt.getOptions();
                             var payload = json.createObjectNode();
                             if (includeUsage) payload.putObject("stream_options").put("include_usage", true);
-                            payload.put("model", options.getModel()); payload.put("stream", true); payload.put("n", 1);
+                            payload.put("model", options.getModel()); payload.put("stream", !wholeReply); payload.put("n", 1);
                             if (options.getMaxTokens() != null) payload.put("max_tokens", options.getMaxTokens());
                             if (options.getMaxCompletionTokens() != null) payload.put("max_completion_tokens", options.getMaxCompletionTokens());
                             if (options.getTemperature() != null) payload.put("temperature", options.getTemperature());
@@ -322,17 +327,24 @@ public class AiTransport {
                             return builder.baseUrl(c.url()).defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + c.key()).build()
                                     .post().uri(outbound.completionPath(c.url())).contentType(MediaType.APPLICATION_JSON).body(payload)
                                     .exchange((request, response) -> {
-                                        return readStream(response, clock, input -> {
-                                            // A broken connection must never concatenate two partial plans.
-                                            // Keep the normal stream semantics for visible text and image reviews.
-                                            var pending = planLimit > 0 ? new PlanBuffer(planLimit) : null;
-                                            java.util.function.Consumer<String> emit = text -> { delivered.set(true); delta.accept(text); };
-                                            int max = options.getMaxTokens() != null ? options.getMaxTokens()
-                                                    : options.getMaxCompletionTokens() != null ? options.getMaxCompletionTokens() : 0;
-                                            readEvents(input, max, guard, pending == null ? emit : pending::append, budget, usage, clock);
-                                            if (pending != null) emit.accept(pending.content.toString());
+                                        // A broken connection must never concatenate two partial plans.
+                                        var pending = planLimit > 0 ? new PlanBuffer(planLimit) : null;
+                                        java.util.function.Consumer<String> emit = text -> { delivered.set(true); delta.accept(text); };
+                                        int max = options.getMaxTokens() != null ? options.getMaxTokens()
+                                                : options.getMaxCompletionTokens() != null ? options.getMaxCompletionTokens() : 0;
+                                        StreamReader<Boolean> completion = wholeReply && pending != null ? input -> {
+                                            readPlanReply(input, max, guard, pending, budget, usage, clock);
                                             return Boolean.TRUE;
-                                        });
+                                        } : null;
+                                        readResponse(response, clock, input -> {
+                                            readEvents(input, max, guard, pending == null ? emit : pending::append, budget, usage, clock);
+                                            return Boolean.TRUE;
+                                        }, completion);
+                                        if (pending != null) {
+                                            guard.run();
+                                            emit.accept(pending.content.toString());
+                                        }
+                                        return Boolean.TRUE;
                                     });
                         }, businessCapture != null ? businessCapture : modelCapture(recovery), modelRequest, image));
                         if (!cancellation.cancelled()) completed.run();
@@ -347,7 +359,11 @@ public class AiTransport {
         }
     }
     /** One model step, scheduled directly: its completion may enqueue the next step, never await a child worker. */
-    public Stream stream(boolean includeUsage) { return new Stream(includeUsage); }
+    public Stream stream(boolean includeUsage) { return new Stream(includeUsage, false); }
+
+    // A reasoning-heavy reply can exhaust the wire budget on repeated frame metadata.
+    // Request one completion on the compact page retry, with the same byte and token limits.
+    Stream planReply() { return new Stream(false, true); }
     public final class ToolStream implements AutoCloseable {
         private ToolStream() { }
         private final RequestCancellation cancellation = new RequestCancellation();
@@ -386,6 +402,11 @@ public class AiTransport {
     }
     private interface StreamReader<T> { T read(InputStream input) throws IOException; }
     private static <T> T readStream(ClientHttpResponse response, ExchangeDeadline clock, StreamReader<T> reader) throws IOException {
+        return readResponse(response, clock, reader, null);
+    }
+
+    private static <T> T readResponse(ClientHttpResponse response, ExchangeDeadline clock, StreamReader<T> reader,
+                                      StreamReader<T> completion) throws IOException {
         int status = response.getStatusCode().value();
         try {
             MediaType type;
@@ -394,6 +415,7 @@ public class AiTransport {
             if (type != null && MediaType.TEXT_EVENT_STREAM.includes(type)) return reader.read(response.getBody());
             String category = type == null ? null : MediaType.TEXT_HTML.includes(type) ? "html"
                     : MediaType.APPLICATION_JSON.includes(type) || type.getSubtype().endsWith("+json") ? "json" : "other";
+            if (completion != null && "json".equals(category)) return completion.read(response.getBody());
             throw AiErrors.missingStream(status, category);
         } catch (AiErrors.Failure failure) {
             throw failure.withHttpStatus(status);
@@ -417,6 +439,11 @@ public class AiTransport {
         } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
             throw AiErrors.diagnostic("response_invalid", "RESPONSE", "frame", "invalid_json");
         }
+        return responseChoice(root, usage, allocation, finished, signals, "delta");
+    }
+
+    private static JsonNode responseChoice(JsonNode root, AiModelUsage.Request usage, int allocation, boolean finished,
+                                           StreamSignals signals, String field) {
         if (root == null || !root.isObject()) throw AiErrors.diagnostic("response_invalid", "RESPONSE", "frame", "object", root);
         if (root.path("error").isObject()) {
             String reported = root.path("error").path("code").asText();
@@ -434,16 +461,16 @@ public class AiTransport {
         var index = choice.path("index");
         if (!index.isIntegralNumber()) throw AiErrors.diagnostic("response_invalid", "RESPONSE", "choices[].index", "integer", index);
         if (!index.isInt() || index.intValue() != 0) throw AiErrors.diagnostic("response_invalid", "RESPONSE", "choices[].index", "out_of_range");
-        var delta = choice.path("delta");
+        var delta = choice.path(field);
         if (!signals.accept(choice, delta)) return null;
-        if (!delta.isObject()) throw AiErrors.diagnostic("response_invalid", "RESPONSE", "delta", "object", delta);
+        if (!delta.isObject()) throw AiErrors.diagnostic("response_invalid", "RESPONSE", field, "object", delta);
         if (delta.hasNonNull("role")) {
             var role = delta.path("role");
-            if (!role.isTextual()) throw AiErrors.diagnostic("response_invalid", "RESPONSE", "delta.role", "string", role);
-            if (!"assistant".equals(role.textValue())) throw AiErrors.diagnostic("response_invalid", "RESPONSE", "delta.role", "invalid");
+            if (!role.isTextual()) throw AiErrors.diagnostic("response_invalid", "RESPONSE", field + ".role", "string", role);
+            if (!"assistant".equals(role.textValue())) throw AiErrors.diagnostic("response_invalid", "RESPONSE", field + ".role", "invalid");
         }
         if (delta.hasNonNull("content") && !delta.path("content").isTextual())
-            throw AiErrors.diagnostic("response_content_invalid", "RESPONSE", "delta.content", "string", delta.path("content"));
+            throw AiErrors.diagnostic("response_content_invalid", "RESPONSE", field + ".content", "string", delta.path("content"));
         return choice;
     }
     // streamChoice validates content. Optional reasoning only counts as progress when it is text.
@@ -638,7 +665,7 @@ public class AiTransport {
         if (previous != null && !previous.equals(value.textValue())) throw AiErrors.diagnostic("tool_call_invalid", "TOOL_VALIDATION", field, "conflict");
         return value.asText();
     }
-    public Stream stream() { return new Stream(false); }
+    public Stream stream() { return stream(false); }
     private RuntimeException safeFailure(Throwable failure, long deadline) {
         if (failure instanceof AiErrors.Failure known && ("model_idle_timeout".equals(known.safeCode())
                 || Integer.valueOf(408).equals(known.httpStatus()) || Integer.valueOf(504).equals(known.httpStatus()))) return known;
@@ -765,12 +792,43 @@ public class AiTransport {
                 }
             }
             if (choice.hasNonNull("finish_reason")) {
-                if ("length".equals(choice.path("finish_reason").asText())) throw AiErrors.error("response_truncated");
-                if (!"stop".equals(choice.path("finish_reason").asText())) throw AiErrors.diagnostic("response_finish_invalid", "RESPONSE", "finish_reason", "unknown_finish");
+                requireStop(choice);
                 finished = true;
             }
         }
     }
+
+    private static void requireStop(JsonNode choice) {
+        if ("length".equals(choice.path("finish_reason").asText())) throw AiErrors.error("response_truncated");
+        if (!"stop".equals(choice.path("finish_reason").asText()))
+            throw AiErrors.diagnostic("response_finish_invalid", "RESPONSE", "finish_reason", "unknown_finish");
+    }
+
+    private void readPlanReply(InputStream input, int maxTokens, Runnable guard, PlanBuffer pending,
+                               AiToolProtocol.Budget budget, AiModelUsage.Request usage, ExchangeDeadline clock) throws IOException {
+        guard.run();
+        JsonNode root;
+        // Input is already bounded by MAX_RESPONSE. Do not forward reasoning or partial JSON.
+        try (var parser = json.getFactory().createParser(input)) {
+            parser.enable(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
+            root = json.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(parser);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+            throw AiErrors.diagnostic("response_invalid", "RESPONSE", "message", "invalid_json");
+        }
+        var signals = new StreamSignals(false);
+        var choice = responseChoice(root, usage, maxTokens, false, signals, "message");
+        signals.requireCompatible();
+        if (choice == null) throw AiErrors.error("response_empty");
+        requireStop(choice);
+        String text = streamText(choice.path("message").path("content"));
+        if (text.isBlank()) throw AiErrors.error("response_empty");
+        usage.progress(true);
+        clock.progress();
+        budget.generated(text.length());
+        if (maxTokens > 0 && text.length() > maxTokens * 16L) throw AiErrors.error("output_limit");
+        pending.append(text);
+    }
+
     /** One timer per exchange. Frequent valid deltas only move the idle deadline in memory. */
     private final class ExchangeDeadline implements AutoCloseable {
         private final long deadline;

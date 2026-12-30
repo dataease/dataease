@@ -15,7 +15,9 @@ import io.dataease.ai.support.AiErrors;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The previous answer is untrusted model data, scoped to a single attempt chain.
@@ -86,7 +88,7 @@ public final class VisualizationRepair {
         try {
             return new Decoded(mapper.readTree(content), false);
         } catch (JsonMappingException invalid) {
-            if (!arrangement && !content.contains("authorRows")) throw invalid;
+            if (!arrangement && !content.contains("authorRows") && !content.contains("\"goal\"")) throw invalid;
             // Recover only redundant top-level metadata. Each value is still read with
             // strict duplicate detection, including every coordinate and constraint.
             var result = mapper.createObjectNode();
@@ -111,6 +113,8 @@ public final class VisualizationRepair {
                         } else if (!"constraints".equals(key) || !prior.isArray() || !prior.equals(value)) {
                             throw invalid;
                         }
+                    } else if ("goal".equals(key)) {
+                        if (!CreationBrief.mergeGoalHints(prior, value)) throw invalid;
                     } else {
                         if (!"authorRows".equals(key) || !prior.isArray() || !value.isArray()
                                 || !prior.isEmpty() && !value.isEmpty() && !prior.equals(value)) throw invalid;
@@ -122,6 +126,12 @@ public final class VisualizationRepair {
                 if (arrangement) {
                     if (!"propose".equals(result.path("status").textValue()) || !result.path("placements").isArray()
                             || result.path("placements").isEmpty()) throw invalid;
+                } else if (repeated.contains("goal")) {
+                    // Split brief metadata belongs exclusively to the analyst's
+                    // envelope. Page plans, edits and nested keys remain strict.
+                    var keys = Set.of("goal", "sources", "format", "reportQuote");
+                    if (!result.path("sources").isArray() || result.properties().stream()
+                            .anyMatch(field -> !keys.contains(field.getKey()))) throw invalid;
                 } else if (!result.path("charts").isArray() && !result.path("slots").isArray()) {
                     throw invalid;
                 }
@@ -157,8 +167,12 @@ public final class VisualizationRepair {
     }
 
     private Map<String, Integer> chartKeys() {
-        var charts = proposal.path("charts");
-        int minimum = proposal.path("screen").isObject() ? 1 : 2;
+        int minimum = proposal.path("screen").isObject() || proposal.path("queries").isArray() ? 1 : 2;
+        return keyedRows("charts", minimum);
+    }
+
+    private Map<String, Integer> keyedRows(String keyName, int minimum) {
+        var charts = proposal.path(keyName);
         if (!charts.isArray() || charts.size() < minimum || charts.size() > 64 || proposal.has("changes")) return Map.of();
         var keys = new HashMap<String, Integer>();
         for (var row : charts) {
@@ -179,7 +193,7 @@ public final class VisualizationRepair {
                 + "按 validation 找到原因，保留原意和其他正确操作，修正所有同类问题，重新核对全套约束。"
                 + "不要重复失败方案，不要省略要求。返回修复后的完整 JSON。"
                 + (hasPanels() ? "已有分区的结构问题在当前页面内修正，不要改为 dataPreparation。"
-                + "重复引用同一主值时，把不同的补充指标分开绑定。仅有 screen.rows 分区问题时，优先只返回"
+                + "重复引用同一主值时，把不同的补充指标分开绑定。新增图表、改动 key 或 plot 引用时须给出全案。仅修改分区内容时，可只返回"
                 + " replacePanels 数组。每项含 row、column、panel。按 validation 中 screen.rows[r][c] 填 row=r 和 column=c，"
                 + "从 0 开始计数。panel 是保留原 key 和 plot 的完整新分区。保留其他正确分区。" : "")
                 + (replaceable() ? "如果只需修复原有 changes 中的若干条，也可仅返回"
@@ -187,40 +201,80 @@ public final class VisualizationRepair {
                 + "change 是修正后的完整操作。需要增减操作时返回完整方案。" : "")
                 + (chartKeys().isEmpty() ? "" : "若只需改动部分图表，可仅返回"
                 + " {\"replaceCharts\":[{\"key\":\"原key\",\"chart\":{\"key\":\"原key\",...}}]}。"
-                + "保留原 key 并完整给出每个待修图表。增删、改公共口径或其他配置仍需返回全案。"));
+                + "保留原 key 并完整给出每个待修图表。增删、改公共口径或其他配置仍需返回全案。")
+                + (keyedRows("queries", 1).isEmpty() ? "" : "已有查询组件可用 replaceQueries 数组，"
+                + "每项为 {\"key\":\"原编号\",\"query\":{完整查询对象}}，内外 key 一致。不要将查询对象直接放入数组。")
+                + (hasPanels() || !keyedRows("queries", 1).isEmpty()
+                ? "同一个 JSON 可以同时包含 replacePanels、replaceCharts、replaceQueries，只给出有错误的部分。"
+                + "仅使用原案已有的分区、图表和查询组件。不要混入全案字段，省略 advice、questions 和未修改的部分。" : ""));
     }
 
     /** Keep the original alias-only page if a correction itself was unusable. */
     public String retainedDraft(String fallback) {
-        return hasPanels() ? proposal.toString() : fallback;
+        return hasPanels() || replaceable() || !chartKeys().isEmpty() ? proposal.toString() : fallback;
     }
 
     /** A repair always goes through the original decoder and full authorization/validation again. */
     public String merge(String reply) {
-        if (!hasPanels() && !reply.contains("replaceCharts") && !reply.contains("replaceChanges") && !reply.contains("replacePanels"))
-            return reply;
+        if (!hasPanels() && !reply.contains("replace")) return reply;
         var patch = AiVisualizationScene.answerObject(reply);
         if (hasPanels() && patch.has("dataPreparation"))
             throw new InvalidAnswer("请保留已有分区方案，用本轮授权字段修正页面。若缺少必要口径，只问一个具体问题。");
-        if (!patch.has("replacePanels") && !patch.has("replaceCharts") && !patch.has("replaceChanges")) return reply;
-        if (patch.has("replacePanels")) return mergePanels(patch);
-        if (patch.has("replaceCharts")) {
-            var keys = chartKeys();
-            var updates = patch.path("replaceCharts");
-            if (patch.size() != 1 || !updates.isArray() || updates.isEmpty() || updates.size() > keys.size()) throw invalid();
-            var output = proposal.deepCopy();
-            var charts = (ArrayNode) output.get("charts");
-            var replaced = new HashSet<String>();
-            for (var item : updates) {
-                var key = item.path("key").textValue();
-                var row = item.path("chart");
-                if (item.size() != 2 || key == null || !keys.containsKey(key) || !replaced.add(key)
-                        || !key.equals(row.path("key").textValue())) throw invalid();
-                charts.set(keys.get(key), row);
-            }
-            return checked(output);
+        if (patch.has("replaceChanges")) {
+            if (!replaceable()) throw invalid();
+            return mergeChanges(patch);
         }
-        if (!replaceable() || !patch.has("replaceChanges")) return reply;
+        // Models often include empty sibling arrays for the unchanged sections.
+        // Ignore only those arrays, never an unknown key or a malformed value.
+        boolean omitted = false;
+        for (String section : List.of("replacePanels", "replaceCharts", "replaceQueries")) {
+            var rows = patch.get(section);
+            if (rows != null && rows.isArray() && rows.isEmpty()) {
+                patch.remove(section);
+                omitted = true;
+            }
+        }
+        int count = 0;
+        var output = proposal.deepCopy();
+        if (patch.has("replacePanels")) {
+            mergePanels(output, patch.get("replacePanels"));
+            count++;
+        }
+        if (patch.has("replaceCharts")) {
+            mergeRows(output, patch.get("replaceCharts"), "charts", "chart", chartKeys());
+            count++;
+        }
+        if (patch.has("replaceQueries")) {
+            mergeRows(output, patch.get("replaceQueries"), "queries", "query", keyedRows("queries", 1));
+            count++;
+        }
+        if (count == 0 && omitted) throw invalid();
+        if (count == 0) return reply;
+        // A patch may echo the unchanged explanation. Never let a partial reply
+        // rewrite advice, hide a question or override the verified page scope.
+        for (String name : List.of("advice", "questions")) {
+            var echo = patch.path(name);
+            if (echo.isArray() && echo.equals(proposal.get(name))) patch.remove(name);
+        }
+        if (count != patch.size()) throw invalid();
+        return checked(output);
+    }
+
+    private static void mergeRows(ObjectNode output, JsonNode updates, String rowsName, String rowName,
+                                  Map<String, Integer> keys) {
+        if (!updates.isArray() || updates.isEmpty() || updates.size() > keys.size()) throw invalid();
+        var rows = (ArrayNode) output.get(rowsName);
+        var replaced = new HashSet<String>();
+        for (var item : updates) {
+            var key = item.path("key").textValue();
+            var row = item.path(rowName);
+            if (item.size() != 2 || key == null || !keys.containsKey(key) || !replaced.add(key)
+                    || !key.equals(row.path("key").textValue())) throw invalid();
+            rows.set(keys.get(key), row);
+        }
+    }
+
+    private String mergeChanges(ObjectNode patch) {
         var updates = patch.get("replaceChanges");
         var output = proposal.deepCopy();
         var rows = (ArrayNode) output.get("changes");
@@ -236,11 +290,8 @@ public final class VisualizationRepair {
         return checked(output);
     }
 
-    private String mergePanels(ObjectNode patch) {
-        var updates = patch.path("replacePanels");
-        if (!hasPanels() || patch.size() != 1 || !updates.isArray() || updates.isEmpty() || updates.size() > 18)
-            throw invalid();
-        var output = proposal.deepCopy();
+    private void mergePanels(ObjectNode output, JsonNode updates) {
+        if (!hasPanels() || !updates.isArray() || updates.isEmpty() || updates.size() > 18) throw invalid();
         var rows = output.path("screen").path("rows");
         var replaced = new HashSet<Integer>();
         for (var item : updates) {
@@ -254,7 +305,6 @@ public final class VisualizationRepair {
                     || !original.path("plot").equals(panel.path("plot"))) throw invalid();
             band.set(c, panel);
         }
-        return checked(output);
     }
 
     private static int index(JsonNode value, int size) {

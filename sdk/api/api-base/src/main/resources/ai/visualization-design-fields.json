@@ -1,4 +1,11 @@
 {
+  "panelFont": {"scope": "report", "path": "/font", "kind": "integer", "min": 90, "max": 240},
+  "panelDigits": {"scope": "report", "path": "/digits", "kind": "integer", "min": 85, "max": 128},
+  "panelLabels": {"scope": "report", "path": "/labels", "kind": "enum", "options": ["native", "clear", "large"]},
+  "panelDensity": {"scope": "report", "path": "/density", "kind": "enum", "options": ["compact", "normal", "open"]},
+  "panelInk": {"scope": "report", "path": "/ink", "kind": "color"},
+  "panelRatio": {"scope": "report", "path": "/ratio", "kind": "integer", "min": 75, "max": 135},
+  "bandRatio": {"scope": "report", "path": "/band", "kind": "integer", "min": 75, "max": 135},
   "paper": {"scope": "canvasStyleData", "path": "/backgroundColor", "kind": "color"},
   "surface": {"scope": "componentData", "path": "/commonBackground/backgroundColor", "kind": "color"},
   "corner": {"scope": "componentData", "path": "/commonBackground/borderRadius/topLeft", "kind": "integer", "min": 0, "max": 40},
