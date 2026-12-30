@@ -81,7 +81,13 @@ public enum JdbcExport {
                  ResultReader result, Reader reader, BooleanSupplier cancelled) throws Exception {
         boolean changeAutoCommit = transaction && connection.getAutoCommit();
         if (changeAutoCommit) {
-            connection.setAutoCommit(false);
+            try {
+                connection.setAutoCommit(false);
+            } catch (SQLException | RuntimeException failure) {
+                // The driver may have changed the connection state before reporting the failure.
+                abort(connection);
+                throw failure;
+            }
         }
         try (Statement statement = factory.open(plan.request())) {
             int timeout;
@@ -93,6 +99,9 @@ public enum JdbcExport {
                 }
                 statement.setFetchSize(fetchSize);
                 timeout = statement.getQueryTimeout();
+                if (this == POSTGRES && !preparePostgresSnapshot(connection, changeAutoCommit, timeout)) {
+                    return false;
+                }
             } catch (SQLFeatureNotSupportedException unsupported) {
                 return false;
             }
@@ -127,7 +136,7 @@ public enum JdbcExport {
                 try {
                     connection.rollback();
                     connection.setAutoCommit(true);
-                } catch (SQLException restore) {
+                } catch (SQLException | RuntimeException restore) {
                     abort(connection);
                     throw restore;
                 }
@@ -135,10 +144,30 @@ public enum JdbcExport {
         }
     }
 
+    private static boolean preparePostgresSnapshot(Connection connection, boolean ownsTransaction, int timeout)
+            throws SQLException {
+        int isolation = connection.getTransactionIsolation();
+        if (isolation == Connection.TRANSACTION_REPEATABLE_READ || isolation == Connection.TRANSACTION_SERIALIZABLE) {
+            return true;
+        }
+        boolean perStatement = isolation == Connection.TRANSACTION_READ_COMMITTED
+                || isolation == Connection.TRANSACTION_READ_UNCOMMITTED;
+        if (!ownsTransaction || !perStatement) {
+            return false;
+        }
+        // COUNT and the cursor need the same snapshot. SET TRANSACTION expires on rollback,
+        // so the pooled session keeps its original isolation level.
+        try (Statement setup = connection.createStatement()) {
+            setup.setQueryTimeout(timeout);
+            setup.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+        }
+        return true;
+    }
+
     private static void abort(Connection connection) {
         try {
             connection.abort(Runnable::run);
-        } catch (SQLException e) {
+        } catch (SQLException | RuntimeException e) {
             log.warn("Could not abort export connection", e);
         }
     }
