@@ -163,6 +163,11 @@ public class EngineServer implements EngineApi {
         if (editable == null) {
             throw DEException.getException("Failed to parse engine configuration");
         }
+        // 历史 H2 配置可能仅保存 jdbcUrl；编辑页必填字段绑定的是 jdbc，这里回填以兼容旧配置。
+        if ("h2".equalsIgnoreCase(type) && StringUtils.isBlank(editable.rawJdbc())
+                && StringUtils.isNotBlank(editable.getJdbcUrl())) {
+            editable.setJdbc(editable.getJdbcUrl());
+        }
         return JdbcConfigurationSupport.serializeOrThrow(editable);
     }
 
