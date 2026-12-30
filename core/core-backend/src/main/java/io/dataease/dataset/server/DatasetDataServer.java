@@ -34,7 +34,8 @@ public class DatasetDataServer implements DatasetDataApi {
 
     @Override
     public Map<String, Object> previewData(DatasetGroupInfoDTO datasetGroupInfoDTO) throws Exception {
-        return datasetDataManage.previewDataWithLimit(datasetGroupInfoDTO, 0, 100, datasetGroupInfoDTO.getId() != null, true);
+        datasetDataManage.checkPreviewDataPermission(datasetGroupInfoDTO);
+        return datasetDataManage.previewDataWithLimit(datasetGroupInfoDTO, 0, 100, false, true);
     }
 
     @Override
