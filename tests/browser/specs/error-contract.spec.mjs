@@ -384,3 +384,27 @@ for (const status of [200, 403]) {
     expect(result.redirects).toEqual([])
   })
 }
+
+for (const status of [200, 401]) {
+  test(`OAuth2 login failure HTTP ${status} preserves another tab's session`, async ({ page }) => {
+    await page.route('**/login/platformLogin/9', route =>
+      route.fulfill({
+        status,
+        headers: status === 401 ? { 'X-DE-Error-Reason': 'UNAUTHENTICATED' } : {},
+        json: { code: 80001, msg: 'synthetic login failure' }
+      })
+    )
+    const result = await page.evaluate(async () => {
+      try {
+        await window.hmacService.post('/login/platformLogin/9', null, {
+          headers: { 'X-DE-TOKEN': 'synthetic-platform-ticket' }
+        })
+      } catch (error) {
+        return { ...window.hmacErrorFixtureState, code: error.code }
+      }
+    })
+    expect(result.code).toBe(80001)
+    expect(result.cleared).toBe(0)
+    expect(result.redirects).toEqual([])
+  })
+}

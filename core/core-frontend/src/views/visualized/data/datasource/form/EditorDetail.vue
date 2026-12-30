@@ -16,6 +16,7 @@ import EmptyBackground from '@/components/empty-background/src/EmptyBackground.v
 import { cloneDeep } from 'lodash-es'
 import ApiHttpRequestDraw from './ApiHttpRequestDraw.vue'
 import type { Configuration, ApiConfiguration, SyncSetting } from './option'
+import { dsTypes } from './option'
 import { fieldType, fieldTypeText } from '@/utils/attr'
 import { Icon } from '@/components/icon-custom'
 import { getSchema, previewCronNextTimes } from '@/api/datasource'
@@ -159,7 +160,7 @@ const initForm = (type, pluginDsList, indexPlugin, isPluginDs) => {
       jdbcUrl: '',
       urlType: 'hostName',
       sshType: 'password',
-      extraParams: '',
+      extraParams: dsTypes.find(item => item.type === type)?.extraParams || '',
       username: '',
       password: '',
       host: '',

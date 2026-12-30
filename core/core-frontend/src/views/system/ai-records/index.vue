@@ -9,6 +9,7 @@ import iconSearch from '@/assets/svg/icon_search-outline_outlined.svg'
 import iconChevron from '@/assets/svg/icon_down_outlined.svg'
 import iconNumber from '@/assets/svg/icon_number_outlined.svg'
 import { useI18n } from '@/hooks/web/useI18n'
+import EmptyBackground from '@/components/empty-background/src/EmptyBackground.vue'
 import {
   listAiAudit,
   type AiAuditFilterOptions,
@@ -19,6 +20,7 @@ import {
 import AiAuditFilters from './AiAuditFilters.vue'
 import SettingPageHeader from '@/views/system/common/SettingPageHeader.vue'
 import AiAuditDiagnosticSearch from './AiAuditDiagnosticSearch.vue'
+import AiAuditResource from './AiAuditResource.vue'
 import AiAuditSummaryDrawer from './AiAuditSummaryDrawer.vue'
 import { useAuditLabels } from './auditLabels'
 
@@ -28,6 +30,7 @@ const {
   formatDuration,
   formatTokenUsage,
   modelLabel,
+  secondaryIdentifier,
   statusLabel,
   statusType,
   stageLabel,
@@ -70,6 +73,7 @@ const emptyOptions: AiAuditFilterOptions = {
   organizations: [],
   features: [],
   models: [],
+  modelIdentifiers: [],
   statuses: []
 }
 
@@ -79,6 +83,7 @@ const appliedFilters = shallowRef<AiAuditFilterValues>({})
 const showAdvanced = ref(false)
 const showLookup = ref(false)
 const advancedFields = [
+  'modelIdentifier',
   'actorName',
   'actorAccount',
   'resourceName',
@@ -281,8 +286,16 @@ onBeforeUnmount(() => request?.abort())
             :data="rows"
             row-key="executionId"
             height="100%"
-            :empty-text="loading ? tr('loading') : tr('empty')"
           >
+            <template #empty>
+              <span v-if="loading">{{ tr('loading') }}</span>
+              <empty-background
+                v-else
+                :description="t('data_set.relevant_content_found')"
+                img-type="no-results"
+                :image-size="125"
+              />
+            </template>
             <el-table-column
               prop="startedAt"
               :label="tr('called_at')"
@@ -310,12 +323,18 @@ onBeforeUnmount(() => request?.abort())
                 </div>
               </template>
             </el-table-column>
-            <el-table-column :label="tr('feature_resource')" min-width="158">
+            <el-table-column :label="tr('feature_resource')" min-width="240">
               <template #default="{ row }">
                 <div class="ai-records-item">
                   <span :title="featureLabel(row)">{{ featureLabel(row) }}</span>
+                  <AiAuditResource
+                    v-if="row.dataset || row.datasource"
+                    class="ai-records-secondary"
+                    :type="row.dataset ? 'dataset' : 'datasource'"
+                    :resource="row.dataset || row.datasource"
+                  />
                   <span
-                    v-if="row.resourceName || row.resourceId || row.resourceReference"
+                    v-else-if="row.resourceName || row.resourceId || row.resourceReference"
                     class="ai-records-secondary"
                     :title="row.resourceName ?? row.resourceId ?? row.resourceReference"
                   >
@@ -324,15 +343,23 @@ onBeforeUnmount(() => request?.abort())
                 </div>
               </template>
             </el-table-column>
-            <el-table-column prop="modelIdentifier" :label="tr('model')" min-width="142">
+            <el-table-column prop="modelName" :label="tr('model')" min-width="142">
               <template #default="{ row }">
                 <div class="ai-records-item">
-                  <span :title="modelLabel(row)">
-                    {{ modelLabel(row) }}
-                  </span>
-                  <span class="ai-records-secondary">
-                    {{ t('ai_records.list_tokens', { value: formatTokenUsage(row.tokenUsage) }) }}
-                  </span>
+                  <span v-if="row.status === 'REJECTED'">{{ tr('no_execution') }}</span>
+                  <template v-else>
+                    <span :title="modelLabel(row)">{{ modelLabel(row) }}</span>
+                    <span
+                      v-if="secondaryIdentifier(row)"
+                      class="ai-records-secondary"
+                      :title="row.modelIdentifier"
+                    >
+                      {{ row.modelIdentifier }}
+                    </span>
+                    <span class="ai-records-secondary">
+                      {{ t('ai_records.list_tokens', { value: formatTokenUsage(row.tokenUsage) }) }}
+                    </span>
+                  </template>
                 </div>
               </template>
             </el-table-column>
@@ -363,7 +390,10 @@ onBeforeUnmount(() => request?.abort())
                     </template>
                     {{ executionReason(row) }}
                   </span>
-                  <span v-if="row.durationMillis != null" class="ai-records-secondary">
+                  <span
+                    v-if="row.status !== 'REJECTED' && row.durationMillis != null"
+                    class="ai-records-secondary"
+                  >
                     {{ formatDuration(row) }}
                   </span>
                 </div>
@@ -385,6 +415,7 @@ onBeforeUnmount(() => request?.abort())
           </el-table>
         </div>
         <el-pagination
+          v-if="total > 0"
           class="ai-records-pagination"
           background
           :current-page="page"
@@ -492,7 +523,7 @@ onBeforeUnmount(() => request?.abort())
   margin-inline-start: 4px;
 }
 
-.ai-records-more[aria-expanded='false'] .ai-records-chevron {
+.ai-records-more[aria-expanded='true'] .ai-records-chevron {
   transform: rotate(180deg);
 }
 

@@ -1,5 +1,6 @@
 <template>
   <el-popover
+    v-if="props.weight >= 7"
     :visible="popoverVisible"
     title=""
     width="480"
@@ -11,7 +12,6 @@
     <template #reference>
       <el-button
         secondary
-        v-if="props.weight >= 7"
         :disabled="disabled"
         @click="openPopover"
         v-click-outside="clickOutPopover"

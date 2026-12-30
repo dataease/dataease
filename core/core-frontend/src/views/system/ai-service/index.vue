@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref, watch, type VNode } from 'vue'
-import { CaretBottom, Operation } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, ElScrollbar } from 'element-plus-secondary'
 import { Icon } from '@/components/icon-custom'
+import icon_admin_outlined from '@/assets/svg/icon_admin_outlined.svg'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_syncPlayRound_outlined from '@/assets/svg/icon_sync-play-round_outlined.svg'
 import icon_more_outlined from '@/assets/svg/icon_more_outlined.svg'
 import { useI18n } from '@/hooks/web/useI18n'
+import EmptyBackground from '@/components/empty-background/src/EmptyBackground.vue'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import ModelEditor from './ModelEditor.vue'
 import UsageSettings from './UsageSettings.vue'
@@ -94,9 +95,11 @@ const edit = (model?: AiModel) => {
   editing.value = model
   editor.value = true
 }
+const community = computed(() => settings.value?.organizationPolicyAvailable === false)
+const systemScope = () => tr(community.value ? 'system_scope_community' : 'system_scope')
 const affected = (impact: AiImpact) =>
   [
-    ...(impact.systemDefault ? [tr('default_model'), tr('system_scope')] : []),
+    ...(impact.systemDefault ? [tr('default_model'), systemScope()] : []),
     ...impact.organizations
   ].join('、')
 const confirm = async (
@@ -149,7 +152,9 @@ const changeSettings = async (next: AiSettings, mode: 'default' | 'enabled') => 
                     ]),
                 h(
                   'p',
-                  impact?.organizationCount
+                  community.value
+                    ? tr('default_impact_empty_community')
+                    : impact?.organizationCount
                     ? tr('default_impact', {
                         count: impact.organizationCount,
                         names: impact.organizations.join('、')
@@ -159,7 +164,13 @@ const changeSettings = async (next: AiSettings, mode: 'default' | 'enabled') => 
                 h(
                   'p',
                   { class: 'ai-default-hint' },
-                  tr(clearDefault ? 'no_fallback' : 'change_hint')
+                  tr(
+                    clearDefault
+                      ? 'no_fallback'
+                      : community.value
+                      ? 'change_hint_community'
+                      : 'change_hint'
+                  )
                 )
               ])
             : h('div', { class: 'ai-disable-content' }, [
@@ -227,7 +238,7 @@ const toggleModel = async (model: AiModel, enabled: boolean) => {
       const scopes = [
         ...(impact.systemDefault ? [tr('default_model')] : []),
         ...impact.organizations,
-        ...(impact.systemDefault ? [tr('system_scope')] : [])
+        ...(impact.systemDefault ? [systemScope()] : [])
       ]
       if (
         !(await confirm(
@@ -390,8 +401,7 @@ onMounted(load)
             clearable
             :placeholder="tr('search_model')"
             :aria-label="tr('search_model')"
-            @keyup.enter="query"
-            @clear="query"
+            @change="query"
           />
           <el-select
             class="ai-default-model-select"
@@ -405,7 +415,6 @@ onMounted(load)
                   tr('no_default_model')
               })
             "
-            :suffix-icon="CaretBottom"
             :fit-input-width="false"
             popper-class="ai-default-model-options"
             placement="bottom-end"
@@ -419,7 +428,9 @@ onMounted(load)
             @change="selectDefault"
           >
             <template #prefix
-              ><el-icon aria-hidden="true"><Operation /></el-icon
+              ><el-icon aria-hidden="true"
+                ><Icon name="icon_admin_outlined"
+                  ><icon_admin_outlined class="svg-icon" /></Icon></el-icon
             ></template>
             <template #label>{{ tr('default_model') }}</template>
             <el-option value="" :label="tr('no_default_model')" />
@@ -433,7 +444,14 @@ onMounted(load)
           </el-select>
         </div>
       </div>
-      <el-table :data="models" class="ai-model-table" :empty-text="tr('no_models')" height="100%">
+      <el-table :data="models" class="ai-model-table" height="100%">
+        <template #empty>
+          <empty-background
+            :description="search.trim() ? t('data_set.relevant_content_found') : tr('no_models')"
+            :img-type="search.trim() ? 'no-results' : 'no-data'"
+            :image-size="125"
+          />
+        </template>
         <el-table-column :label="tr('model_name')" min-width="200"
           ><template #default="{ row }"
             ><div class="ai-model-name">
@@ -453,13 +471,15 @@ onMounted(load)
         <el-table-column :label="tr('status')" min-width="125"
           ><template #default="{ row }"
             ><div class="ai-status">
-              <el-tooltip :disabled="row.validated" :content="tr('enable_test')"
+              <el-tooltip :disabled="row.validated" :content="tr('unverified_test_hint')"
                 ><el-switch
-                  :model-value="row.enabled"
+                  :model-value="row.validated && row.enabled"
                   :disabled="busy || !row.validated"
                   :aria-label="row.name"
                   @change="value => toggleModel(row, value)" /></el-tooltip
-              ><span>{{ tr(row.enabled ? 'enabled' : 'disabled') }}</span>
+              ><span>{{
+                tr(!row.validated ? 'unverified' : row.enabled ? 'enabled' : 'disabled')
+              }}</span>
             </div></template
           ></el-table-column
         >
@@ -545,6 +565,7 @@ onMounted(load)
         >
       </el-table>
       <el-pagination
+        v-if="total > 0"
         v-model:current-page="page"
         v-model:page-size="size"
         :page-sizes="[10, 20, 50]"

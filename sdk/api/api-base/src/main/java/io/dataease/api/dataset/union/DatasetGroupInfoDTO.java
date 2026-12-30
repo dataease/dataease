@@ -1,5 +1,6 @@
 package io.dataease.api.dataset.union;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.dataease.resource.move.ResourceMoveOptions;
 import io.dataease.api.chart.dto.DeSortField;
 import io.dataease.api.dataset.dto.DatasetNodeDTO;
@@ -32,6 +33,10 @@ public class DatasetGroupInfoDTO extends DatasetNodeDTO implements ResourceMoveO
 
     /** Optional target for the calculated-field editor's manual validation. */
     private Long previewFieldId;
+
+    /** Only supplied on first save of a dataset edited with an assistant. */
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    private String aiDatasetDraftId;
 
     private Boolean isCross;
 

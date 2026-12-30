@@ -36,6 +36,12 @@ public class DataVisualizationBaseRequest extends DataVisualizationVO implements
 
     private List<Long> activeViewIds;
 
+    /** Optional interaction edits staged in the editor. Saved atomically with the chart snapshot. */
+    private List<CanvasLinkageEdit> canvasLinkages;
+
+    public record CanvasLinkageEdit(Long sourceId, Long targetId, Boolean active, List<CanvasLinkageField> fields) { }
+    public record CanvasLinkageField(Long sourceField, Long targetField) { }
+
     // 查询来源 main-edit= 主工程编辑区 main=主工程 report=定时报告
     private String source;
 

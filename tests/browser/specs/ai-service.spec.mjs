@@ -249,8 +249,11 @@ test.beforeEach(async ({ page }) => {
       const items = state.orgs.filter((o) => o.name.includes(term))
       result = { items, total: items.length, available: true }
     } else if (path === '/ai/audit') {
-      const matches = (state.auditRows ?? [state.auditSummary]).filter(row =>
-        row.actorName.includes(params.actorName ?? '')
+      const matches = (state.auditRows ?? [state.auditSummary]).filter(
+        row =>
+          row.actorName.includes(params.actorName ?? '') &&
+          (!params.modelId || row.modelId === params.modelId) &&
+          (!params.modelIdentifier || row.modelIdentifier === params.modelIdentifier)
       )
       const pageNumber = Number(params.page)
       const pageSize = Number(params.pageSize)
@@ -263,7 +266,10 @@ test.beforeEach(async ({ page }) => {
         options: {
           organizations: [],
           features: [state.auditSummary.feature],
-          models: [{ id: auditSummary.modelId, label: auditSummary.modelIdentifier }],
+          models: state.auditModels ?? [
+            { id: auditSummary.modelId, label: auditSummary.modelIdentifier }
+          ],
+          modelIdentifiers: [state.auditSummary.modelIdentifier],
           statuses: [auditSummary.status]
         }
       }
@@ -419,6 +425,25 @@ test('未测试模型可以编辑，已验证模型改连接有失效提示且�
   ).toBe('')
 })
 
+test('已启用模型修改连接未测试保存后状态显示暂不可用且开关关闭', async ({ page }) => {
+  state.models[0] = makeModel('1001', '通用模型', {
+    systemDefault: true,
+    enabled: true,
+    validated: false,
+    lastTestStatus: 'UNTESTED',
+    lastTestTime: null
+  })
+  await page.reload()
+  const row = page.getByRole('row').filter({ hasText: '通用模型' }).first()
+  await expect(row).toContainText('暂不可用')
+  await expect(row).not.toContainText('已启用')
+  const statusSwitch = row.getByRole('switch')
+  await expect(statusSwitch).not.toBeChecked()
+  await expect(statusSwitch).toBeDisabled()
+  await row.locator('.ed-switch').hover()
+  await expect(page.getByRole('tooltip')).toContainText('当前配置尚未通过测试，暂不可用。请先测试模型。')
+})
+
 test('模型抽屉使用标准必填标记和密码输入，手动切换位于模型标识字段', async ({ page }) => {
   const dialog = await openNew(page)
   const field = dialog.locator('.ai-identifier-field')
@@ -471,6 +496,144 @@ test('AI 目录兼容旧入口并支持调用记录筛选', async ({ page }) => 
   expect(errors).toEqual([])
 })
 
+test('调用记录列表优先展示数据集，详情同时展示数据源并区分资源状态', async ({ page }) => {
+  const dataset = {
+    id: auditSummary.resourceId,
+    status: 'AVAILABLE',
+    path: '销售部 / ' + '多级目录 / '.repeat(20) + auditSummary.resourceName
+  }
+  const datasource = { id: '902', status: 'AVAILABLE', path: '生产 / 订单库' }
+  state.auditSummary = { ...auditSummary, dataset, datasource }
+  state.auditRows = [
+    state.auditSummary,
+    { ...auditSummary, executionId: 'source', datasource },
+    {
+      ...auditSummary,
+      executionId: 'new',
+      dataset: { id: null, path: null, status: 'UNSAVED' },
+      datasource
+    },
+    {
+      ...auditSummary,
+      executionId: 'deleted',
+      dataset: { id: '9007199254740993', path: null, status: 'DELETED' }
+    },
+    {
+      ...auditSummary,
+      executionId: 'forbidden',
+      datasource: { id: '903', path: null, status: 'FORBIDDEN' }
+    }
+  ]
+  await page.goto('/?view=ai-menu&access=records')
+  const rows = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  const datasetLabel = '数据集：' + dataset.path
+  const datasourceLabel = '数据源：' + datasource.path
+  await expect(rows.locator('.ai-audit-resource')).toHaveText([
+    datasetLabel,
+    datasourceLabel,
+    '新建数据集（未保存）',
+    '数据集：9007199254740993（已删除）',
+    '数据源：903（无访问权限）'
+  ])
+  const resource = rows.first().locator('.ai-audit-resource')
+  await expect(resource).toHaveAttribute('title', datasetLabel)
+  await expect(rows.last()).not.toContainText(auditSummary.resourceName)
+  await rows.first().getByRole('button', { name: '查看详情' }).click()
+  const drawer = page.getByRole('dialog', { name: '调用详情' })
+  const resources = drawer.locator('.ai-audit-resource')
+  await expect(resources).toHaveText([datasetLabel, datasourceLabel])
+  await expect(resources.first()).toHaveAttribute('title', datasetLabel)
+})
+
+test('调用记录按模型名称和标识搜索，按模型 ID 筛选并展示每步模型', async ({ page }) => {
+  state.auditSummary = { ...auditSummary, modelName: '通用模型' }
+  state.auditEntries = [{ ...auditEntry, modelName: '通用模型' }]
+  state.auditModels = [
+    { id: '1001', label: '通用模型', modelIdentifier: 'current-chat' },
+    { id: '1002', label: '财务内网模型', modelIdentifier: 'finance-chat' }
+  ]
+  await page.goto('/?view=ai-menu&access=records')
+  const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  await expect(row).toContainText('通用模型')
+  await expect(row).toContainText('general-chat')
+  const model = page.getByRole('combobox', { name: '模型', exact: true })
+  const options = page.getByRole('option')
+  await model.click()
+  await model.fill('财务')
+  await expect.poll(() => options.allInnerTexts()).toEqual(['财务内网模型\nfinance-chat'])
+  await model.fill('general-chat')
+  await expect(options).toHaveCount(0)
+  await model.fill('CURRENT')
+  await expect.poll(() => options.allInnerTexts()).toEqual(['通用模型\ncurrent-chat'])
+  await options.click()
+  const filters = page.locator('.ai-records-filters')
+  await expect(filters.getByText('通用模型', { exact: true })).toBeVisible()
+  await expect(filters).not.toContainText('current-chat')
+  await filters.getByRole('button', { name: '更多筛选' }).click()
+  const identifier = filters.getByRole('combobox', { name: '模型标识' })
+  await identifier.click()
+  await identifier.fill('general')
+  await page.getByRole('option', { name: 'general-chat', exact: true }).click()
+  await page.getByRole('button', { name: '查询', exact: true }).click()
+  await expect
+    .poll(() => requests.filter(r => r.path === '/ai/audit').at(-1).params)
+    .toMatchObject({ modelId: '1001', modelIdentifier: 'general-chat' })
+  await row.getByRole('button', { name: '查看详情', exact: true }).click()
+  const drawer = page.getByRole('dialog', { name: '调用详情' })
+  await expect(drawer.locator('.ai-audit-overview')).toContainText('通用模型 · general-chat')
+  await expect(drawer.locator('.ai-audit-evidence-context')).toContainText('通用模型 · general-chat')
+  await drawer.getByRole('tab', { name: '技术详情', exact: true }).click()
+  const fields = drawer.locator('.ai-audit-step-fields')
+  await expect(fields).toContainText('模型名称通用模型')
+  await expect(fields).toContainText('模型标识general-chat')
+})
+
+test('调用记录可切换未调用和已删除的模型，重置后恢复全部选项', async ({ page }) => {
+  state.auditModels = [
+    { id: '1003', label: '未调用模型', modelIdentifier: 'unused-chat' },
+    { id: '1004', label: 'same-chat', modelIdentifier: 'same-chat' },
+    { id: '1001', label: '未调用模型', modelIdentifier: 'general-chat', deleted: true },
+    { id: '1005', label: 'legacy-chat', deleted: true }
+  ]
+  await page.goto('/?view=ai-menu&access=records')
+  const row = page.getByRole('row').filter({ hasText: auditSummary.actorName })
+  const filters = page.locator('.ai-records-filters')
+  const model = filters.getByRole('combobox', { name: '模型', exact: true })
+  const query = filters.getByRole('button', { name: '查询', exact: true })
+  const options = page.getByRole('option')
+  const labels = [
+    '未调用模型unused-chat',
+    'same-chat',
+    '未调用模型（已删除）general-chat',
+    'legacy-chat（已删除）'
+  ]
+  await expect(row).toBeVisible()
+  await model.click()
+  await model.fill('unused')
+  await expect(options).toHaveText([labels[0]])
+  await options.click()
+  await query.click()
+  await expect(page.getByText('当前筛选条件下没有可查看的调用记录')).toBeVisible()
+  expect(requests.at(-1).params.modelId).toBe('1003')
+
+  await model.click()
+  await expect(options).toHaveText(labels)
+  await model.fill('general')
+  await expect(options).toHaveText([labels[2]])
+  await options.click()
+  await query.click()
+  await expect(row).toBeVisible()
+  await expect(filters.getByText('未调用模型（已删除）', { exact: true })).toBeVisible()
+  expect(requests.at(-1).params.modelId).toBe('1001')
+
+  await filters.getByRole('button', { name: '重置', exact: true }).click()
+  await expect(filters.getByText('全部模型', { exact: true })).toBeVisible()
+  await expect.poll(() => requests.at(-1).params.modelId).toBeUndefined()
+  await model.click()
+  await expect(options).toHaveText(labels)
+  expect(requests.every(r => r.path === '/ai/audit')).toBe(true)
+})
+
 test('调用记录重复查询刷新当前页，修改条件或重置后回到第一页', async ({ page }) => {
   state.auditRows = Array.from({ length: 21 }, (_, index) => ({
     ...auditSummary,
@@ -519,6 +682,7 @@ test('仅有调用记录菜单时旧入口支持编号回查和查看证据，�
     .locator('.ai-records-filters')
     .getByRole('button', { name: '按编号查找', exact: true })
     .click()
+  await expect(lookupNumber).toHaveAttribute('placeholder', '输入执行编号或请求编号')
   const unknownNumber = '00000000000000000000000000000000'
   await lookupNumber.fill(unknownNumber)
   await lookupNumber.press('Enter')
@@ -1922,6 +2086,32 @@ test('社区能力隐藏整块组织配置，不请求组织接口，保留两�
   await expect(page.getByRole('button', { name: '数据使用范围', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '调用限制', exact: true })).toBeVisible()
   expect(requests.filter((r) => r.path.startsWith('/ai/org-policies'))).toHaveLength(0)
+})
+
+test('社区版默认模型变更与停用确认不显示组织相关文案', async ({ page }) => {
+  state.settings.organizationPolicyAvailable = false
+  await page.reload()
+  const trigger = page.locator('.ai-default-model-select')
+  await trigger.click()
+  await page.getByRole('option', { name: '财务内网模型', exact: true }).click()
+  const dialog = page.locator('.ai-model-default-confirm')
+  await expect(dialog).toContainText('变更系统默认模型？')
+  await expect(dialog).toContainText('影响范围：后续调用与系统任务。')
+  await expect(dialog).toContainText('仅影响后续调用。')
+  await expect(dialog).not.toContainText('组织')
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await trigger.click()
+  await page.getByRole('option', { name: '不设置默认模型', exact: true }).click()
+  await expect(dialog).toContainText('影响范围：后续调用与系统任务。')
+  await expect(dialog).toContainText('不会自动换用其他模型。')
+  await expect(dialog).not.toContainText('组织')
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  const first = page.getByRole('row').filter({ hasText: '通用模型' })
+  await first.locator('.ed-switch').click()
+  const disableDialog = page.locator('.ai-model-disable-confirm')
+  await expect(disableDialog.getByRole('listitem').last()).toHaveText('后续调用与系统任务')
+  await expect(disableDialog).not.toContainText('组织')
+  await disableDialog.getByRole('button', { name: '取消', exact: true }).click()
 })
 
 test('社区历史组织引用不显示为当前使用范围，删除仍明确阻止', async ({ page }) => {

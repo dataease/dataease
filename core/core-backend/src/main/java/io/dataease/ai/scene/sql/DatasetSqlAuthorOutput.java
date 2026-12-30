@@ -32,8 +32,8 @@ final class DatasetSqlAuthorOutput {
     private static final Set<String> TABLE_TOOLS = Set.of("search_physical_tables", "get_table_fields", "get_named_table_fields", "read_relations");
     private static final String TABLE_OUTSIDE_TASK = "table_outside_task";
     private static final Set<String> REJECTION_REASONS = Set.of(
-            "read_query", "parse", "native_syntax", "unsupported_shape", "identifier", "namespace", "table_unchecked", "column_unchecked",
-            "ambiguous", "wildcard_scope");
+            "read_query", "parse", "native_syntax", "preview_failed", "unsupported_shape", "identifier", "namespace", "table_unchecked", "column_unchecked",
+            "ambiguous", "wildcard_scope", "parameters_invalid");
 
     private DatasetSqlAuthorOutput() { }
 
@@ -70,12 +70,19 @@ final class DatasetSqlAuthorOutput {
                 && TABLE_OUTSIDE_TASK.equals(data.path("code").asText());
     }
 
+    private static boolean namespaceCheckFailed(JsonNode data) {
+        return "namespace".equals(data.path("code").asText())
+                && DatasetSqlValidation.NAMESPACE_FAILURES.contains(data.path("reason").asText());
+    }
+
     static String invalidToolResultCode(String name, String result, String defaultCode) {
         var data = read(result);
         if (tableOutsideTask(name, data)) return TABLE_OUTSIDE_TASK;
         if (!"propose_sql".equals(name)) return defaultCode;
+        if (namespaceCheckFailed(data)) return "tool_execution_failed";
         return switch (data.path("code").asText()) {
             case "read_query" -> "sql_read_query_required";
+            case "preview_failed" -> "tool_execution_failed";
             case "table_unchecked", "column_unchecked", "ambiguous" -> "sql_references_unverified";
             case "unsupported_shape" -> "sql_unsupported_shape";
             default -> "sql_validation_failed";
@@ -83,13 +90,17 @@ final class DatasetSqlAuthorOutput {
     }
 
     private static void proposal(JsonNode data, Map<String, Object> visible, Locale locale) {
-        switch (data.path("status").asText()) {
-            case "NOT_RUN" -> {
-                if (data.path("referencesVerified").asBoolean(false)) {
-                    visible.put("status", "NOT_RUN");
-                    visible.put("referencesVerified", true);
-                }
+        String status = data.path("status").asText();
+        if ("NOT_RUN".equals(status) || DatasetSqlValidation.OUTCOMES.contains(status)) {
+            if (data.path("referencesVerified").asBoolean(false)) {
+                visible.put("status", status);
+                visible.put("referencesVerified", true);
+                String reason = DatasetSqlValidation.previewReason(data);
+                if (reason != null) visible.put("reason", reason);
             }
+            return;
+        }
+        switch (status) {
             case "UNSUPPORTED_DIALECT" -> {
                 visible.put("status", "UNSUPPORTED_DIALECT");
                 visible.put("message", text(locale, "sql_author_dialect_unsupported"));
@@ -99,7 +110,15 @@ final class DatasetSqlAuthorOutput {
                 String code = data.path("code").asText();
                 boolean known = REJECTION_REASONS.contains(code);
                 if (known) visible.put("code", code);
-                visible.put("message", text(locale, known ? "sql_author_rejected_" + code : "sql_author_rejected"));
+                if ("preview_failed".equals(code)) {
+                    visible.put("message", text(locale, "tool_execution_failed"));
+                } else if (namespaceCheckFailed(data)) {
+                    String reason = data.path("reason").asText();
+                    visible.put("reason", reason);
+                    visible.put("message", text(locale, "sql_author_namespace_" + reason.toLowerCase(Locale.ROOT)));
+                } else {
+                    visible.put("message", text(locale, known ? "sql_author_rejected_" + code : "sql_author_rejected"));
+                }
             }
             default -> { }
         }
@@ -123,7 +142,7 @@ final class DatasetSqlAuthorOutput {
         var evidence = data.path("evidence");
         choice(evidence, visible, "coverage", Set.of("COMPLETE", "PARTIAL"));
         String outcome = evidence.path("status").asText();
-        if (HISTORICAL_OUTCOMES.contains(outcome)) visible.put("outcome", outcome);
+        if (HISTORICAL_OUTCOMES.contains(outcome) || DatasetSqlValidation.OUTCOMES.contains(outcome)) visible.put("outcome", outcome);
         number(evidence, visible, "fieldCount");
         fields(evidence, visible);
         var names = new ArrayList<String>();

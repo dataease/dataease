@@ -147,6 +147,40 @@ test('MFA grants only password change; save returns to login without a token', a
   expect(await page.evaluate(() => window.loginEvents.tokens)).toEqual([])
   expect(await page.evaluate(() => window.loginEvents.routes)).toEqual([])
 })
+for (const length of [20, 21, 35]) {
+  test(`self-service password accepts all ${length} characters`, async ({ page }) => {
+    const saves = []
+    await page.route('**/login/selfModifyPwd/save', async (route) => {
+      saves.push(route.request().postDataJSON())
+      await route.fulfill({ json: { code: 0 } })
+    })
+    await verifyIdentity(page)
+    const password = 'Aa1!' + 'x'.repeat(length - 4)
+    const newPwd = page.getByPlaceholder('请输入新密码', { exact: true })
+    const confirmPwd = page.getByPlaceholder('请输入确认密码', { exact: true })
+    await newPwd.pressSequentially(password)
+    await confirmPwd.pressSequentially(password)
+    await expect(newPwd).toHaveValue(password)
+    await expect(confirmPwd).toHaveValue(password)
+    await page.getByRole('button', { name: '保存新密码', exact: true }).click()
+    await expect(page.getByPlaceholder('账号/邮箱')).toBeVisible()
+    expect(saves).toEqual([
+      { credential: 'synthetic-reset-grant', newPwd: password, confirmPwd: password },
+    ])
+  })
+}
+
+test('self-service password inputs stop at 35 characters', async ({ page }) => {
+  await verifyIdentity(page)
+  const password = 'Aa1!' + 'x'.repeat(32)
+  for (const placeholder of ['请输入新密码', '请输入确认密码']) {
+    const input = page.getByPlaceholder(placeholder, { exact: true })
+    await expect(input).toHaveAttribute('maxlength', '35')
+    await input.pressSequentially(password)
+    await expect(input).toHaveValue(password.slice(0, 35))
+  }
+})
+
 test('confirmation mismatch cannot save; closing revokes the grant', async ({
   page,
 }) => {

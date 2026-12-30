@@ -335,7 +335,7 @@ defineExpose({
         <empty-background
           v-if="dataInitState"
           :description="t('visualization.preview_select_tips')"
-          img-type="select"
+          img-type="select-left-dashboard"
         />
       </template>
       <template v-else-if="mounted">

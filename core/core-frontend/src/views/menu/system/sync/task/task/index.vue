@@ -727,6 +727,7 @@ const copyInfo = async val => {
           <el-button
             @click="drawerMainOpen"
             :plain="!!state.conditions.length"
+            :secondary="!state.conditions.length"
             :class="{ 'filter-condition-button': state.conditions.length }"
           >
             <template #icon>
@@ -1060,7 +1061,7 @@ const copyInfo = async val => {
     </template>
     <template #footer>
       <span class="dialog-footer">
-        <el-button @click="taskIdDialogVisible = false">{{ t('commons.close') }}</el-button>
+        <el-button secondary @click="taskIdDialogVisible = false">{{ t('commons.close') }}</el-button>
       </span>
     </template>
   </el-dialog>

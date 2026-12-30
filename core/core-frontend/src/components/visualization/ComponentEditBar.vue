@@ -265,7 +265,8 @@ import { useEmitt } from '@/hooks/web/useEmitt'
 import { copyStoreWithOut } from '@/store/modules/data-visualization/copy'
 import { exportExcelDownload } from '@/views/chart/components/js/util'
 import FieldsList from '@/custom-component/rich-text/FieldsList.vue'
-import { RefreshLeft, ArrowRight, Sort } from '@element-plus/icons-vue'
+import icon_loading_outlined from '@/assets/svg/icon_loading_outlined.svg'
+import { ArrowRight, Sort } from '@element-plus/icons-vue'
 import { ElMessage, ElTooltip, ElButton } from 'element-plus-secondary'
 import CustomTabsSort from '@/custom-component/de-tabs/CustomTabsSort.vue'
 import { exportPivotExcel } from '@/views/chart/components/js/panel/common/common_table'
@@ -477,7 +478,7 @@ const openMessageLoading = cb => {
     ElMessage({
       message: '后台导出中',
       iconClass,
-      icon: h(RefreshLeft),
+      icon: h(icon_loading_outlined),
       showClose: true,
       customClass
     })
@@ -501,7 +502,7 @@ const openMessageLoading = cb => {
       '查看进度，进行下载'
     ]),
     iconClass,
-    icon: h(RefreshLeft),
+    icon: h(icon_loading_outlined),
     showClose: true,
     customClass
   })

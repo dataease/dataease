@@ -34,7 +34,12 @@
   </div>
 </template>
 <script setup lang="ts">
-import { prepareOauth2Login, exchangeOauth2Token, oauth2CodeKey } from '@/utils/oauth2Login'
+import {
+  cancelOauth2Login,
+  prepareOauth2Login,
+  exchangeOauth2Token,
+  oauth2CodeKey
+} from '@/utils/oauth2Login'
 import { ref, onMounted } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import logo_ldap from "@/assets/svg/logo_ldap.svg"
@@ -44,11 +49,13 @@ import btn_oidc from '@/assets/svg/btn_oidc.svg'
 import logo_oauth from "@/assets/svg/logo_oauth.svg";
 import { Icon } from '@/components/icon-custom'
 import { LoginCategory } from './PlatformClient'
+import { isCancel } from 'axios'
 import request from '@/config/axios'
+import { epoch } from '@/config/axios/session'
 import { useCache } from '@/hooks/web/useCache'
 import { getQueryString } from '@/utils/utils'
 import { useUserStoreWithOut } from '@/store/modules/user'
-import { platformLoginApi } from '@/api/login'
+import { type Oauth2Exchange, platformLoginApi } from '@/api/login'
 import { showConfirmDialog } from 'vant'
 
 const userStore = useUserStoreWithOut()
@@ -94,15 +101,17 @@ const redirect2Auth = (url, type) => {
     message: t('login.redirect_2_auth', [tipsMapping[type], residual]),
     className: 'de2-custom-dialog',
     confirmButtonText: '立即跳转',
-    beforeClose: (action) => new Promise((resolve) => {
-      timer && clearInterval(timer)
-      if (action !== 'confirm') {
+    beforeClose: action =>
+      new Promise(resolve => {
+        timer && clearInterval(timer)
+        if (action !== 'confirm') {
+          if (type === 'oauth2') cancelOauth2Login(new URL(url).searchParams.get('state') || '')
+          resolve(true)
+          return
+        }
+        window.open(url, '_self')
         resolve(true)
-        return
-      }
-      window.open(url, '_self')
-      resolve(true);
-    }) 
+      })
   })
   timer = setInterval(() => {
     residual--
@@ -118,70 +127,97 @@ const redirect2Auth = (url, type) => {
   }, 1000)
 }
 const toOauth2LoginPage = () => {
-  prepareOauth2Login().then(url => redirect2Auth(url, 'oauth2'))
+  prepareOauth2Login()
+    .then(url => redirect2Auth(url, 'oauth2'))
+    .catch(() => execute('default'))
 }
 const queryCategoryStatus = () => {
   const url = `/setting/authentication/status`
   return request.get({ url })
 }
-const init = (cb) => {
-  queryCategoryStatus().then(res => {
-    if (res['data']) {
-      const list: any[] = res['data'] as any[]
-      list.forEach(item => {
-        loginCategory.value[item.name] = item.enable
-        if (item.enable) {
-          anyEnable.value = true
-        }
-      })
-    }
-    if (res?.code === 0) {
-      wsCache.delete('oidc-error')
-      cb && cb()
-    } else if (!wsCache.get('oidc-error')) {
-      wsCache.set('oidc-error', 1)
-      window.location.reload()
-    }
-  }).catch(() => {
-    if (!wsCache.get('oidc-error')) {
-      wsCache.set('oidc-error', 1)
-      window.location.reload()
-    }
+const showLoginForm = () => {
+  document.querySelectorAll<HTMLElement>('.platform-login-mask').forEach(mask => {
+    mask.style.display = 'none'
   })
+}
+const init = cb => {
+  const source = epoch()
+  queryCategoryStatus()
+    .then(res => {
+      if (source !== epoch()) return showLoginForm()
+      if (res['data']) {
+        const list: any[] = res['data'] as any[]
+        list.forEach(item => {
+          loginCategory.value[item.name] = item.enable
+          if (item.enable) {
+            anyEnable.value = true
+          }
+        })
+      }
+      if (res?.code === 0) {
+        wsCache.delete('oidc-error')
+        cb && cb()
+      } else if (!wsCache.get('oidc-error')) {
+        wsCache.set('oidc-error', 1)
+        window.location.reload()
+      }
+    })
+    .catch(error => {
+      if (source !== epoch() || isCancel(error)) return showLoginForm()
+      if (!wsCache.get('oidc-error')) {
+        wsCache.set('oidc-error', 1)
+        window.location.reload()
+      }
+    })
 }
 const callBackType = () => {
   return getQueryString('state')
 }
-const oauth2Token = (cb) => {
+const oauth2Token = () => {
+  const source = epoch()
   const state = getQueryString('state') || ''
   const code = getQueryString(oauth2CodeKey(state))
-  exchangeOauth2Token(code, state).then(res => {
-    userStore.setToken(res.data.token)
-    cb && cb()
-  }).catch(() => {
-    setTimeout(() => {
-      window.location.href = window.location.origin + window.location.pathname + window.location.hash
-    }, 2000)
-  })
-  
+  exchangeOauth2Token(code, state)
+    .then(exchange => {
+      if (source !== epoch()) return showLoginForm()
+      platformLogin(9, exchange)
+    })
+    .catch(error => {
+      if (source !== epoch() || isCancel(error)) return showLoginForm()
+      retryOauth2Login()
+    })
 }
 
-const platformLogin = origin => {  
-  platformLoginApi(origin, userStore.getToken).then(res => {
-    const mfa = res.data?.mfa
-    if (mfa?.enabled) {
-      mfa['origin'] = origin
-      emits('toMfa', mfa)
-      return
-    }
-    const token = res.data.token
-    userStore.setToken(token)
-    userStore.setExp(res.data.exp)
-    userStore.setTime(Date.now())
-    emits('toMain')
-  }).catch(() => {
-    userStore.setToken('')
-  })
+const retryOauth2Login = () => {
+  const source = epoch()
+  setTimeout(() => {
+    if (source !== epoch()) return showLoginForm()
+    window.location.href = window.location.origin + window.location.pathname + window.location.hash
+  }, 2000)
+}
+
+const platformLogin = (origin: number, exchange?: Oauth2Exchange) => {
+  const source = epoch()
+  platformLoginApi(origin, userStore.getToken, exchange)
+    .then(res => {
+      if (source !== epoch()) return showLoginForm()
+      const mfa = res.data?.mfa
+      if (mfa?.enabled) {
+        mfa['origin'] = origin
+        emits('toMfa', mfa)
+        return
+      }
+      const token = res.data.token
+      userStore.setToken(token)
+      userStore.setExp(res.data.exp)
+      userStore.setTime(Date.now())
+      emits('toMain')
+    })
+    .catch(error => {
+      if (source !== epoch() || isCancel(error)) return showLoginForm()
+      if (origin === 9) return retryOauth2Login()
+      userStore.setToken('')
+    })
 }
 onMounted(() => {
   wsCache.delete('de-platform-client')
@@ -192,14 +228,9 @@ onMounted(() => {
     } else if (window.location.pathname.includes('/oidcbi/')) {
       platformLogin(2)
     } else if (state?.includes('oauth2')) {
-      oauth2Token(() => {
-        platformLogin(9)
-      })
+      oauth2Token()
     } else {
-      const domArray = document.getElementsByClassName('platform-login-mask')
-      for (let index = 0; index < domArray.length; index++) {
-        domArray[index].style.display = 'none'
-      }
+      showLoginForm()
     }
   })
 })

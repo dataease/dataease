@@ -488,6 +488,7 @@ const fullScreenPreview = () => {
           />
         </el-tooltip>
         <div v-show="editMode === 'edit'" class="divider"></div>
+        <slot v-if="editMode === 'edit'" name="authoring" />
         <el-button
           v-if="editMode === 'preview'"
           :icon="EditPen"
@@ -651,6 +652,7 @@ const fullScreenPreview = () => {
     }
 
     .opt-area {
+      position: relative;
       width: 300px;
       text-align: left;
       color: #a6a6a6;
@@ -673,6 +675,16 @@ const fullScreenPreview = () => {
     display: flex;
     align-items: center;
     justify-content: right;
+  }
+
+  // Let the resource name shrink before the assistant and save controls scroll out of view.
+  &:has(.editor-assistant-button) .left-area {
+    min-width: 120px;
+
+    .name-area,
+    .opt-area {
+      width: 100%;
+    }
   }
 
   .custom-el-icon {

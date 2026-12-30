@@ -56,6 +56,13 @@ export const routes: AppRouteRecordRaw[] = [
     component: () => import('@/views/dashboard/index.vue')
   },
   {
+    path: '/ai-authoring-preview',
+    name: 'ai-authoring-preview',
+    hidden: true,
+    meta: {},
+    component: () => import('@/views/visualization/ai/NativePreviewScene.vue')
+  },
+  {
     path: '/dashboardPreview',
     name: 'dashboardPreview',
     hidden: true,
@@ -161,22 +168,6 @@ export const routes: AppRouteRecordRaw[] = [
     hidden: true,
     meta: {},
     component: () => import('@/views/template/indexInject.vue')
-  },
-  {
-    path: '/sqlbot',
-    name: 'sqlbot',
-    hidden: true,
-    meta: {},
-    component: () => import('@/layout/index.vue'),
-    children: [
-      {
-        path: 'index',
-        name: 'sqlbotIndex',
-        hidden: true,
-        component: () => import('@/views/sqlbot/index.vue'),
-        meta: { hidden: true }
-      }
-    ]
   }
 ]
 

@@ -52,9 +52,11 @@ final class AiAuditEvidence {
                        e.finishedAt as finishedAt, e.status as status, e.errorCode as errorCode, e.incomplete as incomplete,
                        e.captureTruncated as captureTruncated, e.validationFailed as validationFailed,
                        e.modelId as modelId, e.modelRevision as modelRevision, e.credentialRevision as credentialRevision,
-                       e.settingRevision as settingRevision, e.modelIdentifier as modelIdentifier, e.usageJson as usageJson
+                       e.settingRevision as settingRevision, e.modelIdentifier as modelIdentifier, m.name as modelName,
+                       e.usageJson as usageJson
                 from CoreAiAuditEntry e
                 left join CoreAiAuditEntry p on p.id=e.previousEntryId and p.executionId=e.executionId
+                left join CoreAiModel m on m.id=e.modelId and m.deletedAt is null
                 where e.executionId=:execution order by e.sequence, e.id
                 """, Tuple.class).setParameter("execution", execution.getId()).setFirstResult((int) offset)
                 .setMaxResults(pageSize).getResultList().stream().map(this::metadata).toList();
@@ -77,7 +79,8 @@ final class AiAuditEvidence {
                 start, end, duration(start, end), row.get("status", String.class), row.get("errorCode", String.class),
                 row.get("incomplete", Boolean.class), row.get("captureTruncated", Boolean.class), row.get("validationFailed", Boolean.class),
                 row.get("modelId", Long.class), row.get("modelRevision", Long.class), row.get("credentialRevision", Long.class),
-                row.get("settingRevision", Long.class), row.get("modelIdentifier", String.class), usage);
+                row.get("settingRevision", Long.class), row.get("modelIdentifier", String.class), usage,
+                row.get("modelName", String.class));
     }
 
     EntryEvidence evidence(String executionId, long entryId) {

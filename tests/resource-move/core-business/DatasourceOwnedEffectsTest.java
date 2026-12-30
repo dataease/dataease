@@ -1,13 +1,20 @@
+import io.dataease.dao.auto.entity.CoreDatasource;
 import io.dataease.datasource.dao.auto.entity.CoreDatasourceTask;
 import io.dataease.datasource.dao.auto.entity.CoreDeEngine;
+import io.dataease.datasource.manage.DatasourceInvokeManage;
+import io.dataease.datasource.manage.DatasourceSaveOrchestrator;
 import io.dataease.datasource.manage.DatasourceSyncManage;
 import io.dataease.datasource.manage.EngineConfigManage;
 import io.dataease.datasource.provider.H2EngineProvider;
 import io.dataease.datasource.provider.ProviderUtil;
+import io.dataease.datasource.server.DatasourceTaskServer;
+import io.dataease.datasource.strategy.ApiWriteStrategy;
 import io.dataease.datasource.strategy.DatasourceCreateReceipt;
 import io.dataease.extensions.datasource.dto.ConnectionObj;
 import io.dataease.extensions.datasource.dto.DatasourceDTO;
+import io.dataease.extensions.datasource.dto.DatasourceRequest;
 import io.dataease.extensions.datasource.dto.TableField;
+import io.dataease.extensions.datasource.dto.TaskDTO;
 import io.dataease.extensions.datasource.factory.ProviderFactory;
 import io.dataease.extensions.datasource.provider.Provider;
 import io.dataease.job.schedule.ScheduleManager;
@@ -185,20 +192,67 @@ class DatasourceOwnedEffectsTest {
         try {
             var manager = new ScheduleManager(); ReflectionTestUtils.setField(manager, "scheduler", scheduler);
             var sync = new DatasourceSyncManage(); ReflectionTestUtils.setField(sync, "scheduleManager", manager);
-            var task = new CoreDatasourceTask(); task.setId(18L); task.setDsId(7L);
-            task.setSyncRate("RIGHTNOW"); task.setStartTime(System.currentTimeMillis());
-            var existing = new DatasourceCreateReceipt();
-            sync.addScheduleForCreate(task, existing);
-            var current = new DatasourceCreateReceipt();
-            try { sync.addScheduleForCreate(task, current); throw new AssertionError(); }
-            catch (io.dataease.exception.DEException expected) { }
-            current.rollback();
+            var tasks = mock(DatasourceTaskServer.class);
+            ReflectionTestUtils.setField(sync, "datasourceTaskServer", tasks);
+            // Reuse a task ID to exercise collisions in the real Quartz store.
+            doAnswer(call -> {
+                call.getArgument(0, CoreDatasourceTask.class).setId(18L);
+                return null;
+            }).when(tasks).insertForCreate(any());
+            var api = mock(DatasourceInvokeManage.class);
+            when(api.invokeMethod(eq("API"), eq("getApiTables"), eq(DatasourceRequest.class), any()))
+                    .thenReturn(List.of());
+            var strategy = new ApiWriteStrategy();
+            ReflectionTestUtils.setField(strategy, "datasourceInvokeManage", api);
+            ReflectionTestUtils.setField(strategy, "datasourceSyncManage", sync);
+            ReflectionTestUtils.setField(strategy, "datasourceTaskServer", tasks);
+            ReflectionTestUtils.setField(strategy, "orchestrator", mock(DatasourceSaveOrchestrator.class));
+            var source = new CoreDatasource();
+            source.setId(7L); source.setType("API"); source.setName("schedule-test");
+            var dto = new DatasourceDTO();
+            dto.setId(source.getId()); dto.setType(source.getType());
+            var schedule = new TaskDTO();
+            schedule.setSyncRate("RIGHTNOW");
+            dto.setSyncSetting(schedule);
             var job = new JobKey("18", "7");
+            var trigger = new org.quartz.TriggerKey("18", "7");
+
+            // Creation registers the Quartz job only after the metadata commit.
+            var abandoned = new DatasourceCreateReceipt();
+            strategy.executeCreate(dto, source, 1L, abandoned);
+            check(!scheduler.checkExists(job) && !scheduler.checkExists(trigger));
+            abandoned.rollback();
+            check(!scheduler.checkExists(job) && !scheduler.checkExists(trigger));
+
+            var owner = new DatasourceCreateReceipt();
+            strategy.executeCreate(dto, source, 2L, owner);
+            check(!scheduler.checkExists(job) && !scheduler.checkExists(trigger));
+            owner.commit();
+            var original = scheduler.getTrigger(trigger);
+            check(original != null && original.getJobKey().equals(job));
+            verify(tasks).markScheduleRegistered(18L);
+
+            var collision = new DatasourceCreateReceipt();
+            strategy.executeCreate(dto, source, 3L, collision);
+            collision.commit();
+            verify(tasks).markScheduleFailed(eq(18L), anyString());
+            collision.rollback();
             check(scheduler.checkExists(job));
-            task.setSyncRate("CRON"); task.setEndTime(1L);
-            sync.addScheduleForCreate(task, current);
-            current.rollback(); check(scheduler.checkExists(job));
-            existing.rollback(); check(!scheduler.checkExists(job));
+            check(original.getStartTime().equals(scheduler.getTrigger(trigger).getStartTime()));
+
+            // A valid but expired window creates no cron trigger and owns no cleanup.
+            schedule.setSyncRate("CRON"); schedule.setStartTime(1L); schedule.setEndTime(2L);
+            var expired = new DatasourceCreateReceipt();
+            strategy.executeCreate(dto, source, 4L, expired);
+            expired.commit();
+            verify(tasks, times(2)).markScheduleRegistered(18L);
+            expired.rollback();
+            check(scheduler.getTrigger(trigger) instanceof org.quartz.SimpleTrigger);
+            check(original.getStartTime().equals(scheduler.getTrigger(trigger).getStartTime()));
+
+            var task = new CoreDatasourceTask(); task.setId(18L); task.setDsId(source.getId());
+            sync.deleteSchedule(task);
+            check(!scheduler.checkExists(job) && !scheduler.checkExists(trigger));
         } finally {
             scheduler.shutdown();
         }

@@ -1,4 +1,5 @@
 package io.dataease.datasource.server;
+import io.dataease.extensions.datasource.plugin.PooledDatasourceProvider;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.utils.*;
 
@@ -12,6 +13,9 @@ import io.dataease.datasource.provider.CalciteProvider;
 import io.dataease.datasource.security.JdbcConfigurationSupport;
 import io.dataease.datasource.type.*;
 import io.dataease.extensions.datasource.dto.DatasourceDTO;
+import io.dataease.extensions.datasource.dto.DatasourceRequest;
+import io.dataease.extensions.datasource.factory.ProviderFactory;
+import io.dataease.extensions.datasource.provider.Provider;
 import io.dataease.extensions.datasource.vo.Configuration;
 import jakarta.annotation.Resource;
 import org.apache.commons.lang3.StringUtils;
@@ -77,7 +81,12 @@ public class EngineServer implements EngineApi {
                 return;
             }
             try {
-                calciteProvider.update(datasourceDTO);
+                Provider provider = ProviderFactory.getProvider(datasourceDTO.getType());
+                if (provider instanceof PooledDatasourceProvider pooled) {
+                    pooled.rebuildPool(datasourceDTO);
+                }else {
+                    calciteProvider.update(datasourceDTO);
+                }
                 CoreDeEngine current = coreDeEngineRepository.findById(coreDeEngine.getId()).orElse(null);
                 if (current != null && java.util.Objects.equals(current.getUpdateTime(), revision)) {
                     current.setStatus("success");
@@ -96,6 +105,17 @@ public class EngineServer implements EngineApi {
                 }
             }
         });
+    }
+
+    @Override
+    public List<String> getSchema(DatasourceDTO datasourceDTO) throws Exception {
+        if (StringUtils.isNotEmpty(datasourceDTO.getConfiguration())) {
+            datasourceDTO.setConfiguration(restoreConfiguration(datasourceDTO));
+        }
+        DatasourceRequest request = new DatasourceRequest();
+        request.setDatasource(datasourceDTO);
+        Provider provider = ProviderFactory.getProvider(datasourceDTO.getType());
+        return provider.getSchema(request);
     }
 
     @Override

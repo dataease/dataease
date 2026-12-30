@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import field_text from '@/assets/svg/field_text.svg'
 import field_time from '@/assets/svg/field_time.svg'
 import field_value from '@/assets/svg/field_value.svg'
@@ -912,6 +913,7 @@ onBeforeUnmount(() => {
     <el-empty
       v-if="!selectedRoleId"
       class="added-user-list role-height"
+      :image="emptyStateIcons['select-left-resource']"
       :description="t('system.on_the_left_p')"
     />
   </SettingSplitLayout>

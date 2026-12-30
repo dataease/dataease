@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_delete_trash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
 import icon_refresh_outlined from '@/assets/svg/icon_refresh_outlined.svg'
@@ -169,11 +170,14 @@ const completedCount = computed(
         field.valueReferences?.length
     ).length
 )
-const refreshSemantics = async () => {
+// Returning to a running task can start a refresh before the initial list request settles.
+let listRequest = 0
+const refreshSemantics = async (request: number) => {
   const [{ data }, { data: relations }] = await Promise.all([
     getDatasourceSemantics(props.datasourceId),
     listDatasourceRelations(props.datasourceId)
   ])
+  if (request !== listRequest) return
   const counts = new Map<string, number>()
   for (const relation of relations) {
     for (const table of new Set([relation.leftTable, relation.rightTable])) {
@@ -186,14 +190,15 @@ const refreshSemantics = async () => {
 }
 
 const load = async () => {
+  const request = ++listRequest
   loading.value = true
   loadFailed.value = false
   try {
-    await refreshSemantics()
+    await refreshSemantics(request)
   } catch {
-    loadFailed.value = true
+    if (request === listRequest) loadFailed.value = true
   } finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 
@@ -386,7 +391,11 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
 
 <template>
   <section v-loading="loading" class="metadata-panel metadata-semantic-panel">
-    <el-empty v-if="loadFailed" :description="tr('loadFailed')">
+    <el-empty
+      v-if="loadFailed"
+      :image="emptyStateIcons['load-failed']"
+      :description="tr('loadFailed')"
+    >
       <el-button @click="load">{{ tr('retry') }}</el-button>
     </el-empty>
     <template v-else>
@@ -631,7 +640,12 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
           </div>
         </div>
         <div v-loading="detailLoading" class="metadata-virtual-list">
-          <el-empty v-if="detailFailed" :description="tr('loadFailed')" :image-size="64">
+          <el-empty
+            v-if="detailFailed"
+            :image="emptyStateIcons['load-failed']"
+            :description="tr('loadFailed')"
+            :image-size="64"
+          >
             <el-button @click="loadDetail">{{ tr('retry') }}</el-button>
           </el-empty>
           <el-auto-resizer v-else-if="detail">
@@ -768,7 +782,11 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
                   </template>
                 </template>
                 <template #empty>
-                  <el-empty :description="tr('noFields')" :image-size="64" />
+                  <el-empty
+                    :image="emptyStateIcons['no-data']"
+                    :description="tr('noFields')"
+                    :image-size="64"
+                  />
                 </template>
               </el-table-v2>
             </template>
@@ -879,6 +897,7 @@ const fieldLabel = (field: TableSemanticDetails['fields'][number]) =>
         </div>
         <el-empty
           v-else
+          :image="emptyStateIcons[membershipOptions.length ? 'no-results' : 'no-data']"
           :image-size="72"
           :description="
             tr(membershipOptions.length ? 'noMatchingPhysicalTables' : 'noPhysicalTables')

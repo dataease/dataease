@@ -4,6 +4,10 @@ const PREFIX = 'de-platform-login:'
 const HEADER = 'X-DE-Platform-Nonce'
 const TTL = 6 * 60 * 1000
 
+// These requests carry their own transaction, never a cached login session.
+export const isOauth2LoginRequest = (url?: string) =>
+  url === '/oauth2/auth' || url === '/oauth2/token' || url === '/login/platformLogin/9'
+
 interface PendingLogin {
   nonce: string
   origin: number
@@ -15,6 +19,7 @@ const read = (key: string): PendingLogin | null => {
     const value = JSON.parse(localStorage.getItem(key) || 'null') as PendingLogin | null
     if (
       value &&
+      value.origin !== 9 &&
       typeof value.nonce === 'string' &&
       /^[A-Za-z0-9_-]{43}$/.test(value.nonce) &&
       value.expiresAt > Date.now()
@@ -30,15 +35,24 @@ const read = (key: string): PendingLogin | null => {
 
 const nonceKey = (nonce: string) => PREFIX + CryptoJS.SHA256(nonce).toString()
 
-export const beginPlatformLogin = (origin: number): Record<string, string> => {
+export const prunePlatformLogins = () => {
   Object.keys(localStorage)
     .filter(key => key.startsWith(PREFIX))
     .forEach(read)
+}
+
+export const newPlatformNonce = () => {
   const bytes = crypto.getRandomValues(new Uint8Array(32))
-  const nonce = btoa(String.fromCharCode(...bytes))
+  return btoa(String.fromCharCode(...bytes))
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
     .replace(/=+$/, '')
+}
+
+export const beginPlatformLogin = (origin: number): Record<string, string> => {
+  prunePlatformLogins()
+  const nonce = newPlatformNonce()
+  if (origin === 9) return { [HEADER]: nonce }
   // A separate key per exchange prevents concurrent tabs from overwriting one another.
   localStorage.setItem(
     nonceKey(nonce),

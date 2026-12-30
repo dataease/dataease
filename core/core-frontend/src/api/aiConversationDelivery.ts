@@ -1,5 +1,6 @@
 import {
   bindConversationSubscription,
+  obsoleteAuthentication,
   bindEditorSubscription,
   checkEditorSession,
   getConversationEvents,
@@ -8,6 +9,7 @@ import {
 } from './aiConversation'
 import { subscribeConversationSocket } from '@/websocket/conversation'
 import { isRequestError } from '@/config/axios/error'
+import { rejectedAdmission } from './aiService'
 
 // A proxy 404 or a different node cannot confirm what happened to the original editor.
 export function editorSessionFailure(error: unknown) {
@@ -66,6 +68,7 @@ export async function submitEditorExecution<T>(
       return current() ? run : undefined
     } catch (error) {
       if (!current()) return
+      if (rejectedAdmission(error)) throw error
       if (disabled?.(error)) {
         // Only a refusal of the original submission proves that nothing was accepted.
         if (!checking) return
@@ -91,7 +94,8 @@ const reconnectDelay = (elapsed: number) =>
 // An editor owns a private subscription independently of each answer's delivery.
 export function createEditorConnection(
   changed?: (online: boolean, error?: unknown) => void,
-  timedOut?: () => void
+  timedOut?: () => void,
+  retainedSessions?: () => AiConversationSession[]
 ) {
   let session: AiConversationSession | undefined
   let socket: ReturnType<typeof subscribeConversationSocket>
@@ -149,13 +153,14 @@ export function createEditorConnection(
     const next = Math.min(recoveryLimit, (Math.floor(elapsed / 60_000) + 1) * 60_000)
     checkTimer = window.setTimeout(() => check(next), next - elapsed)
     checking?.abort()
-    const target = session
+    const target = retainedSessions ? retainedSessions().at(-1) : session
     if (!target || Date.now() - lastEvents < 5000) return
     const read = new AbortController()
     checking = read
     // A successful read confirms existence only. Only the editor binding can restore sending.
     void checkEditorSession(target, read.signal).catch(error => {
-      if (!read.signal.aborted && session === target && editorSessionFailure(error)) drop(error)
+      const latest = retainedSessions ? retainedSessions().at(-1) : session
+      if (!read.signal.aborted && latest === target && editorSessionFailure(error)) drop(error)
     })
   }
   const drop = (error?: unknown, tokenRenewed = false) => {
@@ -176,6 +181,8 @@ export function createEditorConnection(
   }
   const bind = async (target: AiConversationSession) => {
     if (closed || expired()) return false
+    // Reconnection may already have authenticated the newest retained session.
+    if (retainedSessions && subscription && session?.sessionId === target.sessionId) return true
     session = target
     binding?.abort()
     subscription = undefined
@@ -191,6 +198,11 @@ export function createEditorConnection(
       changed?.(true)
       return true
     } catch (error) {
+      if (read.signal.aborted) return false
+      if (await obsoleteAuthentication(error, read.signal)) {
+        drop(undefined, true)
+        return false
+      }
       if (read.signal.aborted) return false
       drop(error)
       throw error
@@ -217,7 +229,20 @@ export function createEditorConnection(
             return drop()
           challenge = frame.subscription
           if (session) {
-            await bind(session)
+            // A temporary routing session may already have been released. Restore the latest live
+            // editor first. Each older canvas receipt must independently pass the usual HTTP bind.
+            const retained = retainedSessions?.()
+            const target = retained?.at(-1) ?? session
+            if (await bind(target)) {
+              const key = subscription
+              const signal = binding?.signal
+              if (key && signal && retained && retained.length > 1) {
+                // Expired history must neither authorize nor disable the active editor.
+                await Promise.allSettled(
+                  retained.slice(0, -1).map(item => bindEditorSubscription(item, key, signal))
+                )
+              }
+            }
             return
           }
           // The first handshake has no existing conversation to restore.
@@ -247,6 +272,9 @@ export function createEditorConnection(
     },
     rejected(key?: string) {
       if (key && key === subscription) drop()
+    },
+    get closed() {
+      return closed
     },
     get subscription() {
       return subscription
@@ -355,7 +383,10 @@ export function followConversationSocket(options: ConversationDelivery): Promise
         deadline(8500)
         handling = handling
           .then(() => receive(JSON.parse(body)))
-          .catch(error => finish(false, editorSessionFailure(error) ? error : undefined))
+          .catch(async error => {
+            if (await obsoleteAuthentication(error, read.signal)) return finish(false)
+            finish(false, editorSessionFailure(error) ? error : undefined)
+          })
       },
       () => finish(false)
     )

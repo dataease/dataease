@@ -1,10 +1,10 @@
 <script lang="ts" setup>
 import { Edit } from '@element-plus/icons-vue'
 import { computed, nextTick, onMounted, PropType, reactive, ref, watch } from 'vue'
-import { getGeoJsonFile, parseJson } from '../../../js/util'
+import { parseJson } from '../../../js/util'
 import { forEach, debounce } from 'lodash-es'
 import { toRefs } from 'vue'
-import { getCustomGeoArea } from '@/api/map'
+import { getAreaMapping } from '../../util/areaMapping'
 
 const props = defineProps({
   chart: {
@@ -79,32 +79,6 @@ const init = async () => {
   }
 }
 
-const getAreaMapping = async (areaId, useGlobalAreaMapping = false) => {
-  if (!areaId) {
-    return {}
-  }
-  if (areaId.startsWith('custom_')) {
-    const areaList = (await getCustomGeoArea(areaId)).data
-    return areaList.reduce((p, n) => {
-      p[n.name] = n.name
-      return p
-    }, {})
-  }
-  const geoJson = await getGeoJsonFile(areaId, useGlobalAreaMapping)
-  if (useGlobalAreaMapping && geoJson?.['deMapping']) {
-    return geoJson?.['deMapping']
-  }
-  const names = Object.keys(geoJson?.features[0]?.properties).filter(key => key.startsWith('NAME_'))
-  const nameKey = names[names.length - 1]
-  return geoJson.features.reduce((p, n) => {
-    if (n.properties.name) {
-      p[n.properties.name] = n.properties.name
-    } else {
-      p[n.properties[nameKey]] = n.properties[nameKey]
-    }
-    return p
-  }, {})
-}
 const triggerEdit = scope => {
   if (state.useGlobalAreaMapping) {
     return

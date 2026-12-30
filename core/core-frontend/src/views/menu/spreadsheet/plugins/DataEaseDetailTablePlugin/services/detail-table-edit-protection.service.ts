@@ -66,6 +66,7 @@ import type { DetailTableDisplayState } from './detail-table-display-state.servi
 import { PluginRenderStatusService } from '../../DataEaseRuntimePlugin/services/table'
 import { SpreadsheetModeService } from '../../../services/spreadsheet-mode.service'
 import { isPresentationOnlyCellValueMutation } from '../../../services/plugin-render-range-edit-policy'
+import { recordReplaceAllBlock } from '../../../services/replace-all-context'
 import {
   ApplyThreeSlashCellOperation,
   ApplyTwoSlashCellOperation,
@@ -200,11 +201,10 @@ export class DetailTableEditProtectionService {
       return
     }
 
-    if (commandInfo.id === SetCellEditVisibleOperation.id) {
-      throw new CustomCommandExecutionError('Detail table render range is readonly')
+    const reportedByReplaceAll = recordReplaceAllBlock(commandInfo, 'detail')
+    if (commandInfo.id !== SetCellEditVisibleOperation.id && !reportedByReplaceAll) {
+      ElMessage.warning('明细表渲染区域不允许编辑')
     }
-
-    ElMessage.warning('明细表渲染区域不允许编辑')
     throw new CustomCommandExecutionError('Detail table render range is readonly')
   }
 

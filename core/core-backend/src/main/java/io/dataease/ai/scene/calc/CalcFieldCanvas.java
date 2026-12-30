@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.ai.tool.sql.AiSqlStaticValidator;
 import io.dataease.datasource.provider.EngineProvider;
+import io.dataease.engine.utils.SqlExpressionGuard;
 import io.dataease.extensions.datasource.utils.SqlUtil;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import java.nio.charset.StandardCharsets;
@@ -14,6 +15,7 @@ import io.dataease.api.dataset.union.*;
 import io.dataease.extensions.datasource.dto.*;
 import java.util.*;
 import java.util.function.Predicate;
+import net.sf.jsqlparser.parser.TokenMgrException;
 import org.springframework.util.function.SingletonSupplier;
 
 /** Rebuild executable table/column/join nodes from authorized physical metadata. */
@@ -29,7 +31,7 @@ final class CalcFieldCanvas {
     private final AiDatasourceTools metadata;
     private final SqlOutputFieldProof sqlOutputProof;
     boolean hasDraftSql;
-    boolean requiresManualValidation;
+    boolean sqlPreviewUnavailable;
     private final AiDatasourceTools.Scope scope;
     private final boolean directElasticsearch;
     final Map<String, AiDatasourceTools.Scope> sources = new LinkedHashMap<>();
@@ -47,6 +49,7 @@ final class CalcFieldCanvas {
     }
 
     private AiDatasourceTools.Scope registerSource(AiDatasourceTools.Datasource resource, boolean isCross) {
+        resource.checkExecutionMode(isCross);
         if (DatasourceConfiguration.usesDeEngine(resource.type())) importedSources.add(resource.id());
         return AiDatasourceTools.Scope.editor(resource.id(), resource.revision(), isCross);
     }
@@ -69,7 +72,7 @@ final class CalcFieldCanvas {
     private void node(UnionDTO node, JoinColumns parent, int depth, Map<Long, SqlOutputFields.Evidence> sqlOutputEvidence) {
         if (node == null || depth > 8 || tables.size() >= 16) throw AiErrors.error("input_limit");
         var table = node.getCurrentDs();
-        if (table == null || table.getId() == null) throw AiErrors.error("invalid");
+        if (table == null || table.getId() == null) throw AiErrors.error("calc_table_invalid");
         boolean sql = "sql".equalsIgnoreCase(table.getType());
         boolean db = "db".equalsIgnoreCase(table.getType());
         // EsProvider lists physical indices as "es". Native ES SQL supports a single index pattern.
@@ -102,6 +105,7 @@ final class CalcFieldCanvas {
                 if (original != null && !Objects.equals(original.getDatasourceId(), table.getDatasourceId())) throw AiErrors.error("scope_changed");
                 if (original != null && info.equals(JSON.readTree(original.getInfo()))
                         && Objects.equals(table.getSqlVariableDetails(), original.getSqlVariableDetails())) {
+                    checkSqlCalls(query);
                     name = original.getTableName();
                     table.setTableName(name);
                     unchangedSql = stored;
@@ -121,6 +125,7 @@ final class CalcFieldCanvas {
                     var projection = projection(query, table, source);
                     if (projection == null) {
                         verifiedOutput = verifyOutput(table, source, sqlOutputEvidence.get(table.getId()));
+                        checkSqlCalls(query);
                         allowed.addAll(verifiedOutput.keySet());
                     } else {
                         allowed.addAll(projection.outputs());
@@ -131,23 +136,23 @@ final class CalcFieldCanvas {
                 }
             } catch (java.io.IOException | IllegalArgumentException invalid) { throw AiErrors.error("calc_sql_manual"); }
         } else {
-            if (!nodeIdentifier(name, index, imported)) throw AiErrors.error("invalid");
+            if (!nodeIdentifier(name, index, imported) || table.getInfo() == null) throw AiErrors.error("calc_table_invalid");
             try {
                 var info = JSON.readTree(table.getInfo());
                 if (info == null || !name.equals(info.path("table").asText())
-                        || imported && !info.path("sql").asText("").isEmpty()) throw AiErrors.error("invalid");
+                        || imported && !info.path("sql").asText("").isEmpty()) throw AiErrors.error("calc_table_invalid");
                 table.setInfo(JSON.writeValueAsString(Map.of("table", name)));
-            } catch (java.io.IOException failure) { throw AiErrors.error("invalid"); }
+            } catch (java.io.IOException failure) { throw AiErrors.error("calc_table_invalid"); }
             table.setSqlVariableDetails(null);
             var structure = metadata.fields(source, name, true);
             physicalTables.put(table.getId(), structure);
             for (var field : structure.fields()) allowed.add(field.name());
         }
-        if (name == null || tables.putIfAbsent(table.getId(), table) != null) throw AiErrors.error("invalid");
+        if (name == null || tables.putIfAbsent(table.getId(), table) != null) throw AiErrors.error("calc_table_invalid");
         var local = new LinkedHashMap<Long, DatasetTableFieldDTO>();
         for (var f : fields) {
             if (f == null || f.getId() == null || !Objects.equals(f.getExtField(), 0)
-                    || !nodeIdentifier(f.getOriginName(), index, imported)
+                    || !(sql ? sqlOutputName(f.getOriginName()) : nodeIdentifier(f.getOriginName(), index, imported))
                     || !Objects.equals(table.getId(), f.getDatasetTableId())
                     || (f.getDatasourceId() != null && !Objects.equals(table.getDatasourceId(), f.getDatasourceId()))
                     || f.getChecked() == null || physical.putIfAbsent(f.getId(), f) != null) throw AiErrors.error("calc_fields_invalid");
@@ -188,6 +193,15 @@ final class CalcFieldCanvas {
         if (unchangedSql != null) table.setInfo(unchangedSql.getCurrentDs().getInfo());
     }
 
+    // Saved SQL and drafts with verified output columns both retain the original query for preview.
+    private void checkSqlCalls(String query) {
+        try {
+            if (SqlExpressionGuard.hasDangerousCall(query)) throw AiErrors.error("calc_sql_manual");
+        } catch (TokenMgrException unsupported) {
+            sqlPreviewUnavailable = true;
+        }
+    }
+
     private AiSqlStaticValidator.ColumnProjection projection(String query, DatasetTableDTO table, AiDatasourceTools.Scope source) {
         var params = table.getSqlVariableDetails();
         if (params != null && !params.isBlank() && !"[]".equals(params.trim())) return null;
@@ -199,9 +213,7 @@ final class CalcFieldCanvas {
 
     private Map<String, SqlOutputFields.Column> verifyOutput(DatasetTableDTO table, AiDatasourceTools.Scope source,
                                                             SqlOutputFields.Evidence evidence) {
-        var columns = sqlOutputProof.verify(table, scope.isCross(), metadata.authorize(source), evidence);
-        requiresManualValidation = true;
-        return columns;
+        return sqlOutputProof.verify(table, scope.isCross(), metadata.authorize(source), evidence);
     }
 
     private static void addSavedKeys(Set<String> names, UnionParamDTO join, boolean parent) {
@@ -256,6 +268,11 @@ final class CalcFieldCanvas {
 
     static boolean identifier(String value) {
         return value != null && value.matches("[\\p{L}\\p{N}_ $-]{1,128}");
+    }
+
+    // SQL output labels can include units. They must still match the verified or saved output exactly.
+    private static boolean sqlOutputName(String value) {
+        return value != null && value.matches("[\\p{L}\\p{N}_ $()（）-]{1,128}");
     }
 
     private static boolean nodeIdentifier(String value, boolean esIndex, boolean imported) {

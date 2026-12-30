@@ -9,6 +9,8 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
+
 import static io.dataease.constant.AuthResourceEnum.SYS_PARAM;
 
 @Tag(name = "引擎管理:基础")
@@ -27,6 +29,12 @@ public interface EngineApi {
     @PostMapping("/save")
     @ConfigurationSecurity(encryptedRequest = true)
     void save(@RequestBody DatasourceDTO datasourceDTO);
+
+    @Operation(summary = "获取 schema")
+    @DePermit("m:manage")
+    @PostMapping("/getSchema")
+    @ConfigurationSecurity(encryptedRequest = true)
+    List<String> getSchema(@RequestBody DatasourceDTO datasourceDTO) throws Exception;
 
     @Operation(summary = "校验")
     @DePermit("m:manage")

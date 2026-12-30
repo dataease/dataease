@@ -13,6 +13,7 @@ import { filterFreeFolder, nameTrim } from '@/utils/utils'
 export interface DatasetOrFolder {
   name: string
   action?: string
+  aiDatasetDraftId?: string
   isCross?: boolean
   id?: number | string
   pid?: number | string
@@ -137,15 +138,20 @@ export const moveDatasetTree = async (data: DatasetOrFolder): Promise<IResponse>
   })
 }
 
-export const getDatasetTree = async (data: BusiTreeRequest): Promise<IResponse> => {
+export const getDatasetTree = async (
+  data: BusiTreeRequest,
+  handleErrorLocally = false
+): Promise<IResponse> => {
   data.busiFlag = 'dataset'
-  return request.post({ url: '/datasetTree/tree', data }).then(res => {
+  return request.post({ url: '/datasetTree/tree', data, handleErrorLocally }).then(res => {
     return res?.data
   })
 }
 
-export const getDatasetCreationFolders = async (): Promise<BusiTreeNode[]> => {
-  const res = await getDatasetTree({ leaf: false, weight: 7 })
+export const getDatasetCreationFolders = async (
+  handleErrorLocally = false
+): Promise<BusiTreeNode[]> => {
+  const res = await getDatasetTree({ leaf: false, weight: 7 }, handleErrorLocally)
   const folders = (res ?? []) as unknown as BusiTreeNode[]
   filterFreeFolder(folders, 'dataset')
   return folders
@@ -324,10 +330,6 @@ export const listFieldsWithPermissions = (datasetId: number) => {
     originNameHandleBack(res?.data)
     return res
   })
-}
-
-export const copilotFields = (datasetId: number) => {
-  return request.post({ url: '/datasetField/copilotFields/' + datasetId })
 }
 
 export const saveRowPermission = (data = {}) => {

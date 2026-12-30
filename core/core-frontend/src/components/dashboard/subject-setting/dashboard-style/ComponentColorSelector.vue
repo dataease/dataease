@@ -368,6 +368,7 @@ import CustomColorStyleSelect from '@/views/chart/components/editor/editor-style
 import elementResizeDetectorMaker from 'element-resize-detector'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import { useEmitt } from '@/hooks/web/useEmitt'
+import { applyLabelTextStyle } from '@/utils/canvasStyle'
 const { t } = useI18n()
 const snapshotStore = snapshotStoreWithOut()
 
@@ -454,18 +455,7 @@ const changeLabelCase = () => {
     Object.keys(canvasViewInfo.value).forEach(function (viewId) {
       const viewInfo = canvasViewInfo.value[viewId]
       try {
-        const label = viewInfo.customAttr?.label
-        if (label) {
-          label.color = val.color
-          label.fontSize = val.fontSize
-        }
-        const labelFormatter = viewInfo.customAttr?.label?.seriesLabelFormatter
-        if (labelFormatter && Array.isArray(labelFormatter)) {
-          labelFormatter.forEach(item => {
-            item.color = val.color
-            item.fontSize = val.fontSize
-          })
-        }
+        applyLabelTextStyle(viewInfo.customAttr?.label, val)
         useEmitt().emitter.emit('renderChart-' + viewId, viewInfo)
       } catch (e) {
         console.warn('changeLabelCase-error')

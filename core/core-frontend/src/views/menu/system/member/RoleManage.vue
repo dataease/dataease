@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import icon_searchOutline_outlined from "@/assets/svg/icon_search-outline_outlined.svg";
 import icon_add_outlined from "@/assets/svg/icon_add_outlined.svg";
 import icon_edit_outlined from "@/assets/svg/icon_edit_outlined.svg";
@@ -579,6 +580,7 @@ onMounted(() => {
     <el-empty
       v-else-if="!loading"
       class="added-user-list role-height"
+      :image="emptyStateIcons['no-data']"
       :description="t('role.empty_description')"
     />
   </div>

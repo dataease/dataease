@@ -20,6 +20,13 @@ public class DatasetSQLManage {
     @Resource
     private DatasetSqlCompiler datasetSqlCompiler;
 
+    public Map<String, Object> getUnionSQLForPreview(DatasetGroupInfoDTO dataset) throws Exception {
+        if (!Boolean.TRUE.equals(dataset.getIsCross()) || dataset.getUnion() == null || dataset.getUnion().isEmpty()) {
+            return getUnionSQLForEdit(dataset, null);
+        }
+        return datasetSqlCompiler.compileCrossPreview(dataset);
+    }
+
     public Map<String, Object> getUnionSQLForEdit(DatasetGroupInfoDTO dataTableInfoDTO, ChartExtRequest chartExtRequest) throws Exception {
         return datasetSqlCompiler.getUnionSQLForEdit(dataTableInfoDTO, chartExtRequest);
     }

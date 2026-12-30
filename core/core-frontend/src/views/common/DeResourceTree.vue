@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import ResourceMoveDialog from '@/views/common/ResourceMoveDialog.vue'
+import aiCreate from '@/assets/svg/ai-authoring-create.svg'
+import { getAiAvailability } from '@/api/aiConversation'
+import { useUserStoreWithOut } from '@/store/modules/user'
 import { canOfferMove, type MoveKind } from '@/views/common/resourceMove'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 const treeQuery = useLatestQuery('resource-tree')
@@ -27,6 +30,7 @@ import icon_operationAnalysis_outlined from '@/assets/svg/icon_operation-analysi
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import {
   onMounted,
+  onBeforeUnmount,
   reactive,
   ref,
   toRefs,
@@ -38,7 +42,6 @@ import {
 import {
   copyResource,
   deleteLogic,
-  ResourceOrFolder,
   queryShareBaseApi,
   updateBase
 } from '@/api/visualization/dataVisualization'
@@ -52,7 +55,7 @@ import { BusiTreeNode, BusiTreeRequest } from '@/models/tree/TreeNode'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import { storeToRefs } from 'pinia'
-import DvHandleMore from '@/components/handle-more/src/DvHandleMore.vue'
+import DvHandleMore, { type Menu } from '@/components/handle-more/src/DvHandleMore.vue'
 import { type InnerInteractive, interactiveStoreWithOut } from '@/store/modules/interactive'
 import { useShareStoreWithOut } from '@/store/modules/share'
 const shareStore = useShareStoreWithOut()
@@ -118,28 +121,28 @@ const { filterNode: filterResourceNode, applyFilter } = useResourceTreeSearch(
 const resourceGroupOpt = ref()
 const resourceCreateOpt = ref()
 const returnMounted = ref(false)
+const folderMenuList: Menu[] = [
+  {
+    label: t('visualization.move_to'), //'移动到'
+    command: 'move',
+    svgName: dvMove
+  },
+  {
+    label: t('visualization.rename'), //'重命名'
+    command: 'rename',
+    svgName: dvRename
+  },
+  {
+    label: t('visualization.delete'), // 删除
+    command: 'delete',
+    svgName: dvDelete,
+    divided: true
+  }
+]
 const state = reactive({
   curSortType: 'time_desc',
   resourceTree: [] as BusiTreeNode[],
   originResourceTree: [] as BusiTreeNode[],
-  folderMenuList: [
-    {
-      label: t('visualization.move_to'), //'移动到'
-      command: 'move',
-      svgName: dvMove
-    },
-    {
-      label: t('visualization.rename'), //'重命名'
-      command: 'rename',
-      svgName: dvRename
-    },
-    {
-      label: t('visualization.delete'), // 删除
-      command: 'delete',
-      svgName: dvDelete,
-      divided: true
-    }
-  ],
   sortType: [
     {
       label: t('visualization.time_asc'), //'按时间升序'
@@ -166,28 +169,55 @@ const dvSvgType = computed(() =>
 )
 
 const isEmbedded = computed(() => appStore.getIsDataEaseBi || appStore.getIsIframe)
+const aiAvailable = ref(false)
+const aiUser = useUserStoreWithOut()
+let aiAvailabilityRead: AbortController | undefined
+async function refreshAiAvailability() {
+  aiAvailabilityRead?.abort()
+  if (isEmbedded.value || props.showPosition !== 'preview') return
+  const read = new AbortController()
+  aiAvailabilityRead = read
+  try {
+    const { available } = await getAiAvailability(read.signal)
+    if (!read.signal.aborted) aiAvailable.value = available
+  } catch {
+    if (!read.signal.aborted) aiAvailable.value = false
+  }
+}
+watch(
+  () => [
+    aiUser.uid,
+    aiUser.oid,
+    aiUser.proxyInfo?.proxy,
+    aiUser.proxyInfo?.proxyOid,
+    props.curCanvasType
+  ],
+  () => {
+    aiAvailable.value = false
+    void refreshAiAvailability()
+  }
+)
 
-const resourceTypeList = computed(() => {
-  const list = [
-    {
-      label: t('work_branch.new_empty'), //'空白新建',
-      svgName: dvSvgType.value,
-      command: 'newLeaf'
-    },
-    {
-      label: t('work_branch.new_using_template'),
-      svgName: dvUseTemplate,
-      command: 'newFromTemplate'
-    },
-    {
-      label: t('work_branch.new_folder'), //'新建文件夹'
-      divided: true,
-      svgName: dvFolder,
-      command: 'newFolder'
-    }
-  ]
-  return list
+const createOptions = computed(() => {
+  const blank = { label: t('work_branch.new_empty'), svgName: dvSvgType.value, command: 'newLeaf' }
+  const template = {
+    label: t('work_branch.new_using_template'),
+    svgName: dvUseTemplate,
+    command: 'newFromTemplate'
+  }
+  if (!aiAvailable.value) return [blank, template]
+  const ai = { label: t('ai_authoring.chat.create'), svgName: aiCreate, command: 'newAi' }
+  return [blank, ai, template]
 })
+const resourceTypeList = computed(() => [
+  ...createOptions.value,
+  {
+    label: t('work_branch.new_folder'),
+    divided: true,
+    svgName: dvFolder,
+    command: 'newFolder'
+  }
+])
 const { handleDrop, allowDrop, handleDragStart } = treeDraggbleChart(
   state,
   'resourceTree',
@@ -196,7 +226,7 @@ const { handleDrop, allowDrop, handleDragStart } = treeDraggbleChart(
 
 const allowDrag = () => false
 
-const menuListWithCopy = [
+const menuListWithCopy: Menu[] = [
   {
     label: t('visualization.cancel_publish'), //取消发布
     command: 'cancelPublish',
@@ -381,7 +411,7 @@ const copyLoading = ref(false)
 const openType = wsCache.get('open-backend') === '1' ? '_self' : '_blank'
 const emit = defineEmits(['nodeClick'])
 
-const operation = (cmd: string, data: BusiTreeNode, nodeType: string) => {
+const operation = (cmd: string, data: BusiTreeNode, nodeType: 'folder' | 'leaf') => {
   if (cmd === 'move') {
     moveDialog.value?.open(curCanvasType.value as MoveKind, data, state.originResourceTree)
     return
@@ -428,8 +458,8 @@ const operation = (cmd: string, data: BusiTreeNode, nodeType: string) => {
     resourceEdit(data.id)
   } else if (cmd === 'copy') {
     const targetPid = findParentIdByChildIdRecursive(state.resourceTree, data.id)
-    const params: ResourceOrFolder = {
-      nodeType: nodeType as 'folder' | 'leaf',
+    const params = {
+      nodeType,
       name: data.name + '-copy',
       type: curCanvasType.value,
       id: data.id,
@@ -446,7 +476,7 @@ const operation = (cmd: string, data: BusiTreeNode, nodeType: string) => {
             : `#/dashboard?opt=copy&pid=${params.pid}&resourceId=${data.data}`
         if (isEmbedded.value) {
           embeddedStore.clearState()
-          embeddedStore.setPid(params.pid as string)
+          embeddedStore.setPid(String(params.pid))
           embeddedStore.setOpt('copy')
           if (curCanvasType.value === 'dataV') {
             embeddedStore.setDvId(data.data)
@@ -477,9 +507,17 @@ const addOperation = (
   parentSelect?: boolean
 ) => {
   // 新建子节点的操作流程为先进行创建 后面选择所在目录
-  if (cmd === 'newLeaf') {
+  if (
+    cmd === 'newAi' &&
+    (!aiAvailable.value ||
+      isEmbedded.value ||
+      !(data ? !data.leaf && data.weight >= 7 : rootManage.value))
+  )
+    return
+  if (cmd === 'newLeaf' || cmd === 'newAi') {
     const baseUrl =
-      curCanvasType.value === 'dataV' ? '#/dvCanvas?opt=create' : '#/dashboard?opt=create'
+      (curCanvasType.value === 'dataV' ? '#/dvCanvas?opt=create' : '#/dashboard?opt=create') +
+      (cmd === 'newAi' ? '&createType=ai' : '')
     let newWindow = null
     if (isEmbedded.value) {
       embeddedStore.clearState()
@@ -666,6 +704,12 @@ onMounted(() => {
   loadInit()
   getTree()
   loadShareBase()
+  void refreshAiAvailability()
+  window.addEventListener('focus', refreshAiAvailability)
+})
+onBeforeUnmount(() => {
+  aiAvailabilityRead?.abort()
+  window.removeEventListener('focus', refreshAiAvailability)
 })
 
 defineExpose({
@@ -703,17 +747,18 @@ defineExpose({
             </el-icon>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item @click="addOperation('newLeaf', null, 'leaf', true)">
-                  <el-icon :class="`handle-icon color-${curCanvasType}`">
-                    <Icon><component class="svg-icon" :is="dvSvgType"></component></Icon>
+                <el-dropdown-item
+                  v-for="item in createOptions"
+                  :key="item.command"
+                  @click="addOperation(item.command, null, 'leaf', true)"
+                >
+                  <el-icon
+                    class="handle-icon"
+                    :class="item.command === 'newLeaf' && `color-${curCanvasType}`"
+                  >
+                    <Icon><component class="svg-icon" :is="item.svgName" /></Icon>
                   </el-icon>
-                  {{ t('work_branch.new_empty') }}
-                </el-dropdown-item>
-                <el-dropdown-item @click="addOperation('newFromTemplate', null, 'leaf', true)">
-                  <el-icon class="handle-icon">
-                    <Icon name="dv-use-template"><dvUseTemplate class="svg-icon" /></Icon>
-                  </el-icon>
-                  {{ t('work_branch.new_using_template') }}
+                  {{ item.label }}
                 </el-dropdown-item>
               </el-dropdown-menu>
             </template>
@@ -736,13 +781,23 @@ defineExpose({
       </el-input>
       <el-dropdown @command="handleSortTypeChange" trigger="click">
         <el-icon class="filter-icon-span">
-          <el-tooltip :offset="16" effect="dark" :content="sortTypeTip" placement="top">
-            <Icon v-if="state.curSortType.includes('asc')" name="dv-sort-asc" class="opt-icon"
-              ><dvSortAsc class="svg-icon opt-icon"
-            /></Icon>
+          <el-tooltip
+            v-if="state.curSortType.includes('asc')"
+            :offset="16"
+            effect="dark"
+            :content="sortTypeTip"
+            placement="top"
+          >
+            <Icon name="dv-sort-asc" class="opt-icon"><dvSortAsc class="svg-icon opt-icon" /></Icon>
           </el-tooltip>
-          <el-tooltip :offset="16" effect="dark" :content="sortTypeTip" placement="top">
-            <Icon v-if="state.curSortType.includes('desc')" name="dv-sort-desc" class="opt-icon"
+          <el-tooltip
+            v-if="state.curSortType.includes('desc')"
+            :offset="16"
+            effect="dark"
+            :content="sortTypeTip"
+            placement="top"
+          >
+            <Icon name="dv-sort-desc" class="opt-icon"
               ><dvSortDesc class="svg-icon opt-icon"
             /></Icon>
           </el-tooltip>
@@ -880,7 +935,7 @@ defineExpose({
                 :any-manage="anyManage"
                 :disabled-move="!canOfferMove(data, !appStore.getXpackValid)"
                 :resource-type="curCanvasType"
-                :menu-list="data.leaf ? menuListWithCopy : state.folderMenuList"
+                :menu-list="data.leaf ? menuListWithCopy : folderMenuList"
               ></dv-handle-more>
             </div>
           </span>

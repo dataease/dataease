@@ -8,7 +8,7 @@ import { useI18n } from '@/hooks/web/useI18n'
 import request from '@/config/axios'
 import { Node } from '@/views/visualized/data/datasource/form/option'
 import { cloneDeep } from 'lodash-es'
-import { getDeEngine, getSchema } from '@/api/datasource'
+import { getDeEngine, getEngineSchema } from '@/api/datasource'
 import { CustomPassword } from '@/components/custom-password'
 import { Base64 } from 'js-base64'
 import { parseConfigurationJson } from '@/utils/encryption'
@@ -290,7 +290,7 @@ const getDsSchema = () => {
     showSchema.value = false
     if (val) {
       data.configuration = Base64.encode(JSON.stringify(data.configuration))
-      getSchema(data).then(res => {
+      getEngineSchema(data).then(res => {
         schemas.value = (res.data || []).map(ele => ({
           value: ele,
           label: ele

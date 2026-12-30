@@ -33,8 +33,8 @@ def main():
     parser.add_argument('--task-upgrade', action='store_true', help='isolated startup migration from dev-v3 and legacy AI versions')
     parser.add_argument('--metadata-tasks', action='store_true', help='English datasource pages through real background tasks and persisted suggestions')
     parser.add_argument('--metadata-audit', action='store_true', help='datasource metadata task and AI audit through the public HTTP APIs')
-    parser.add_argument('--task-structure', action='store_true', help='public controlled structure scene with authorized SQL metadata')
-    parser.add_argument('--task-structure-nodes', action='store_true', help='actual SQL/structure scenes across independent JVM map iteration seeds')
+    parser.add_argument('--task-structure', action='store_true', help='selected-field test fixture with authorized SQL metadata through the public task API')
+    parser.add_argument('--task-structure-nodes', action='store_true', help='dataset SQL and selected-field test fixture across independent JVM map iteration seeds')
     parser.add_argument('--task-mutex', action='store_true', help='public resource occupancy across independent JVMs')
     parser.add_argument('--task-scheduling', action='store_true', help='public HTTP task scheduling across independent JVMs')
     parser.add_argument('--task-idle', action='store_true', help='actual idle SQL and wakeup across independent JVMs')
@@ -129,9 +129,7 @@ def main():
             *[path for path in libraries if path.is_dir()], boot,
             *(root/'sdk').glob('**/target/classes'), *(root/'de-xpack').glob('**/target/classes'), *libraries,
         ]))
-        product_only = {'AiBaseService.java'}
-        sources = [file for file in (root/'core/core-backend/src/main/java/io/dataease/ai').rglob('*.java')
-                   if file.name not in product_only]
+        sources = list((root/'core/core-backend/src/main/java/io/dataease/ai').rglob('*.java'))
         sources.extend((root/'sdk/api/api-base/src/main/java/io/dataease/api/ai').rglob('*.java'))
         license_source = args.license_source or root.parent / 'dataease-license-sdk'
         sources.append(license_source / 'src/main/java/io/dataease/license/utils/CommunityIdentityPolicy.java')
@@ -146,14 +144,24 @@ def main():
             'sdk/api/api-base/src/main/java/io/dataease/api/dataset/dto/SqlOutputFields.java',
             'sdk/api/api-base/src/main/java/io/dataease/api/dataset/dto/PreviewSqlDTO.java',
             'sdk/api/api-base/src/main/java/io/dataease/api/dataset/union/DatasetGroupInfoDTO.java',
+            'core/core-backend/src/main/java/io/dataease/dataset/server/DatasetTreeServer.java',
             'sdk/api/api-base/src/main/java/io/dataease/api/dataset/union/UnionDTO.java',
             'core/core-backend/src/main/java/io/dataease/dataset/server/DatasetDataServer.java',
             'core/core-backend/src/main/java/io/dataease/dataset/manage/DatasetDataManage.java',
+            'core/core-backend/src/main/java/io/dataease/dataset/manage/DatasetSqlCompiler.java',
+            'core/core-backend/src/main/java/io/dataease/commons/utils/SqlVariableHandleResult.java',
+            'core/core-backend/src/main/java/io/dataease/commons/utils/SqlparserUtils.java',
+            'core/core-backend/src/main/java/io/dataease/commons/utils/DeSqlparserUtils.java',
+            'core/core-backend/src/main/java/io/dataease/dataset/utils/SqlUtils.java',
             'core/core-backend/src/main/java/io/dataease/engine/calc/CalcFieldValidator.java',
+            'core/core-backend/src/main/java/io/dataease/engine/utils/SqlExpressionGuard.java',
             'core/core-backend/src/main/java/io/dataease/engine/trans/EsNumericField.java',
             'core/core-backend/src/main/java/io/dataease/engine/trans/Field2SQLObj.java',
+            'core/core-backend/src/main/java/io/dataease/engine/trans/Table2SQLObj.java',
             'core/core-backend/src/main/java/io/dataease/engine/trans/Order2SQLObj.java',
             'core/core-backend/src/main/java/io/dataease/engine/trans/WhereTree2Str.java',
+            'core/core-backend/src/main/java/io/dataease/engine/trans/CustomWhere2Str.java',
+            'core/core-backend/src/main/java/io/dataease/engine/trans/ExtWhere2Str.java',
             'core/core-backend/src/main/java/io/dataease/engine/utils/Utils.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/vo/DatasourceConfiguration.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/vo/XpackPluginsDatasourceVO.java',
@@ -162,6 +170,8 @@ def main():
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/vo/DatasourceAiTopicCatalog.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/api/PluginManageApi.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/factory/ProviderFactory.java',
+            'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/provider/Provider.java',
+            'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/dto/DatasourceSchemaDTO.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/plugin/DataEaseDatasourcePlugin.java',
             'sdk/extensions/extensions-datasource/src/main/java/io/dataease/extensions/datasource/plugin/DatasourcePluginInfoLoader.java',
             'sdk/common/src/main/java/io/dataease/result/ResultCode.java',
@@ -176,6 +186,7 @@ def main():
             'sdk/common/src/main/java/io/dataease/exception/GlobalExceptionHandler.java',
             'sdk/common/src/main/java/io/dataease/result/ResultMessage.java',
             'sdk/common/src/main/java/io/dataease/utils/ServletUtils.java',
+            'sdk/common/src/main/java/io/dataease/utils/HttpClientUtil.java',
             'sdk/common/src/main/java/io/dataease/constant/AuthResourceEnum.java',
             'sdk/common/src/main/java/io/dataease/result/ResultCode.java',
             'sdk/common/src/main/java/io/dataease/exception/DEException.java',
@@ -197,6 +208,7 @@ def main():
             'core/core-backend/src/main/java/io/dataease/datasource/server/DatasourceServer.java',
             'core/core-backend/src/main/java/io/dataease/datasource/security/JdbcUrlSecurityPolicy.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/PhysicalTableCatalog.java',
+            'core/core-backend/src/main/java/io/dataease/datasource/provider/SqlPreviewRequest.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/EngineProvider.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/DatasourceExecutionVersion.java',
             'core/core-backend/src/main/java/io/dataease/datasource/provider/EsProvider.java',
@@ -211,6 +223,7 @@ def main():
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiKeyringInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiTaskInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiAuditInit.java',
+            'core/core-backend/src/main/java/io/dataease/listener/sql/AiAuditDatasetInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiAuditRequestInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiRetentionInit.java',
             'core/core-backend/src/main/java/io/dataease/listener/sql/AiAuditRecoveryInit.java',
@@ -239,6 +252,7 @@ def main():
                 'de-xpack/xpack-permissions/src/main/java/io/dataease/xpack/permissions/ai/authorization/AiAuthorizationService.java',
                 'de-xpack/xpack-permissions/src/main/java/io/dataease/xpack/permissions/auth/manage/RoleAuthManage.java',
                 'de-xpack/xpack-permissions/src/main/java/io/dataease/xpack/permissions/auth/manage/UserAuthManage.java',
+                'de-xpack/xpack-permissions/src/main/java/io/dataease/xpack/permissions/auth/manage/ApiAuthManage.java',
                 'de-xpack/xpack-permissions/src/main/java/io/dataease/xpack/permissions/auth/manage/InteractiveAuthManage.java',
                 'de-xpack/xpack-permissions/src/main/java/io/dataease/xpack/permissions/user/manage/RoleManage.java',
                 'de-xpack/xpack-permissions/src/main/java/io/dataease/xpack/permissions/auth/manage/MenuPermissionManage.java',
@@ -330,6 +344,7 @@ def main():
         if args.recovery_tools:
             fixtures = work / 'dialect-fixtures'
             fixtures.mkdir()
+            commands.append([*java, '-cp', classpath, 'io.dataease.ai.AssistantSqlQueryRegression'])
             commands.append([*java, '-cp', classpath, 'io.dataease.datasource.manage.SemanticRefreshRegression'])
             commands.append([*java, '-cp', str(fixtures) + os.pathsep + classpath,
                              'io.dataease.ai.dialect.DialectReferenceRegression', str(fixtures)])

@@ -1,6 +1,6 @@
 import { ElMessage } from 'element-plus-secondary'
 import { useI18n } from '@/hooks/web/useI18n'
-import JSEncrypt from 'jsencrypt/bin/jsencrypt.min'
+import forge from 'node-forge'
 import { useCache } from '@/hooks/web/useCache'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import { queryDekey } from '@/api/login'
@@ -14,17 +14,17 @@ const encryptionError = (reason: 'invalid_key' | 'encryption_failed') => {
   return new Error(message)
 }
 
-export const isPublicKey = (value: unknown): value is string => {
-  if (typeof value !== 'string' || !/^MI[A-Za-z0-9+/=]+$/.test(value)) return false
+const parsePublicKey = (value: unknown) => {
+  if (typeof value !== 'string' || !/^MI[A-Za-z0-9+/=]+$/.test(value)) return null
   try {
-    const crypt = new JSEncrypt()
-    crypt.setPublicKey(value)
-    const parsed = crypt.getKey()
-    return !!parsed.n && parsed.n.bitLength() >= 1024 && parsed.e > 0
+    const key = forge.pki.publicKeyFromAsn1(forge.asn1.fromDer(forge.util.decode64(value)))
+    return key.n.bitLength() >= 1024 && key.e.signum() > 0 ? key : null
   } catch {
-    return false
+    return null
   }
 }
+
+export const isPublicKey = (value: unknown): value is string => !!parsePublicKey(value)
 
 export const ensureDekey = async (forceRefresh = false) => {
   let key = forceRefresh ? undefined : wsCache.get(cacheKey())
@@ -40,17 +40,34 @@ export const ensureDekey = async (forceRefresh = false) => {
 }
 
 export const rsaEncryp = (word: string) => {
-  const key = wsCache.get(cacheKey())
-  if (!isPublicKey(key)) throw encryptionError('invalid_key')
-  const crypt = new JSEncrypt()
-  crypt.setPublicKey(key)
-  const capacity = Math.ceil(crypt.getKey().n.bitLength() / 8) - 11
-  if (new TextEncoder().encode(word).length > capacity) {
+  const key = parsePublicKey(wsCache.get(cacheKey()))
+  if (!key) throw encryptionError('invalid_key')
+  // Preserve the previous UTF-8 input limit, including historical 1024-bit keys.
+  if (new TextEncoder().encode(word).length > Math.ceil(key.n.bitLength() / 8) - 11) {
     throw encryptionError('encryption_failed')
   }
-  const encrypted = crypt.encrypt(word)
-  if (!encrypted) throw encryptionError('encryption_failed')
-  return encrypted
+  try {
+    const random = (length: number) =>
+      String.fromCharCode(...crypto.getRandomValues(new Uint8Array(length)))
+    const secret = random(32)
+    const iv = random(12)
+    const wrapped = key.encrypt(secret, 'RSA-OAEP', {
+      label: 'dataease:transport:v2',
+      seed: random(32),
+      md: forge.md.sha256.create(),
+      mgf1: { md: forge.md.sha256.create() }
+    })
+    const cipher = forge.cipher.createCipher('AES-GCM', secret)
+    cipher.start({ iv, tagLength: 128 })
+    cipher.update(forge.util.createBuffer(word, 'utf8'))
+    if (!cipher.finish()) throw new Error('Encryption failed')
+    return (
+      'v2.' +
+      forge.util.encode64(wrapped + iv + cipher.output.getBytes() + cipher.mode.tag.getBytes())
+    )
+  } catch {
+    throw encryptionError('encryption_failed')
+  }
 }
 
 // Configuration responses are already masked by the server; no shared secret is needed.

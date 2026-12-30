@@ -20,21 +20,28 @@ public class SqlUtil {
      * 匹配写操作关键字。用于拦截 Data-modifying CTE（如 WITH ... DELETE/UPDATE/INSERT ...）
      */
     private static final Pattern WRITE_OPERATION_PATTERN = Pattern.compile(
-            "(?i)\\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|DROP|ALTER|CREATE|GRANT|REVOKE|CALL|EXEC|EXECUTE|INTO)\\b|\\bREPLACE\\s+INTO\\b");
+            "(?i)\\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|DROP|ALTER|CREATE|GRANT|REVOKE|CALL|EXEC|EXECUTE|INTO|OUTFILE|DUMPFILE|LOAD_FILE)\\b|\\bREPLACE\\s+INTO\\b");
 
     /**
      * 检查SQL语句列表是否只包含SELECT操作
      */
     public static void checkSql(String sql) throws Exception {
+        checkSql(sql, false);
+    }
+
+    public static void checkSql(String sql, boolean postgres) throws Exception {
         // 反斜杠+引号在不同数据库（MySQL 转义 vs PostgreSQL 字面量）中语义不同，
         // 为避免解析歧义被绕过，直接拒绝这类语句（fail-closed）。
-        if (containsBackslashQuote(sql)) {
+        if (containsBackslashQuote(sql, postgres) || sql.contains("/*!") || sql.contains("/*M!")) {
             throw new Exception(sql);
         }
         // 先剔除字符串、注释等非代码片段，避免其中的分号或关键字干扰判断。
         // 必须在换行符归一化前处理行注释，否则 --/# 会吞掉整条后续 SQL。
-        String masked = maskSql(sql);
+        String masked = maskSql(sql, postgres);
         // 统一换行符，避免多行 SELECT/WITH 无法匹配前缀
+        if (masked.isBlank()) {
+            throw new Exception("Invalid SQL");
+        }
         String normalized = masked.replaceAll("[\\r\\n]+", " ");
         // 分割SQL语句
         List<String> statements = new ArrayList<>();
@@ -64,10 +71,14 @@ public class SqlUtil {
 
     /** A dataset suggestion represents one read query. Use the editor's read policy without executing or validating a dialect. */
     public static boolean isSingleReadQuery(String sql) {
+        return isSingleReadQuery(sql, false);
+    }
+
+    public static boolean isSingleReadQuery(String sql, boolean postgres) {
         if (sql == null || sql.isBlank() || sql.contains("/*!") || sql.contains("/*M!")) return false;
-        String code = maskSql(sql).strip();
+        String code = maskSql(sql, postgres).strip();
         if (code.endsWith(";")) code = code.substring(0, code.length() - 1).stripTrailing();
-        return !containsBackslashQuote(sql) && !code.contains(";")
+        return !containsBackslashQuote(sql, postgres) && !code.contains(";")
                 && SELECT_PATTERN.matcher(code.replaceAll("[\\r\\n]+", " ")).matches()
                 && !WRITE_OPERATION_PATTERN.matcher(code).find() && !LOCKING_QUERY.matcher(code).find();
     }
@@ -76,13 +87,16 @@ public class SqlUtil {
      * 将SQL中的字符串、引号标识符、dollar-quoted string 和注释替换为空格，
      * 仅保留可执行代码关键字，供安全检查使用。
      */
-    private static String maskSql(String sql) {
+    private static String maskSql(String sql, boolean postgres) {
         StringBuilder result = new StringBuilder(sql.length());
         int i = 0;
         while (i < sql.length()) {
             char c = sql.charAt(i);
 
-            int dollarEnd = dollarQuoteEnd(sql, i);
+            int dollarEnd = postgres ? dollarQuoteEnd(sql, i) : -1;
+            if (dollarEnd == -2) {
+                return "";
+            }
             if (dollarEnd > i) {
                 result.append(' ');
                 i = dollarEnd;
@@ -146,7 +160,7 @@ public class SqlUtil {
     }
 
     /**
-     * 返回 dollar-quoted string 的结束位置；若不是 dollar quote 则返回 -1。
+     * 返回 dollar-quoted string 的结束位置；非 dollar quote 返回 -1，未闭合返回 -2。
      */
     private static int dollarQuoteEnd(String sql, int start) {
         if (sql.charAt(start) != '$' || start + 1 >= sql.length()) {
@@ -162,7 +176,7 @@ public class SqlUtil {
         int next = start + 1;
         if (sql.charAt(next) == '$') {
             int end = sql.indexOf("$$", next + 1);
-            return end >= 0 ? end + 2 : sql.length();
+            return end >= 0 ? end + 2 : -2;
         }
         if (Character.isLetter(sql.charAt(next)) || sql.charAt(next) == '_') {
             int tagEnd = next;
@@ -173,7 +187,7 @@ public class SqlUtil {
             if (tagEnd < sql.length() && sql.charAt(tagEnd) == '$') {
                 String tag = sql.substring(start, tagEnd + 1);
                 int end = sql.indexOf(tag, tagEnd + 1);
-                return end >= 0 ? end + tag.length() : sql.length();
+                return end >= 0 ? end + tag.length() : -2;
             }
         }
         return -1;
@@ -183,12 +197,15 @@ public class SqlUtil {
      * 检测 SQL 中是否包含反斜杠+引号（\' 或 \"）。这类写法在不同数据库方言中
      * 语义不同（MySQL 作为转义，PostgreSQL 默认作为字面量），统一拒绝以避免解析歧义。
      */
-    private static boolean containsBackslashQuote(String sql) {
+    private static boolean containsBackslashQuote(String sql, boolean postgres) {
         int i = 0;
         while (i < sql.length()) {
             char c = sql.charAt(i);
 
-            int dollarEnd = dollarQuoteEnd(sql, i);
+            int dollarEnd = postgres ? dollarQuoteEnd(sql, i) : -1;
+            if (dollarEnd == -2) {
+                return true;
+            }
             if (dollarEnd > i) {
                 i = dollarEnd;
                 continue;
@@ -288,6 +305,10 @@ public class SqlUtil {
      * @return
      */
     public static String removeSqlComments(String sql) {
+        return removeSqlComments(sql, true);
+    }
+
+    public static String removeSqlComments(String sql, boolean postgres) {
         if (sql == null || sql.isEmpty()) {
             return sql;
         }
@@ -298,7 +319,10 @@ public class SqlUtil {
             char c = sql.charAt(i);
 
             // PostgreSQL dollar-quoted string：整体保留，内部不识别注释
-            int dollarEnd = dollarQuoteEnd(sql, i);
+            int dollarEnd = postgres ? dollarQuoteEnd(sql, i) : -1;
+            if (dollarEnd == -2) {
+                return sql;
+            }
             if (dollarEnd > i) {
                 result.append(sql, i, dollarEnd);
                 i = dollarEnd;

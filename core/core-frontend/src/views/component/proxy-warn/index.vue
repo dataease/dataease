@@ -13,6 +13,7 @@ import { WarningFilled } from '@element-plus/icons-vue'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import { useI18n } from '@/hooks/web/useI18n'
 import request from '@/config/axios'
+import { epoch } from '@/config/axios/session'
 
 const { t } = useI18n()
 const userStore = useUserStoreWithOut()
@@ -25,12 +26,17 @@ const exitProxy = () => {
     proxyOid: null,
     proxySecret: null
   })
-  request.post({url: '/user/proxyClear'}).then(() => {
-    userStore.setUid('')
-    location.href = location.origin + location.pathname
-  }).catch(() => {
-    userStore.setProxyInfo(original)
-  })
+  const source = epoch()
+  request
+    .post({ url: '/user/proxyClear' })
+    .then(() => {
+      if (source !== epoch()) return
+      userStore.setUid('')
+      location.href = location.origin + location.pathname
+    })
+    .catch(() => {
+      if (source === epoch()) userStore.setProxyInfo(original)
+    })
 }
 </script>
 

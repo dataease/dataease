@@ -18,12 +18,14 @@ import 'tinymce/themes/silver'
 // Icon
 import 'tinymce/icons/default'
 // 語言包
-import 'tinymce-i18n/langs6/zh-Hans.js'
+import { getEditorLanguage } from '@/components/rich-text/editorLanguage'
+import { useI18n } from '@/hooks/web/useI18n'
 
 // 引入插件
 // 源代码
 import 'tinymce/plugins/code'
 
+const { t } = useI18n()
 const emit = defineEmits(['update:modelValue'])
 
 const props = defineProps({
@@ -57,7 +59,7 @@ defineExpose({
 })
 
 const initOptions = ref({
-  language: 'zh-Hans',
+  ...getEditorLanguage(),
   height: 500,
   skin: false,
   menubar: false,
@@ -96,7 +98,7 @@ function getImageOption() {
           // 给出的是url地址
           resolve(res.url)
         } else {
-          reject('上传图片失败', res)
+          reject(t('material.upload_failed'), res)
         }
       })
   }

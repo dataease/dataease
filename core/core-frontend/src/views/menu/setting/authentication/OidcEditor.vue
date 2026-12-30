@@ -11,6 +11,7 @@ const oidcForm = ref<FormInstance>()
 interface OidcForm {
   clientId?: string
   clientSecret?: string
+  tokenEndpointAuthMethod?: string
   discovery?: string
   redirectUri?: string
   realm?: string
@@ -22,6 +23,7 @@ const state = reactive({
   form: reactive<OidcForm>({
     clientId: '',
     clientSecret: '',
+    tokenEndpointAuthMethod: '',
     discovery: '',
     redirectUri: '',
     realm: '',
@@ -146,9 +148,9 @@ const edit = () => {
     .get({ url: '/setting/authentication/info/oidc' })
     .then(res => {
       const resData = res.data
-      for (const key in resData) {
-        state.form[key] = resData[key]
-      }
+      Object.assign(state.form, resData, {
+        tokenEndpointAuthMethod: resData?.tokenEndpointAuthMethod ?? ''
+      })
     })
     .finally(() => {
       closeLoading()
@@ -256,6 +258,13 @@ defineExpose({
           show-password
           :placeholder="t('common.please_input') + t('common.empty') + 'Client Secret'"
         />
+      </el-form-item>
+      <el-form-item :label="t('system.oidc_token_auth_method')" prop="tokenEndpointAuthMethod">
+        <el-select v-model="state.form.tokenEndpointAuthMethod" :empty-values="[null, undefined]">
+          <el-option :label="t('system.oidc_gateway_default')" value="" />
+          <el-option label="client_secret_basic" value="client_secret_basic" />
+          <el-option label="client_secret_post" value="client_secret_post" />
+        </el-select>
       </el-form-item>
       <el-form-item label="Discovery" prop="discovery">
         <el-input

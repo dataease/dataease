@@ -1,9 +1,10 @@
 import dayjs from 'dayjs'
 import type { AiAuditEntry, AiAuditSummary, AiAuditTokenUsage } from '@/api/aiAudit'
-import { aiFailureKey } from '@/api/aiService'
+import { admissionReasonKey, aiFailureKey } from '@/api/aiService'
 import { useI18n } from '@/hooks/web/useI18n'
 
 const statusTypes = {
+  REJECTED: 'warning',
   QUEUED: 'warning',
   RUNNING: 'primary',
   COMPLETED: 'success',
@@ -16,6 +17,10 @@ const statusTypes = {
 } as const
 
 const taskStages = new Set([
+  'OPEN',
+  'START',
+  'RETRY',
+  'SUBMIT',
   'QUEUE',
   'PREPARE',
   'MODEL',
@@ -34,12 +39,16 @@ const taskStages = new Set([
 export function useAuditLabels() {
   const { t } = useI18n()
   const missing = '—'
-  const modelLabel = (row: AiAuditSummary) => {
-    const model = row.modelIdentifier ?? row.modelId ?? missing
-    return row.modelCount > 1
+  const modelLabel = (row: AiAuditSummary | AiAuditEntry) => {
+    const model = row.modelName || row.modelIdentifier || row.modelId || missing
+    return 'modelCount' in row && row.modelCount > 1
       ? t('ai_records.multiple_models', { model, count: row.modelCount })
       : model
   }
+  const secondaryIdentifier = (row: AiAuditSummary | AiAuditEntry) =>
+    row.modelName && row.modelName !== row.modelIdentifier ? row.modelIdentifier : null
+  const modelDescription = (row: AiAuditSummary | AiAuditEntry) =>
+    [modelLabel(row), secondaryIdentifier(row)].filter(Boolean).join(' · ')
   const formatTime = (value: number | null) =>
     value == null ? missing : dayjs(value).format('YYYY-MM-DD HH:mm:ss')
   const formatDuration = ({ durationMillis: elapsed }: Pick<AiAuditSummary, 'durationMillis'>) => {
@@ -93,6 +102,17 @@ export function useAuditLabels() {
     return key === 'test_failed' ? t('ai_records.failure_unconfirmed') : t(`ai_service.${key}`)
   }
   const executionReason = (row: AiAuditSummary) => {
+    if (
+      row.failureCode === 'invalid' &&
+      !row.taskDiagnostics?.stage &&
+      /^datasource-(semantics|relations):/.test(row.resourceReference ?? '')
+    )
+      return t('ai_records.failure_unconfirmed')
+    if (row.status === 'REJECTED') {
+      const label = admissionReasonKey(row.failureCode)
+      if (label) return t(`ai_conversation.${label}`)
+      return failureLabel(row.feature, row.failureCode, row.taskDiagnostics?.stage)
+    }
     if (row.status === 'CANCELLED') {
       if (row.cancellationReason === 'USER_CANCELLED') return t('ai_records.cancellation_user')
       if (
@@ -105,6 +125,8 @@ export function useAuditLabels() {
       if (!row.failureCode || row.failureCode === 'cancelled')
         return t('ai_records.cancellation_unrecorded')
     } else if (row.status === 'PARTIAL') {
+      if (row.taskDiagnostics?.metadata)
+        return failureLabel(row.feature, row.failureCode, row.taskDiagnostics.stage)
       const items = row.taskDiagnostics?.failedItems
       if (items?.length) {
         const first = items[0]
@@ -138,6 +160,10 @@ export function useAuditLabels() {
         return t('ai_records.feature_sql')
       case 'dataset-calc-field':
         return t('ai_records.feature_calc')
+      case 'visualization-design':
+        return t('ai_records.feature_visualization_design')
+      case 'visualization-read':
+        return t('ai_records.feature_visualization_read')
       case 'sql':
         return t('ai_records.feature_sql_demo')
       case 'assistant-request':
@@ -164,6 +190,8 @@ export function useAuditLabels() {
   return {
     formatTime,
     modelLabel,
+    secondaryIdentifier,
+    modelDescription,
     formatDuration,
     formatTokenUsage,
     statusType,

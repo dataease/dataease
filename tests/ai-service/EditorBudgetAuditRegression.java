@@ -211,6 +211,10 @@ final class EditorBudgetAuditRegression {
                     .andReturn().getResponse().getContentAsByteArray());
             if (!candidates.equals(resumed.path("suggestions")) || !resumed.path("events").isEmpty())
                 throw new AssertionError("Catch-up must preserve identities without replaying already acknowledged events: " + resumed);
+            boolean checkAudit = "stop".equals(ending);
+            String summaryPath = "/ai/audit/" + page.path("executionId").asText() + "/summary";
+            var original = checkAudit ? summary(mvc, summaryPath) : null;
+            long total = checkAudit ? summary(mvc, "/ai/audit").path("total").asLong() : 0;
             for (int index = 0; index < candidates.size(); index++) {
                 var candidate = candidates.get(index);
                 var response = mvc.perform(post(run + "/check-application").contentType("application/json")
@@ -234,15 +238,16 @@ final class EditorBudgetAuditRegression {
                         || !candidates.equals(terminal(mvc, run).path("suggestions")) || sends.size() != 4)
                     throw new AssertionError("Retry must keep the original candidates attached to the original answer");
             }
-            if ("stop".equals(ending)) {
+            if (checkAudit) {
+                var stale = ((ObjectNode) session).deepCopy().put("draftVersion", "stale");
+                applicationRefused(mvc, run, stale, candidates.get(0), "scope_changed");
                 firstResourceAllowed.set(false);
                 try {
-                    if (mvc.perform(post(run + "/check-application").contentType("application/json").content(application(session, candidates.get(0))))
-                            .andReturn().getResponse().getStatus() < 400) throw new AssertionError("Current READ permission must still be required");
-                } catch (jakarta.servlet.ServletException denied) {
-                    if (!(denied.getCause() instanceof io.dataease.ai.support.AiErrors.Failure failure)
-                            || !"forbidden".equals(failure.safeCode())) throw denied;
+                    applicationRefused(mvc, run, session, candidates.get(0), "forbidden");
                 } finally { firstResourceAllowed.set(true); }
+                if (total < 1 || total != summary(mvc, "/ai/audit").path("total").asLong()
+                        || !original.equals(summary(mvc, summaryPath)) || sends.size() != expectedSends)
+                    throw new AssertionError("Applying an existing suggestion cannot add or replace audit records or model calls");
             }
             System.out.println("PASS " + (calc ? "calc-field" : "dataset-sql") + " suggestions " + ending
                     + " status=" + status + " actual requests=" + expectedSends + ", restored and applied both original candidates");
@@ -252,6 +257,21 @@ final class EditorBudgetAuditRegression {
             if ("stop".equals(ending)) enableService(config, true);
             mvc.perform(delete("/ai/conversations/" + session.path("sessionId").asText()));
         }
+    }
+
+    private static JsonNode summary(MockMvc mvc, String path) throws Exception {
+        var response = mvc.perform(get(path)).andReturn().getResponse();
+        if (response.getStatus() != 200) throw new AssertionError("Could not read the authorized audit");
+        return JSON.readTree(response.getContentAsByteArray());
+    }
+
+    private static void applicationRefused(MockMvc mvc, String run, JsonNode session, JsonNode candidate, String reason) throws Exception {
+        var response = mvc.perform(post(run + "/check-application").contentType("application/json")
+                .header("X-DE-Error-Contract", "2").content(application(session, candidate))).andReturn().getResponse();
+        var error = JSON.readTree(response.getContentAsByteArray());
+        if (response.getStatus() < 400 || !("i18n_ai_" + reason).equals(error.path("messageKey").asText())
+                || error.hasNonNull("data") || response.getHeader("X-DE-AI-Audit-Request") != null)
+            throw new AssertionError("An application refusal should not issue a new diagnostic number: " + error);
     }
 
     private static byte[] application(JsonNode session, JsonNode candidate) throws Exception {

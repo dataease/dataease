@@ -418,12 +418,13 @@ defineExpose({
         />
         <el-table-column fixed="right" prop="operate" width="90" :label="$t('commons.operating')">
           <template #default="scope">
-            <el-tooltip effect="dark" :content="t('data_set.download')" placement="top">
-              <el-button
-                v-if="scope.row.exportStatus === 'SUCCESS'"
-                text
-                @click="downloadClick(scope.row)"
-              >
+            <el-tooltip
+              v-if="scope.row.exportStatus === 'SUCCESS'"
+              effect="dark"
+              :content="t('data_set.download')"
+              placement="top"
+            >
+              <el-button text @click="downloadClick(scope.row)">
                 <template #icon>
                   <el-icon>
                     <Icon name="dv-preview-download"><dvPreviewDownload class="svg-icon" /></Icon>
@@ -432,8 +433,13 @@ defineExpose({
               </el-button>
             </el-tooltip>
 
-            <el-tooltip effect="dark" :content="t('data_set.re_export')" placement="top">
-              <el-button v-if="scope.row.exportStatus === 'FAILED'" text @click="retry(scope.row)">
+            <el-tooltip
+              v-if="scope.row.exportStatus === 'FAILED'"
+              effect="dark"
+              :content="t('data_set.re_export')"
+              placement="top"
+            >
+              <el-button text @click="retry(scope.row)">
                 <template #icon>
                   <Icon name="icon_refresh_outlined"
                     ><icon_refresh_outlined class="svg-icon"

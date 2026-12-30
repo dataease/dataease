@@ -862,6 +862,7 @@ defineExpose({
       <plugin-component
         :jsname="jsName"
         :api-item="apiItem"
+        :pid="credentialPid"
         ref="xpackApiItemBasicInfo"
         @submitForm="handleSubmit"
         v-if="dsType !== 'API'"
@@ -1035,7 +1036,7 @@ defineExpose({
           <empty-background
             v-if="showEmpty"
             :description="t('data_source.the_data_structure')"
-            img-type="select"
+            img-type="select-left-resource"
           />
           <el-auto-resizer v-else>
             <template #default="{ height, width }">

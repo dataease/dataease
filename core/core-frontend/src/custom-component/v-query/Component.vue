@@ -11,7 +11,7 @@ import { ElMessage } from 'element-plus-secondary'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import QueryConditionConfiguration from './QueryConditionConfiguration.vue'
 import type { ComponentInfo } from '@/api/chart'
-import { mixColor } from '@/utils/color'
+import { colorStringToHex, mixColor } from '@/utils/color'
 import { DynamicTimeError, evaluateRuntimeDynamicDefault } from './dynamic-default-time'
 import { normalizeFixedTimeConfig } from './fixed-time-value'
 import { resolveConditionDisplayName } from './condition-display-name'
@@ -83,6 +83,7 @@ const defaultStyle = {
   background: '',
   text: '',
   layout: 'horizontal',
+  alignActions: false,
   btnList: ['sure'],
   titleLayout: 'left',
   titleShow: false,
@@ -198,6 +199,21 @@ const tagColor = computed(() => {
   return '#f0f2f5'
 })
 
+const tagTextColor = computed(() => {
+  if (customStyle.text) return customStyle.text
+  const background = customStyle.background
+  if (!background) return ''
+  const hexColor = background.startsWith('#') ? background : colorStringToHex(background)
+  if (!hexColor) return ''
+  const raw = hexColor.slice(1)
+  const hex = raw.length === 3 ? [...raw].map(char => char + char).join('') : raw.slice(0, 6)
+  const r = parseInt(hex.slice(0, 2), 16)
+  const g = parseInt(hex.slice(2, 4), 16)
+  const b = parseInt(hex.slice(4, 6), 16)
+  if ([r, g, b].some(Number.isNaN)) return ''
+  return (r * 299 + g * 587 + b * 114) / 1000 < 140 ? '#ffffff' : ''
+})
+
 const btnPlainStyle = computed(() => {
   const style = {
     backgroundColor: 'transparent',
@@ -256,6 +272,7 @@ const setCustomStyle = val => {
   customStyle.border = borderColor || ''
   customStyle.btnList = [...btnList]
   customStyle.layout = layout
+  customStyle.alignActions = val.alignActions === true
   customStyle.placeholderShow = placeholderShow ?? true
   customStyle.placeholderSize = placeholderSize ?? 14
   nextTick(() => {
@@ -283,7 +300,6 @@ const setCustomStyle = val => {
   customStyle.labelColorBtn = labelColorBtn || '#ffffff'
   customStyle.labelShow = labelShow ?? true
   customStyle.btnColor = btnColor || '#3370ff'
-  snapshotStore.recordSnapshotCache('setCustomStyle')
 }
 
 watch(
@@ -1020,6 +1036,7 @@ const autoStyle = computed(() => {
   <div
     v-else
     class="v-query-container"
+    :class="{ 'custom-tag-text': !!tagTextColor }"
     ref="vQueryRef"
     :style="autoStyle"
     @keydown.stop
@@ -1029,7 +1046,14 @@ const autoStyle = computed(() => {
       {{ customStyle.title }}
     </p>
     <div
-      :class="['v-query', comLayout, customStyle.titleShow && !!customStyle.title && 'title-show']"
+      :class="[
+        'v-query',
+        comLayout,
+        {
+          'title-show': customStyle.titleShow && !!customStyle.title,
+          'align-actions': customStyle.alignActions
+        }
+      ]"
       @dragover.prevent.stop="dragover"
       @drop.prevent.stop="drop"
     >
@@ -1197,6 +1221,18 @@ const autoStyle = computed(() => {
 
   :deep(.ed-tag) {
     --ed-tag-font-size: v-bind(boxWidth);
+  }
+
+  &.custom-tag-text {
+    :deep(.ed-select__selection .ed-tag) {
+      --ed-tag-text-color: v-bind(tagTextColor) !important;
+    }
+
+    :deep(.ed-select__selection .ed-tag .ed-tag__content),
+    :deep(.ed-select__selection .ed-tag .ed-tag__close),
+    :deep(.ed-select__selection .ed-tag .ed-select__tags-text) {
+      color: v-bind(tagTextColor) !important;
+    }
   }
 
   :deep(.ed-select-v2),
@@ -1379,6 +1415,25 @@ const autoStyle = computed(() => {
     align-items: center;
     display: flex;
     margin: auto 0;
+    // Opt in on generated pages. Keep controls on the same baseline when the
+    // dashboard scales or the last row wraps, without changing existing filters.
+    &.align-actions {
+      padding-block: 0;
+      .query-fields-container {
+        height: auto;
+        margin-block: auto;
+        align-items: center;
+      }
+      .query-item {
+        margin-block: 3px;
+      }
+      .query-button {
+        display: flex;
+        align-items: center;
+        align-self: center;
+        margin-block: 3px;
+      }
+    }
     .query-fields-container {
       align-items: flex-start;
 

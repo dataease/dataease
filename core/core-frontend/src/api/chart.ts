@@ -1,3 +1,4 @@
+import { queueChartQuery } from './chartQueryQueue'
 import type { QueryRequest } from '@/config/axios/queryScope'
 import request from '@/config/axios'
 import type { DataEaseError } from '@/config/axios/error'
@@ -80,8 +81,16 @@ export const deleteChartField = async (id): Promise<IResponse> => {
   })
 }
 
-// 通过图表对象获取数据
-export const getData = async (data, queryRequest?: QueryRequest): Promise<IResponse> => {
+/** A successful native query returns its view. A handled chart error retains the business response. */
+export type ChartQueryResult = Partial<IResponse> &
+  Partial<
+    Pick<
+      Chart,
+      'type' | 'render' | 'drill' | 'drillFilters' | 'totalItems' | 'chartExtRequest' | 'calParams'
+    >
+  >
+
+export const getData = async (data, queryRequest?: QueryRequest): Promise<ChartQueryResult> => {
   delete data.data
   const copyData = cloneDeep(data)
   // K线图查询时先按横轴降序取最新数据，渲染阶段再恢复升序
@@ -102,8 +111,8 @@ export const getData = async (data, queryRequest?: QueryRequest): Promise<IRespo
   const dataFields = ['fields', 'sourceFields']
   originNameHandleWithArr(copyData, fields)
   let chartError: DataEaseError | undefined
-  return request
-    .post({
+  return queueChartQuery<IResponse<Chart>>(queryRequest, () =>
+    request.post({
       url: '/chartData/getData',
       data: copyData,
       queryRequest,
@@ -128,11 +137,7 @@ export const getData = async (data, queryRequest?: QueryRequest): Promise<IRespo
         return true
       }
     })
-    .catch(error => {
-      if (!chartError || error !== chartError) throw error
-      // 复用图表已有的非零业务码展示分支，兼容非 2xx 错误响应
-      return { code: chartError.code, msg: chartError.message }
-    })
+  )
     .then(res => {
       if (res.code === 0) {
         originNameHandleBackWithArr(res?.data, fields)
@@ -149,6 +154,11 @@ export const getData = async (data, queryRequest?: QueryRequest): Promise<IRespo
         originNameHandleBackWithArr(res?.data?.right, ['fields'])
         return res
       }
+    })
+    .catch(error => {
+      if (!chartError || error !== chartError) throw error
+      // 复用图表已有的非零业务码展示分支，兼容非 2xx 错误响应
+      return { code: chartError.code, msg: chartError.message }
     })
 }
 

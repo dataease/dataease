@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_delete_trash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
+import icon_add_outlined from '@/assets/svg/icon_add_outlined.svg'
 import { computed, h, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus-secondary'
 import { timestampFormatDate } from '@/views/visualized/data/dataset/form/util'
@@ -102,21 +104,60 @@ const relationValid = computed(() => {
   )
 })
 
-const refreshRelations = async () => {
+const containmentHints = computed(() => {
+  if (!relationValid.value) return []
+  const draft = relation.value
+  const pairs = (row: Relation, reverse = false) =>
+    new Map(
+      row.conditions.map(condition => {
+        const left = reverse ? condition.rightField : condition.leftField
+        const right = reverse ? condition.leftField : condition.rightField
+        return [
+          JSON.stringify([left, right]),
+          `${draft.leftTable}.${left} = ${draft.rightTable}.${right}`
+        ]
+      })
+    )
+  const current = pairs(draft)
+  return relations.value.flatMap(row => {
+    if (row.id === draft.id) return []
+    const same = row.leftTable === draft.leftTable && row.rightTable === draft.rightTable
+    const reversed = row.leftTable === draft.rightTable && row.rightTable === draft.leftTable
+    if (!same && !reversed) return []
+    const existing = pairs(row, !same)
+    if (existing.size === current.size) return []
+    const more = current.size > existing.size
+    const larger = more ? current : existing
+    const smaller = more ? existing : current
+    if (![...smaller.keys()].every(key => larger.has(key))) return []
+    const extra = [...larger].filter(([key]) => !smaller.has(key)).map(([, label]) => label)
+    return [
+      tr(more ? 'moreConditions' : 'fewerConditions', {
+        name: row.name,
+        pairs: extra.join(' AND ')
+      })
+    ]
+  })
+})
+
+// Returning to a running task can start a refresh before the initial list request settles.
+let listRequest = 0
+const refreshRelations = async (request: number) => {
   const { data } = await listDatasourceRelations(props.datasourceId)
-  relations.value = data
+  if (request === listRequest) relations.value = data
 }
 
 const load = async () => {
+  const request = ++listRequest
   loading.value = true
   loadFailed.value = false
   try {
-    const [, tablesLoaded] = await Promise.all([refreshRelations(), loadTables()])
-    if (!tablesLoaded) loadFailed.value = true
+    const [, tablesLoaded] = await Promise.all([refreshRelations(request), loadTables()])
+    if (request === listRequest && !tablesLoaded) loadFailed.value = true
   } catch {
-    loadFailed.value = true
+    if (request === listRequest) loadFailed.value = true
   } finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 
@@ -141,16 +182,24 @@ const loadFields = async (tableName: string) => {
 
 onMounted(load)
 
+// An AI refresh can replace the table request while the user is opening the drawer.
+let pendingRelation: Relation | undefined
 const loadTables = async () => {
+  const request = listRequest
   loadingTables.value = true
   try {
     const { data } = await listDatasourceTables({ datasourceId: props.datasourceId })
+    if (request !== listRequest) return false
     tables.value = data
+    if (pendingRelation) showRelation(pendingRelation)
     return true
   } catch {
     return false
   } finally {
-    loadingTables.value = false
+    if (request === listRequest) {
+      pendingRelation = undefined
+      loadingTables.value = false
+    }
   }
 }
 
@@ -168,12 +217,17 @@ const runSave = async (action: () => Promise<unknown>) => {
   }
 }
 
-const openRelation = async (row?: Relation) => {
-  if (loadingTables.value || saving.value || !(await loadTables())) return
-  fieldsByTable.clear()
-  relation.value = row
+const openRelation = (row?: Relation) => {
+  if (loadingTables.value || saving.value) return
+  pendingRelation = row
     ? { ...row, conditions: row.conditions.map(condition => ({ ...condition })) }
     : newRelation()
+  void loadTables()
+}
+
+const showRelation = (draft: Relation) => {
+  fieldsByTable.clear()
+  relation.value = draft
   drawer.value = true
   void loadFields(relation.value.leftTable)
   void loadFields(relation.value.rightTable)
@@ -208,7 +262,10 @@ const removeRelation = async (row: Relation) => {
   } catch {
     return
   }
-  await runSave(() => removeDatasourceRelation(props.datasourceId, id))
+  await runSave(async () => {
+    await removeDatasourceRelation(props.datasourceId, id)
+    if (pendingRelation?.id === id) pendingRelation = undefined
+  })
 }
 
 const fieldType = (field: PhysicalField) => field.fieldType || field.type
@@ -218,7 +275,11 @@ const fieldLabel = (field: PhysicalField) =>
 
 <template>
   <section v-loading="loading" class="metadata-panel">
-    <el-empty v-if="loadFailed" :description="tr('loadFailed')">
+    <el-empty
+      v-if="loadFailed"
+      :image="emptyStateIcons['load-failed']"
+      :description="tr('loadFailed')"
+    >
       <el-button @click="load">{{ tr('retry') }}</el-button>
     </el-empty>
     <template v-else>
@@ -232,7 +293,7 @@ const fieldLabel = (field: PhysicalField) =>
           <el-option :label="tr('pending')" value="pending" />
         </el-select>
         <div v-if="canManage" class="metadata-actions">
-          <el-button :disabled="saving" :loading="loadingTables" @click="openRelation()">
+          <el-button secondary :disabled="saving" :loading="loadingTables" @click="openRelation()">
             {{ tr('addRelation') }}
           </el-button>
           <DatasourceMetadataAi
@@ -307,7 +368,7 @@ const fieldLabel = (field: PhysicalField) =>
               </div></template
             >
           </el-table-column>
-          <el-table-column :label="tr('relationSource')" min-width="100">
+          <el-table-column :label="tr('relationSource')" min-width="140">
             <template #default="{ row }"
               ><div class="metadata-fixed-cell">
                 <el-tag :type="row.confirmed ? 'success' : 'warning'">
@@ -318,7 +379,7 @@ const fieldLabel = (field: PhysicalField) =>
                   <div
                     v-for="missing in row.missingReferences"
                     :key="JSON.stringify(missing)"
-                    class="metadata-secondary"
+                    class="metadata-secondary metadata-description"
                   >
                     {{
                       tr(missing.fieldName ? 'missingField' : 'missingTable', {
@@ -442,21 +503,39 @@ const fieldLabel = (field: PhysicalField) =>
                 :label="fieldLabel(field)"
               />
             </el-select>
-            <el-button
-              link
-              :disabled="relation.conditions.length === 1"
-              @click="relation.conditions.splice(index, 1)"
-              >{{ tr('remove') }}</el-button
-            >
+            <el-tooltip effect="dark" :content="tr('remove')" placement="top">
+              <el-button
+                text
+                :disabled="relation.conditions.length === 1"
+                :aria-label="tr('remove')"
+                @click="relation.conditions.splice(index, 1)"
+                ><template #icon
+                  ><Icon name="icon_delete-trash_outlined"
+                    ><icon_delete_trash_outlined class="svg-icon" /></Icon
+                ></template>
+              </el-button>
+            </el-tooltip>
           </div>
           <el-button
-            link
+            text
             type="primary"
             :disabled="relation.conditions.length >= 100"
             @click="relation.conditions.push({ leftField: '', rightField: '' })"
-            >{{ tr('addCondition') }}</el-button
           >
+            <template #icon>
+              <Icon name="icon_add_outlined"><icon_add_outlined class="svg-icon" /></Icon>
+            </template>
+            {{ tr('addCondition') }}
+          </el-button>
         </el-form-item>
+        <el-alert
+          v-for="(hint, index) in containmentHints"
+          :key="index"
+          :title="hint"
+          type="warning"
+          :closable="false"
+          style="margin-bottom: 16px; overflow-wrap: anywhere"
+        />
         <div class="metadata-columns">
           <el-form-item :label="tr('cardinality')" required>
             <el-select v-model="relation.cardinality">
@@ -510,11 +589,28 @@ const fieldLabel = (field: PhysicalField) =>
 <style scoped lang="less">
 @import './datasource-metadata.less';
 
-.metadata-toolbar,
-.metadata-condition {
+.metadata-toolbar {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.metadata-condition {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  > span {
+    flex: none;
+    color: var(--N600, #646a73);
+    font-size: 14px;
+    line-height: 22px;
+  }
+
+  :deep(.ed-select) {
+    flex: 1 1 0;
+    min-width: 0;
+  }
 }
 
 .metadata-toolbar {

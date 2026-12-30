@@ -1,7 +1,7 @@
 <script lang="tsx" setup>
-import referencePlay from '@/assets/svg/reference-play.svg'
-import referenceSetting1 from '@/assets/svg/reference-setting.svg'
-import icon_preferences_outlined from '@/assets/svg/icon_preferences_outlined.svg'
+import icon_sql_preferences_outlined from '@/assets/svg/icon_sql_preferences_outlined.svg'
+import icon_sql_admin_outlined from '@/assets/svg/icon_sql_admin_outlined.svg'
+import icon_play_outlined from '@/assets/svg/icon_play_outlined.svg'
 import icon_close_outlined from '@/assets/svg/icon_close_outlined.svg'
 import icon_right_outlined from '@/assets/svg/icon_right_outlined.svg'
 import icon_left_outlined from '@/assets/svg/icon_left_outlined.svg'
@@ -10,8 +10,8 @@ import icon_searchOutline_outlined from '@/assets/svg/icon_search-outline_outlin
 import icon_form_outlined from '@/assets/svg/icon_form_outlined.svg'
 import icon_copy_outlined from '@/assets/svg/icon_copy_outlined.svg'
 import icon_info_colorful from '@/assets/svg/icon_info_colorful.svg'
-import icon_playRound_outlined from '@/assets/svg/icon_play-round_outlined.svg'
 import { useUserStoreWithOut } from '@/store/modules/user'
+import { authoringSqlQuestion } from '@/views/common/ai-visualization/datasetHandoff'
 import type { AiSqlPreview } from '@/api/aiConversation'
 import { isRequestError, type ErrorBody } from '@/config/axios/error'
 import { presentError } from '@/config/axios/errorPresenter'
@@ -74,13 +74,14 @@ const props = defineProps({
   }
 })
 
+const handoffQuestion = inject(authoringSqlQuestion, undefined)
 const { sqlNode } = toRefs(props)
 const { toClipboard } = useClipboard()
 const { t } = useI18n()
 const activeName = ref('')
 const myCm = ref()
 const codeCom = ref()
-const assistantWidth = ref(360)
+const assistantWidth = ref(420)
 const assistantHost = ref<HTMLDivElement>()
 const draftRevision = ref(0)
 const targetRevision = ref(0)
@@ -280,11 +281,16 @@ watch(
   },
   { flush: 'sync' }
 )
-const systemVariableNames = computed<string[]>(() =>
-  !desktop && showSystemParams.value
-    ? [...builtInList.value, ...fieldFormList.value].map(variable => variable.name)
-    : []
-)
+const systemVariables = computed(() => {
+  const variables =
+    !desktop && showSystemParams.value ? [...builtInList.value, ...fieldFormList.value] : []
+  return {
+    names: variables.map(variable => variable.name),
+    ids: Object.fromEntries(
+      variables.filter(({ id }) => id != null).map(({ name, id }) => [name, String(id)])
+    )
+  }
+})
 onMounted(async () => {
   window.addEventListener('beforeunload', handleBeforeUnload)
   dsChange(sqlNode.value.datasourceId)
@@ -383,15 +389,17 @@ const hideCopyTooltip = (key: string) => {
   copyTooltipRefs.get(key)?.hide()
 }
 
-const resourceLabel = computed(() => {
+const selectedDatasource = computed(() => {
   const pending: DataSource[] = [...state.dataSourceList]
   while (pending.length) {
     const item = pending.pop()!
-    if (String(item.id) === String(sqlNode.value.datasourceId)) return item.name
+    if (String(item.id) === String(sqlNode.value.datasourceId)) return item
     if (item.children) pending.push(...item.children)
   }
-  return ''
+  return undefined
 })
+const resourceLabel = computed(() => selectedDatasource.value?.name ?? '')
+const dialect = computed(() => (isCross.value ? 'calcite' : selectedDatasource.value?.type))
 const getDatasource = () => {
   getDatasourceList().then(res => {
     const _list = (res as unknown as DataSource[]) || []
@@ -515,6 +523,16 @@ onBeforeRouteLeave(async () => {
 
 const save = () => {
   if (saving.value) return
+  if (
+    handoffQuestion &&
+    (latestPreview.value?.outcome !== 'SUCCESS' ||
+      latestPreview.value.revision !== draftRevision.value ||
+      latestPreview.value.resourceId !== String(sqlNode.value.datasourceId) ||
+      latestPreview.value.isCross !== Boolean(isCross.value))
+  ) {
+    ElMessage.info(t('ai_authoring.run_sql_first'))
+    return
+  }
   if (!sqlNode.value.tableName.trim()) {
     ElMessage.error(t('data_set.cannot_be_empty'))
     return
@@ -632,11 +650,15 @@ watch(
 onBeforeUnmount(invalidatePreview)
 
 const getSQLPreview = async () => {
+  const sql = readDraft()
+  if (!sql.trim()) {
+    ElMessage.error(t('data_set.cannot_be_empty_de'))
+    return
+  }
   if (!validateVariableNames()) return
   parseVariable()
   const generation = feedbackGeneration
   const sequence = ++previewSequence
-  const sql = readDraft()
   const snapshot = {
     sql,
     executedSql: setNameIdTrans('name', 'id', sql),
@@ -863,10 +885,13 @@ const mousedownDrag = () => {
       <DatasetEditorAssistant
         v-if="assistantHost && codeCom"
         :host="assistantHost"
+        :editor-host="codeCom.dom.parentElement"
         :editor-reserve="220 + (showLeft ? LeftWidth : 0)"
         @resize="assistantWidth = $event"
         :is-cross="isCross"
-        :system-variable-names="systemVariableNames"
+        :sql-variable-details="JSON.stringify(state.variables)"
+        :system-variable-names="systemVariables.names"
+        :system-variable-ids="systemVariables.ids"
         :resource-id="String(sqlNode.datasourceId ?? '')"
         :read-draft="readDraft"
         :preview="latestPreview"
@@ -874,31 +899,34 @@ const mousedownDrag = () => {
         :draft-revision="draftRevision"
         :target-revision="targetRevision"
         :resource-label="resourceLabel"
+        :dialect="dialect"
         @apply="replaceDraft"
       />
-      <el-button @click="getSQLPreview" text style="color: #1f2329">
+      <el-button @click="referenceSetting()" secondary>
         <template #icon>
           <el-icon>
-            <Icon name="reference-play"><referencePlay class="svg-icon" /></Icon>
-          </el-icon>
-        </template>
-        {{ t('data_set.run') }}
-      </el-button>
-      <el-button @click="referenceSetting()" style="color: #1f2329" text>
-        <template #icon>
-          <el-icon>
-            <Icon name="reference-setting"><referenceSetting1 class="svg-icon" /></Icon>
+            <Icon name="icon_sql_preferences_outlined"
+              ><icon_sql_preferences_outlined class="svg-icon"
+            /></Icon>
           </el-icon>
         </template>
         {{ t('data_set.parameter_settings') }}
       </el-button>
-      <el-button v-if="!desktop && showSystemParams" @click="sysParams" class="system-text_bg" text>
+      <el-button v-if="!desktop && showSystemParams" @click="sysParams" secondary>
         <template #icon>
           <el-icon>
-            <Icon><icon_preferences_outlined class="svg-icon" /></Icon>
+            <Icon name="icon_sql_admin_outlined"><icon_sql_admin_outlined class="svg-icon" /></Icon>
           </el-icon>
         </template>
         {{ t('auth.sysParams') }}
+      </el-button>
+      <el-button @click="getSQLPreview" secondary>
+        <template #icon>
+          <el-icon>
+            <Icon name="icon_play_outlined"><icon_play_outlined class="svg-icon" /></Icon>
+          </el-icon>
+        </template>
+        {{ t('data_set.run') }}
       </el-button>
       <el-button
         :disabled="!changeFlagCode || saving"
@@ -981,7 +1009,7 @@ const mousedownDrag = () => {
       <div v-if="!datasourceTableData.length && searchTable !== ''" class="el-empty">
         <div
           class="el-empty__description"
-          style="margin-top: 80px; font-size: 14px; color: #5e6d82; text-align: center"
+          style="margin-top: 80px; font-size: 14px; color: #646a73; text-align: center"
         >
           {{ t('data_set.relevant_content_found') }}
         </div>
@@ -1071,6 +1099,8 @@ const mousedownDrag = () => {
     >
       <code-mirror
         @change="onDraftChange"
+        preview-kind="sql"
+        :dialect="dialect"
         :height="`${dragHeight}px`"
         dom-id="sql-editor"
         :regexp="/\$f2cde\[(.*?)\]/g"
@@ -1127,9 +1157,7 @@ const mousedownDrag = () => {
               <div class="sql-tips flex-align-center">
                 {{ t('data_set.click_above') }}
                 <el-icon>
-                  <icon name="icon_play-round_outlined"
-                    ><icon_playRound_outlined class="svg-icon"
-                  /></icon>
+                  <Icon name="icon_play_outlined"><icon_play_outlined class="svg-icon" /></Icon>
                 </el-icon>
                 {{ t('data_set.see_the_results') }}
               </div>
@@ -1857,29 +1885,12 @@ const mousedownDrag = () => {
       margin: 0 10px 0 16px;
     }
 
-    .is-text:not(.system-text_bg):hover {
-      background: rgba(31, 35, 41, 0.1);
+    .assistant-toggle + .ed-button {
+      margin-left: 0;
     }
 
-    .system-text_bg {
-      color: #1f2329;
-      &:hover {
-        background: #1f23291a;
-      }
-
-      &:active {
-        background: #1f232933;
-      }
-
-      &:focus {
-        background: var(--ed-color-primary-1a, #3370ff1a);
-        color: var(--ed-color-primary, #3370ff);
-      }
-
-      &:focus:hover {
-        color: var(--ed-color-primary, #3370ff);
-        background: var(--ed-color-primary-33, #3370ff33);
-      }
+    .is-text:not(.system-text_bg):hover {
+      background: rgba(31, 35, 41, 0.1);
     }
   }
 }
@@ -1906,7 +1917,7 @@ const mousedownDrag = () => {
   line-height: 22px;
   margin-top: -35px;
   .ed-icon {
-    margin: 0 4px;
+    margin: 0 8px;
   }
 }
 .tree-select-ds_popper {

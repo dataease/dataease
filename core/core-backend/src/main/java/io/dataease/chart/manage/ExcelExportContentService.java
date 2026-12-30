@@ -272,7 +272,9 @@ public class ExcelExportContentService {
                 Row row = detailsSheet.createRow(rowIndex);
                 Object[] rowData = details.get(i);
                 if (rowData != null) {
-                    for (int j = 0; j < rowData.length; j++) {
+                    // 分页方言/插件可能附加 ROWNUM 等内部列，只导出表头声明的列。
+                    int exportColumnCount = header == null ? rowData.length : Math.min(rowData.length, header.length);
+                    for (int j = 0; j < exportColumnCount; j++) {
                         Object cellValObj = rowData[j];
                         if (mergeHead && j == rowData.length - 1 && (cellValObj.getClass().isArray() || cellValObj instanceof ArrayList)) {
                             Object[] detailRowArray = ((List<Object>) cellValObj).toArray(new Object[((List<?>) cellValObj).size()]);
@@ -335,7 +337,16 @@ public class ExcelExportContentService {
                                     Integer excelType = getExcelType(j, excelTypes, exportFields, viewInfo);
                                     if ((Objects.equals(excelType, DeTypeConstants.DE_INT) || Objects.equals(excelType, DeTypeConstants.DE_FLOAT)) && StringUtils.isNotEmpty(cellValObj.toString())) {
                                         BigDecimal numericValue = new BigDecimal(cellValObj.toString());
-                                        cell.setCellStyle(getNumericCellStyle(styleWorkbook, numericValue, numericStyles));
+                                        if ("metric-board".equals(viewInfo.getType()) && j < exportFields.size()
+                                                && exportFields.get(j).getFormatterCfg() != null
+                                                && "percent".equals(exportFields.get(j).getFormatterCfg().getType())) {
+                                            // Excel 以原始比率存储百分比，由单元格格式负责显示
+                                            var formatter = exportFields.get(j).getFormatterCfg();
+                                            cell.setCellStyle(autoFormatterStyles.computeIfAbsent("percent-" + j,
+                                                    key -> createCellStyle(styleWorkbook, formatter, null)));
+                                        } else {
+                                            cell.setCellStyle(getNumericCellStyle(styleWorkbook, numericValue, numericStyles));
+                                        }
                                         setNumericCellValue(cell, numericValue);
                                     } else if (cellValObj != null) {
                                         cell.setCellValue(cellValObj.toString());

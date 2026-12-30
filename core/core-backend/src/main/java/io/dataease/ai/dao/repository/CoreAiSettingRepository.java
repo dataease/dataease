@@ -5,6 +5,9 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
 public interface CoreAiSettingRepository extends JpaRepository<CoreAiSetting, Long>, JpaSpecificationExecutor<CoreAiSetting> {
+    @org.springframework.data.jpa.repository.Query("select s.allowOnlineMaterials from CoreAiSetting s where s.id=1")
+    Boolean onlineMaterialsEnabled();
+
     @org.springframework.data.jpa.repository.Query("select s.usageEpoch from CoreAiSetting s where s.id=1")
     Long currentUsageEpoch();
 

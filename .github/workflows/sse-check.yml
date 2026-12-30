@@ -1,6 +1,9 @@
 name: SSE Usage Check
 on: [push, pull_request]
 
+permissions:
+  contents: read
+
 jobs:
   sse-check:
     name: Forbid SSE and streaming endpoints

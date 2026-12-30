@@ -1,3 +1,4 @@
+import { mobileAttr } from '@/custom-component/metric-board/model'
 import { hasErrorContract } from '@/config/axios/error'
 import { canvasRestoredChannel, checkCanvasRevision } from '@/api/visualization/canvasRevision'
 import { saveWithConflict } from '@/utils/canvasSaveConflict'
@@ -8,7 +9,9 @@ import {
   forEachCanvasComponent
 } from '@/utils/canvasComponentTree'
 import { normalizeCanvasWatermark } from '@/utils/canvasWatermark'
+import { confirmCanvasLinkages, pendingCanvasLinkages } from '@/utils/canvasLinkageDraft'
 import { registerMaterialPreviews, clearMaterialPreviews } from '@/utils/resourceImages'
+import { resolvePreviousCardPictures } from '@/components/material/cardPictures'
 import { cloneDeep } from 'lodash-es'
 import componentList, {
   ACTION_SELECTION,
@@ -699,6 +702,18 @@ export async function initCanvasData(dvId, params, callBack) {
     params,
     async function ({ canvasDataResult, canvasStyleResult, dvInfo, canvasViewInfoPreview }) {
       if (!params.onlyPreview) {
+        if (params.source === 'main-edit' && params.resourceTable === 'snapshot' && dvId) {
+          const updating = resolvePreviousCardPictures(
+            canvasDataResult,
+            canvasStyleResult.dashboard?.themeColor === 'dark',
+            { resourceId: dvId, resourceType: dvInfo.type, resourceTable: 'snapshot' }
+          )
+          if (updating) {
+            await updating
+            if (params.queryRequest && !params.queryRequest.isCurrent()) return
+            if (params.isCurrent && !params.isCurrent()) return
+          }
+        }
         dvMainStore.setComponentData(canvasDataResult)
         dvMainStore.setCanvasStyle(canvasStyleResult)
         dvMainStore.updateCurDvInfo(dvInfo)
@@ -851,7 +866,10 @@ export function initCanvasDataMobile(dvId, params, callBack) {
           const viewInfo = canvasViewInfoPreview[key]
           if (viewInfo.configError) return
           const { customAttrMobile, customStyleMobile } = viewInfo
-          viewInfo['customAttr'] = customAttrMobile || viewInfo['customAttr']
+          viewInfo['customAttr'] =
+            viewInfo.type === 'metric-board'
+              ? mobileAttr(viewInfo.customAttr, customAttrMobile)
+              : customAttrMobile || viewInfo['customAttr']
           viewInfo['customStyle'] = customStyleMobile || viewInfo['customStyle']
         })
       }
@@ -1001,6 +1019,12 @@ export async function canvasSaveWithParams(params, callBack) {
   const componentDataToSave = cloneDeep(componentData.value)
   const canvasViewInfoToSave = cloneDeep(canvasViewInfo.value)
   const invalidatedLinkageViewIds = { ...dvMainStore.invalidatedLinkageViewIds }
+  const canvasLinkages = pendingCanvasLinkages(
+    dvMainStore.canvasLinkageBaseline,
+    dvMainStore.nowPanelTrackInfo,
+    canvasViewInfoToSave,
+    invalidatedLinkageViewIds
+  )
   clearCanvasLinkageFilters(componentDataToSave)
   clearCanvasViewLinkageFilters(canvasViewInfoToSave)
   const newContentId = guid()
@@ -1010,6 +1034,7 @@ export async function canvasSaveWithParams(params, callBack) {
     canvasViewInfo: canvasViewInfoToSave,
     appData: cloneDeep(appData.value),
     ...cloneDeep(savingDvInfo),
+    ...(canvasLinkages.length && { canvasLinkages }),
     checkVersion: wsCache.get('x-de-execute-version'),
     contentId: newContentId,
     ...checkCanvasRevision(savingDvInfo.contentId),
@@ -1079,6 +1104,7 @@ export async function canvasSaveWithParams(params, callBack) {
       dvMainStore.updateDvInfoCall(0, res.data, newContentId)
     }
     dvMainStore.confirmLinkageChanges(invalidatedLinkageViewIds)
+    confirmCanvasLinkages(dvMainStore.canvasLinkageBaseline, canvasLinkages)
     save.saved(curDvInfo.value.id)
     if (canvasInfo.materialBundle) {
       delete curDvInfo.value.materialBundle

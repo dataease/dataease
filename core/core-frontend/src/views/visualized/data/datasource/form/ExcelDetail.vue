@@ -117,6 +117,13 @@ const sheetFile = computed(() => {
 
 const uploading = ref(false)
 
+const previewColumns = (width: number) => {
+  const count = multipleSelection.value.length
+  if (!count) return []
+  const columnWidth = Math.max(150, width / count)
+  return multipleSelection.value.map(column => ({ ...column, width: columnWidth }))
+}
+
 const fieldType = {
   TEXT: 'text',
   DATETIME: 'time',
@@ -434,6 +441,13 @@ const appendReplaceExcel = response => {
 const status = ref(false)
 const initMultipleTable = ref(false)
 const currentMode = ref('preview')
+const infoTableHeight = computed(() => {
+  if (currentMode.value !== 'preview') return '200px'
+  const rowCount = sheetObj.jsonArray?.length || 0
+  if (!rowCount) return '360px'
+  // 超过 3 行后固定高度，第 4 行起表格内部滚动
+  return `${(Math.min(rowCount, 3) + 1) * 40}px`
+})
 const refreshData = () => {
   currentMode.value = 'preview'
 }
@@ -701,16 +715,18 @@ defineExpose({
         <div
           class="info-table"
           :class="param.editType === 0 && 'info-table_height'"
+          :style="{ height: infoTableHeight }"
           v-if="isResize"
         >
           <el-auto-resizer v-if="currentMode === 'preview'">
             <template #default="{ height, width }">
               <el-table-v2
-                :columns="multipleSelection"
-                header-class="excel-header-cell"
+                :columns="previewColumns(width)"
                 :data="sheetObj.jsonArray"
                 :width="width"
                 :height="height"
+                :header-height="40"
+                :row-height="40"
                 fixed
               />
             </template>
@@ -728,7 +744,7 @@ defineExpose({
               <template #default="scope">{{ scope.row.title }}</template>
             </el-table-column>
 
-            <el-table-column prop="deExtractType" :label="t('datasource.field_type')">
+            <el-table-column prop="deExtractType" :label="t('datasource.target_field_type')">
               <template #default="scope">
                 <el-select
                   v-model="scope.row.deExtractType"
@@ -769,6 +785,22 @@ defineExpose({
                     }}</span>
                   </el-option>
                 </el-select>
+              </template>
+            </el-table-column>
+            <el-table-column :label="t('datasource.source_field_type')">
+              <template #default="scope">
+                <div class="flex-align-center">
+                  <el-icon>
+                    <Icon>
+                      <component
+                        :class="`svg-icon field-icon-${fieldType[scope.row.fieldType]}`"
+                        :is="iconFieldMap[fieldType[scope.row.fieldType]]"
+                      ></component>
+                    </Icon>
+                  </el-icon>
+
+                  {{ t(`dataset.${fieldType[scope.row.fieldType]}`) }}
+                </div>
               </template>
             </el-table-column>
             <el-table-column
@@ -871,9 +903,7 @@ defineExpose({
   }
   .detail-inner {
     width: 800px;
-    padding-top: 16px;
-    height: calc(100vh - 280px);
-    min-height: 700px;
+    padding-top: 8px;
 
     .dropdown-icon {
       .down-outlined {
@@ -901,18 +931,19 @@ defineExpose({
     }
 
     .title-form_primary {
-      margin: 16px 0;
-      margin-top: 32px;
+      margin: 8px 0;
     }
 
     .info-table {
       width: 100%;
-      height: calc(100% - 200px);
+      overflow: auto;
       .ed-select--light .ed-select__prefix:after {
         display: none;
       }
       &.info-table_height {
-        height: calc(100% - 379px);
+        .ed-table-v2__header-row {
+          border-top: 1px solid #e5e6eb;
+        }
       }
     }
   }

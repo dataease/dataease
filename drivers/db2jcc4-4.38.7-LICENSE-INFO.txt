@@ -1,0 +1,31 @@
+IBM Data Server Driver for JDBC and SQLJ 12.1.5 (Tool)
+
+License Information: L-HJHH-A2W6TH
+URL: https://www14.software.ibm.com/cgi-bin/weblap/lap.pl?li_formnum=L-HJHH-A2W6TH
+
+The Program includes components that are Redistributable and they are listed below.
+
+Redistributables may be distributed, in object-code form, only as part of
+Licensee's value-added application that was developed using the Program
+("Licensee's Application") and only to support use of Licensee's Application.
+
+- Licensee may not remove any copyright or notice files contained in the
+  Redistributables.
+- Licensee may not use IBM's, its suppliers' or distributors' names or
+  trademarks in connection with the marketing of Licensee's Application
+  without prior written consent.
+- Licensee's license agreement with the end user must be at least as
+  protective of IBM as the terms of this Agreement.
+- IBM, its suppliers and distributors provide the Redistributables and
+  related documentation without obligation of support and "AS IS", WITH NO
+  WARRANTY OF ANY KIND.
+
+The following are Redistributables:
+
+  IBM Data Server Driver for JDBC and SQLJ V4.38 Redistributables:
+    db2jcc4.jar
+    sqlj4.zip
+
+L/N: L-HJHH-A2W6TH
+D/N: L-HJHH-A2W6TH
+P/N: L-HJHH-A2W6TH

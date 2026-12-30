@@ -101,9 +101,9 @@ public interface DatasourceApi {
     boolean perDelete(@PathVariable("datasourceId") Long datasourceId);
 
     @DePermit({"#p0.id+':manage'"})
-    @PostMapping("/delete")
+    @PostMapping("/deleteDs")
     @Operation(summary = "删除")
-    void delete(@RequestBody ResourceDeleteRequest request) throws DEException;
+    void deleteDs(@RequestBody ResourceDeleteRequest request) throws DEException;
 
     @DePermit({"#p0+':manage'"})
     @GetMapping("/get/{datasourceId}")
@@ -215,6 +215,11 @@ public interface DatasourceApi {
     @Operation(summary = "Excel 追加完整校验（不写入）")
     @DePermit({"#p0.datasourceId+':read'"})
     ExcelAppendBatchResult validateAppend(@RequestBody ExcelAppendConfirmRequest request) throws DEException;
+
+    @PostMapping("/append/validate/source")
+    @Operation(summary = "远程 Excel 源文件基础预检（类型/长度/重复列名，全量不写入）")
+    @DePermit
+    ExcelAppendBatchResult validateSourceFile(@RequestBody ExcelSourceValidateRequest request) throws DEException;
 
     @GetMapping("/append/errors/{batchId}")
     @Operation(summary = "Excel 追加错误明细下载")

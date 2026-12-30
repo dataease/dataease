@@ -40,6 +40,7 @@ public class RemoteWorkbookRegression {
         path.set(null, downloads + "/");
         try {
             testLargeWorkbook(directory, downloads);
+            testFullRemoteParse(directory, downloads);
             testSizeBoundaries();
             testArchiveGuards(directory, downloads);
             testLiveSmb(downloads);
@@ -101,6 +102,37 @@ public class RemoteWorkbookRegression {
             }
         }
         System.out.println("PASS: 100,000-row workbook, bounded preview, multiple sheets, full parser and cleanup");
+    }
+
+    private static void testFullRemoteParse(Path directory, Path downloads) throws Exception {
+        Path file = directory.resolve("append-full.xlsx");
+        try (SXSSFWorkbook workbook = new SXSSFWorkbook(100)) {
+            var sheet = workbook.createSheet("append_full");
+            var header = sheet.createRow(0);
+            header.createCell(0).setCellValue("id");
+            header.createCell(1).setCellValue("name");
+            for (int row = 1; row <= 150; row++) {
+                var cells = sheet.createRow(row);
+                cells.createCell(0).setCellValue("C" + row);
+                cells.createCell(1).setCellValue("name" + row);
+            }
+            try (var output = Files.newOutputStream(file)) {
+                workbook.write(output);
+            }
+        }
+        withHttpFile(file, config -> {
+            ExcelFileData preview = new ExcelUtils().parseRemoteExcel(config);
+            if (preview.getSheets().size() != 1 || preview.getSheets().get(0).getData().size() != 100) {
+                throw new AssertionError("Remote preview must keep its 100-row limit");
+            }
+            ExcelFileData full = new ExcelUtils().parseRemoteExcel(config, false);
+            int rows = full.getSheets().get(0).getData().size();
+            if (full.getSheets().size() != 1 || rows != 150) {
+                throw new AssertionError("Remote full parse lost rows: expected 150, got " + rows);
+            }
+        });
+        assertEmpty(downloads);
+        System.out.println("PASS: remote full parse keeps all rows beyond the preview limit");
     }
 
     private static void testSizeBoundaries() throws IOException {

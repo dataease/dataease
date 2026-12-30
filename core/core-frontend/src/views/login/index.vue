@@ -5,6 +5,7 @@ import { useI18n } from '@/hooks/web/useI18n'
 import { FormRules, FormInstance } from 'element-plus-secondary'
 import { Icon } from '@/components/icon-custom'
 import { loginApi } from '@/api/login'
+import { gatewayMessageKey } from '@/config/axios/session'
 import { useCache } from '@/hooks/web/useCache'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import { CustomPassword } from '@/components/custom-password'
@@ -14,7 +15,7 @@ import { rsaEncryp, ensureDekey } from '@/utils/encryption'
 import router from '@/router'
 import { loginReturnPath } from '@/utils/loginRedirect'
 import { ElMessage } from 'element-plus-secondary'
-import { logoutHandler } from '@/utils/logout'
+import { clearLoginSession, logoutHandler } from '@/utils/logout'
 import DeImage from '@/assets/login-desc-de.png'
 import elementResizeDetectorMaker from 'element-resize-detector'
 import { cleanPlatformFlag } from '@/utils/utils'
@@ -275,11 +276,21 @@ const handlerFail = () => {
 onMounted(async () => {
   loadArrearance()
   duringLogin.value = false
-  if (localStorage.getItem('DE-GATEWAY-FLAG')) {
-    const msg = localStorage.getItem('DE-GATEWAY-FLAG')
-    loginErrorMsg.value = decodeURIComponent(msg)
+  const { path, query, hash } = router.currentRoute.value
+  const { disabledSso, ...remainingQuery } = query
+  const messageKey = gatewayMessageKey()
+  const legacy = localStorage.getItem('DE-GATEWAY-FLAG')
+  const gatewayFlag = !wsCache.get('user.token') && (sessionStorage.getItem(messageKey) || legacy)
+  sessionStorage.removeItem(messageKey)
+  if (legacy) localStorage.removeItem('DE-GATEWAY-FLAG')
+  if (path === '/login' && (disabledSso === 'cas' || disabledSso === 'oidc')) {
+    // 同时收到网关错误时只清理会话，避免退出跳转覆盖下方的路由替换。
+    if (gatewayFlag) clearLoginSession()
+    ElMessage.error(t('user.sso_disabled_relogin', [disabledSso.toUpperCase()]))
+    router.replace({ path, query: remainingQuery, hash })
+  } else if (gatewayFlag) {
+    loginErrorMsg.value = decodeURIComponent(gatewayFlag)
     showLoginErrorMsg()
-    localStorage.removeItem('DE-GATEWAY-FLAG')
     logoutHandler(true)
   }
   await ensureDekey().catch(() => undefined)

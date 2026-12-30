@@ -31,10 +31,14 @@ public class CoreSysSetting {
     @Column(name = "pkey", nullable = false)
     private String pkey;
 
-    @NotNull
     @Comment("值")
-    @Column(name = "pval", nullable = false, length = 16777216)
+    @Column(name = "pval", nullable = true, length = 16777216)
     private String pval;
+
+    public String getPval() {
+        // GaussDB/Oracle 兼容模式下空字符串会被数据库按 NULL 存储，读取时统一还原为空字符串。
+        return pval == null ? "" : pval;
+    }
 
     @Size(max = 255)
     @NotNull

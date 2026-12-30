@@ -154,6 +154,8 @@ public final class RetentionRegression {
             jdbc.update("insert into core_ai_audit_execution(id,status,finished_at,retention_expires_at,incomplete,gap_count,last_sequence) values(?,'COMPLETED',?,?,false,0,1)", id, now-1000, id.startsWith("expired") ? now-1 : now+86400000);
             jdbc.update("insert into core_ai_audit_entry(id,execution_id,sequence,request_body,response_body) values(?,?,1,'private-request','private-response')", id.startsWith("expired") ? 9101 : 9102, id);
         }
+        jdbc.update("insert into core_ai_audit_execution(id,status,finished_at,retention_expires_at) values('expired-refusal','REJECTED',?,?),('retained-refusal','REJECTED',?,?)",
+                now-1000, now-1, now-1000, now+86400000);
         var fail = new java.util.concurrent.atomic.AtomicBoolean(true);
         var failing = new org.springframework.orm.jpa.JpaTransactionManager(em.getEntityManagerFactory()) {
             @Override protected void doCommit(org.springframework.transaction.support.DefaultTransactionStatus status) {
@@ -174,6 +176,9 @@ public final class RetentionRegression {
                 || jdbc.queryForObject("select count(*) from core_ai_audit_execution where id='retained-audit'", Long.class) != 1
                 || jdbc.queryForObject("select count(*) from core_ai_audit_entry where execution_id='retained-audit'", Long.class) != 1)
             throw new AssertionError("retry cleans expired audit and preserves independent unexpired audit");
+        if (jdbc.queryForObject("select count(*) from core_ai_audit_execution where id='expired-refusal'", Long.class) != 0
+                || jdbc.queryForObject("select count(*) from core_ai_audit_execution where id='retained-refusal'", Long.class) != 1)
+            throw new AssertionError("cleanup must remove only the expired refusal summary");
         var auditAccess = new SyntheticAccess(null, null) {
             public Identity capture() { return access.capture(); }
             public void verify(Identity identity, boolean configuration) { access.verify(identity, configuration); }

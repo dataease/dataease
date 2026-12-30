@@ -10,6 +10,7 @@ const protectedPaths = new Set([
   '/datasource/multidimensionalTables',
   '/engine/save',
   '/engine/validate',
+  '/engine/getSchema',
   '/sync/datasource/save',
   '/sync/datasource/update',
   '/sync/datasource/validate',

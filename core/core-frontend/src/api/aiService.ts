@@ -1,4 +1,26 @@
 import request from '@/config/axios'
+import { isRequestError } from '@/config/axios/error'
+
+// Only the admission receipt can attest that the original request was refused.
+// A transport request ID, even alongside legacy response headers, is not audit evidence.
+export function rejectedAdmission(error: unknown) {
+  if (!isRequestError(error)) return
+  const body = error.response?.data
+  if (
+    !body ||
+    typeof body !== 'object' ||
+    !('messageKey' in body) ||
+    typeof body.messageKey !== 'string' ||
+    !body.messageKey.startsWith('i18n_ai_') ||
+    !('data' in body)
+  )
+    return
+  const data = body.data
+  if (!data || typeof data !== 'object' || !('admission' in data) || data.admission !== 'REJECTED')
+    return
+  const id = 'diagnosticId' in data ? data.diagnosticId : undefined
+  return { diagnosticId: typeof id === 'string' && /^[0-9a-f]{32}$/.test(id) ? id : undefined }
+}
 
 export interface AiTaskScheduling {
   maxRunning: number
@@ -30,11 +52,16 @@ export interface AiCallLimits {
   maxInputCharsText: string
   maxOutputTokensText: string
 }
-export interface AiSettings extends AiCallLimits {
+export interface AiReviewSettings {
+  allowReviewImages?: boolean
+  allowOriginalReviewImages?: boolean
+}
+export interface AiSettings extends AiCallLimits, AiReviewSettings {
   defaults: AiCallLimits
   enabled: boolean
   defaultModelId: string | null
   allowSamples: boolean
+  allowOnlineMaterials?: boolean
   revision: number
   rowVersion: number
   persistedRevision: number
@@ -78,7 +105,7 @@ export interface AiCandidate {
   processingNote: string
   testProof?: string
 }
-export interface AiOrg {
+export interface AiOrg extends AiReviewSettings {
   id: string
   name: string
   parentName: string
@@ -106,6 +133,9 @@ export const saveAiSettings = (value: AiSettings, impactToken?: string, limits?:
         enabled: value.enabled,
         defaultModelId: value.defaultModelId,
         allowSamples: value.allowSamples,
+        allowReviewImages: value.allowReviewImages,
+        allowOriginalReviewImages: value.allowOriginalReviewImages,
+        allowOnlineMaterials: value.allowOnlineMaterials,
         expectedVersion: value.rowVersion,
         impactToken
       }
@@ -172,15 +202,28 @@ export const getAiOrgs = (search = '') =>
   data<{ items: AiOrg[]; total: number; available: boolean }>(
     request.get({ url: '/ai/org-policies', params: { search } })
   )
-export const saveAiOrgPolicies = (organizations: AiOrg[], mode: string, modelId: string | null) =>
+export const saveAiOrgPolicies = (
+  organizations: AiOrg[],
+  mode: string,
+  modelId: string | null,
+  allowReviewImages?: boolean,
+  allowOriginalReviewImages?: boolean
+) =>
   request.post({
     url: '/ai/org-policies/batch',
     data: {
       organizations: organizations.map(org => ({ id: org.id, expectedVersion: org.rowVersion })),
+      allowReviewImages,
+      allowOriginalReviewImages,
       mode,
       modelId: mode === 'SPECIFIED' ? modelId : null
     }
   })
+
+export const admissionReasonKey = (code?: string | null) => {
+  if (code === 'forbidden') return 'operation_forbidden'
+  if (code === 'session_capacity' || code === 'input_limit') return code
+}
 
 const safeFailureCodes = new Set([
   'max_tokens_unsupported',
@@ -196,6 +239,23 @@ const safeFailureCodes = new Set([
   'session_invalidated',
   'conflict',
   'invalid',
+  'calc_sql_manual',
+  'calc_dialect_manual',
+  'calc_canvas_manual',
+  'cross_unsupported',
+  'calc_parameter_conflict',
+  'calc_parameter_duplicate',
+  'calc_parameter_invalid',
+  'sql_preview_invalid',
+  'physical_fields_incomplete',
+  'permission_unconfirmed',
+  'calc_field_selection_mismatch',
+  'calc_field_type_mismatch',
+  'calc_table_invalid',
+  'calc_fields_invalid',
+  'calc_field_limit',
+  'calc_join_invalid',
+  'calc_date_format_invalid',
   'table_outside_task',
   'sql_validation_failed',
   'sql_read_query_required',
@@ -211,6 +271,13 @@ const safeFailureCodes = new Set([
   'tls_failed',
   'policy_blocked',
   'concurrency',
+  'metadata_invalid',
+  'metadata_parse_failed',
+  'metadata_unavailable',
+  'metadata_read_failed',
+  'metadata_write_failed',
+  'metadata_selection_invalid',
+  'task_resource_busy',
   'task_queue_full',
   'task_user_queue_full',
   'queue_timeout',
@@ -260,6 +327,8 @@ const safeFailureCodes = new Set([
   'tool_batch_limit',
   'duplicate_tool_call',
   'tool_result_limit',
+  'conversation_turn_limit',
+  'request_input_limit',
   'input_limit',
   'needs_test',
   'referenced',

@@ -84,6 +84,9 @@ public class ScheduleManager {
 
             Date effectiveStart = startTime == null || startTime.getTime() <= 0 ? new Date() : startTime;
             Date nTimeByCron = getNTimeByCron(cron, effectiveStart);
+            if (nTimeByCron == null) {
+                DEException.throwException(Translator.get("i18n_cron_no_future_fire"));
+            }
             triggerBuilder.startAt(nTimeByCron);
 
             if (endTime != null) {
@@ -183,6 +186,9 @@ public class ScheduleManager {
 
             Date effectiveStart = startTime == null || startTime.getTime() <= 0 ? new Date() : startTime;
             Date nTimeByCron = getNTimeByCron(cron, effectiveStart);
+            if (nTimeByCron == null) {
+                DEException.throwException(Translator.get("i18n_cron_no_future_fire"));
+            }
             triggerBuilder.startAt(nTimeByCron);
 
             if (endTime != null) {

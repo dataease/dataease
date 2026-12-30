@@ -17,7 +17,6 @@ public class AiConversationServer implements AiConversationApi {
         ServletUtils.response().setHeader("Cache-Control", "no-store");
         manage.status(id, editorId);
     }
-    public Execution invoke(String capability, Invoke request) { return manage.invoke(capability, request); }
     public Answer turn(String id, Turn request) { return manage.turn(id, request); }
     public Execution start(String id, Turn request) { return manage.start(id, request); }
     public Execution retry(String id, String execution, Retry request) { return manage.retry(id, execution, request); }

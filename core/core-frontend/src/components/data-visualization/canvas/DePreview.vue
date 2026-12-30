@@ -151,7 +151,8 @@ const canvasRuntimeId = registerCanvasRuntime(
     canvasViewInfo: props.canvasViewInfo as Record<string, Chart>,
     dvInfo: props.dvInfo as { id: string; type: string }
   }),
-  !isMainCanvas(canvasId.value)
+  !isMainCanvas(canvasId.value),
+  () => previewActive.value
 )
 const userViewEnlargeRef = ref(null)
 const searchCount = ref(0)
@@ -458,7 +459,6 @@ const initWatermark = (waterDomId = 'preview-canvas-main') => {
 // 目标校验： 需要校验targetSourceId 是否是当前可视化资源ID
 const winMsgHandle = event => {
   const msgInfo = event.data
-  console.info('Received Message: ' + JSON.stringify(msgInfo))
   if (msgInfo?.targetSourceId === dvInfo.value.id + '' && isMainCanvas(canvasId.value))
     if (msgInfo.type === 'attachParams') {
       winMsgOuterParamsHandle(msgInfo)

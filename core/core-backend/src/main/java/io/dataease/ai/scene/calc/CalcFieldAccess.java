@@ -79,7 +79,7 @@ public class CalcFieldAccess {
                 var permission = new BusiPerCheckDTO(id, BusiResourceEnum.DATASET, AuthEnum.MANAGE);
                 if (actor.deployment().organizations()) {
                     if (auth.getIfAvailable() == null || columns.getIfAvailable() == null || rows.getIfAvailable() == null)
-                        throw AiErrors.error("forbidden");
+                        throw AiErrors.error("permission_unconfirmed");
                     auth.getObject().checkAuth(permission);
                 } else if (!permissions.checkAuth(permission)) throw AiErrors.error("forbidden");
             }
@@ -87,8 +87,7 @@ public class CalcFieldAccess {
             var original = groups.getForCount(id);
             if (original == null || !"dataset".equals(original.getNodeType())) throw AiErrors.error("forbidden");
             return original;
-        } catch (AiErrors.Failure known) { throw known; }
-        catch (Exception unavailable) { throw AiErrors.error("forbidden"); }
+        } catch (Exception failure) { throw AiErrors.editorPermissionFailure(failure); }
     }
 
     public Grant grant(DatasetGroupInfoDTO draft, Map<Long, Column> bindings, long target) {
@@ -137,8 +136,7 @@ public class CalcFieldAccess {
             for (var rule : rowRules)
                 verifyRowFields(rule.getTree(), bindings, sourceColumns, draft);
             return new Grant(original.getLastUpdateTime(), hidden, aliases, !rowRules.isEmpty());
-        } catch (AiErrors.Failure known) { throw known; }
-        catch (Exception unavailable) { throw AiErrors.error("forbidden"); }
+        } catch (Exception failure) { throw AiErrors.editorPermissionFailure(failure); }
     }
 
     private List<Object> physicalKey(Column c) { return List.of(c.source(), c.table(), c.column()); }

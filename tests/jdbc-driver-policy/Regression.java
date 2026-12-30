@@ -29,7 +29,7 @@ public class Regression {
                 Map.entry("starrocks", "org.mariadb.jdbc.Driver"),
                 Map.entry("doris", "org.mariadb.jdbc.Driver"),
                 Map.entry("tidb", "org.mariadb.jdbc.Driver"),
-                Map.entry("impala", "com.cloudera.impala.jdbc.Driver"),
+                Map.entry("impala", "org.apache.hive.jdbc.HiveDriver"),
                 Map.entry("sqlserver", "com.microsoft.sqlserver.jdbc.SQLServerDriver"),
                 Map.entry("oracle", "oracle.jdbc.driver.OracleDriver"),
                 Map.entry("db2", "com.ibm.db2.jcc.DB2Driver"),

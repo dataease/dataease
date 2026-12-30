@@ -1,7 +1,11 @@
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.dataease.config.ConfigurationTransport;
 import io.dataease.rsa.dao.entity.CoreRsa;
 import io.dataease.rsa.manage.RsaManage;
 import io.dataease.utils.RsaUtils;
+import org.slf4j.LoggerFactory;
 import java.nio.file.Path;
 import java.security.KeyPairGenerator;
 import java.util.Arrays;
@@ -50,6 +54,24 @@ public class RsaRegression {
         System.out.println("PASS: " + assertions + " RSA upgrade assertions (1024/2048, no DB/application startup)");
     }
 
+    // checkKeyPair deliberately catches failures so startup can continue.
+    private static void checkStartupDiagnostics(boolean matched, boolean historical) {
+        Logger logger = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+        var events = new ListAppender<ILoggingEvent>();
+        events.start();
+        logger.addAppender(events);
+        try {
+            RsaUtils.checkKeyPair();
+            check(events.list.stream().anyMatch(event ->
+                    event.getFormattedMessage().contains("Persisted RSA key pair check failed")) == !matched);
+            check(events.list.stream().anyMatch(event ->
+                    event.getFormattedMessage().contains("Historical RSA key detected")) == historical);
+        } finally {
+            logger.detachAppender(events);
+            events.stop();
+        }
+    }
+
     static void run(Path root, Path temp) throws Exception {
         for (int bits : new int[]{1024, 2048}) {
             var generator = KeyPairGenerator.getInstance("RSA");
@@ -63,24 +85,26 @@ public class RsaRegression {
                 @Override public CoreRsa query() { return stored; }
                 @Override public void save() { throw new AssertionError("Keys must never be replaced"); }
             });
-            // Cipher("RSA") is the historical Java transformation; persisted/transmitted
+            // The public endpoint must return the original public key for both generations.
+            check(stored.getPublicKey().equals(new io.dataease.home.RestIndexController().dekey()));
+            // Cipher("RSA") is the historical Java transformation; trusted persisted
             // ciphertext made by that implementation must remain decryptable.
             var legacyCipher = javax.crypto.Cipher.getInstance("RSA");
             legacyCipher.init(javax.crypto.Cipher.ENCRYPT_MODE, pair.getPublic());
             String historical = Base64.getEncoder().encodeToString(legacyCipher.doFinal(
                     "historical-rsa-value".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-            check("historical-rsa-value".equals(RsaUtils.decryptStr(historical)));
-            RsaUtils.checkKeyPair();
+            check("historical-rsa-value".equals(RsaUtils.decryptStr(historical, stored.getPrivateKey())));
+            denied(() -> RsaUtils.decryptStr(historical));
+            denied(() -> RsaUtils.decryptStr("v2." + historical));
+            checkStartupDiagnostics(true, bits == 1024);
             check(stored.getPublicKey().equals(Base64.getEncoder().encodeToString(pair.getPublic().getEncoded())));
             check(stored.getAesKey().equals("abcdefghijklmnop"));
             for (String plain : new String[]{"login-password", "a".repeat(bits / 8 - 11), "中文多块配置".repeat(100)}) {
                 String encrypted = RsaUtils.encryptStr(plain);
                 check(plain.equals(RsaUtils.decryptStr(encrypted)));
-                byte[] truncated = Base64.getDecoder().decode(encrypted);
-                try {
-                    RsaUtils.decryptStr(Base64.getEncoder().encodeToString(Arrays.copyOf(truncated, truncated.length - 1)));
-                    throw new AssertionError("Truncated RSA block accepted");
-                } catch (RuntimeException expected) { assertions++; }
+                byte[] bytes = Base64.getDecoder().decode(encrypted.substring(3));
+                String truncated = Base64.getEncoder().encodeToString(Arrays.copyOf(bytes, bytes.length - 1));
+                denied(() -> RsaUtils.decryptStr("v2." + truncated));
             }
             Path input = temp.resolve("rsa-input.json"), output = temp.resolve("rsa-output.json");
             JSON.writeValue(input.toFile(), Map.of("publicKey", stored.getPublicKey(), "bits", bits));
@@ -121,7 +145,7 @@ public class RsaRegression {
             denied(() -> transport.decrypt(expiredBody, path, true));
             var other = generator.generateKeyPair();
             stored.setPrivateKey(Base64.getEncoder().encodeToString(other.getPrivate().getEncoded()));
-            RsaUtils.checkKeyPair(); // Diagnostic only: no replacement and no startup exception.
+            checkStartupDiagnostics(false, false);
             check(stored.getPrivateKey().equals(Base64.getEncoder().encodeToString(other.getPrivate().getEncoded())));
         }
     }

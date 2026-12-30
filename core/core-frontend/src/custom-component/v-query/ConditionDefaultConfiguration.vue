@@ -935,14 +935,14 @@ defineExpose({
     .w100 {
       width: 100%;
     }
-    .ed-select,
-    .ed-date-editor,
-    .ed-date-editor--datetime .ed-input__wrapper,
-    .ed-select-v2 {
+    :deep(.ed-select),
+    :deep(.ed-date-editor),
+    :deep(.ed-date-editor--datetime .ed-input__wrapper),
+    :deep(.ed-select-v2) {
       width: 415px;
     }
 
-    .ed-date-editor {
+    :deep(.ed-date-editor) {
       .ed-input__wrapper {
         width: 100%;
       }

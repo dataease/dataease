@@ -1,5 +1,11 @@
-import type { Injector } from '@univerjs/core'
-import { queryData } from '../api/data'
+import {
+  type Injector,
+  IUniverInstanceService,
+  UniverInstanceType,
+  type Workbook
+} from '@univerjs/core'
+import { presentError } from '@/config/axios/errorPresenter'
+import { isDatasetPermissionError, queryData } from '../api/data'
 import type {
   DetailTableQueryRequest,
   SpreadsheetExportContext,
@@ -53,7 +59,27 @@ export class SpreadsheetTableQueryService {
     request: DetailTableQueryRequest | PivotTableConfig
   ): Promise<TableDataResult | PivotTableQueryResult> {
     if (this.exportContext) return this.exportContext.queryData(request)
-    const response = await queryData(request)
-    return response.data
+
+    // 绑定取数时的目标工作表，切换页签后仍使用该表的最新名称。
+    const workbook = this.injector
+      .get(IUniverInstanceService)
+      .getCurrentUnitOfType<Workbook>(UniverInstanceType.UNIVER_SHEET)
+    const { placement } = request
+    const worksheet = workbook?.getSheetBySheetId(placement.sheetId)
+    try {
+      const response = await queryData(request)
+      return response.data
+    } catch (error) {
+      if (!isDatasetPermissionError(error)) throw error
+      if (worksheet && workbook?.getSheetBySheetId(placement.sheetId) !== worksheet) throw error
+
+      const base = request.style?.base
+      const blockName = base?.customBlockName ? base.blockName?.trim() : ''
+      const sheetName = worksheet?.getName() || placement.sheetName
+      const name = blockName || `${sheetName}!${placement.startCell}`
+      // 仅提示加区块名，原始错误仍交给单元格悬浮提示展示。
+      presentError(error, `【${name}】${error.message}`)
+      throw error
+    }
   }
 }

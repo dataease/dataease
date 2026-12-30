@@ -75,13 +75,16 @@ public class VisualizationSubjectService implements VisualizationSubjectApi {
     public List querySubjectWithGroup(VisualizationSubjectRequest request) {
         List result = new ArrayList();
         int pageSize = 4;
-        Sort sort = Sort.by(Sort.Direction.ASC, "createTime");
-        List<VisualizationSubject> allInfo = visualizationSubjectRepository.findAll(sort);
+        List<VisualizationSubject> allInfo = selectableFromEditor();
         for (int i = 0; i < allInfo.size(); i = i + pageSize) {
             List<VisualizationSubject> tmp = allInfo.subList(i, Math.min(i + pageSize, allInfo.size()));
             result.add(tmp);
         }
         return result;
+    }
+
+    public List<VisualizationSubject> selectableFromEditor() {
+        return visualizationSubjectRepository.findAll(Sort.by(Sort.Direction.ASC, "createTime"));
     }
 
     @Override

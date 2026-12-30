@@ -26,6 +26,7 @@ public final class ConfigurationCredentials {
             "sshusername", "verification", "authentication", "authtype", "authmethod", "usessh", "usessl",
             "sslmode", "sslverify", "verifyssl", "sslca", "sslcert", "trustservercertificate",
             "endpoint", "server", "address", "hosts", "nodes", "brokers");
+    private static final Set<String> NUMERIC_DESTINATIONS = Set.of("port", "feport", "sshport");
     private static final Pattern EMBEDDED = Pattern.compile(
             "(?i)(?:password|passwd|pwd|token|secret|api[_-]?key|authorization)[\"']?\\s*[=:]|://[^/\\s]*:[^/\\s]*@|-----BEGIN[^-]*PRIVATE KEY-----");
 
@@ -160,12 +161,31 @@ public final class ConfigurationCredentials {
         if (value == null) return;
         if (value.isObject()) value.fields().forEachRemaining(entry -> {
             String next = path + "/" + entry.getKey();
-            if (DESTINATIONS.contains(normalized(entry.getKey()))) out.put(next, entry.getValue().toString());
+            if (DESTINATIONS.contains(normalized(entry.getKey()))) out.put(next, canonical(normalized(entry.getKey()), entry.getValue()));
             else if (!secret(entry.getKey())) collectDestinations(entry.getValue(), next, out);
         });
         else if (value.isArray()) {
             for (int i = 0; i < value.size(); i++) collectDestinations(value.get(i), path + "/" + i, out);
         }
+    }
+
+    /** Only numeric destination fields may be coerced by the client; treat "5236" and 5236 as the same port. */
+    private static String canonical(String field, JsonNode value) {
+        if (value == null || value.isNull()) return "null";
+        if (NUMERIC_DESTINATIONS.contains(field)) {
+            if (value.isNumber()) return value.decimalValue().stripTrailingZeros().toPlainString();
+            if (value.isTextual()) {
+                String text = value.textValue();
+                try {
+                    return new java.math.BigDecimal(text).stripTrailingZeros().toPlainString();
+                } catch (ArithmeticException | NumberFormatException e) {
+                    return text;
+                }
+            }
+        }
+        if (value.isTextual()) return value.textValue();
+        if (value.isNumber()) return value.decimalValue().stripTrailingZeros().toPlainString();
+        return value.toString();
     }
 
     private static DEException invalid() {

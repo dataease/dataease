@@ -76,16 +76,16 @@ public class Dimension2SQLObj {
                 }
                 String fieldAlias = String.format(SQLConstants.FIELD_ALIAS_X_PREFIX, i);
                 // 处理横轴字段
-                xFields.add(getXFields(x, originField, fieldAlias, isCross));
+                xFields.add(getXFields(x, originField, fieldAlias, isCross, dsType));
 
                 // 处理横轴排序
                 if (StringUtils.isNotEmpty(x.getSort()) && Utils.joinSort(x.getSort())) {
                     xOrders.add(SQLObj.builder()
-                            .orderField(originField)
-                            .orderAlias(fieldAlias)
-                            .orderDirection(x.getSort())
-                            .id(x.getId())
-                            .build());
+                        .orderField(originField)
+                        .orderAlias(fieldAlias)
+                        .orderDirection(x.getSort())
+                        .id(x.getId())
+                        .build());
                 }
             }
         }
@@ -95,11 +95,15 @@ public class Dimension2SQLObj {
     }
 
     public static SQLObj getXFields(ChartViewFieldDTO x, String originField, String fieldAlias, boolean isCross) {
+        return getXFields(x, originField, fieldAlias, isCross, null);
+    }
+
+    public static SQLObj getXFields(ChartViewFieldDTO x, String originField, String fieldAlias, boolean isCross, String dsType) {
         String fieldName = "";
         boolean partialDate = "H_m_s".equals(x.getDateStyle()) || "M_d".equals(x.getDateStyle());
         if (isCross && partialDate && Objects.equals(x.getDeExtractType(), DeTypeConstants.DE_TIME)
-                && Objects.equals(x.getDeType(), DeTypeConstants.DE_TIME)
-                && !StringUtils.equalsAnyIgnoreCase(x.getType(), "date", "time", "year")) {
+            && Objects.equals(x.getDeType(), DeTypeConstants.DE_TIME)
+            && !StringUtils.equalsAnyIgnoreCase(x.getType(), "date", "time", "year")) {
             // 直接截取跨源日期的日历部分，保持部分日期在不同时区下的一致性。
             String dateText = String.format(SQLConstants.CAST, originField, "VARCHAR");
             if ("H_m_s".equals(x.getDateStyle())) {
@@ -114,23 +118,26 @@ public class Dimension2SQLObj {
             if (Objects.equals(x.getDeType(), DeTypeConstants.DE_INT) || Objects.equals(x.getDeType(), DeTypeConstants.DE_FLOAT)) {
                 fieldName = String.format(SQLConstants.UNIX_TIMESTAMP, originField);
             } else if (Objects.equals(x.getDeType(), DeTypeConstants.DE_TIME) && !StringUtils.equalsIgnoreCase(x.getType(), "year")) {
-                // 如果都是时间类型，把date和time类型进行字符串拼接
-                if (isCross) {
-                    if (StringUtils.equalsIgnoreCase(x.getType(), "date")) {
-                        originField = String.format(SQLConstants.DE_STR_TO_DATE, String.format(SQLConstants.CONCAT, originField, "' 00:00:00'"), SQLConstants.DEFAULT_DATE_FORMAT);
-                    } else if (StringUtils.equalsIgnoreCase(x.getType(), "time")) {
-                        originField = String.format(SQLConstants.DE_STR_TO_DATE, String.format(SQLConstants.CONCAT, "'1970-01-01 '", originField), SQLConstants.DEFAULT_DATE_FORMAT);
+                // 如果都是时间类型，Kingbase 需要把 date/time 先转成 TIMESTAMP 再格式化；
+                // 但 Kingbase 的 TIMESTAMP 可能是 rowversion，且 CONCAT 会忽略 NULL，所以用 CASE WHEN 保留 NULL。
+                String sourceField = originField;
+                if (isKingbase(dsType)) {
+                    if (StringUtils.equalsAnyIgnoreCase(x.getType(), "date", "time")) {
+                        originField = wrapTimeText(x.getType(), originField);
                     }
                 }
                 String format = Utils.transDateFormat(x.getDateStyle(), x.getDatePattern());
                 if (StringUtils.equalsIgnoreCase(x.getDateStyle(), "y_Q")) {
                     fieldName = String.format(format,
-                            String.format(SQLConstants.DE_DATE_FORMAT, originField, "yyyy"),
-                            String.format(SQLConstants.QUARTER, originField));
+                        String.format(SQLConstants.DE_DATE_FORMAT, originField, "yyyy"),
+                        String.format(SQLConstants.QUARTER, originField));
                 } else {
                     fieldName = String.format(SQLConstants.DE_CAST_DATE_FORMAT, originField,
-                            SQLConstants.DEFAULT_DATE_FORMAT,
-                            format);
+                        SQLConstants.DEFAULT_DATE_FORMAT,
+                        format);
+                }
+                if (isKingbase(dsType) && StringUtils.equalsAnyIgnoreCase(x.getType(), "date", "time")) {
+                    fieldName = nullSafe(sourceField, fieldName);
                 }
             } else {
                 fieldName = originField;
@@ -141,8 +148,8 @@ public class Dimension2SQLObj {
                 if (Objects.equals(x.getDeExtractType(), DeTypeConstants.DE_STRING) || Objects.equals(x.getDeExtractType(), DeTypeConstants.DE_LOCATION)) {
                     if (StringUtils.equalsIgnoreCase(x.getDateStyle(), "y_Q")) {
                         fieldName = String.format(format,
-                                String.format(SQLConstants.DE_DATE_FORMAT, String.format(SQLConstants.DE_STR_TO_DATE, originField, SQLConstants.DEFAULT_DATE_FORMAT), "yyyy"),
-                                String.format(SQLConstants.QUARTER, String.format(SQLConstants.DE_STR_TO_DATE, originField, SQLConstants.DEFAULT_DATE_FORMAT)));
+                            String.format(SQLConstants.DE_DATE_FORMAT, String.format(SQLConstants.DE_STR_TO_DATE, originField, SQLConstants.DEFAULT_DATE_FORMAT), "yyyy"),
+                            String.format(SQLConstants.QUARTER, String.format(SQLConstants.DE_STR_TO_DATE, originField, SQLConstants.DEFAULT_DATE_FORMAT)));
                     } else {
                         String dateValue = partialDate ? String.format("NULLIF(%s, '')", originField) : originField;
                         String s = String.format(SQLConstants.DE_STR_TO_DATE, dateValue, StringUtils.isEmpty(x.getDateFormat()) ? SQLConstants.DEFAULT_DATE_FORMAT : (Utils.isValidDateFormat(x.getDateFormat()) ? Utils.transValue(x.getDateFormat()) : SQLConstants.DEFAULT_DATE_FORMAT));
@@ -154,13 +161,21 @@ public class Dimension2SQLObj {
                     String from_unixtime = String.format(SQLConstants.FROM_UNIXTIME, cast, SQLConstants.DEFAULT_DATE_FORMAT);
                     if (StringUtils.equalsIgnoreCase(x.getDateStyle(), "y_Q")) {
                         fieldName = String.format(format,
-                                String.format(SQLConstants.DE_DATE_FORMAT, from_unixtime, "yyyy"),
-                                String.format(SQLConstants.QUARTER, from_unixtime));
+                            String.format(SQLConstants.DE_DATE_FORMAT, from_unixtime, "yyyy"),
+                            String.format(SQLConstants.QUARTER, from_unixtime));
                     } else {
                         fieldName = String.format(SQLConstants.DE_CAST_DATE_FORMAT, from_unixtime, SQLConstants.DEFAULT_DATE_FORMAT, format);
                     }
                 } else {
-                    fieldName = String.format(SQLConstants.DE_DATE_FORMAT, originField, format);
+                    if (isKingbase(dsType)) {
+                        String sourceField = originField;
+                        originField = wrapTimeText(x.getType(), originField);
+                        fieldName = String.format(SQLConstants.DE_CAST_DATE_FORMAT, originField,
+                            SQLConstants.DEFAULT_DATE_FORMAT, format);
+                        fieldName = nullSafe(sourceField, fieldName);
+                    } else {
+                        fieldName = String.format(SQLConstants.DE_DATE_FORMAT, originField, format);
+                    }
                 }
             } else if (Objects.equals(x.getDeType(), DeTypeConstants.DE_STRING) && Objects.equals(x.getDeExtractType(), DeTypeConstants.DE_STRING)) {
                 fieldName = originField;
@@ -175,9 +190,36 @@ public class Dimension2SQLObj {
             }
         }
         return SQLObj.builder()
-                .fieldName(fieldName)
-                .fieldAlias(fieldAlias)
-                .build();
+            .fieldName(fieldName)
+            .fieldAlias(fieldAlias)
+            .build();
+    }
+
+    /**
+     * Kingbase 下把 date/time 列转成可格式化的时间文本。
+     * Kingbase 的 TIMESTAMP 可能是 rowversion，不能用 CAST AS TIMESTAMP；
+     * CONCAT 会忽略 NULL，所以调用方会再用 nullSafe 包裹一层 CASE WHEN 保留 NULL。
+     */
+    private static String wrapTimeText(String type, String originField) {
+        if (StringUtils.equalsIgnoreCase(type, "date")) {
+            return String.format(SQLConstants.DE_STR_TO_DATE,
+                String.format(SQLConstants.CONCAT, originField, "' 00:00:00'"),
+                SQLConstants.DEFAULT_DATE_FORMAT);
+        }
+        if (StringUtils.equalsIgnoreCase(type, "time")) {
+            return String.format(SQLConstants.DE_STR_TO_DATE,
+                String.format(SQLConstants.CONCAT, "'1970-01-01 '", originField),
+                SQLConstants.DEFAULT_DATE_FORMAT);
+        }
+        return originField;
+    }
+
+    private static String nullSafe(String sourceField, String expression) {
+        return String.format("CASE WHEN %s IS NULL THEN NULL ELSE %s END", sourceField, expression);
+    }
+
+    private static boolean isKingbase(String dsType) {
+        return StringUtils.equalsAnyIgnoreCase(dsType, "kingbase");
     }
 
 }

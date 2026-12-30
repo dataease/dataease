@@ -1,5 +1,7 @@
 package io.dataease.config;
 
+import java.util.Locale;
+
 import org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy;
 import org.hibernate.boot.model.naming.Identifier;
 import org.hibernate.dialect.Dialect;
@@ -50,7 +52,7 @@ public class DynamicCaseNamingStrategy extends CamelCaseToUnderscoresNamingStrat
 
     private static boolean isOracleKeyword(String word) {
         if (word == null) return false;
-        return ORACLE_KEYWORDS.contains(word.toUpperCase());
+        return ORACLE_KEYWORDS.contains(word.toUpperCase(Locale.ROOT));
     }
 
     /**

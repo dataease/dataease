@@ -98,6 +98,21 @@ public class JdbcUrlSecurityPolicyTest {
     }
 
     @Test
+    public void validateIdentifiersAllowsUnicodeIdentifiers() {
+        JdbcUrlSecurityPolicy.validateIdentifiers(null, "销售");
+        JdbcUrlSecurityPolicy.validateIdentifiers(null, "café");
+        JdbcUrlSecurityPolicy.validateIdentifiers("数据库", "模式");
+    }
+
+    @Test
+    public void validateIdentifiersStillRejectsSqlMetacharactersWithUnicode() {
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validateIdentifiers(null, "销售 schema"));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validateIdentifiers(null, "café' OR '1'='1"));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validateIdentifiers(null, "销售;DROP TABLE t"));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validateIdentifiers(null, "café--"));
+    }
+
+    @Test
     public void validateAllowsSafeKingbaseAndPgJdbcUrl() {
         assertEquals("jdbc:kingbase8://127.0.0.1:1/db?currentSchema=public",
                 JdbcUrlSecurityPolicy.validate("kingbase", "com.kingbase8.Driver", "jdbc:kingbase8://127.0.0.1:1/db?currentSchema=public", ""));

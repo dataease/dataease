@@ -12,8 +12,9 @@ public interface AiConfigurationApi {
     @GetMapping("/settings") Settings settings();
     @io.dataease.auth.DePermit("m:read")
     @PostMapping("/settings") Settings saveSettings(@Valid @RequestBody SettingsChange change);
+    // 网关鉴权子请求可能不带查询参数，两个影响检查的必填参数由业务入口校验。
     @io.dataease.auth.DePermit("m:read")
-    @GetMapping("/settings/impact") Impact settingsImpact(@RequestParam(required = false) Long defaultModelId, @RequestParam boolean enabled);
+    @GetMapping("/settings/impact") Impact settingsImpact(@RequestParam(required = false) Long defaultModelId, @RequestParam(required = false) Boolean enabled);
     @io.dataease.auth.DePermit("m:read")
     @GetMapping("/models") Page<Model> models(@RequestParam(defaultValue = "") String search, @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "10") int size);
     @io.dataease.auth.DePermit("m:read")
@@ -35,7 +36,7 @@ public interface AiConfigurationApi {
     @io.dataease.auth.DePermit("m:read")
     @PostMapping("/models/{id}") Model edit(@PathVariable Long id, @Valid @RequestBody Candidate candidate);
     @io.dataease.auth.DePermit("m:read")
-    @GetMapping("/models/{id}/impact") Impact impact(@PathVariable Long id, @RequestParam String action);
+    @GetMapping("/models/{id}/impact") Impact impact(@PathVariable Long id, @RequestParam(required = false) String action);
     @io.dataease.auth.DePermit("m:read")
     @PostMapping("/models/{id}/enabled") void enabled(@PathVariable Long id, @Valid @RequestBody ModelAction action);
     @io.dataease.auth.DePermit("m:read")

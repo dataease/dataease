@@ -68,7 +68,7 @@ const clearTypeList: Array<ClearTypeOption> = [
     </el-form>
     <template #footer>
       <span class="dialog-footer">
-        <el-button @click="closeDialog">{{ t('sync_datasource.cancel') }}</el-button>
+        <el-button secondary @click="closeDialog">{{ t('sync_datasource.cancel') }}</el-button>
         <el-button type="primary" @click="onSubmit">{{ t('sync_task.submit_true') }}</el-button>
       </span>
     </template>

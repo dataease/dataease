@@ -10,6 +10,8 @@ import zipfile
 parser = argparse.ArgumentParser()
 parser.add_argument('--resource-operations-only', action='store_true',
                     help='Run resource operations without the separate legacy Excel duplicate-key import fixture')
+parser.add_argument('--core-move-only', action='store_true',
+                    help='Run the core move writer and transaction regressions on isolated H2')
 parser.add_argument('--canvas-copy-only', action='store_true', help='Run the isolated canvas copy regressions')
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[3]
@@ -89,7 +91,12 @@ with tempfile.TemporaryDirectory(prefix='core-business-move-') as directory:
     lombok = m2 / 'org/projectlombok/lombok/1.18.46/lombok-1.18.46.jar'
     classpath = os.pathsep.join(map(str, cp))
     copy_test = 'io.dataease.visualization.manage.CanvasCopyBindingsRegression'
-    if args.canvas_copy_only:
+    if args.core_move_only:
+        names = {'CoreResourceMoveStore.java', 'CoreBusinessMoveRegression.java', 'ConcurrentMoveRegression.java',
+                 'LocalResourceMoveCoordinator.java', 'GuardRegression.java', 'DatabaseResourceMoveGuard.java',
+                 'ResourceMoveGuardInit.java', 'SqlIndexSupport.java'}
+        sources = [source for source in sources if source.name in names or source.parent.name == 'move']
+    elif args.canvas_copy_only:
         names = {'DataVisualizationServer.java', 'CoreVisualizationManage.java', 'VisualizationResourceStore.java',
                  'VisualizationDraftManage.java', 'VisualizationCopyIds.java', 'VisualizationUtils.java',
                  'CanvasCopyBindingsRegression.java', 'CanvasCopyTransactionRegression.java',
@@ -105,6 +112,10 @@ with tempfile.TemporaryDirectory(prefix='core-business-move-') as directory:
 
     launch('javac', ['-encoding', 'UTF-8', '-parameters', '-sourcepath', '', '-cp', classpath,
                      '-processorpath', lombok, '-d', dest, *sources])
+    if args.core_move_only:
+        launch('java', ['-cp', classpath, 'CoreBusinessMoveRegression'])
+        launch('java', ['-javaagent:' + str(mockito), '-cp', classpath, 'io.dataease.resource.ConcurrentMoveRegression'])
+        raise SystemExit(0)
     launch('java', ['-javaagent:' + str(mockito), '-cp', classpath, copy_test])
     if args.canvas_copy_only:
         launch('java', ['-javaagent:' + str(mockito), '-cp', classpath, 'CanvasCopyTransactionRegression'])

@@ -2,6 +2,7 @@
  * 高级设置
  */
 declare interface ChartSenior {
+  metricBoard?: import('@/custom-component/metric-board/model').BoardSenior
   /**
    * 功能设置
    */

@@ -9,7 +9,6 @@ import io.dataease.ai.engine.runtime.AiRecovery;
 import io.dataease.ai.engine.runtime.AiRuntimeManage;
 import io.dataease.ai.engine.runtime.AiToolConversationFeature;
 import io.dataease.ai.engine.runtime.AiToolProtocol;
-import io.dataease.ai.scene.structure.AiStructureMutexScene;
 import io.dataease.ai.security.identity.AiAccess;
 import io.dataease.ai.security.identity.AiIdentityScope;
 import io.dataease.ai.support.AiErrors;
@@ -82,6 +81,7 @@ public class AiTaskManage implements AiToolConversationFeature {
                         AiConversationScene.Context context, long deadline, AiAuditManage.TaskAttempt businessAudit) { }
     private static final class Run {
         final Work work;
+        volatile Preview preview;
         volatile AiRuntimeManage.StreamHandle stream;
         Thread businessThread;
         final StringBuilder text = new StringBuilder();
@@ -94,6 +94,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         volatile String stage = "PREPARE";
         volatile List<FailedItem> failedItems = List.of();
         volatile boolean hasBatchProgress;
+        volatile java.util.function.Supplier<AiBusinessTaskScene.BatchProgress> itemTimeout;
         Throwable lastItemFailure;
         volatile TaskDiagnostics pendingDiagnostics;
         volatile boolean unsafeToolInFlight;
@@ -126,29 +127,105 @@ public class AiTaskManage implements AiToolConversationFeature {
     }
 
     private record BusinessFailure(String summary, String stackTrace) { }
-    public record BusinessStatus(String id, String status, String summary, String errorCode, String stackTrace) { }
+    public record BusinessStatus(String id, String status, String summary, String errorCode, boolean owned,
+                                 String diagnosticId, Long refreshAt) { }
 
-    public BusinessStatus submitBusiness(String code, String resourceId, List<String> tables) {
-        var scene = businessScene(code);
-        var owner = identity();
-        var current = businessStatus(scene, resourceId, null, owner);
-        if (current != null) return current;
+    public record Preview(String id, long revision, String summary, String preview,
+                          List<io.dataease.api.ds.DatasourceMetadataAiApi.TableProgress> tables) {}
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private ObjectProvider<io.dataease.websocket.WsService> sockets;
+
+    private void notifyMetadata(Run run, Object event) {
+        if (sockets == null) return;
         try {
-            var task = submit(new Submit(UUID.randomUUID().toString(), scene.capability(), code, resourceId,
-                    code, null, code, null, tables), owner);
-            return businessStatus(scene, resourceId, task.taskId().toString(), owner);
-        } catch (AiErrors.Failure failure) {
-            if ("task_resource_busy".equals(failure.safeCode())) {
-                var occupied = businessStatus(scene, resourceId, null, owner);
-                if (occupied != null) return occupied;
-            }
-            throw failure;
+            sockets.ifAvailable(socket -> socket.releaseMessage(new io.dataease.websocket.WsMessage<>(
+                    run.work.owner().actor(), "/metadata-ai", event)));
+        } catch (RuntimeException unavailable) {
+            // Status reads recover missed notifications.
         }
     }
 
-    public BusinessStatus businessStatus(String code, String resourceId, String taskId) {
+    public Preview businessPreview(BusinessStatus status) {
+        if (!status.owned() || !"RUNNING".equals(status.status())) return null;
+        for (Run run : running.values()) {
+            if (run.work.taskId().toString().equals(status.id())) return run.preview;
+        }
+        return null;
+    }
+
+    public BusinessStatus submitBusiness(String code, String resourceId, List<String> tables) {
+        return submitBusiness(code, resourceId, tables, null);
+    }
+
+    private Submit businessInput(AiBusinessTaskScene scene, String resourceId, String key, List<String> tables) {
+        return new Submit(key, scene.capability(), scene.code(), resourceId, scene.code(), null, scene.code(), null, tables);
+    }
+
+    // Distinct from the hexadecimal request IDs accepted by public audit lookup.
+    // The link and its refusal expire together and retain no resource or table names.
+    private String receiptKey(String submission, String fingerprint) {
+        return "s" + hash(submission + ":" + fingerprint).substring(0, 31);
+    }
+
+    public BusinessStatus lookupBusiness(String code, String resourceId, String submissionKey, List<String> tables) {
         var scene = businessScene(code);
-        return businessStatus(scene, resourceId, taskId, access.capture());
+        var owner = access.capture();
+        return authorized(owner, () -> {
+            scene.authorizeResource(resourceId);
+            if (!key(submissionKey)) throw AiErrors.error("invalid");
+            var submission = hash(AiAccess.binding(owner) + ":" + submissionKey);
+            var fingerprint = fingerprint(businessInput(scene, resourceId, submissionKey, tables));
+            var task = bySubmission(submission);
+            if (task == null) {
+                runtime.getObject().checkSubmissionRefusal(receiptKey(submission, fingerprint));
+                return null;
+            }
+            if (!fingerprint.equals(task.getInputHash())) return null;
+            return businessResult(scene, resourceId, task, owner, false);
+        });
+    }
+
+    public BusinessStatus submitBusiness(String code, String resourceId, List<String> tables, String submissionKey) {
+        var scene = businessScene(code);
+        if (RequestContextHolder.getRequestAttributes() == null) throw AiErrors.error("forbidden");
+        var owner = access.capture();
+        String key = submissionKey == null ? UUID.randomUUID().toString() : submissionKey;
+        var input = businessInput(scene, resourceId, key, tables);
+        Task task;
+        try {
+            runtime.getObject().verifyUsage(owner);
+            if (submissionKey == null) {
+                var current = businessStatus(scene, resourceId, null, owner, false);
+                if (current != null) return current;
+            }
+            task = submit(input, owner);
+        } catch (AiErrors.Failure rejected) {
+            var failure = AiErrors.usageFailure(rejected);
+            if (submissionKey == null && "task_resource_busy".equals(failure.safeCode())) {
+                var occupied = businessStatus(scene, resourceId, null, owner, false);
+                if (occupied != null) return occupied;
+            }
+            String reason = failure.admissionCode();
+            if (reason != null && key(key) && (failure.getErrorData() == null || "task_resource_busy".equals(reason))) {
+                String submission = hash(AiAccess.binding(owner) + ":" + key);
+                if (bySubmission(submission) == null) {
+                    var refusal = runtime.getObject().reject(owner, code, "SUBMIT", reason, submission,
+                            receiptKey(submission, fingerprint(input)));
+                    if (refusal != null) throw refusal.replay();
+                }
+            }
+            throw failure;
+        }
+        return businessStatus(scene, resourceId, task.taskId().toString(), owner, false);
+    }
+
+    public BusinessStatus businessStatus(String code, String resourceId, String taskId) {
+        return businessStatus(code, resourceId, taskId, false);
+    }
+
+    public BusinessStatus businessStatus(String code, String resourceId, String taskId, boolean includeLatest) {
+        return businessStatus(businessScene(code), resourceId, taskId, access.capture(), includeLatest);
     }
 
     private AiBusinessTaskScene businessScene(String code) {
@@ -157,30 +234,77 @@ public class AiTaskManage implements AiToolConversationFeature {
     }
 
     private BusinessStatus businessStatus(AiBusinessTaskScene scene, String resourceId, String taskId,
-                                          AiAccess.Identity owner) {
+                                          AiAccess.Identity owner, boolean includeLatest) {
         return authorized(owner, () -> {
             scene.authorizeResource(resourceId);
-            CoreAiTaskResource claim = taskId == null
-                    ? em.find(CoreAiTaskResource.class, resourceKey(scene.resourceClaim(resourceId))) : null;
-            if (taskId == null && claim == null) return null;
-            Long id;
-            try { id = claim == null ? Long.valueOf(taskId) : claim.getTaskId(); }
-            catch (NumberFormatException invalid) { return null; }
-            var task = em.find(CoreAiTask.class, id);
-            if (task == null || task.getInputJson() == null || task.getContextJson() == null
-                    || !scene.code().equals(input(task).scene()) || !resourceId.equals(context(task).resourceId())) return null;
-            var attempt = em.find(CoreAiTaskAttempt.class, claim == null ? task.getCurrentAttemptId() : claim.getAttemptId());
-            if (attempt == null) return null;
-            boolean active = Set.of("QUEUED", "RUNNING").contains(attempt.getStatus());
-            if (!active && (taskId == null || attempt.getFinishedAt() == null || attempt.getDeliveryPurgedAt() != null
-                    || System.currentTimeMillis() >= expires(attempt))) return null;
-            var result = attempt.getResultJson() == null || active ? null : decode(attempt.getResultJson(), Result.class);
-            boolean failure = result != null && "BUSINESS_FAILURE".equals(result.type());
-            var diagnostics = !failure ? null : result.text().startsWith("{")
-                    ? decode(result.text(), BusinessFailure.class) : new BusinessFailure(null, result.text());
-            return new BusinessStatus(id.toString(), attempt.getStatus(), failure ? diagnostics.summary() : result == null ? null : result.text(),
-                    attempt.getErrorCode(), failure ? diagnostics.stackTrace() : null);
+            if (taskId != null) {
+                try {
+                    return businessResult(scene, resourceId, em.find(CoreAiTask.class, Long.valueOf(taskId)), owner, false);
+                } catch (NumberFormatException invalid) { return null; }
+            }
+            var claim = em.find(CoreAiTaskResource.class, resourceKey(scene.resourceClaim(resourceId)));
+            if (claim != null) {
+                var task = em.find(CoreAiTask.class, claim.getTaskId());
+                if (task != null && Objects.equals(task.getCurrentAttemptId(), claim.getAttemptId())) {
+                    var active = businessResult(scene, resourceId, task, owner, true);
+                    if (active != null) return active;
+                }
+            }
+            return includeLatest ? latestResult(scene, resourceId, owner) : null;
         });
+    }
+
+    private BusinessStatus latestResult(AiBusinessTaskScene scene, String resourceId, AiAccess.Identity owner) {
+        // Scene and source live in the original task payload. Page past unrelated tasks
+        // without relying on database-specific JSON functions or notification delivery.
+        long now = System.currentTimeMillis();
+        var query = em.createQuery("""
+                select t from CoreAiTask t, CoreAiTaskAttempt a
+                where t.ownerBinding=:owner and t.currentAttemptId=a.id and a.taskId=t.id
+                and a.finishedAt is not null and a.deliveryPurgedAt is null
+                and (a.deliveryExpiresAt>:now or (a.deliveryExpiresAt is null and a.finishedAt>:legacy))
+                order by a.finishedAt desc, a.id desc
+                """, CoreAiTask.class).setParameter("owner", AiAccess.binding(owner)).setParameter("now", now)
+                .setParameter("legacy", now - DELIVERY_MILLIS).setMaxResults(25);
+        for (int offset = 0; ; offset += 25) {
+            var tasks = query.setFirstResult(offset).getResultList();
+            for (var task : tasks) {
+                var result = businessResult(scene, resourceId, task, owner, false);
+                if (result != null) return result;
+            }
+            if (tasks.size() < 25) return null;
+        }
+    }
+
+    private BusinessStatus businessResult(AiBusinessTaskScene scene, String resourceId, CoreAiTask task,
+                                          AiAccess.Identity owner, boolean occupancy) {
+        String binding = AiAccess.binding(owner);
+        if (task == null || !occupancy && !binding.equals(task.getOwnerBinding())
+                || task.getInputJson() == null || task.getContextJson() == null
+                || !scene.code().equals(input(task).scene()) || !resourceId.equals(context(task).resourceId())) return null;
+        var attempt = em.find(CoreAiTaskAttempt.class, task.getCurrentAttemptId());
+        if (attempt == null || !task.getId().equals(attempt.getTaskId())) return null;
+        boolean active = Set.of("QUEUED", "RUNNING").contains(attempt.getStatus());
+        if (!active && (occupancy || attempt.getFinishedAt() == null || attempt.getDeliveryPurgedAt() != null
+                || System.currentTimeMillis() >= expires(attempt))) return null;
+        runtime.getObject().verifyUsage(owner);
+        var result = attempt.getResultJson() == null || active ? null : decode(attempt.getResultJson(), Result.class);
+        boolean failure = result != null && "BUSINESS_FAILURE".equals(result.type());
+        var diagnostics = !failure ? null : result.text().startsWith("{")
+                ? decode(result.text(), BusinessFailure.class) : new BusinessFailure(null, result.text());
+        var evidence = active ? null : new AiTaskAudit(em, json).diagnostic(task, attempt);
+        Long refreshAt = active ? null : expires(attempt);
+        if (evidence != null) refreshAt = Math.min(refreshAt, evidence.expiresAt());
+        runtime.getObject().verifyUsage(owner);
+        return new BusinessStatus(task.getId().toString(), attempt.getStatus(), failure ? diagnostics.summary() : result == null ? null : result.text(),
+                attempt.getErrorCode(), binding.equals(task.getOwnerBinding()), evidence == null ? null : evidence.id(), refreshAt);
+    }
+
+    private String fingerprint(Submit request) {
+        // Keep the exact V1 seven-field normalization for already persisted idempotency fingerprints.
+        String legacy = encode(new LegacyInput(null, request.capability(), request.scene(), request.resourceId(), request.editorId(), request.sql(), request.text()));
+        String normalized = request.origin() == null ? legacy : legacy + encode(request.origin());
+        return hash(request.selectedTables() == null || request.selectedTables().isEmpty() ? normalized : normalized + encode(request.selectedTables()));
     }
 
     private Task submit(Submit request, AiAccess.Identity owner) {
@@ -191,10 +315,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         var scene = scene(request.scene());
         if (!scene.capability().equals(request.capability())) throw AiErrors.unsupported("operation_unavailable");
         String binding = AiAccess.binding(owner), submission = hash(binding + ":" + request.submissionKey());
-        // Keep the exact V1 seven-field normalization for already persisted idempotency fingerprints.
-        String legacy = encode(new LegacyInput(null, request.capability(), request.scene(), request.resourceId(), request.editorId(), request.sql(), request.text()));
-        String normalized = request.origin() == null ? legacy : legacy + encode(request.origin());
-        String fingerprint = hash(request.selectedTables() == null || request.selectedTables().isEmpty() ? normalized : normalized + encode(request.selectedTables()));
+        String fingerprint = fingerprint(request);
         String input = encode(new Submit(null, request.capability(), request.scene(), request.resourceId(), request.editorId(), request.sql(), request.text(), request.origin(), request.selectedTables()));
         var existing = bySubmission(submission);
         if (existing != null) return repeated(existing, fingerprint, owner);
@@ -214,6 +335,8 @@ public class AiTaskManage implements AiToolConversationFeature {
                     if (!fingerprint.equals(duplicate.getInputHash())) throw AiErrors.error("conflict");
                     return view(duplicate);
                 }
+                if (scene instanceof AiBusinessTaskScene)
+                    runtime.getObject().checkSubmissionRefusal(receiptKey(submission, fingerprint));
                 resourceConflict(claims, binding);
                 admission(owner.actor());
                 var task = new CoreAiTask(); task.setId(IDUtils.snowID()); task.setOwnerBinding(binding); task.setActorId(owner.actor());
@@ -221,7 +344,11 @@ public class AiTaskManage implements AiToolConversationFeature {
                 task.setContextJson(encode(context)); task.setCreatedAt(System.currentTimeMillis());
                 var attempt = attempt(task, 1, hash(task.getId() + ":initial"));
                 // Business summaries are delivered through the resource's own status endpoint.
-                if (scene instanceof AiBusinessTaskScene) attempt.setNoticeAckAt(attempt.getCreatedAt());
+                if (scene instanceof AiBusinessTaskScene business) {
+                    attempt.setNoticeAckAt(attempt.getCreatedAt());
+                    var initial = business.initialProgress(context);
+                    if (initial != null) saveBusinessProgress(attempt, context, request.editorId(), initial, List.of());
+                }
                 task.setCurrentAttemptId(attempt.getId()); em.persist(task); em.persist(attempt); claimResources(claims, task.getId(), attempt.getId()); em.flush(); wakeAfterCommit(); return view(task);
             });
             recordSubmissionRequest(accepted);
@@ -242,12 +369,6 @@ public class AiTaskManage implements AiToolConversationFeature {
             } catch (RuntimeException unavailable) { busy.setErrorData(null); }
         }
         return failure;
-    }
-    public List<String> tables(String resourceId) {
-        var owner = identity();
-        var scene = scene("structure-mutex");
-        if (!(scene instanceof AiStructureMutexScene structure)) throw AiErrors.unsupported("operation_unavailable");
-        return authorized(owner, () -> structure.tables(resourceId));
     }
     private List<String> resourceKeys(AiConversationScene scene, AiConversationScene.Context context) {
         var declarations = scene.resourceClaims(context);
@@ -386,7 +507,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         var owner = identity();
         var rows = em.createQuery("select t from CoreAiTask t, CoreAiTaskAttempt a where t.currentAttemptId=a.id and t.ownerBinding=:owner and a.status in ('QUEUED','RUNNING') order by t.createdAt", CoreAiTask.class)
                 .setParameter("owner", AiAccess.binding(owner)).setMaxResults(10000 + AiConfigDtos.MAX_RUNNING_PER_CATEGORY).getResultList();
-        return rows.stream().filter(task -> !(scene(input(task).scene()) instanceof AiBusinessTaskScene))
+        return rows.stream().filter(task -> !(scenes.get(input(task).scene()) instanceof AiBusinessTaskScene))
                 .map(task -> checkedView(task, owner)).toList();
     }
     /** Pending delivery only, never a task history or inbox. Re-authorize outside metadata transactions. */
@@ -434,18 +555,23 @@ public class AiTaskManage implements AiToolConversationFeature {
         if ("COMPLETED".equals(state) && run != null && !run.failedItems.isEmpty()) {
             var last = run.failedItems.getLast();
             code = last.errorCode();
-            diagnostics = new TaskDiagnostics(last.stage(), last.httpStatus(), last.providerCode(), run.failedItems, true);
+            if (!run.hasBatchProgress) state = "FAILED";
+            diagnostics = new TaskDiagnostics(last.stage(), last.httpStatus(), last.providerCode(), run.failedItems, run.hasBatchProgress);
         } else if (diagnostics == null && code != null) {
             if (run != null) diagnostics = diagnostics(run, null);
             else if (attempt.getStartedAt() == null) diagnostics = new TaskDiagnostics("QUEUE", null, null, List.of(), false);
-            else if (attempt.getAuditDiagnostics() != null) {
-                // Another node can confirm committed item failures, but cannot observe the owner's terminal stage.
-                try {
-                    var progress = json.readValue(attempt.getAuditDiagnostics(), TaskDiagnostics.class);
-                    if (progress != null) diagnostics = new TaskDiagnostics(null, null, null, progress.failedItems(), progress.partialResult());
-                } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
-                    // A damaged progress snapshot must not block cancellation or worker-loss recovery.
+        }
+        if (code != null && attempt.getAuditDiagnostics() != null) {
+            // Use the committed snapshot even if another node ended the task.
+            try {
+                var progress = json.readValue(attempt.getAuditDiagnostics(), TaskDiagnostics.class);
+                if (progress != null) {
+                    if (diagnostics == null) diagnostics = new TaskDiagnostics(null, null, null, progress.failedItems(),
+                            progress.metadata() == null ? progress.partialResult() : progress.metadata().written() > 0);
+                    diagnostics = diagnostics.withMetadata(progress.metadata());
                 }
+            } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+                // A damaged progress snapshot must not block cancellation or worker-loss recovery.
                 attempt.setAuditDiagnostics(null);
             }
         }
@@ -528,15 +654,19 @@ public class AiTaskManage implements AiToolConversationFeature {
             if (Set.of("QUEUED", "RUNNING").contains(attempt.getStatus())) {
                 ended(attempt, "CANCELLED", "cancelled", null); em.flush();
             }
-            // Cancellation is a cleanup operation; it never delivers a protected resource/result.
-            return new Task(locked.getId(), attempt.getId(), attempt.getAttemptNumber(), attempt.getStatus(), null, null, null,
-                    locked.getCreatedAt(), attempt.getStartedAt(), attempt.getFinishedAt(), attempt.getErrorCode(), null, null, null, null,
-                    attempt.getExecutionId(), attempt.getSourceAttemptId(), retryEligible(attempt), null);
+            return statusOnly(locked, attempt);
         });
+    }
+    // Neither cancellation nor a retired scene can authorize disclosure of the resource or result.
+    private Task statusOnly(CoreAiTask task, CoreAiTaskAttempt attempt) {
+        return new Task(task.getId(), attempt.getId(), attempt.getAttemptNumber(), attempt.getStatus(), null, null, null,
+                task.getCreatedAt(), attempt.getStartedAt(), attempt.getFinishedAt(), attempt.getErrorCode(), null, null, null, null,
+                attempt.getExecutionId(), attempt.getSourceAttemptId(), retryEligible(attempt) && !retired(input(task).scene()), null);
     }
     public Task retry(Long id, Retry request) {
         var task = owned(id); var owner = identity();
-        if (scene(input(task).scene()) instanceof AiBusinessTaskScene) throw AiErrors.unsupported("retry_unavailable");
+        String code = input(task).scene();
+        if (retired(code) || scene(code) instanceof AiBusinessTaskScene) throw AiErrors.unsupported("retry_unavailable");
         checkedView(task, owner);
         if (request == null || !key(request.retryKey()) || request.expectedAttemptId() == null) throw AiErrors.error("invalid");
         String retry = hash(task.getId() + ":" + request.retryKey());
@@ -589,8 +719,17 @@ public class AiTaskManage implements AiToolConversationFeature {
     }
     private Task checkedView(CoreAiTask task, AiAccess.Identity owner) {
         if (!AiAccess.binding(owner).equals(task.getOwnerBinding())) throw AiErrors.error("forbidden");
-        deliverable(em.find(CoreAiTaskAttempt.class, task.getCurrentAttemptId()));
-        return authorized(owner, () -> { runtime.getObject().verifyUsage(owner); scene(input(task).scene()).authorize(context(task)); var result = view(task); runtime.getObject().verifyUsage(owner); return result; });
+        var attempt = em.find(CoreAiTaskAttempt.class, task.getCurrentAttemptId());
+        deliverable(attempt);
+        return authorized(owner, () -> {
+            runtime.getObject().verifyUsage(owner);
+            String code = input(task).scene();
+            if (retired(code)) return statusOnly(task, attempt);
+            scene(code).authorize(context(task));
+            var result = view(task);
+            runtime.getObject().verifyUsage(owner);
+            return result;
+        });
     }
     private Task view(CoreAiTask task) {
         return view(task, em.find(CoreAiTaskAttempt.class, task.getCurrentAttemptId()));
@@ -604,7 +743,8 @@ public class AiTaskManage implements AiToolConversationFeature {
         var input = input(task); var context = context(task);
         var projection = new Task(task.getId(), attempt.getId(), attempt.getAttemptNumber(), attempt.getStatus(), input.scene(), context.resourceId(), context.resourceName(),
                 task.getCreatedAt(), attempt.getStartedAt(), attempt.getFinishedAt(), attempt.getErrorCode(), attempt.getModelId(), attempt.getModelRevision(), attempt.getModelIdentifier(),
-                attempt.getResultJson() == null ? null : decode(attempt.getResultJson(), io.dataease.api.ai.conversation.AiConversationDtos.Result.class),
+                attempt.getResultJson() == null || scenes.get(input.scene()) instanceof AiBusinessTaskScene
+                        ? null : decode(attempt.getResultJson(), io.dataease.api.ai.conversation.AiConversationDtos.Result.class),
                 attempt.getExecutionId(), attempt.getSourceAttemptId(), retryEligible(attempt),
                 attempt.getRecoveryJson() == null ? null : decode(attempt.getRecoveryJson(), RecoverySnapshot.class).progress());
         deliverable(attempt); return projection;
@@ -631,7 +771,10 @@ public class AiTaskManage implements AiToolConversationFeature {
     private <T> T authorized(AiAccess.Identity owner, java.util.function.Supplier<T> operation) { return new AiIdentityScope(access).call(owner, operation); }
     private Submit input(CoreAiTask task) { return decode(task.getInputJson(), Submit.class); }
     private AiConversationScene.Context context(CoreAiTask task) { return decode(task.getContextJson(), AiConversationScene.Context.class); }
-    private AiConversationScene scene(String code) { var scene = scenes.get(code); if (scene == null) throw AiErrors.unsupported("operation_unavailable"); return scene; }
+    private boolean retired(String code) {
+        return ("sql".equals(code) || "structure-mutex".equals(code)) && !scenes.containsKey(code);
+    }
+    private AiConversationScene scene(String code) { var scene = code == null ? null : scenes.get(code); if (scene == null) throw AiErrors.unsupported("operation_unavailable"); return scene; }
     private boolean key(String value) { return value != null && value.matches("[A-Za-z0-9_-]{1,100}"); }
     private String encode(Object value) { try { return json.writeValueAsString(value); } catch (Exception failure) { throw AiErrors.error("invalid"); } }
     private <T> T decode(String value, Class<T> type) { try { return json.readValue(value, type); } catch (Exception failure) { throw AiErrors.error("scope_changed"); } }
@@ -763,14 +906,22 @@ public class AiTaskManage implements AiToolConversationFeature {
         for (var attempt : em.createQuery("select a from CoreAiTaskAttempt a, CoreAiTask t where t.currentAttemptId=a.id and a.status in ('QUEUED','RUNNING')", CoreAiTaskAttempt.class).getResultList()) {
             var task = em.find(CoreAiTask.class, attempt.getTaskId(), LockModeType.PESSIMISTIC_WRITE);
             if (organization != null && !organization.equals(decode(task.getOwnerJson(), AiAccess.Identity.class).organization())) continue;
-            em.lock(attempt, LockModeType.PESSIMISTIC_WRITE);
+            // The worker can commit another table between the initial query and the task lock.
+            em.refresh(attempt, LockModeType.PESSIMISTIC_WRITE);
+            if (!Objects.equals(task.getCurrentAttemptId(), attempt.getId())
+                    || !Set.of("QUEUED", "RUNNING").contains(attempt.getStatus())) continue;
             ended(attempt, "CANCELLED", reason, null); revoked.add(attempt.getId());
         }
         org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
             @Override public void afterCommit() {
                 for (Long id : revoked) {
                     Run run = running.remove(id);
-                    if (run != null) close(run);
+                    if (run != null) {
+                        close(run);
+                        if (scenes.get(run.work.input().scene()) instanceof AiBusinessTaskScene) {
+                            notifyMetadata(run, Map.of("id", run.work.taskId().toString(), "finished", true));
+                        }
+                    }
                 }
             }
         });
@@ -793,20 +944,30 @@ public class AiTaskManage implements AiToolConversationFeature {
                     return null;
                 });
             } catch (AiErrors.Failure invalid) {
-                if (!Set.of("disabled", "organization_disabled", "forbidden", "scope_changed", "conflict", "model_unavailable").contains(invalid.safeCode())) continue;
-                LogUtil.error("AI task authorization revoked: taskId=" + task.getId()
-                        + ", attemptId=" + attempt.getId() + ", scene=" + input(task).scene()
+                String code = input(task).scene();
+                boolean retired = retired(code);
+                if (!retired && !Set.of("disabled", "organization_disabled", "forbidden", "scope_changed", "conflict", "model_unavailable").contains(invalid.safeCode())) continue;
+                if (!retired) LogUtil.error("AI task authorization revoked: taskId=" + task.getId()
+                        + ", attemptId=" + attempt.getId() + ", scene=" + code
                         + ", errorCode=" + invalid.safeCode(), invalid);
-                String detail = scene(input(task).scene()) instanceof AiBusinessTaskScene
-                        ? encode(new Result("BUSINESS_FAILURE", encode(new BusinessFailure(attempt.getResultJson() == null ? null : decode(attempt.getResultJson(), Result.class).text(), io.dataease.ai.support.AiFailureTrace.format(invalid))),
-                                null, context(task).resourceId(), context(task).resourceName(), context(task).revision(), input(task).editorId(), null))
-                        : null;
+                String trace = scenes.get(code) instanceof AiBusinessTaskScene
+                        ? io.dataease.ai.support.AiFailureTrace.format(invalid) : null;
                 Long expected = attempt.getId();
                 tx.executeWithoutResult(status -> {
                     coordinate(); var locked = em.find(CoreAiTask.class, task.getId(), LockModeType.PESSIMISTIC_WRITE);
                     var current = em.find(CoreAiTaskAttempt.class, expected, LockModeType.PESSIMISTIC_WRITE); em.refresh(current);
-                    if (Objects.equals(locked.getCurrentAttemptId(), expected) && Set.of("QUEUED", "RUNNING").contains(current.getStatus()))
-                        ended(current, "CANCELLED", invalid.safeCode(), detail);
+                    if (!Objects.equals(locked.getCurrentAttemptId(), expected) || !Set.of("QUEUED", "RUNNING").contains(current.getStatus())) return;
+                    // An older node may have claimed the task since the queue scan. Its lease still owns the run.
+                    if (retired && !"QUEUED".equals(current.getStatus())) return;
+                    String detail = null;
+                    if (trace != null) {
+                        // A table may have committed while the permission check was in flight.
+                        String summary = current.getResultJson() == null ? null : decode(current.getResultJson(), Result.class).text();
+                        var resource = context(locked);
+                        detail = encode(new Result("BUSINESS_FAILURE", encode(new BusinessFailure(summary, trace)), null,
+                                resource.resourceId(), resource.resourceName(), resource.revision(), input(locked).editorId(), null));
+                    }
+                    ended(current, "CANCELLED", retired ? "operation_unavailable" : invalid.safeCode(), detail);
                 });
             }
         }
@@ -840,8 +1001,15 @@ public class AiTaskManage implements AiToolConversationFeature {
             if (actors.isEmpty()) return null;
             Long previous = coordination.getLastActorId();
             Long actor = actors.stream().filter(candidate -> previous == null || candidate > previous).findFirst().orElse(actors.get(0));
-            Long id = em.createQuery("select a.id from CoreAiTaskAttempt a, CoreAiTask t where t.currentAttemptId=a.id and t.actorId=:actor and a.status='QUEUED' order by a.queueSequence,a.id", Long.class)
+            var task = em.createQuery("select t from CoreAiTaskAttempt a, CoreAiTask t where t.currentAttemptId=a.id and t.actorId=:actor and a.status='QUEUED' order by a.queueSequence,a.id", CoreAiTask.class)
                     .setParameter("actor", actor).setMaxResults(1).getSingleResult();
+            Long id = task.getCurrentAttemptId();
+            var input = input(task);
+            if (retired(input.scene())) {
+                em.lock(task, LockModeType.PESSIMISTIC_WRITE);
+                ended(em.find(CoreAiTaskAttempt.class, id, LockModeType.PESSIMISTIC_WRITE), "CANCELLED", "operation_unavailable", null);
+                return null;
+            }
             String fence = UUID.randomUUID().toString();
             long now = System.currentTimeMillis();
             long deadline = now + em.find(CoreAiSetting.class, 1L).getBackgroundTimeoutSeconds() * 1000L;
@@ -856,8 +1024,7 @@ public class AiTaskManage implements AiToolConversationFeature {
                         .setParameter("node", nodeId).executeUpdate();
             }
             coordination.setLastActorId(actor);
-            var attempt = em.find(CoreAiTaskAttempt.class, id); var task = em.find(CoreAiTask.class, attempt.getTaskId());
-            var input = input(task);
+            var attempt = em.find(CoreAiTaskAttempt.class, id);
             if (attempt.getExecutionId() == null) attempt.setExecutionId(UUID.randomUUID().toString());
             syncAuditAfterCommit(id);
             AiAuditManage.TaskAttempt businessAudit = null;
@@ -912,6 +1079,9 @@ public class AiTaskManage implements AiToolConversationFeature {
                 run.businessThread = Thread.currentThread();
             }
             var scene = scene(run.work.input().scene());
+            if (scene instanceof AiBusinessTaskScene) {
+                notifyMetadata(run, Map.of("id", run.work.taskId().toString(), "started", true));
+            }
             authorized(run.work.owner(), () -> { execute(run, scene); return null; });
             if (scene instanceof AiBusinessTaskScene) terminal(run, "COMPLETED", null, null);
         } catch (RuntimeException failure) {
@@ -983,6 +1153,11 @@ public class AiTaskManage implements AiToolConversationFeature {
             }
 
             @Override
+            public void onItemTimeout(java.util.function.Supplier<AiBusinessTaskScene.BatchProgress> summary) {
+                run.itemTimeout = summary;
+            }
+
+            @Override
             public void itemFailed(String item, RuntimeException cause) {
                 var evidence = diagnostics(run, cause);
                 var items = new ArrayList<>(run.failedItems);
@@ -992,14 +1167,38 @@ public class AiTaskManage implements AiToolConversationFeature {
             }
 
             @Override
+            public void preview(String summary, String text) {
+                publish(summary, text, List.of());
+            }
+
+            @Override
+            public void tableProgress(List<io.dataease.api.ds.DatasourceMetadataAiApi.TableProgress> tables) {
+                publish(null, null, List.copyOf(tables));
+            }
+
+            private void publish(String summary, String text, List<io.dataease.api.ds.DatasourceMetadataAiApi.TableProgress> tables) {
+                long revision = run.preview == null ? 1 : run.preview.revision() + 1;
+                run.preview = new Preview(work.taskId().toString(), revision, summary, text, tables);
+                if (running.get(work.attemptId()) == run) notifyMetadata(run, run.preview);
+            }
+
+            @Override
             public <T> T call(Prompt prompt, java.util.function.Function<String, T> validate) {
+                return stream(prompt, null, validate);
+            }
+
+            @Override
+            public <T> T stream(Prompt prompt, java.util.function.Consumer<String> delta,
+                                java.util.function.Function<String, T> validate) {
                 run.stage = "MODEL";
                 check();
                 var attempt = work.businessAudit();
-                String result = calls.send().apply(prompt).getResult().getOutput().getText();
+                String result = calls.send().apply(prompt, delta).getResult().getOutput().getText();
                 try {
                     run.stage = "VALIDATE";
+                    int failures = run.failedItems.size();
                     T validated = validate.apply(result);
+                    if (run.failedItems.size() > failures) attempt.validationFailed();
                     run.stage = "PREPARE";
                     return validated;
                 } catch (RuntimeException invalid) {
@@ -1019,12 +1218,9 @@ public class AiTaskManage implements AiToolConversationFeature {
                     active(run);
                     T summary = operation.get();
                     progress(run);
-                    attempt.setResultJson(encode(new Result("BUSINESS_SUMMARY", encode(summary), null,
-                            work.context().resourceId(), work.context().resourceName(), work.context().revision(),
-                            work.input().editorId(), null)));
-                    if (!run.failedItems.isEmpty()) {
-                        attempt.setAuditDiagnostics(encode(new TaskDiagnostics(null, null, null, run.failedItems, hasBatchProgress(summary))));
-                    }
+                    saveBusinessProgress(attempt, work.context(), work.input().editorId(), summary, run.failedItems);
+                    // The terminal writer takes the same attempt lock. Never replace this write with a timeout.
+                    run.itemTimeout = null;
                     return summary;
                 });
                 run.hasBatchProgress = hasBatchProgress(saved);
@@ -1033,6 +1229,16 @@ public class AiTaskManage implements AiToolConversationFeature {
             }
         });
         check(run);
+    }
+
+    private void saveBusinessProgress(CoreAiTaskAttempt attempt, AiConversationScene.Context context, String editorId,
+                                      Object summary, List<FailedItem> failures) {
+        attempt.setResultJson(encode(new Result("BUSINESS_SUMMARY", encode(summary), null,
+                context.resourceId(), context.resourceName(), context.revision(), editorId, null)));
+        if (summary instanceof AiBusinessTaskScene.BatchProgress batch) {
+            attempt.setAuditDiagnostics(encode(new TaskDiagnostics(null, null, null, failures,
+                    !failures.isEmpty() && hasBatchProgress(batch)).withMetadata(batch.metadata())));
+        }
     }
 
     private void append(Run run, String value) {
@@ -1104,13 +1310,13 @@ public class AiTaskManage implements AiToolConversationFeature {
         } catch (RuntimeException failure) { fail(run, failure); }
     }
     private static boolean hasBatchProgress(Object summary) {
-        return summary instanceof AiBusinessTaskScene.BatchProgress progress && (progress.written() > 0 || progress.skipped() > 0);
+        return summary instanceof AiBusinessTaskScene.BatchProgress progress && progress.written() > 0;
     }
     private static TaskDiagnostics diagnostics(Run run, Throwable failure) {
         var known = failure instanceof AiErrors.Failure error ? error : null;
         var items = run.failedItems;
-        if (known != null && items.isEmpty() && !run.hasBatchProgress) {
-            var details = AiErrors.diagnostics(known.safeCode(), known, run.stage);
+        var details = known == null ? null : AiErrors.diagnostics(known.safeCode(), known, run.stage);
+        if (details != null && items.isEmpty() && !run.hasBatchProgress) {
             if (run.stream != null && "MODEL".equals(run.stage) && "RESPONSE".equals(details.stage())) return details;
             if ("TOOL_VALIDATION".equals(details.stage()) || "TOOL_RESULT".equals(details.stage())
                     || "TOOL".equals(details.stage()) && details.reason() != null) return details;
@@ -1118,6 +1324,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         // Persisting the failed item's summary is a separate write from the operation that failed.
         String stage = failure != null && failure == run.lastItemFailure && !items.isEmpty()
                 ? items.getLast().stage() : run.stage;
+        if (details != null && "MODEL".equals(run.stage) && "PREPARE".equals(details.stage())) stage = details.stage();
         return new TaskDiagnostics(stage, known == null ? null : known.httpStatus(), known == null ? null : known.providerCode(),
                 items, run.hasBatchProgress);
     }
@@ -1130,7 +1337,7 @@ public class AiTaskManage implements AiToolConversationFeature {
         LogUtil.error("AI task failed: taskId=" + run.work.taskId()
                 + ", attemptId=" + run.work.attemptId()
                 + ", scene=" + run.work.input().scene() + ", errorCode=" + code, failure);
-        if (scene(run.work.input().scene()) instanceof AiBusinessTaskScene) {
+        if (scenes.get(run.work.input().scene()) instanceof AiBusinessTaskScene) {
             run.failureStackTrace = io.dataease.ai.support.AiFailureTrace.format(failure);
         }
         fail(run, code, diagnostics(run, failure));
@@ -1171,12 +1378,21 @@ public class AiTaskManage implements AiToolConversationFeature {
                 if (result != null && "BUSINESS_FAILURE".equals(decode(result, Result.class).type())) {
                     var failure = decode(result, Result.class);
                     String summary = attempt.getResultJson() == null ? null : decode(attempt.getResultJson(), Result.class).text();
+                    var timeout = run.itemTimeout;
+                    if ("execution_timeout".equals(error) && timeout != null && diagnostics != null) {
+                        var stopped = timeout.get();
+                        summary = encode(stopped);
+                        attempt.setAuditDiagnostics(encode(diagnostics.withMetadata(stopped.metadata())));
+                    }
                     savedResult = encode(new Result("BUSINESS_FAILURE", encode(new BusinessFailure(summary, failure.text())),
                             null, run.work.context().resourceId(), run.work.context().resourceName(), run.work.context().revision(), run.work.input().editorId(), null));
                 }
                 ended(attempt, state, error, savedResult, diagnostics); em.flush();
             });
             running.remove(run.work.attemptId(), run);
+            if (scenes.get(run.work.input().scene()) instanceof AiBusinessTaskScene) {
+                notifyMetadata(run, Map.of("id", run.work.taskId().toString(), "finished", true));
+            }
         } finally { close(run); wakeup.release(); }
     }
     private void close(Run run) {

@@ -1,4 +1,7 @@
+import aiAuthoring from './authoring/en'
+
 export default {
+  ai_authoring: aiAuthoring,
   resource_move: {
     search: 'Search',
     sort: 'Sort',
@@ -13,16 +16,18 @@ export default {
     keep_role_tip:
       'Keep permissions granted directly to roles. Inherited permissions from the old location expire and are recalculated after the move.',
     cascade_tip:
-      'Apply both choices to all subfolders and resources. Subfolders and resources always move with the selected folder.',
+      'When selected, the two permission settings above apply to all folders and resources under the original folder.',
     keep_user: 'Keep direct user permissions',
     keep_role: 'Keep direct role permissions',
-    cascade: 'Apply these choices to all descendants',
+    cascade: 'Apply permissions to subfolders and resources',
     subtree: 'All subfolders and resources move with this folder. Their structure stays the same.',
     refresh: 'Refresh the resource list and select the destination again.'
   },
   ai_conversation: {
     model_request_limit:
       'This answer used {used} model requests and reached its limit of {limit}. No further request can be sent.',
+    diagnostic_request: 'Diagnostic ID (request): {id}',
+    copy_number: 'Copy diagnostic ID',
     diagnostic_execution: 'Execution ID (for the AI execution audit): {id}',
     retry_submission: 'Retry submission: {reason}',
     diagnostic_details: 'Diagnostic details',
@@ -74,16 +79,15 @@ export default {
     unknown_failure:
       'The specific cause is unknown. Contact your AI service administrator to investigate.',
     no_formula: 'No formula was generated.',
-    check_proposal: 'Review the proposal and validation details before retrying.',
+    check_proposal: 'This suggestion cannot be applied to the draft.',
     copy_diagnostic: 'Copy diagnostics',
     retry_answer: 'Retry',
     previous_answer: 'Previous answer',
     send_shortcut: 'Enter to send, Shift+Enter for a new line',
     new_conversation: 'New conversation',
-    include_basis: 'Use this reference',
+    reference_to_assistant: 'Quote in assistant',
+    cancel_reference: 'Remove reference',
     locate_question: 'Go to the original question for {suggestion}',
-    automatic_basis: 'Automatic',
-    basis_source: 'Reference source for this message',
     current_sql: 'Current editor SQL',
     current_formula: 'Current editor formula',
     no_sql_reference: 'No SQL reference',
@@ -93,8 +97,6 @@ export default {
     hide_sql: 'Hide SQL',
     view_formula: 'View formula',
     hide_formula: 'Hide formula',
-    preview_reference_hint:
-      'Includes the SQL and execution status from the last manual preview. Result rows are excluded.',
     calc_title: 'Calculated field assistant',
     calc_no_creation_folder:
       'You cannot create a dataset in any folder. Ask an administrator for Manage permission on a dataset folder.',
@@ -103,8 +105,6 @@ export default {
     new_formula: 'New formula',
     replace_formula: 'Replace the current formula with this suggestion?',
     detail_pass: 'Preview validation passed',
-    calc_manual_validation_required:
-      'Formula not validated. Apply it to the draft, then run validation in the editor.',
     calc_sql_manual:
       'Retrieve the custom SQL output fields again or save the node before using the calculated-field assistant.',
     no_preview_rows: 'The preview returned no rows to validate the detail formula.',
@@ -114,17 +114,15 @@ export default {
     calc_failed: 'Preview validation failed',
     copy_formula: 'Copy formula',
     unsupported_formula_function: 'The calculated field assistant does not support {name}.',
-    invalid_formula: 'Check the field references, functions and formula syntax.',
-    formula_execution_failed:
-      'The data source could not evaluate this formula. Check its function arguments, types and arithmetic.',
+    invalid_formula: 'The formula or field settings failed validation.',
+    formula_execution_failed: 'The data source could not evaluate this formula.',
     dataset_preview_failed:
-      'The dataset draft could not be previewed. Check its other fields and joins.',
-    preview_authentication_failed:
-      'Database authentication failed. Check the credentials configured for this data source, then validate again.',
-    preview_permission_denied:
-      'The database denied the preview. Check the data source account’s read permissions.',
-    preview_connection_failed:
-      'The data source connection failed. Restore the connection and validate again.',
+      'The dataset draft preview failed, so the assistant could not validate the formula.',
+    preview_authentication_failed: 'Database authentication failed, so the preview could not run.',
+    preview_permission_denied: 'The database denied permission to run the preview.',
+    preview_connection_failed: 'The preview could not connect to the data source.',
+    preview_timeout:
+      'The dataset preview timed out before the assistant could validate the formula.',
     preview_unavailable: 'Dataset preview failed. The cause is unknown.',
     failed_preview: 'Last preview SQL · Failed',
     successful_preview: 'Last preview SQL · Succeeded',
@@ -169,6 +167,8 @@ export default {
     overwrite_edits: 'This will overwrite edits made after this suggestion was requested.',
     unavailable_reference: 'The referenced suggestion is unavailable.',
     editor_title: 'SQL assistant',
+    assistant_title: 'AI assistant',
+    empty_guide: 'Hi! AI assistant is here to help',
     replace_draft: 'Replace the entire SQL draft with this suggestion?',
     sql_evidence: 'Tables and fields used',
     sql_reference: 'Referenced in SQL',
@@ -177,99 +177,39 @@ export default {
     verified_structure: 'Checked against current structure',
     no_sql_evidence: 'No attributable table metadata for this query.',
     suggested_sql: 'Suggested SQL',
+    sql_preview_pass: 'Suggested SQL (one-row preview passed)',
+    sql_preview_empty: 'Suggested SQL (preview succeeded, no rows returned)',
+    sql_preview_pass_parameters_skipped:
+      'Suggested SQL (one-row preview passed). Conditions skipped due to missing parameters were not validated.',
+    sql_preview_empty_parameters_skipped:
+      'Suggested SQL (preview succeeded, no rows returned). Conditions skipped due to missing parameters were not validated.',
     unrun_sql: 'Suggested SQL (not run)',
-    mutex_accepted:
-      'Controlled background task {id} accepted. See background tasks for the result.',
-    mutex_execute: 'Controlled background structure explanation',
-    mutex_request: 'Explain the selected table structures',
-    mutex_title: 'Controlled read-only structure / resource mutex acceptance',
-    mutex_scope:
-      'Explain selected table structures only; no semantic generation, SQL execution or business saving.',
-    mutex_tables: 'Mutex batch tables',
-    mutex_message: 'Start controlled background from message',
-    mutex_busy:
-      'Selected resources are occupied by a similar background task. This request was not accepted.',
-    mutex_locate: 'Locate my current task',
-
-    submission_expired:
-      'The original operation is outside its temporary reconciliation window. Explicitly start a new task.',
-    submission_limit:
-      'Too many unconfirmed submissions. Reconcile the existing operations with their original keys first.',
-    resume_background: 'Read background progress again',
-    retry_configuration_confirm:
-      'Verify and repair model authentication, balance or configuration first. Confirm the repair to create a new attempt for the original task with current settings.',
     progress_unreachable: 'Progress is temporarily unreachable; execution status is unconfirmed.',
     answer_again: 'Answer again',
     editor_recovering: 'Connection interrupted. Reconnecting.',
     connection_interrupted:
       'The connection was lost and this answer was interrupted. The partial response is still available.',
-    progress_recovering: 'Reconnecting to the same execution',
     submission_unconfirmed: 'We could not confirm whether this submission was accepted.',
     submission_unknown:
       'Delivery of this message is unconfirmed. We will check when the connection returns.',
     resume_progress: 'Read original execution',
-    retry_attempt: 'Safely retry original task',
-    retry_unknown: 'Retry acceptance is unconfirmed. Click again to reuse the same retry key.',
-    current_step: 'Current step',
     technical_retries: 'Technical retries',
-    recovery_reason_provider_unavailable:
-      'The model service is temporarily unavailable. Retrying this step.',
-    recovery_reason_provider_rate_limit: 'The model rate limit was reached. Waiting to retry.',
-    recovery_reason_connection_failed: 'The connection was interrupted. Retrying this step.',
-    recovery_reason_model_correction: 'Correcting the model output.',
-    recovery_reason_retry: 'Retrying the current step.',
     corrections: 'Model corrections',
-    copy_execution: 'Copy execution ID',
     copy_failed: 'Copy failed. Select the execution ID manually.',
 
-    tasks: 'Background tasks',
-    background: 'Background SQL assistance',
-    task_lifecycle:
-      'Background work continues after leaving, refreshing or signing out. Only your active tasks are listed. Click “View result” in the completion notice to read the answer; successful notices stay until dismissed. Results and pending notices remain available for 7 days, without reopening closed chats or applying results.',
-    task_expiry: 'Results and completion notices remain available for 7 days.',
-    task_load_failed: 'Background tasks are temporarily unavailable',
-    task_request_failed: 'Task operation was not confirmed. Retry the same operation safely.',
-    task_attempt: 'Attempt',
-    task_cancel: 'Cancel background task',
-    task_retry: 'Retry background task',
-    task_completed: 'Background task completed and its result was stored.',
-    task_view_result: 'View result',
-    task_result: 'Background task result',
-    task_result_loading: 'Loading result…',
-    task_result_unavailable: 'This task result is currently unavailable. Try reading it again.',
-    task_result_expired: 'This task result has expired and is no longer available.',
-    task_result_reload: 'Read result again',
-    task_result_close: 'Close',
     submitting_question: 'Submitting',
     no_model_request: 'No request was sent to the model',
     waiting_seconds: 'Queued · Waited {seconds} s',
     task_status_queued: 'Queued',
-    task_status_running: 'Running',
-    task_status_completed: 'Completed',
-    task_status_failed: 'Failed',
-    task_status_cancelled: 'Cancelled',
-    task_status_interrupted: 'Interrupted',
-
-    select_target:
-      'Select a datasource before generating SQL or reading schema. General SQL questions need no selection.',
-    interrupt_title: 'Interrupt current generation?',
-    interrupt_message:
-      'Incomplete output cannot be applied. Cancel to keep the original execution and context.',
-    interrupt: 'Confirm interruption',
-    keep_running: 'Keep generating',
-
+    suggestion_forbidden:
+      'You do not have permission to use this suggestion. Check your access to the resource and try again.',
     stale_draft: 'The target or draft has changed. Review the current draft and try again.',
     original_target: 'Original target',
     no_resource: 'No datasource selected',
-    suggestion: 'SQL suggestion (not saved)',
-    explanation: 'Explanation',
     apply: 'Apply to current draft',
+    generating_answer: 'Answering',
 
-    single: 'One-time SQL assistance',
-    single_request:
-      'Suggest SQL using the current SQL and authorized schema. Use propose_sql for the complete candidate.',
     tool: 'Program tool',
-    tool_started: 'Started',
     tool_running: 'Running',
     tool_succeeded: 'Succeeded',
     table_no_match: 'No matching table in the current catalog',
@@ -302,79 +242,32 @@ export default {
     validation_rejected: 'Did not pass',
     validation_clarify: 'Clarification needed',
     tool_parameters: 'Parameters',
-    validation_pass: 'Static validation passed',
-    validation_invalid: 'Invalid reference',
-    validation_unsupported: 'Static validation unsupported',
     validation_unknown: 'Unrecognized validation result',
-    validation_verified:
-      'Supported syntax and authorized table/column references checked. SQL was not executed.',
-    validation_reference:
-      'Unknown exact table, column or table qualifier in authorized metadata. Correct the reference and validate again.',
-    validation_parse:
-      'Cannot parse the whole input within this tool’s supported syntax; database syntax was not verified.',
-    validation_subset: 'Outside the declared static validation subset. SQL was not executed.',
-    validation_dialect: 'Static validation supports MySQL only. SQL was not executed.',
-    validation_unknown_scope: 'See the raw result; the validation scope cannot be confirmed.',
-    validation_scope:
-      'MySQL only; one SELECT from one exact-case table; explicit columns with optional aliases, WHERE comparisons (=, <>, >, >=, <, <=), AND/OR/NOT, ORDER BY real columns. No comments, functions, star, joins, subqueries, aggregates, LIMIT or other dialects. PASS checks only this subset and authorized references, never database executability or data types.',
     tool_result: 'Result',
 
     stop: 'Stop generating',
-    hide: 'Hide assistant',
-    expand: 'Expand assistant',
-    title: 'AI conversation demo (development acceptance)',
-    description:
-      'A SQL development demo for checking multiround context, streaming output and controlled tools with the current datasource and SQL.',
-    guide_title: 'Capabilities, boundaries and usage notes',
-    guide_capabilities: 'What it can do',
-    guide_dialogue:
-      'Ask follow-up questions about the same SQL and watch incremental output. Hide, expand or stop the current generation.',
-    guide_metadata:
-      'list_tables reads authorized table names and comments; get_table_fields reads a table’s column names, types and comments.',
-    guide_validation:
-      'validate_sql statically checks candidate SQL. The model can correct and revalidate it using actual tool results.',
-    guide_boundaries: 'Capability boundaries',
-    guide_structure_only:
-      'Read authorized structure through existing DE permissions only. No business samples, candidate SQL execution, automatic application of suggestions or resource saving.',
-    guide_sql_scope:
-      'Static validation supports MySQL only: one exact-case table, SELECT with explicit columns, simple aliases, WHERE comparisons and ORDER BY. No *, functions/aggregates, JOIN, subqueries, LIMIT, comments or other dialects; writes and multiple statements cannot pass.',
-    guide_verdict:
-      'PASS covers only the declared static syntax and reference checks, not database executability or type correctness. INVALID needs correction; UNSUPPORTED is not validated.',
-    guide_notices: 'Before use and important notes',
-    guide_setup:
-      'Enable AI and configure an available model in AI Service, then select a datasource you can read. The model must support streaming and tool calls.',
-    guide_data:
-      'Current SQL, questions and authorized structure returned by tools are sent to the configured model. Use isolated test datasources only; do not enter sensitive SQL, business samples, passwords or tokens.',
-    guide_evidence:
-      'Use the actual status, parameters and results in Program tool cards as evidence. Model prose is not execution evidence; tool success does not mean SQL validation passed.',
-    guide_budget:
-      'Each round allows at most four tool calls within shared time and input/output limits. Cancelled, timed-out, failed or truncated output is incomplete and must not be treated as applicable SQL.',
-    guide_lifecycle: 'Session and context',
-    guide_controls:
-      'Hiding keeps the session and ongoing generation. Stopping ends only the current generation and retains earlier completed dialogue.',
-    guide_session:
-      'Conversations are temporary. Follow-ups, SQL edits and selecting, switching or clearing the datasource retain completed dialogue. Later operations use only the current datasource; historical information retains its original source. Earlier results retain their original target. Apply suggestions explicitly after permission and version checks. Stopping or ending an active execution requires confirmation. Leaving or refreshing ends the foreground activity. Identity/workspace changes clear SQL and message drafts.',
+    send_prompt: 'Please enter your question',
     resource: 'Datasource',
-    sql: 'Current SQL',
     message: 'Message',
-    conversation: 'Conversation',
     send: 'Send',
-    end: 'End session',
     running: 'Generating',
-    ready: 'Ready',
     failed: 'The request failed or the connection was interrupted. Check the service and retry.',
-    incomplete: 'Incomplete',
-    user: 'User',
-    assistant: 'Assistant'
+    incomplete: 'Incomplete'
   },
   ai_records: {
     more_filters: 'More filters',
     all_workspaces: 'All organizations',
     all_features: 'All features',
     all_models: 'All models',
+    deleted_model_suffix: ' (deleted)',
+    deleted_at: 'Deleted {time}',
     all_statuses: 'All results',
     actor_workspace: 'Caller / Organization',
     feature_resource: 'Feature / Resource',
+    resource_prefix: '{type}: ',
+    unsaved_dataset: 'New dataset (unsaved)',
+    deleted_resource: '{id} (deleted)',
+    forbidden_resource: '{id} (no access)',
     result_duration: 'Result / Total time',
     multiple_models: '{count} models ({model} first)',
     list_tokens: 'Total tokens {value}',
@@ -460,6 +353,7 @@ export default {
     status_PARTIAL: 'Partially completed',
     task_permission_denied: 'The permission check failed for this operation.',
     task_execution_timeout: 'The task reached the time limit set by “{setting}”.',
+    metadata_diagnostics: 'Item diagnostics',
     failed_table_count: 'Tables that failed: {count}',
     partial_table_reason: 'Tables that failed: {count}. First failure ({item}): {reason}',
     failure_stage: 'Failure stage',
@@ -476,6 +370,13 @@ export default {
     stage_AUTHORIZATION: 'Permission check',
     stage_TOOL_RESULT: 'Tool result processing',
     stage_TOOL_VALIDATION: 'Tool call validation',
+    status_REJECTED: 'Request not accepted',
+    stage_OPEN: 'Opening the conversation',
+    stage_START: 'Submitting the question',
+    stage_SUBMIT: 'Submitting a background task',
+    stage_RETRY: 'Requesting another answer',
+    request_id: 'Request ID',
+    no_execution: 'No model calls',
     stage_QUEUE: 'Queue',
     stage_PREPARE: 'Task preparation',
     stage_MODEL: 'Model request',
@@ -503,8 +404,8 @@ export default {
     actor: 'Caller',
     actor_name: 'Name',
     actor_account: 'Account',
-    resource_name: 'Resource name',
-    resource_id: 'Resource ID',
+    resource_name: 'Name (dataset or data source)',
+    resource_id: 'ID (dataset or data source)',
     global_workspace: 'Global',
     feature_structure: 'Table structure assistant',
     feature_semantics: 'AI semantic completion',
@@ -527,13 +428,15 @@ export default {
     seconds: '{value} s',
     feature_sql: 'Dataset SQL assistant',
     feature_calc: 'Calculated field assistant',
+    feature_visualization_design: 'Dashboard and screen authoring assistant',
+    feature_visualization_read: 'Dashboard and screen AI insights',
     feature_sql_demo: 'SQL assistant demo',
     feature_assistant_request: 'AI assistant request'
   },
   ai_audit_diagnostic: {
     submit: 'Search',
     number: 'Diagnostic ID',
-    placeholder: 'Enter an execution, request, or task ID',
+    placeholder: 'Enter an execution ID or request ID',
     attempt: 'Attempt {value}',
     lookup: 'Find by ID',
     scope_hint: 'Enter the full ID to search across all dates, regardless of list filters.',
@@ -547,6 +450,37 @@ export default {
       'The model service reported a request timeout. Try again later.',
     failure_provider_gateway_timeout:
       'The model gateway timed out waiting for a response. Try again later.',
+    failure_calc_sql_manual:
+      'Retrieve the custom SQL output fields again or save the node before using the calculated-field assistant.',
+    failure_calc_dialect_manual:
+      'Automatic calculated-field validation is unavailable for this execution dialect.',
+    failure_calc_canvas_manual:
+      'The current canvas structure or execution mode does not support automatic previews of calculated fields.',
+    failure_cross_unsupported: 'The current data source does not support cross-source queries.',
+    failure_calc_parameter_conflict:
+      'The same parameter has different default values across calculated fields. Check both fields and make the defaults match.',
+    failure_calc_parameter_duplicate:
+      'A parameter appears more than once in this calculated field. Remove the duplicate and try again.',
+    failure_calc_parameter_invalid:
+      'Invalid calculated field parameters. Check the parameter names and identifiers, and enter numeric defaults.',
+    failure_sql_preview_invalid:
+      'The SQL preview no longer matches the editor context. Preview the current SQL again and resubmit your question.',
+    failure_physical_fields_incomplete:
+      'The data source returned incomplete column information. Refresh the table structure and try again.',
+    failure_permission_unconfirmed:
+      'Access permissions could not be verified. Try again later or contact an administrator.',
+    failure_calc_field_selection_mismatch:
+      'The selected fields do not match the dataset canvas. Check the field selections in the dataset editor and try again.',
+    failure_calc_field_type_mismatch:
+      'A field type does not match the dataset canvas. Check the source and calculated fields in the dataset editor and try again.',
+    failure_calc_fields_invalid:
+      'The dataset field list is missing or invalid. Check the selected fields in the dataset editor and try again.',
+    failure_calc_field_limit:
+      'The calculated-field assistant supports up to 256 fields. Reduce the number of selected fields.',
+    failure_calc_join_invalid:
+      'The assistant could not verify the join. Check the join type and the fields on both sides, then try again.',
+    failure_calc_date_format_invalid:
+      'The assistant does not support the date format of this field. Check the date format and try again.',
     failure_interactive_queue_full:
       'The assistant is busy. This request did not start. Try submitting it again later.',
     failure_interactive_queue_timeout:
@@ -554,6 +488,19 @@ export default {
     failure_execution_timeout:
       'The run reached its time limit and stopped. Try narrowing the question.',
     failure_model_idle_timeout: 'The model did not return new content in time. Try again later.',
+    failure_metadata_invalid:
+      'Some suggestions were invalid. Review the details and check the tables and fields.',
+    failure_metadata_parse_failed:
+      'The generated result could not be parsed. Check that the model can return the required format.',
+    failure_metadata_unavailable:
+      'Table or field information was unavailable during preparation. Refresh and select the tables again.',
+    failure_metadata_read_failed:
+      'Could not read the table schema. Check the data source connection and permissions.',
+    failure_metadata_write_failed:
+      'The suggestions could not be saved. Check the current data before selecting tables again.',
+    failure_metadata_selection_invalid: 'Check the number and names of the selected tables.',
+    failure_task_resource_busy:
+      'A task of this type is already using this data source. Submit again when it finishes.',
     failure_task_queue_full: 'The background task queue is full. Try again later.',
     failure_task_user_queue_full:
       'Your background task queue is full. Try again after a waiting task starts or is cancelled.',
@@ -586,8 +533,7 @@ export default {
     failure_invalid: 'Invalid AI configuration.',
     failure_table_outside_task:
       'The assistant has yet to find or confirm the table needed for this step. Try another search term or describe the records you want, such as orders or customers.',
-    failure_sql_validation_failed:
-      'The generated SQL did not pass validation. Specify the tables, columns, or filters you need and try again.',
+    failure_sql_validation_failed: 'The generated SQL did not pass validation.',
     failure_sql_read_query_required:
       'The generated SQL did not meet the requirements for a single read-only query. Narrow the scope and ask for one read-only query.',
     failure_sql_references_unverified:
@@ -692,6 +638,12 @@ export default {
       'Tool results exceeded the size limit. Narrow the scope of the request and try again.',
     failure_step_limit:
       'This run reached its model request limit and cannot request another response.',
+    failure_calc_table_invalid:
+      'The table name or table details on the canvas are invalid. Check the name and select the table again.',
+    failure_conversation_turn_limit:
+      'This conversation has reached the limit of 50 answers. Start a new conversation to continue.',
+    failure_request_input_limit:
+      'The SQL draft and question each have a 30,000-character limit. Shorten the text and try again.',
     failure_input_limit: 'Final input exceeds the system limit.',
     failure_needs_test: 'Test the model successfully before enabling it.',
     failure_referenced: 'The referenced model cannot be deleted.',
@@ -727,6 +679,7 @@ export default {
     default_impact:
       'Affected scope: requests without an organization, system tasks, and {count} organizations inheriting the system default ({names}).',
     default_impact_empty: 'Affected scope: requests without an organization and system tasks.',
+    default_impact_empty_community: 'Affected scope: subsequent calls and system tasks.',
     default_badge: 'Default',
     model_name: 'Model name',
     identifier: 'Model identifier',
@@ -779,6 +732,9 @@ export default {
     structured: 'Structured response',
     test_failed: 'Model test failed. Check the connection and retry.',
     enable_test: 'Test the model successfully before enabling it.',
+    unverified: 'Unavailable',
+    unverified_test_hint:
+      'This configuration has not passed testing and is unavailable. Test the model first.',
     enabled: 'Enabled',
     disabled: 'Disabled',
     unassigned: 'Unassigned',
@@ -826,10 +782,12 @@ export default {
     change_text: 'The system default model will change to {name}.',
     change_hint:
       'Only subsequent calls are affected. Organization-specific models remain unchanged.',
+    change_hint_community: 'Only subsequent calls are affected.',
     no_fallback: 'No other model will be selected automatically.',
     confirm_change: 'Confirm change',
     affected: 'Affected scope',
     system_scope: 'Calls without an organization and system tasks',
+    system_scope_community: 'Subsequent calls and system tasks',
     inherit_scope: 'Organizations inheriting the system default',
     org_title: 'Organization usage',
     batch: 'Batch configuration',
@@ -854,7 +812,7 @@ export default {
     hide_list: 'Hide list',
     current_policy: 'Current policy: {policy}',
     org_disabled_hint:
-      'After saving, members, proxies and background tasks of this organization will stop making new AI requests.',
+      'Saving stops new AI requests for this organization’s members, proxies and background tasks and clears its screenshot permissions.',
     batch_disabled_hint:
       'After saving, members, proxies and background tasks of the selected organizations will stop making new AI requests.',
     rules_identity:
@@ -865,7 +823,7 @@ export default {
       'Organization policies do not inherit from parent organizations. Inherited policies follow changes to the system default. Unavailable models do not trigger automatic fallback.',
     mixed: 'Current policies differ',
     batch_hint:
-      'Replace policies for the selected organizations only. Unselected child organizations are excluded.',
+      'Only selected organizations are affected. Changing models preserves each organization’s screenshot permissions. Disabling AI clears them.',
     apply_orgs: 'Apply to {count} organizations',
     parent: 'Parent organization: {name}',
     organization: 'Organization',
@@ -874,9 +832,22 @@ export default {
       'Each organization has an independent policy and does not inherit its parent policy. An unavailable specified model has no automatic fallback.',
     data_title: 'Data usage scope',
     metadata_summary: 'Metadata and authorized aggregates · No sample rows',
+    review_images: 'Allow the authoring assistant to review canvas screenshots',
+    original_review_images: 'Send unmasked canvas screenshots',
+    original_review_images_hint:
+      'The assistant will automatically send all visible data, charts, filter values and images on the canvas to the configured model. Enable this only if you can share that content with the model.',
+    original_review_summary: 'The assistant may send canvas screenshots that include visible data.',
+    review_system_scope:
+      'Applies to system administrators outside an organization. Enable this separately in each organization’s policy.',
+    online_materials: 'Allow online images in the authoring assistant',
+    online_materials_hint:
+      'Applies system-wide. Authors with material management permission can request approved CC0 images from Wikimedia Commons. Prompts, business data and search terms stay off the image site.',
+    review_images_hint:
+      'For full pages, the assistant checks whether the current model can process images. By default, supported models receive thumbnails with text and values hidden and chart shapes and colors visible. Turn this off for text-only reviews.',
     samples_summary: 'Metadata and authorized aggregates · Confirm samples per call',
     configure_settings: 'Settings',
-    data_hint: 'Resource permissions, row/column permissions and masking always apply.',
+    data_hint:
+      'Resource permissions, row and column permissions and dataset masking rules always apply.',
     metadata: 'Metadata and authorized aggregates',
     metadata_hint: 'Field information, chart configuration and authorized aggregate results.',
     fixed: 'Always enabled',
@@ -1112,10 +1083,8 @@ export default {
     next_month: 'Next month',
     next_quarter: 'Next quarter',
     next_year: 'Next year',
-    sqlbot_settings: 'SQLBot Settings',
     third_party_embed: 'Third-party embed',
     application_id: 'Application ID',
-    sqlbot_server_url: 'SQLBot server URL',
     enter_the_url: 'Please enter the URL',
     the_application_id: 'Please enter the application ID',
     embed: 'Embed',
@@ -1274,6 +1243,10 @@ export default {
     client: 'Client'
   },
   data_set: {
+    code_original: 'Original',
+    code_formatted: 'Formatted',
+    code_readonly: 'Read-only',
+    code_unavailable: 'Formatting unavailable. Showing the original text.',
     validation_succeeded: 'Field expression validation succeeded',
     to_nth_digits: 'Retain the Mth to Nth digits',
     the_column_permissions: 'Are you sure you want to delete column permissions?',
@@ -1301,7 +1274,7 @@ export default {
     parameter_name: 'Parameter name',
     parameter_default_value_de: 'Parameter default value',
     confirm_the_deletion:
-      'Not checked, the associated calculated fields will be deleted, confirm the deletion? ',
+      'has been unchecked. Its associated calculated fields will be deleted. Confirm deletion?',
     confirm_to_delete: 'Are you sure you want to delete {a}?',
     delete_node_join_tip:
       'This node’s joins will be removed. Any downstream nodes will also be deleted.',
@@ -1430,6 +1403,7 @@ export default {
     append_confirmed_mapping: 'Confirmed mapping',
     append_unmatched: 'Unmatched',
     append_select_source: 'Select a source column',
+    append_select_sheet: 'Select a sheet',
     append_target_field: 'Existing field',
     append_field_type: 'Field type',
     append_source_column: 'Source column',
@@ -1438,16 +1412,11 @@ export default {
     append_skip_by_key_name: 'Skip existing records by business unique key {key}',
     append_business_key: 'Business unique key',
     local_upload: 'Local upload',
-    append_missing_hint: 'Missing {missing} selected field(s), found {news} new column(s).',
+    append_missing_hint: '{missing} unmatched field(s)',
     append_handle_diff: 'Resolve differences',
     append_file_label: 'File',
     append_mapping_only:
       'Mapping applies to this append only; existing field names remain unchanged.',
-    append_mapping_saved_hint: 'Saved mappings are used for later manual and scheduled runs',
-    append_validated_hint: 'Validation passed. Saved rules are used for manual and scheduled runs',
-    append_validate_before_save_hint:
-      'Current rule v{version}. Validate the latest file before saving',
-    append_unmatched_tip: 'Fields unmatched. Resolve differences first',
     append_no_change_tip: 'Append does not change existing fields or history',
     append_total_rows: 'Parsed rows',
     append_blank_rows: 'Blank rows',
@@ -1468,38 +1437,28 @@ export default {
     append_result_error: 'Error',
     append_status_success: 'Success',
     append_status_failed: 'Failed',
-    append_status_duplicate: 'Duplicate skipped',
+    append_status_duplicate: 'Already appended',
     append_status_empty: 'No data',
     append_duplicate_source: 'The same source column cannot be mapped repeatedly',
     append_unmatched_sheet: '「{sheet}」 has unmatched fields. Resolve differences first',
     append_missing_target_sheet:
       '{sheet} does not match any target table. Confirm the source sheet.',
     append_nothing: 'Nothing to append',
-    append_rule_text:
-      'Align by name or saved mapping; new columns are ignored; missing selected fields fail this table for this run.',
-    append_process_title: 'Append processing',
-    append_policy_text:
-      'Append processing: new columns are ignored; missing selected fields fail this table.',
-    view_field_mapping: 'View field mapping',
     rule_version: 'Rule v{version}',
-    append_notify_title: 'Exception notification',
-    append_shared_rule_note:
-      'Manual and scheduled runs share the saved rules; structure changes will not rebuild tables or modify historical data.',
-    append_notify_text:
-      'Notify the data source owner; merge continuous failures; notify once after recovery',
-    append_target_table: 'Target table: ',
-    append_source_sheet: 'Source sheet',
-    append_incremental_confirm:
-      'I confirm the file is an incremental batch and understand the risk of full-file append duplication',
+    append_target_table: 'Append to: ',
+    append_source_sheet: 'Uploaded Excel file',
+    append_source_sheet_none: 'None',
+    append_source_sheet_missing: 'No matching sheet page found in the Excel file',
+    append_sheet_skipped_hint: 'No data will be appended for this sheet.',
     append_field_count: '{count} existing fields',
     append_row_count: '{rows} rows this time',
     append_remove_file: 'Remove file',
+    append_scroll_sheet_tabs_left: 'Scroll sheet tabs left',
+    append_scroll_sheet_tabs_right: 'Scroll sheet tabs right',
     append_validation_result: 'Validation result',
     append_validation_failed: 'Full file validation failed. No data has been written.',
     append_validation_failed_detail:
       'Full file validation failed: {detail}. No data has been written.',
-    append_validate_full_success: 'Latest file structure and full data validation passed',
-    append_rule_saved: 'Saved successfully. Rule v{version} generated',
     append_download_errors: 'Download error details',
     append_no_data: 'No data to append',
     append_sheet_missing:
@@ -1509,6 +1468,7 @@ export default {
     append_partial_pass:
       'Some tables failed validation. Only the selected passed tables will be appended.',
     append_empty_hint: 'Field validation passed and there is no data to append.',
+    append_empty_file: 'The file is empty and has no data to append.',
     append_select: 'Select',
     append_table: 'Table',
     append_check_result: 'Validation result',
@@ -1825,8 +1785,6 @@ export default {
     not_exceeding_200kb:
       'Logo displayed in the top navigation menu; recommended size 134 x 34, supports JPG, PNG, size not exceeding 200KB',
     help_document: 'Help document',
-    ai_assistant_button: 'AI assistant button',
-    copilot_button: 'Copilot button',
     document_button: 'Document button',
     about_button: 'About button',
     mobile_login_settings: 'Mobile login settings',
@@ -1846,8 +1804,6 @@ export default {
     the_website_name: 'Please enter the website name',
     enter_the_slogan: 'Please enter the slogan',
     the_help_document: 'Please enter the help document',
-    assistant: 'Please choose whether to display the AI ​​assistant',
-    to_display_copilot: 'Please select whether to display Copilot',
     display_the_document: 'Please select whether to display the document',
     display_the_about: 'Please select whether to display the about',
     website_logo: 'Website Logo',
@@ -1874,7 +1830,7 @@ export default {
     such_as_ldap: 'LDAP address (such as ldap://127.0.0.1:389)',
     bind_dn: 'Bind DN',
     user_ou: 'User OU',
-    separate_each_ou: 'OU (use | to separate each OU)',
+    separate_each_ou: "OU (use {'|'} to separate each OU)",
     user_filter: 'User filter',
     such_as_uid:
       "Filter [Possible options are cn or uid or sAMAccountName={'{'}0{'}'}, such as: (uid={'{'}0{'}'})]",
@@ -1895,6 +1851,8 @@ export default {
       'For example: {\'{\'}"account": "oauth2Account", "name": "oauth2Name", "email": "email"{\'}\'}',
     saml2name:
       'For example: {\'{\'}"account": "saml2Account", "name": "saml2Name", "email": "email"{\'}\'}',
+    oidc_token_auth_method: 'Token endpoint authentication method',
+    oidc_gateway_default: 'Use gateway default',
     oidc_settings: 'OIDC Settings',
     test_mail_recipient: 'Only used as a test email recipient',
     to_enable_ssl: 'If the SMTP port is 465, you usually need to enable SSL',
@@ -2043,6 +2001,8 @@ export default {
     reset_success: 'Reset successful',
     modify_cur_pwd: 'You need to log in again after modifying the current user password',
     password_changed_relogin: 'Password changed, please login again',
+    sso_disabled_relogin:
+      '{0} authentication has been disabled. Please sign in using another method.',
     login_invalid_relogin: 'Your session is no longer valid. Please log in again',
     unlock_user: 'Unlock',
     confirm_unlock: 'Are you sure to unlock this user?',
@@ -2053,7 +2013,7 @@ export default {
     initial_password_policy:
       'When the initial password is disabled, your new password must be different from it.',
     pwd_pattern_error:
-      '6-20 characters and at least one uppercase letter, lowercase letter, number, special character',
+      '8-35 characters and at least one uppercase letter, lowercase letter, number, special character',
     special_characters_are_not_supported: 'Special characters are not allowed',
     phone_format: 'Please fill in the correct format of the mobile phone number',
     email_format_is_incorrect: 'Please fill in the correct format of the email address',
@@ -2118,7 +2078,7 @@ export default {
     cancel: 'Cancel',
     repeatDown: 'Do not download repeatedly',
     limitMsg: 'File maximum 10M',
-    suffixMsg: 'Only files ending with .xlsx|.xls are supported',
+    suffixMsg: 'Only .xlsx and .xls files are supported',
     exceedMsg: 'Only one file can be uploaded',
     templateError: 'User template error',
     first_please: 'Please first',
@@ -2283,7 +2243,16 @@ export default {
     inner_role_tips: 'System built-in role, permissions cannot be edited'
   },
   datasourceMetadata: {
-    aiStackTrace: 'Exception stack trace',
+    aiRejected: 'Request not accepted',
+    aiChecking:
+      'Checking the original submission. The outcome is unknown. Please do not submit again.',
+    aiUnconfirmed:
+      'The submission could not be confirmed. Reopen this panel to check the task status.',
+    aiAnalysis: 'Analysis basis',
+    aiRelationBasis: 'Table schemas, field names and types',
+    aiSemanticBasis: 'Table schemas and fields missing descriptions',
+    aiDiagnosticExecution: 'Diagnostic ID (execution)',
+    aiDiagnosticRequest: 'Diagnostic ID (request)',
     aiStatusCANCELLED: 'Task cancelled',
     aiTaskRunning: '{name} task is running',
     updateTime: 'Updated at',
@@ -2299,7 +2268,28 @@ export default {
     aiNoTables: 'No tables available',
     aiClose: 'Close',
     aiDiscoverRelations: 'Discover joins',
+    aiRelationPending: '{count} relationship suggestions were not processed.',
+    aiRelationCounts:
+      'Relationships added {written}, duplicates {skipped}, schema changes {changed}, invalid {failed}.',
+    aiSemanticCounts:
+      'Saved {written} descriptions. Tables completed {completed}, partially completed {partial}, unchanged {skipped}, schema changes {changed}, failed {failed}, not processed {pending}.',
+    aiRefresh: 'Refresh the schema and select the tables again.',
+    aiNoneFound: 'No new relationships found.',
+    aiSuggestion: 'Suggestion {index}',
+    aiNotProcessed: '{table} · Not processed',
+    aiReason_changed: 'The schema changed during processing. No changes saved.',
+    aiReason_confirmed: 'Manually confirmed content was preserved.',
+    aiReason_unchanged: 'Descriptions were unchanged.',
+    aiReason_omitted: 'No descriptions to add.',
+    aiReason_duplicate: 'The relationship already exists or was suggested twice.',
+    aiReason_unprocessed: 'Not processed.',
+    aiReason_invalid_field: 'The suggested field was not in the original table.',
+    aiReason_invalid_table: 'The suggestion did not use two distinct selected tables.',
+    aiReason_invalid_condition: 'Join conditions were missing, repeated or malformed.',
+    aiReason_invalid_relation: 'The name, join type, cardinality or description was invalid.',
+    aiReason_invalid_content: 'A description property was empty, too long or malformed.',
     aiNoResults: 'No joins to suggest.',
+    aiStatusSKIPPED: 'Skipped',
     aiStatusQUEUED: 'Task queued',
     aiStatusRUNNING: 'Task running',
     aiStatusSUCCESS: 'Task completed',
@@ -2398,6 +2388,8 @@ export default {
     rightTable: 'Right table',
     leftField: 'Select a left field',
     rightField: 'Select a right field',
+    moreConditions: 'Compared with “{name}”, adding {pairs} may narrow the match.',
+    fewerConditions: 'Compared with “{name}”, omitting {pairs} may broaden the match.',
     addCondition: 'Add join condition',
     cardinality: 'Cardinality',
     joinType: 'Suggested join',
@@ -2424,6 +2416,8 @@ export default {
     remark: 'Remark',
     column_name: 'Field name',
     field_type: 'Field type',
+    target_field_type: 'Target field type',
+    source_field_type: 'Source field type',
     field_description: 'Field remark',
     dl: 'Data lake',
     other: 'Other',
@@ -3175,6 +3169,236 @@ export default {
     total: 'Total',
     items: 'Items',
     chart_liquid: 'Water wave chart',
+    metric_board: 'Metric board',
+    mb: {
+      percentFormula: '(Current − previous) ÷ ABS(previous) × 100%. A zero baseline displays “—”.',
+      ambiguousDate:
+        'This date filter has no single comparison range. Only the current value is shown.',
+      reselectDate:
+        'Select the date field again for comparisons or trends. No unique match was found.',
+      priorMember: 'Comparison group',
+      trendYear: 'Year',
+      trendMonth: 'Month',
+      chooseMainTrendDate:
+        'Select a time field for the primary metric or uncheck the box to set one here.',
+      chooseTrendDate: 'Choose a date field for the trend.',
+      adjustGrain: 'Choose a longer period under Style → Metric style → Trend → Granularity.',
+      dateGrain: 'Cannot match this date grouping. Use a date format with year, month and day.',
+      compareHint:
+        'A missing start or end date uses the earliest or latest visible date after filtering. Without a date filter, only the current value is calculated.',
+      calcHelp: 'How period comparisons work',
+      scopeRule:
+        'The current period spans the full filter range on the selected date field. Other filters and permissions still apply. All groups share the same dates and are aggregated separately. When the comparison date is combined with other conditions using OR, the original filters apply to the current value and affected comparisons display “—”.',
+      shiftRule:
+        'The range shifts back one year, month or day. Full months compare with full months, e.g. November 1–30 with October 1–31. Partial ranges use the corresponding dates, capped at the last day of the month.',
+      missingRule:
+        'Partial data is used as available. A missing matching day or previous value displays “—”. When the previous value is zero, its value and the difference remain available.',
+      preFormula: 'The metric aggregated over the comparison period',
+      subFormula: 'Current value − previous value',
+      currentRange: 'Current period',
+      priorRange: 'Comparison period',
+      groupLabel: 'Group',
+      noDate: 'No valid filter on the selected date field',
+      noPrior: 'No matching data for the comparison period',
+      zeroBase: 'The comparison value is zero. Percentage change is undefined.',
+      noCurrent: 'No current value to calculate a difference or percentage change',
+      emptyTrend: 'No valid metrics selected. Select at least one to show a trend chart.',
+      themePalette: 'Theme palette',
+      pickIcon: 'Choose icon',
+      theme: 'Theme color',
+      series: 'By metric',
+      dimension: 'By dimension',
+      paletteOverride: 'Individual colors apply to {names}.',
+      resetPalette: 'Reset colors only',
+      resetPaletteConfirm:
+        'Reset individual colors for {count} metrics? Icons, positions and other styles will be preserved.',
+      custom: 'Custom',
+      scheme: 'Palette',
+      palette: 'Color',
+      Wallet: 'Wallet',
+      ShoppingCart: 'Cart',
+      User: 'User',
+      PieChart: 'Proportion',
+      Goods: 'Goods',
+      Tickets: 'Orders',
+      DataAnalysis: 'Analytics',
+      ShoppingBag: 'Bag',
+      Medal: 'Medal',
+      OfficeBuilding: 'Company',
+      Star: 'Star',
+      Shop: 'Shop',
+      Discount: 'Discount',
+      Box: 'Box',
+      Aim: 'Target',
+      grouped: 'Grouped',
+      independent: 'Independent',
+      prefix: 'Prefix',
+      note: 'Metric note',
+      noteHint: 'Hover over the icon next to the metric name to see the note.',
+      clearMetrics: 'Clear metrics',
+      confirmClear: 'Clear all metrics from this board?',
+      removeGroup: 'Delete group',
+      confirmGroup: 'Remove from board',
+      main: 'Primary',
+      secondary: 'Secondary',
+      alreadyAdded: 'All selected metrics have already been added.',
+      skippedDuplicates: 'Added {added} metrics and skipped {skipped} duplicates.',
+      dropMain: 'Drop primary',
+      time: 'Select a date',
+      removeComparison: 'Remove comparison',
+      comparisonConflict: 'Use the same date format and different comparison types.',
+      invalid: 'Check date and comparison types',
+      add: 'Add comparison',
+      layout: 'Layout',
+      direction: 'Direction',
+      row: 'Horizontal',
+      column: 'Vertical',
+      count: 'Count (0 auto)',
+      flow: 'Display',
+      wrap: 'Wrap',
+      scroll: 'Scroll',
+      align: 'Align',
+      vertical: 'Vertical',
+      start: 'Start',
+      center: 'Center',
+      end: 'End',
+      gap: 'Gap',
+      metricDivider: 'Metric dividers',
+      groupDivider: 'Metric group dividers',
+      memberDivider: 'Dimension member dividers',
+      background: 'Background',
+      sub: 'Secondary',
+      position: 'Position',
+      top: 'Above',
+      bottom: 'Below',
+      left: 'Left',
+      right: 'Right',
+      trend: 'Trend',
+      enabled: 'Enable',
+      scope: 'Show',
+      all: 'All',
+      chosen: 'Custom',
+      kind: 'Type',
+      area: 'Area',
+      line: 'Line',
+      bar: 'Bar',
+      tooltip: 'Tooltip',
+      color: 'Color',
+      height: 'Height',
+      target: 'Apply to',
+      name: 'Metric name',
+      visible: 'Show name',
+      size: 'Size',
+      font: 'Font',
+      bold: 'Bold',
+      reset: 'Reset overrides',
+      value: 'Metric value',
+      current: 'Current',
+      arrow: 'Arrows',
+      up: 'Increase',
+      down: 'Decrease',
+      other: 'Other',
+      icon: 'Decoration',
+      none: 'None',
+      rise: 'Rise',
+      columns: 'Columns',
+      coin: 'Amount',
+      image: 'Image',
+      radius: 'Radius',
+      nameLeft: 'Before name',
+      nameRight: 'After name',
+      valueLeft: 'Left of value',
+      valueRight: 'Right of value',
+      metricLeft: 'Left of entire metric',
+      metricRight: 'Right of entire metric',
+      metricTop: 'Above entire metric',
+      groupLeft: 'Left of group',
+      groupRight: 'Right of group',
+      dimensionName: 'Dimension name',
+      bottomDivider: 'Bottom divider',
+      contentGap: 'Content gap',
+      cardPadding: 'Card padding',
+      metricPadding: 'Metric padding',
+      mainPadding: 'Primary metric padding',
+      subPadding: 'Secondary area padding',
+      innerDivider: 'Dividers between secondary metrics',
+      followUnit: 'Match prefix and unit to value style',
+      unitStyle: 'Prefix and unit',
+      metric: 'Metric',
+      auto: 'Auto',
+      perRow: 'Columns',
+      perColumn: 'Rows',
+      groupGap: 'Group gap',
+      metricGap: 'Metric gap',
+      namePosition: 'Name position',
+      space: 'Space between',
+      relative: 'Position',
+      inherit: 'Follow basic style',
+      mainGap: 'Main to secondary gap',
+      innerGap: 'Secondary metric gap',
+      valueStyle: 'Value style',
+      subDivider: 'Divider',
+      nameGap: 'Name gap',
+      italic: 'Italic',
+      allMain: 'All main metrics',
+      allSub: 'All secondary metrics',
+      metricLayout: 'Metric layout',
+      metricStyle: 'Metric style',
+      cardBackground: 'Card fill',
+      noComparisons: 'Set up comparisons for the metric in Data first',
+      followMainTime: 'Use primary metric time settings',
+      resultDimensionHint: 'Add a dimension to limit the number of dimension members shown.',
+      trendUnits: { y: 'year | years', y_M: 'month | months', y_M_d: 'day | days' },
+      trendRange: 'Trend range',
+      recent: 'Last',
+      subLayout: 'Secondary metric layout',
+      valuePart: 'Value component',
+      comparisonItem: 'Comparison',
+      allComparisons: 'All comparisons',
+      resetAll: 'Reset all to inherited styles',
+      resetConfirm:
+        'Clear custom styles for {section} on {count} metrics in {scope}? Other styles will be preserved.',
+      nameSeparator: ', ',
+      iconHint: 'The main switch controls the whole board. Turning it off keeps each icon setting.',
+      showTarget: 'Show target',
+      inheritComparison: 'Use shared comparison style',
+      comparison: 'Comparison',
+      labelStyle: 'Label style',
+      triangle: 'Triangle',
+      arrowMark: 'Arrow',
+      sign: 'Sign',
+      topGap: 'Top gap',
+      show: 'Show',
+      symbol: 'Icon',
+      shape: 'Style',
+      plain: 'None',
+      tint: 'Light',
+      solid: 'Solid',
+      arrange: 'Placement',
+      follow: 'Follow value',
+      dateField: 'Date field',
+      chartType: 'Chart type',
+      trendLimit: 'Trend data exceeds the limit. Trends are hidden.',
+      showDetail: 'Show details',
+      trendLimitTitle: 'Trend data exceeds the limit',
+      trendLimitHint: 'Trends are hidden. Current values and period comparisons are unaffected.',
+      trendGrain: 'Time interval',
+      trendDay: 'Day',
+      trendGroups: 'Date groups',
+      trendMetrics: 'Trend metrics',
+      trendCells: 'Data cells',
+      trendMax: 'System limit',
+      atLeast: 'At least {count}',
+      trendSuggestions: 'How to reduce the data volume',
+      narrowDates: 'Narrow the date range.',
+      reduceMembers: 'Show fewer dimension members.',
+      reduceMetrics: 'Select fewer metrics under Style → Metric style → Trend → Metrics.',
+      acknowledge: 'Got it',
+      showMetrics: 'Metrics',
+      tips: 'Tooltip',
+      empty: 'No data',
+      failed: 'Query failed'
+    },
     chart_indicator: 'Indicator card',
     drag_block_progress: 'Progress indicator',
     liquid_max: 'Target value',
@@ -3594,6 +3818,8 @@ export default {
     radar_point_size: 'Size',
     radar_area_color: 'Enable area',
     table_freeze_tip: 'After merging cells, column and row freezing is not supported',
+    table_freeze_overflow_tip:
+      'The table may display incorrectly if the frozen area is wider or taller than its container.',
     merge_cells_tips:
       'After merging cells, row and column freezing, automatic line wrapping, and zebra pattern will become invalid, the serial number of the current page will start from 1',
     merge_cells_break_line_tip: 'After merging cells, automatic line wrapping is not supported',
@@ -4168,7 +4394,6 @@ export default {
     clear_filter: 'Clear conditions',
     language: 'Language',
     help_center: 'Help Center',
-    assistant: 'Assistant',
     test_connect: 'Test connection',
     consanguinity: 'Blood relationship',
     collapse_navigation: 'Collapse navigation',
@@ -4591,7 +4816,6 @@ export default {
     number_formatter: 'Number Content Format',
     jump_dialog_background: 'Dialog Background Color',
     jump_dialog_button: 'Dialog Font Color',
-    sqlbot_query_tips: 'Smart Data Query',
     cur_sq_dataset: 'Currently selected dataset:',
     data_match_type: 'Data match type',
     select_resource: 'Select {0}',
@@ -4807,6 +5031,7 @@ export default {
     event_binding_tips:
       'Event bindings will take effect after exiting edit mode. When rich text have event binding enabled, their internal click events will be disabled.',
     input_url_tips: 'Please enter the redirect URL',
+    invalid_jump_url: 'Enter an HTTP(S) URL or a relative path',
     edit_title: 'Edit Title',
     custom_sort: 'Custom Sort',
     show_date: 'Show Date',
@@ -5568,6 +5793,12 @@ export default {
       'Failed to load a map resource. Check the resource URLs in the Style and CORS settings'
   },
   setting_basic: {
+    localLoginScope: 'Local password login scope',
+    localLoginAll: 'Allow all local users',
+    localLoginAdmin: 'Built-in admin only',
+    localLoginScopeTip:
+      'Other users must use an enabled, bound authentication method at their next login. Ensure users have bound their accounts before saving.',
+
     default_open_tips: 'Interface for creating and editing resources like dashboards and screen',
     third_platform_settings: 'Third-party platform settings',
     autoCreateUser: 'Third party automatically creates users',
@@ -5585,6 +5816,8 @@ export default {
     dip: 'Disable initial password',
     pvp: 'Password validity period',
     allowSelfModifyPwd: 'Allow users to change expired passwords',
+    allowSelfModifyPwdTips:
+      'When enabled, only accounts with MFA already configured can change their expired passwords.',
     defaultLogin: 'Default login method',
     shareDisable: 'Disable sharing',
     ignoreSslVerify: 'Ignore HTTPS SSL certificate verification',
@@ -5814,6 +6047,12 @@ export default {
     saved_definition: 'Saved task configuration',
     actual_definition: 'Actual database schema',
     actual_column_missing: 'Column not found',
+    repair_mappings: 'Repair field configuration',
+    remove_mapping: 'Remove mapping',
+    mapping_only_effect:
+      'Only the stale mapping will be removed. The target table will not change.',
+    confirm_mapping_repair: 'I have verified the proposed repairs and actual column capacity',
+    confirm_remove_mapping: 'Remove the listed stale mappings without dropping target columns',
     align_precision: 'Align precision with database',
     precision_alignment_help:
       'Only fill unspecified numeric precision in the task configuration using actual database values. This does not alter the table, increase capacity, or synchronize data. Confirm that the current capacity meets your business needs',
@@ -6301,6 +6540,10 @@ export default {
     sync_immediately: 'Immediate synchronization',
     sync_cron: 'Expression setting',
     sync_fixed_frequency: 'Fixed frequency',
+    cron_next_run: 'Next execution time: {time}',
+    cron_no_schedule:
+      'No runs scheduled in this time range. Adjust the frequency or start and end times.',
+    cron_preview_failed: 'Unable to preview the next run. Try again later.',
     cron_expression: 'Cron expression',
     each: 'Every',
     sync_once: 'Synchronize once',
@@ -6948,32 +7191,60 @@ export default {
     new_page: 'New page opens'
   },
   copilot: {
-    talking_analysis: 'Copilot conversation analysis',
-    hello: 'Hello, I am Copilot conversation analysis',
-    click_talk: 'Click once to open the visual chart answer mode~',
-    know: 'I know',
-    ds_prefix: 'The current dataset is [',
-    ds_suffix: '], switching datasets will clear the current session. ',
-    confirm: 'Are you sure you want to switch the dataset? ',
-    choose_dataset: 'Select a dataset',
-    pls_choose_dataset: 'Please select a dataset',
-    chart: 'Chart',
-    line: 'Line chart',
-    bar: 'Bar chart',
-    pie: 'Pie chart',
-    sorry:
-      "Sorry, I can't answer this question based on the known information.Please rephrase your question or provide more information~",
-    hello1: "Hello, I'm Copilot,I'm happy to serve you~",
-    answer: 'Answering',
-    example: 'You can ask me: Pie chart of sales share of each sales department in 2020',
-    switch_chart: 'Switch chart type',
-    switch_table: 'Switch to detailed table',
-    download: 'Download'
+    pls_choose_dataset: 'Please select a dataset'
   },
   userCenter: {
+    binding_password_placeholder: 'Enter your current DE login password',
+    binding_unbind_failed: 'Unbinding failed. Try again later.',
+    binding_unbind_confirm: 'Confirm unbinding',
+    binding_user: 'DE user',
+    binding_session_missing:
+      'The original DE session is unavailable. Sign in again and restart binding.',
+    wecom_bind_ip:
+      'WeCom binding failed. Ask your administrator to check the trusted IP settings for the WeCom app. (Error code: 60020)',
+    wecom_bind_member: 'Only members of this organization can bind a WeCom account.',
+    binding_provider_failed:
+      'Could not bind your {0} account. Try again later or contact your administrator.',
+    binding_provider_failed_code:
+      'Could not bind your {0} account. Try again later or contact your administrator. (Error code: {1})',
+    binding_provider_identity_missing:
+      'Could not retrieve your {0} user ID. Ask your administrator to check app permissions.',
+    binding_ldap_credentials:
+      'LDAP verification failed. Check your directory username and password.',
+    binding_failed: 'Account binding failed. Try again later or contact your administrator.',
+    binding_enterprise: 'Enterprise authentication',
+    binding_office: 'Office platforms',
+    binding_disabled: 'Disabled',
+    binding_provider_hint: 'Sign in with {0}',
+    binding_none: 'No authentication methods are enabled',
+    binding_de_identity: 'Verify DE identity',
+    binding_de_password: 'Verify DE password',
+    binding_directory: 'Verify directory account',
+    binding_platform: 'Verify platform account',
+    binding_confirm: 'Confirm binding',
+    binding_current: 'The current DE account is {0} ({1}).',
+    binding_directory_account: 'Directory account',
+    binding_directory_password: 'Directory password',
+    binding_redirect_hint: 'Continue to {0} authentication, then return to confirm binding.',
+    binding_scan: 'Scan with {0} to verify your identity',
+    binding_conflict:
+      'This identity belongs to another DE user, or this user already has another binding for this source. Cancel this binding.',
+    binding_verified: 'Platform identity verified. Confirm the accounts to associate.',
+    binding_de_user: 'Current DE user',
+    binding_source: 'Authentication source',
+    binding_external_account: 'External account',
+    binding_keep_permissions:
+      'After binding, sign in through {0} with the existing organizations, roles and resource permissions.',
+    binding_next: 'Next',
+    binding_verify_directory: 'Verify directory account',
+    binding_go_sso: 'Continue to authentication',
+    binding_expired: 'The binding request is invalid or expired. Please start again.',
+    binding_unbind_hint:
+      'After unbinding, this external account can no longer sign in to the current DE user through {0}.',
+
     bind_confirm:
       'Confirm linking a {0} account to your current account. Verify your identity before scanning.',
-    bind_password: 'Enter your current password',
+    bind_password: 'Current DE login password',
     bind_mfa: 'Enter the six-digit code from your bound MFA authenticator',
     bind_reauth_unavailable:
       'No identity verification method meets the security policy for this account. Complete MFA setup or contact your administrator.',
@@ -7032,7 +7303,7 @@ export default {
   setting_mfa: {
     identity_verified_notice: 'Identity verified. Set a new password, then sign in again.',
     new_password_rule:
-      'Use 8–20 characters with uppercase and lowercase letters, numbers and special characters. The password must differ from your current password.',
+      'Use 8–35 characters with uppercase and lowercase letters, numbers and special characters. The password must differ from your current password.',
     confirm_new_password: 'Confirm new password',
     save_new_password: 'Save new password',
     mfa_timeout_title: 'Identity verification timed out',
@@ -7134,13 +7405,14 @@ export default {
       'Each target and binding mode can only be bound to one external parameter',
     outer_params_ambiguous_targets:
       'The workbook contains duplicate query condition or data region IDs. External parameters cannot be configured.',
-    outer_params_invalid_name: 'Parameter names must be nonempty and unique',
+    outer_params_empty_name: 'Parameter name cannot be empty',
+    outer_params_duplicate_name: 'This parameter name is already in use. Choose another name.',
+    outer_params_name_too_long: 'Parameter names cannot exceed 255 characters',
     outer_params_invalid_default: 'The default value must be a JSON array',
     outer_params_default_tips:
       'Use a JSON array, for example ["name1"] for one value or ["name1","name2"] for multiple values',
     outer_params_load_error: 'Failed to load external parameter settings',
     outer_params_save_error: 'Failed to save external parameters',
-    outer_params_fix_errors: 'Correct the parameter settings before saving',
     new_folder: 'New Folder',
     root_folder: 'Root folder',
     new_sheet: 'New Spreadsheet',
@@ -7189,7 +7461,8 @@ export default {
       showHidden: 'Show hidden sheets',
       hidden: 'Hidden',
       preview: 'Data preview',
-      previewHint: 'First {rows} rows and {columns} columns · Formulas show values cached by Excel',
+      previewHint:
+        'The preview shows the first {rows} rows and {columns} columns without full formatting and styles · Formulas show values cached by Excel',
       emptyPreview: 'No data to preview',
       importContent: 'Import content',
       keepFormat: 'Data and basic formatting',
@@ -7208,7 +7481,7 @@ export default {
       size: 'Dimensions',
       formulaSummary:
         'Formulas kept: {kept}. Imported as cached values: {cached}. Cannot import: {blocked}.',
-      details: 'View formula details',
+      details: 'Cell formula handling',
       noCache: 'No cached value',
       useCache: 'Use cached value',
       keptForEditing: 'Keep as an editable formula',

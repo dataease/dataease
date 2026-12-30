@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 import icon_expandLeft_filled from '@/assets/svg/icon_expand-left_filled.svg'
 import icon_expandRight_filled from '@/assets/svg/icon_expand-right_filled.svg'
+import icon_warning_colorful_red from '@/assets/svg/icon_warning_colorful_red.svg'
 import { toRefs, ref, watch, nextTick } from 'vue'
 import { propTypes } from '@/utils/propTypes'
 const props = defineProps({
@@ -10,13 +11,21 @@ const props = defineProps({
       value: String
     })
   ),
-  activeTab: propTypes.string.def('')
+  activeTab: propTypes.string.def(''),
+  errorMap: {
+    type: Object,
+    default: () => ({})
+  }
 })
 
 const activeTabIndex = ref(0)
 
 const emits = defineEmits(['TabClick'])
 const { activeTab } = toRefs(props)
+const messagesFor = tab => {
+  const messages = props.errorMap?.[tab.value]
+  return Array.isArray(messages) ? messages : []
+}
 const handleTabClick = tab => {
   let tabDom = document.getElementById(`tab-${tab.value}`)
   if (tabDom.offsetLeft + tabDom.offsetWidth > tabWrapper.value.offsetWidth) {
@@ -70,8 +79,28 @@ const nextClick = () => {
         :class="[{ active: activeTab === tab.value }, 'sheet-tab']"
         @click="handleTabClick(tab)"
       >
-        <span class="ellipsis">
-          {{ tab.label }}
+        <span class="sheet-tab-content">
+          <span class="ellipsis">
+            {{ tab.label }}
+          </span>
+          <el-tooltip
+            v-if="messagesFor(tab).length"
+            placement="top"
+            popper-class="sheet-tabs-error-tooltip"
+          >
+            <template #content>
+              <div class="sheet-tabs-error-tooltip__body">
+                <div
+                  v-for="(message, index) in messagesFor(tab)"
+                  :key="index"
+                  class="sheet-tabs-error-tooltip__item"
+                >
+                  {{ message }}
+                </div>
+              </div>
+            </template>
+            <component :is="icon_warning_colorful_red" class="sheet-error-icon" />
+          </el-tooltip>
         </span>
       </div>
     </div>
@@ -145,9 +174,24 @@ const nextClick = () => {
       color: var(--ed-color-primary);
     }
 
+    .sheet-tab-content {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      max-width: 100%;
+      min-width: 0;
+    }
+
     .ellipsis {
-      max-width: 200px;
+      max-width: 100%;
+      min-width: 0;
       font-size: 14px;
+    }
+
+    .sheet-error-icon {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
     }
 
     &::after,
@@ -200,5 +244,24 @@ const nextClick = () => {
       }
     }
   }
+}
+
+:global(.sheet-tabs-error-tooltip) {
+  max-width: min(480px, calc(100vw - 24px));
+  padding: 10px 12px;
+  line-height: 20px;
+}
+
+:global(.sheet-tabs-error-tooltip .sheet-tabs-error-tooltip__body) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+:global(.sheet-tabs-error-tooltip .sheet-tabs-error-tooltip__item) {
+  white-space: normal;
+  word-break: break-all;
 }
 </style>

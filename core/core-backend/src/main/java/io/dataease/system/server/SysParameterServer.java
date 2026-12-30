@@ -2,8 +2,6 @@ package io.dataease.system.server;
 
 import io.dataease.api.system.SysParameterApi;
 import io.dataease.api.system.request.OnlineMapEditor;
-import io.dataease.api.system.request.SQLBotConfigCreator;
-import io.dataease.api.system.vo.SQLBotConfigVO;
 import io.dataease.api.system.vo.SettingItemVO;
 import io.dataease.api.system.vo.ShareBaseVO;
 import io.dataease.constant.XpackSettingConstants;
@@ -12,7 +10,6 @@ import io.dataease.system.dao.auto.entity.CoreSysSetting;
 import io.dataease.system.manage.SysParameterManage;
 import io.dataease.utils.ImageContentGuard;
 import jakarta.annotation.Resource;
-import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -120,32 +117,4 @@ public class SysParameterServer implements SysParameterApi {
     public Map<String, String> i18nOptions() {
         return LanguageUtils.customOptions();
     }
-
-    @Override
-    public SQLBotConfigVO sqlBotConfig() {
-        String key = "sqlbot.";
-        List<CoreSysSetting> coreSysSettings = sysParameterManage.groupList(key);
-        if (CollectionUtils.isNotEmpty(coreSysSettings)) {
-            SQLBotConfigVO vo = new SQLBotConfigVO();
-            coreSysSettings.forEach(sysSetting -> {
-                if (sysSetting.getPkey().equalsIgnoreCase(key + "domain")) {
-                    vo.setDomain(sysSetting.getPval());
-                } else if (sysSetting.getPkey().equalsIgnoreCase(key + "id")) {
-                    vo.setId(sysSetting.getPval());
-                } else if (sysSetting.getPkey().equalsIgnoreCase(key + "enabled")) {
-                    vo.setEnabled(StringUtils.isNotBlank(sysSetting.getPval()) && StringUtils.equalsIgnoreCase(sysSetting.getPval(), "true"));
-                } else if (sysSetting.getPkey().equalsIgnoreCase(key + "valid")) {
-                    vo.setValid(StringUtils.isNotBlank(sysSetting.getPval()) && StringUtils.equalsIgnoreCase(sysSetting.getPval(), "true"));
-                }
-            });
-            return vo;
-        }
-        return null;
-    }
-
-    @Override
-    public void saveSqlBotConfig(SQLBotConfigCreator creator) {
-        sysParameterManage.saveSqlBotConfig(creator);
-    }
-
 }

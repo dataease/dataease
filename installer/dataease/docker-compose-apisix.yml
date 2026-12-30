@@ -32,6 +32,8 @@ services:
     environment:
       ETCD_ENABLE_V2: "true"
       ALLOW_NONE_AUTHENTICATION: "yes"
+      ETCD_DATA_DIR: "/bitnami/etcd/data"
+      ETCD_LISTEN_CLIENT_URLS: "http://0.0.0.0:2379"
       ETCD_ADVERTISE_CLIENT_URLS: "http://apisix-etcd:2379"
     networks:
       dataease-network3:

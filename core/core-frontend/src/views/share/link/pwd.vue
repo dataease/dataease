@@ -86,7 +86,7 @@ const refresh = async (formEl: FormInstance | undefined) => {
       }
       request.post({ url: '/share/validate', data: { ciphertext } }).then(res => {
         if (res.data) {
-          wsCache.set(`link-${uuid}`, ciphertext)
+          wsCache.set(`link-v2-${uuid}`, ciphertext)
           window.location.reload()
         } else {
           msg.value = '密码错误'

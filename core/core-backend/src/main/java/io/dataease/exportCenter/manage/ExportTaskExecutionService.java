@@ -101,7 +101,11 @@ public class ExportTaskExecutionService {
         if (handle == null) {
             return CancelResult.NOT_FOUND;
         }
-        return handle.cancel();
+        CancelResult result = handle.cancel();
+        if (result == CancelResult.QUEUED_CANCELLED) {
+            cancelledTotal.incrementAndGet();
+        }
+        return result;
     }
 
     /** 返回已结束并被移除的 taskId，供上层推送状态与清理。 */
@@ -162,6 +166,8 @@ public class ExportTaskExecutionService {
                 if (future != null) {
                     future.cancel(false);
                 }
+                // 排队任务不会进入工作线程的 finally，这里直接标记退出，供 drainCompleted 回收句柄。
+                exited = true;
                 return CancelResult.QUEUED_CANCELLED;
             }
             if (state == ExportTaskState.RUNNING) {

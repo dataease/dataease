@@ -57,10 +57,15 @@ quartz:
 dataease:
   version: '@project.version@'
   login_timeout: 2880
-  sqlbot:
-    encrypt: false
-    log: false
-    ds-id-fixed: false
+  # auto 优先使用 Java 导出，预检不支持的工作簿仍走浏览器导出。请先升级计算服务。
+  spreadsheet-export:
+    engine: auto
+    java:
+      concurrency: 2
+      timeout-ms: 600000
+      max-pivot-cells: 50000000
+    calc:
+      timeout-ms: 150000
   xpack-front-distributed: true
   origin-list: http://localhost:8080
   apisix-api:

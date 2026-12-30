@@ -1,6 +1,6 @@
 <script lang="tsx" setup>
 import { useI18n } from '@/hooks/web/useI18n'
-import { computed, reactive, toRefs, watch } from 'vue'
+import { computed, reactive, ref, toRefs, watch } from 'vue'
 import {
   compareYearList,
   compareMonthList,
@@ -8,6 +8,7 @@ import {
 } from '@/views/chart/components/editor/drag-item/components/compare'
 
 const { t } = useI18n()
+const helpVisible = ref(false)
 
 const props = defineProps({
   compareItem: {
@@ -63,6 +64,13 @@ const initDateFormatter = () => {
 }
 
 const hintStr = computed<string>(() => {
+  if (chart.value.type === 'metric-board') {
+    const result = compareItem.value.compareCalc.resultData
+    return t(
+      'chart.mb.' +
+        (result === 'pre' ? 'preFormula' : result === 'sub' ? 'subFormula' : 'percentFormula')
+    )
+  }
   let dataFormatter = state.dateFormatter
   const checkedField = state.fieldList.filter(ele => ele.id === compareItem.value.compareCalc.field)
   if (checkedField && checkedField.length > 0) {
@@ -161,11 +169,16 @@ watch(
 )
 
 const isIndicator = computed(() => {
-  return chart.value.type === 'indicator'
+  return chart.value.type === 'indicator' || chart.value.type === 'metric-board'
 })
 
 // 过滤xaxis，extStack所有日期字段
 const initFieldList = () => {
+  if (chart.value.type === 'metric-board') {
+    // 表单会更新日期格式，副本只供当前对比项使用
+    state.fieldList = (props.dimensionData as Axis[]).map(field => ({ ...field }))
+    return
+  }
   let xAxis = null
   if (Object.prototype.toString.call(chart.value.xAxis) === '[object Array]') {
     xAxis = JSON.parse(JSON.stringify(chart.value.xAxis))
@@ -251,7 +264,7 @@ initDateFormatter()
         <el-select
           v-model="compareItem.compareCalc.field"
           :placeholder="t('chart.pls_select_field')"
-          @change="initCompareType"
+          @change="chart.type === 'metric-board' ? changeDateFormatter() : initCompareType()"
         >
           <el-option
             v-for="field in state.fieldList"
@@ -299,14 +312,54 @@ initDateFormatter()
 
       <el-form-item :label="t('chart.tip')">
         <span class="exp-style" style="padding-top: 2px">
-          {{ t('chart.compare_calc_tip') }}
+          {{
+            chart.type === 'metric-board' ? t('chart.mb.compareHint') : t('chart.compare_calc_tip')
+          }}
         </span>
+        <el-button
+          v-if="chart.type === 'metric-board'"
+          link
+          type="primary"
+          @click="helpVisible = true"
+        >
+          {{ t('chart.mb.calcHelp') }}
+        </el-button>
       </el-form-item>
     </el-form>
+    <el-dialog
+      v-if="chart.type === 'metric-board'"
+      v-model="helpVisible"
+      append-to-body
+      :close-on-press-escape="true"
+      width="520px"
+      :title="t('chart.mb.calcHelp')"
+    >
+      <div class="mb-rules">
+        <p v-for="rule in ['scopeRule', 'compareHint', 'shiftRule', 'missingRule']" :key="rule">
+          {{ t('chart.mb.' + rule) }}
+        </p>
+        <div v-for="result in ['pre', 'sub', 'percent']" :key="result">
+          <b>{{ t('chart.data_' + result) }}</b> {{ t('chart.mb.' + result + 'Formula') }}
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="helpVisible = false">{{ t('commons.close') }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style lang="less" scoped>
+.mb-rules {
+  line-height: 1.6;
+  p {
+    margin: 0 0 12px;
+  }
+  b {
+    margin-right: 8px;
+  }
+}
+
 .ed-form-item {
   margin-bottom: 10px !important;
 }

@@ -390,6 +390,7 @@ import {
 import { useI18n } from '@/hooks/web/useI18n'
 import request from '@/config/axios'
 import { useAppearanceStoreWithOut } from '@/store/modules/appearance'
+import { setEmptyStateThemeColor } from '@/utils/emptyStateIcons'
 import LoginPreview from '@/views/menu/setting/appearance/LoginPreview.vue'
 import TinymceEditor from '@/components/rich-text/TinymceEditor.vue'
 const appearanceStore = useAppearanceStoreWithOut()
@@ -483,31 +484,26 @@ const rules = reactive<FormRules>({
 
 const topForm = reactive<{
   help: string
-  showAi: string
   showDoc: string
   showAbout: string
 }>({
   help: 'https://docs.fit2cloud.com/dataease/',
-  showAi: '0',
   showDoc: '0',
   showAbout: '0'
 })
 
 const defaultTopForm = reactive<{
   help: string
-  showAi: string
   showDoc: string
   showAbout: string
 }>({
   help: 'https://docs.fit2cloud.com/dataease/',
-  showAi: '0',
   showDoc: '0',
   showAbout: '0'
 })
 
 const topRules = reactive<FormRules>({
   help: [{ required: true, message: t('system.the_help_document'), trigger: 'blur' }],
-  showAi: [{ required: true, message: t('system.assistant'), trigger: 'change' }],
   showDoc: [
     {
       required: true,
@@ -698,6 +694,7 @@ const setPageCustomColor = val => {
   document
     .getElementsByClassName('appearance-table__content')[0]
     ?.style.setProperty('--ed-color-primary', val)
+  setEmptyStateThemeColor(val)
 }
 const resetLoginForm = (reset2Default?: boolean) => {
   for (const key in loginForm) {
@@ -797,6 +794,11 @@ onMounted(() => {
 })
 onUnmounted(() => {
   window.removeEventListener('resize', getHeight)
+  setEmptyStateThemeColor(
+    appearanceStore.themeColor === 'custom' && appearanceStore.customColor
+      ? appearanceStore.customColor
+      : undefined
+  )
 })
 </script>
 

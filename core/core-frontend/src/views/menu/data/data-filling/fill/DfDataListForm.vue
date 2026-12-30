@@ -510,7 +510,7 @@ defineExpose({init, closeDialog})
                 </template>
               </el-button>
               <template v-if="!append">
-                <el-popover placement="top"
+                <el-popover v-if="edit" placement="top"
                             :width="160"
                             show-arrow
                             trigger="click"
@@ -536,7 +536,6 @@ defineExpose({init, closeDialog})
                   <template #reference>
                     <el-button
                         text
-                        v-if="edit"
                         :disabled="getInstanceStatus(scope.row[key]) === 1"
                         :ref="
                         (el) => {

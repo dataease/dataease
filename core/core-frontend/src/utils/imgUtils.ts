@@ -260,6 +260,7 @@ export function dataURLToBlob(dataUrl) {
 }
 
 interface StaticImageComponent {
+  metricBoardImages?: Record<string, string>
   component?: string
   innerType?: string
   commonBackground?: { outerImage?: string }
@@ -287,6 +288,9 @@ async function findStaticSource(
     items?.forEach(item => {
       add(item.commonBackground?.outerImage)
       add(item.mCommonBackground?.outerImage)
+      if (item.component === 'UserView' && item.innerType === 'metric-board') {
+        Object.values(item.metricBoardImages || {}).forEach(add)
+      }
       const { propValue } = item
       if (Array.isArray(propValue)) {
         if (item.component === 'Group') collect(propValue)

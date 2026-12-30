@@ -9,7 +9,7 @@ import referenceTable from '@/assets/svg/reference-table.svg'
 import { reactive, computed, ref, nextTick, inject, type Ref, watch, unref } from 'vue'
 import AddSql from './AddSql.vue'
 import { useI18n } from '@/hooks/web/useI18n'
-import zeroNodeImg from '@/assets/img/drag.png'
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { ElMessageBox, type Action } from 'element-plus-secondary'
 import { presentError } from '@/config/axios/errorPresenter'
 import { guid } from './util'
@@ -468,10 +468,10 @@ const confirmEditUnion = async () => {
           confirmButtonText: t('dataset.confirm'),
           cancelButtonText: t('common.cancel'),
           showCancelButton: true,
-          tip: `${t('data_set.field')}: ${allfields.value
+          tip: `${t('data_set.field')} ${allfields.value
             .filter(ele => [...new Set(idArr)].includes(ele.id) && ele.extField !== 2)
             .map(ele => ele.name)
-            .join(',')}, ${t('data_set.confirm_the_deletion')}`,
+            .join('、')} ${t('data_set.confirm_the_deletion')}`,
           confirmButtonType: 'danger',
           type: 'warning',
           autofocus: false,
@@ -909,7 +909,11 @@ const dragenter_handler = ev => {
 
 const drop_handler = ev => {
   ev.preventDefault()
-  let data = ev.dataTransfer.getData('text')
+  const table = JSON.parse(ev.dataTransfer.getData('text')) as Table
+  addTableNode(table)
+}
+
+const addTableNode = (table: Table) => {
   const {
     tableName,
     type,
@@ -918,7 +922,7 @@ const drop_handler = ev => {
     semanticDescription,
     semanticGrain,
     semanticConfirmed
-  } = JSON.parse(data) as Table
+  } = table
   const extraData = {
     info: JSON.stringify({
       table: tableName,
@@ -1104,6 +1108,9 @@ const getNodeList = () => {
 }
 
 defineExpose({
+  openNewSql(table: Table) {
+    if (table.type === 'sql' && table.datasourceId && !state.nodeList.length) addTableNode(table)
+  },
   nodeNameList,
   getNodeList,
   rememberSqlOutputFields,
@@ -1232,7 +1239,7 @@ const emits = defineEmits([
       v-if="maskShow"
     ></div>
     <div class="zero" v-if="!state.nodeList.length">
-      <img :src="zeroNodeImg" alt="" />
+      <img :src="emptyStateIcons['relate-table']" alt="" />
       <p>{{ t('data_set.on_the_left') }}</p>
       <p>{{ t('data_set.a_data_set') }}</p>
     </div>

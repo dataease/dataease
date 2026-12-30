@@ -17,6 +17,7 @@ import { SPREADSHEET_EVENTS } from '@/views/menu/spreadsheet/utils/events'
 import icon_add_outlined from '@/assets/svg/icon_add_outlined.svg'
 import icon_edit_outlined from '@/assets/svg/icon_edit_outlined.svg'
 import icon_spreadsheet from '@/assets/svg/icon_spreadsheet.svg'
+import icon_spreadsheet_disabled from '@/assets/svg/icon_spreadsheet-disabled.svg'
 import icon_fileExcel_colorful from '@/assets/svg/icon_file-excel_colorful.svg'
 import icon_pc_fullscreen from '@/assets/svg/icon_pc_fullscreen.svg'
 import dvPreviewOuter from '@/assets/svg/dv-preview-outer.svg'
@@ -97,6 +98,7 @@ const embeddedStore = useEmbedded()
 const { emitter } = useEmitt()
 const localeStore = useLocaleStoreWithOut()
 const rootManage = ref(false)
+const anyManage = ref(false)
 const moveDialog = ref<InstanceType<typeof ResourceMoveDialog>>()
 type SpreadsheetTreeNode = BusiTreeNode & {
   status?: SpreadsheetPublishStatus
@@ -114,6 +116,7 @@ const currentLang = computed(() => localeStore.getCurrentLocale.lang)
 const originResourceTree = shallowRef([])
 const previewWorkbookData = shallowRef<Partial<IWorkbookData>>(createDefaultWorkbookData())
 const publishedSheetData = shallowRef<string>()
+const publishedVersion = ref<string>()
 const previewDataKey = ref(0)
 const previewLoading = ref(false)
 const favorited = ref(false)
@@ -196,6 +199,10 @@ const getSpreadsheetStatus = (data: SpreadsheetTreeNode) =>
 const isSpreadsheetUnpublished = (data: SpreadsheetTreeNode) =>
   !!data.leaf && getSpreadsheetStatus(data) === SpreadsheetPublishStatus.Unpublished
 
+// 无权限或未发布的节点置灰，图标与文字使用同一禁用口径。
+const isSpreadsheetNodeDisabled = (data: SpreadsheetTreeNode) =>
+  !data.weight || isSpreadsheetUnpublished(data)
+
 const getSpreadsheetTree = () => {
   dtLoading.value = true
   let curSortType = sortList[Number(wsCache.get('TreeSort-backend')) ?? 1].value
@@ -204,6 +211,7 @@ const getSpreadsheetTree = () => {
   return treeWithAuth(request)
     .then(res => {
       const nodeData = (res?.treeNodes as unknown as BusiTreeNode[]) || []
+      anyManage.value = res.anyManage
       rootManage.value = false
       if (nodeData.length && String(nodeData[0].id) === '0' && nodeData[0].name === 'root') {
         rootManage.value = nodeData[0]['weight'] >= 7
@@ -231,7 +239,7 @@ const defaultProps = {
   children: 'children',
   label: 'name',
   // 文件夹没有发布状态，仅禁用未发布的电子表格叶子节点。
-  disabled: (data: SpreadsheetTreeNode) => !data.weight || isSpreadsheetUnpublished(data)
+  disabled: (data: SpreadsheetTreeNode) => isSpreadsheetNodeDisabled(data)
 }
 
 const sortList = [
@@ -320,12 +328,11 @@ const menuList = [
   }
 ]
 
-const getMenuList = (data: SpreadsheetTreeNode, parent?: BusiTreeNode) => {
+const getMenuList = (data: SpreadsheetTreeNode) => {
   const filteredMenu = menuList.filter(item => {
     if (item.command === 'copy') {
-      const canCreate =
-        String(data.pid ?? 0) === '0' ? rootManage.value : (parent?.weight ?? 0) >= 7
-      return data.leaf && data.weight >= 7 && canCreate
+      // 副本首次保存时可另选目录，有任一可写目录即可复制。
+      return data.leaf && data.weight >= 7 && anyManage.value
     }
     if (item.command === 'move') return canOfferMove(data, !appStore.getXpackValid)
     return true
@@ -409,6 +416,7 @@ useResizeObserver(manageRootRef, () => {
 const loadSpreadsheetPreview = async (id: number, weight?: number) => {
   const currentPreviewRequestVersion = ++previewRequestVersion
   publishedSheetData.value = undefined
+  publishedVersion.value = undefined
   ++favoriteRequestVersion
   previewLoading.value = true
   favoriteLoading.value = true
@@ -440,6 +448,7 @@ const loadSpreadsheetPreview = async (id: number, weight?: number) => {
         favoriteLoading.value = false
       } else {
         publishedSheetData.value = data.sheetData
+        publishedVersion.value = data.publishedVersion ?? undefined
         void loadFavoriteStatus(data.id, currentPreviewRequestVersion)
       }
       if (spreadsheetRef.value) {
@@ -586,6 +595,7 @@ const resetPreview = async () => {
   previewLoading.value = false
   previewWorkbookData.value = createDefaultWorkbookData()
   publishedSheetData.value = undefined
+  publishedVersion.value = undefined
   spreadsheetListTree.value?.setCurrentKey(null)
 }
 
@@ -964,14 +974,23 @@ onBeforeUnmount(() => {
               <span
                 class="custom-tree-node"
                 :class="{
-                  'node-disabled-custom': !data.weight || isSpreadsheetUnpublished(data)
+                  'node-disabled-custom': isSpreadsheetNodeDisabled(data)
                 }"
               >
                 <el-icon v-if="!data.leaf" style="font-size: 18px">
                   <Icon name="dv-folder"><dvFolder class="svg-icon" /></Icon>
                 </el-icon>
                 <el-icon v-if="data.leaf" style="font-size: 18px">
-                  <Icon name="icon_spreadsheet"><icon_spreadsheet class="svg-icon" /></Icon>
+                  <Icon name="icon_spreadsheet">
+                    <component
+                      :is="
+                        isSpreadsheetNodeDisabled(data)
+                          ? icon_spreadsheet_disabled
+                          : icon_spreadsheet
+                      "
+                      class="svg-icon"
+                    />
+                  </Icon>
                 </el-icon>
                 <el-tooltip
                   v-if="!data.weight"
@@ -1033,7 +1052,7 @@ onBeforeUnmount(() => {
                   </el-icon>
                   <handle-more
                     @handle-command="cmd => operation(cmd, data, data.leaf ? 'sheet' : 'folder')"
-                    :menu-list="getMenuList(data, node.parent?.data)"
+                    :menu-list="getMenuList(data)"
                   ></handle-more>
                 </div>
               </span>
@@ -1110,6 +1129,7 @@ onBeforeUnmount(() => {
                 :name="selectedNodeInfo.name"
                 :sheet="spreadsheetRef"
                 :published-data="publishedSheetData"
+                :published-version="publishedVersion"
                 :disabled="previewLoading"
               />
               <el-button @click="handleFullscreen">
@@ -1157,6 +1177,7 @@ onBeforeUnmount(() => {
               :name="selectedNodeInfo.name"
               :sheet="spreadsheetRef"
               :published-data="publishedSheetData"
+              :published-version="publishedVersion"
               :disabled="previewLoading"
             />
             <el-button @click="handleFullscreen">
@@ -1178,7 +1199,10 @@ onBeforeUnmount(() => {
         </div>
       </template>
       <template v-else-if="mounted">
-        <empty-background :description="t('spreadsheet.preview_select_tips')" img-type="select" />
+        <empty-background
+          :description="t('spreadsheet.preview_select_tips')"
+          img-type="select-left-resource"
+        />
       </template>
     </div>
 

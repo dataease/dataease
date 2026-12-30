@@ -87,11 +87,11 @@ const setSource = (name: string, val: string) => {
 
 <style lang="less" scoped>
 .mapping-table-scroll {
-  min-height: 160px;
-  max-height: 440px;
+  max-height: 320px;
   border: 1px solid #dee0e3;
   border-radius: 4px;
   overflow: auto;
+  scrollbar-gutter: stable;
 }
 
 .mapping-table {

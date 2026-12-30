@@ -23,6 +23,9 @@ dataease:
   apisix-api:
     domain: http://apisix:9180
     key: DE_APISIX_KEY
+  http-client:
+    # 普通 HTTP 响应解压后的大小上限（MB），含模板市场下载。单独设置的请求优先。
+    max-response-size-mb: 64
   image:
     # 单张图片大小上限（正整数，单位 MB，1 MB = 1024 × 1024 字节）
     max-file-size-mb: 15

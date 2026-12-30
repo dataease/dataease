@@ -15,6 +15,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.Parameters;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -60,6 +61,8 @@ public interface UserApi {
 
 
     @Operation(summary = "查询个人信息")
+    @Parameter(name = "withRoleNames", in = ParameterIn.QUERY, description = "是否返回本人在当前组织已绑定的角色名称",
+            schema = @Schema(type = "boolean", defaultValue = "false"))
     @GetMapping("/personInfo")
     UserFormVO personInfo();
 
@@ -193,11 +196,15 @@ public interface UserApi {
 
     @Operation(summary = "解除绑定")
     @PostMapping("/unBind/{origin}")
-    void unBind(@PathVariable("origin") Integer origin);
+    void unBind(@PathVariable("origin") Integer origin, @RequestBody(required = false) PlatformBindApi.Account expected);
 
     @Operation(summary = "绑定状态")
     @GetMapping("/bindStatus")
     List<Integer> bindStatus();
+
+    @Operation(summary = "当前用户的绑定账号详情")
+    @GetMapping(value = "/bindStatus", params = "detail=true")
+    List<PlatformBindApi.Account> bindStatusDetails();
 
     @Hidden
     @GetMapping("/getRecipient")

@@ -1,5 +1,10 @@
 package io.dataease.dataset.manage;
 
+import io.dataease.engine.utils.SQLUtils;
+import io.dataease.extensions.datasource.constant.SqlPlaceholderConstants;
+import io.dataease.utils.LogUtil;
+import io.dataease.dataset.utils.FieldUtils;
+import static io.dataease.dataset.utils.TableUtils.format;
 import io.dataease.api.dataset.union.*;
 import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.api.permissions.dataset.api.RowPermissionsApi;
@@ -20,6 +25,7 @@ import io.dataease.datasource.manage.EngineConfigManage;
 import io.dataease.engine.constant.ExtFieldConstant;
 import io.dataease.engine.utils.Utils;
 import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.dto.*;
 import io.dataease.extensions.datasource.factory.ProviderFactory;
@@ -77,6 +83,234 @@ public class DatasetSqlCompiler {
 
     private static Logger logger = LoggerFactory.getLogger(DatasetSqlCompiler.class);
 
+    public List<DatasetTableFieldDTO> getTableFields(DatasetTableDTO datasetTableDTO) throws Exception {
+        List<TableField> tableFields = null;
+        String type = datasetTableDTO.getType();
+        DatasetTableInfoDTO tableInfoDTO = JsonUtil.parseObject(datasetTableDTO.getInfo(), DatasetTableInfoDTO.class);
+        if (StringUtils.equalsIgnoreCase(type, DatasetTableType.DB) || StringUtils.equalsIgnoreCase(type, DatasetTableType.SQL)) {
+            if (StringUtils.equalsIgnoreCase(type, DatasetTableType.DB)) {
+                // check table name
+                datasetCacheManage.validateTable(datasetTableDTO.getDatasourceId(), tableInfoDTO.getTable());
+            }
+            CoreDatasource coreDatasource = dataSourceManage.getCoreDatasource(datasetTableDTO.getDatasourceId());
+            DatasourceSchemaDTO datasourceSchemaDTO = new DatasourceSchemaDTO();
+            if (coreDatasource.getType().contains(DatasourceConfiguration.DatasourceType.Excel.name()) || coreDatasource.getType().contains(DatasourceConfiguration.DatasourceType.API.name())) {
+                coreDatasource = engineConfigManage.getDeEngine();
+            }
+            if (StringUtils.isNotEmpty(coreDatasource.getStatus()) && "Error".equalsIgnoreCase(coreDatasource.getStatus())) {
+                DEException.throwException(Translator.get("i18n_invalid_ds"));
+            }
+            BeanUtils.copyBean(datasourceSchemaDTO, coreDatasource);
+            datasourceSchemaDTO.setSchemaAlias(String.format(SQLConstants.SCHEMA, datasourceSchemaDTO.getId()));
+            Provider provider = ProviderFactory.getProvider(coreDatasource.getType());
+
+            DatasourceRequest datasourceRequest = new DatasourceRequest();
+            datasourceRequest.setIsCross(datasetTableDTO.getIsCross());
+            datasourceRequest.setDsList(Map.of(datasourceSchemaDTO.getId(), datasourceSchemaDTO));
+            String sql;
+            if (StringUtils.equalsIgnoreCase(type, DatasetTableType.DB)) {
+                // add table schema
+                sql = TableUtils.tableName2Sql(datasourceSchemaDTO, tableInfoDTO.getTable()) + " LIMIT 0 OFFSET 0";
+                // replace schema alias, trans dialect
+                Map map = JsonUtil.parseObject(datasourceSchemaDTO.getConfiguration(), Map.class);
+                if (!datasourceRequest.getIsCross()) {
+                    if (ObjectUtils.isNotEmpty(map.get("schema"))) {
+                        sql = sql.replaceAll(SqlPlaceholderConstants.KEYWORD_PREFIX_REGEX + datasourceSchemaDTO.getSchemaAlias() + SqlPlaceholderConstants.KEYWORD_SUFFIX_REGEX, String.format(format, map.get("schema").toString()));
+                    } else {
+                        sql = sql.replaceAll(SqlPlaceholderConstants.KEYWORD_PREFIX_REGEX + datasourceSchemaDTO.getSchemaAlias() + SqlPlaceholderConstants.KEYWORD_SUFFIX_REGEX + "\\.", "");
+                    }
+                    sql = provider.transSqlDialect(sql, datasourceRequest.getDsList());
+                } else {
+                    sql = sql.replaceAll(SqlPlaceholderConstants.KEYWORD_PREFIX_REGEX + datasourceSchemaDTO.getSchemaAlias() + SqlPlaceholderConstants.KEYWORD_SUFFIX_REGEX + "\\.", "");
+                    String tableSchema = putObj2Map(datasourceRequest.getDsList(), datasetTableDTO, datasourceRequest.getIsCross());
+                    sql = SqlUtils.addSchema(sql, tableSchema);
+                }
+            } else {
+                // parser sql params and replace default value
+                String s = new String(Base64.getDecoder().decode(tableInfoDTO.getSql()));
+                boolean postgres = !Boolean.TRUE.equals(datasourceRequest.getIsCross()) && "pg".equalsIgnoreCase(datasourceSchemaDTO.getType());
+                s = postgres ? provider.replaceComment(s) : SqlUtil.removeSqlComments(s, false);
+                SqlVariableHandleResult sqlResult = new SqlparserUtils().handleVariableDefaultValueWithPreparedParams(s, datasetTableDTO.getSqlVariableDetails(), true, false, null, datasourceRequest.getIsCross(), datasourceRequest.getDsList(), pluginManage, getUserEntity());
+                String originSql = sqlResult.getSql();
+                try {
+                    SqlUtil.checkSql(originSql, postgres);
+                } catch (Exception e) {
+                    LogUtil.error(e);
+                    DEException.throwException(Translator.get("i18n_sql_invalid"));
+                }
+                datasourceRequest.setTableFieldWithValues(sqlResult.getTableFieldWithValues());
+                // add sql table schema
+
+                if (!datasourceRequest.getIsCross()) {
+                    sql = SQLUtils.buildOriginPreviewSql(SqlPlaceholderConstants.TABLE_PLACEHOLDER, 0, 0);
+                    sql = provider.transSqlDialect(sql, datasourceRequest.getDsList());
+                    // replace placeholder
+                    sql = provider.replaceTablePlaceHolder(sql, originSql);
+                } else {
+                    String tableSchema = putObj2Map(datasourceRequest.getDsList(), datasetTableDTO, datasourceRequest.getIsCross());
+                    sql = SqlUtils.addSchema(originSql, tableSchema);
+                }
+            }
+            datasourceRequest.setQuery(sql.replaceAll("\r\n", " ").replaceAll("\n", " "));
+            logger.debug("calcite data table field sql: " + datasourceRequest.getQuery());
+            // 获取数据源表的原始字段
+            if (StringUtils.equalsIgnoreCase(type, DatasetTableType.DB)) {
+                datasourceRequest.setTable(tableInfoDTO.getTable());
+            }
+
+            tableFields = StringUtils.equalsIgnoreCase(type, DatasetTableType.SQL)
+                    ? fetchSqlResultFields(datasourceRequest, provider::fetchTableField)
+                    : provider.fetchTableField(datasourceRequest);
+        } else if (StringUtils.equalsIgnoreCase(type, DatasetTableType.Es)) {
+            CoreDatasource coreDatasource = dataSourceManage.getCoreDatasource(datasetTableDTO.getDatasourceId());
+            Provider provider = ProviderFactory.getProvider(type);
+            DatasourceRequest datasourceRequest = new DatasourceRequest();
+            DatasourceSchemaDTO datasourceSchemaDTO = new DatasourceSchemaDTO();
+            BeanUtils.copyBean(datasourceSchemaDTO, coreDatasource);
+            datasourceRequest.setDatasource(datasourceSchemaDTO);
+            datasourceRequest.setTable(datasetTableDTO.getTableName());
+            tableFields = provider.fetchTableField(datasourceRequest);
+        } else {
+            // check table name
+            datasetCacheManage.validateTable(datasetTableDTO.getDatasourceId(), tableInfoDTO.getTable());
+            // excel,api
+            CoreDatasource coreDatasource = engineConfigManage.getDeEngine();
+            DatasourceSchemaDTO datasourceSchemaDTO = new DatasourceSchemaDTO();
+            BeanUtils.copyBean(datasourceSchemaDTO, coreDatasource);
+            datasourceSchemaDTO.setSchemaAlias(String.format(SQLConstants.SCHEMA, datasourceSchemaDTO.getId()));
+            Provider provider = ProviderFactory.getProvider(datasourceSchemaDTO.getType());
+
+            DatasourceRequest datasourceRequest = new DatasourceRequest();
+            datasourceRequest.setDsList(Map.of(datasourceSchemaDTO.getId(), datasourceSchemaDTO));
+            String sql = TableUtils.tableName2Sql(datasourceSchemaDTO, tableInfoDTO.getTable()) + " LIMIT 0 OFFSET 0";
+            // replace schema alias, trans dialect
+            sql = Utils.replaceSchemaAlias(sql, datasourceRequest.getDsList());
+
+            Map map = JsonUtil.parseObject(datasourceSchemaDTO.getConfiguration(), Map.class);
+            if (ObjectUtils.isNotEmpty(map.get("schema"))) {
+                sql = sql.replaceAll(SqlPlaceholderConstants.KEYWORD_PREFIX_REGEX + datasourceSchemaDTO.getSchemaAlias() + SqlPlaceholderConstants.KEYWORD_SUFFIX_REGEX, String.format(format, map.get("schema").toString()));
+            }
+            sql = provider.transSqlDialect(sql, datasourceRequest.getDsList());
+            datasourceRequest.setQuery(sql);
+            logger.debug("calcite data table field sql: " + datasourceRequest.getQuery());
+            tableFields = provider.fetchTableField(datasourceRequest);
+        }
+        var result = transFields(tableFields, true);
+        if (!StringUtils.equalsIgnoreCase(type, DatasetTableType.SQL)) {
+            CoreDatasource source = dataSourceManage.getCoreDatasource(datasetTableDTO.getDatasourceId());
+            String version = org.apache.commons.codec.digest.DigestUtils.sha256Hex(source.getType() + ":" + source.getConfiguration());
+            datasetCacheManage.cacheFieldsByTable(datasetTableDTO.getDatasourceId(),
+                    version + ":" + tableInfoDTO.getTable(), result);
+        }
+        return result;
+    }
+
+    @FunctionalInterface
+    interface SqlMetadataLoader {
+        List<TableField> load(DatasourceRequest request) throws Exception;
+    }
+
+    List<TableField> fetchSqlResultFields(DatasourceRequest request, SqlMetadataLoader loader) throws Exception {
+        // Hash the resolved query, bound values and datasource configuration, never the client field list.
+        String key = org.apache.commons.codec.digest.DigestUtils.sha256Hex(JsonUtil.toJSONString(request).toString());
+        List<TableField> cached = datasetCacheManage.getSqlResultFields(key);
+        if (cached != null) return cached;
+        List<TableField> fields = loader.load(request);
+        datasetCacheManage.cacheSqlResultFields(key, fields);
+        return fields;
+    }
+
+    public List<DatasetTableFieldDTO> transFields(List<TableField> tableFields, boolean defaultStatus) {
+        return tableFields.stream().map(ele -> {
+            DatasetTableFieldDTO dto = new DatasetTableFieldDTO();
+            dto.setName(StringUtils.isNotEmpty(ele.getName()) ? ele.getName() : ele.getOriginName());
+            dto.setOriginName(ele.getOriginName());
+            dto.setChecked(defaultStatus);
+            dto.setType(ele.getType());
+            int deType = FieldUtils.transType2DeType(ele.getType());
+            dto.setDeExtractType(ObjectUtils.isEmpty(ele.getDeExtractType()) ? deType : ele.getDeExtractType());
+            dto.setDeType(ObjectUtils.isEmpty(ele.getDeType()) ? deType : ele.getDeType());
+            dto.setGroupType(FieldUtils.transDeType2DQ(dto.getDeType()));
+            dto.setExtField(0);
+            dto.setDescription(StringUtils.isNotEmpty(ele.getName()) ? ele.getName() : null);
+            return dto;
+        }).collect(Collectors.toList());
+    }
+
+    private static boolean isPhysicalField(DatasetTableFieldDTO field) {
+        return field.getExtField() == null
+                || Objects.equals(field.getExtField(), ExtFieldConstant.EXT_NORMAL)
+                || Objects.equals(field.getExtField(), ExtFieldConstant.EXT_COPY);
+    }
+
+    private void collectFieldTables(List<UnionDTO> nodes, Map<Long, DatasetTableDTO> tables) {
+        if (nodes == null) return;
+        for (UnionDTO node : nodes) {
+            DatasetTableDTO table = node.getCurrentDs();
+            if (table == null || table.getId() == null || tables.putIfAbsent(table.getId(), table) != null) {
+                DEException.throwException(Translator.get("i18n_sql_invalid"));
+            }
+            collectFieldTables(node.getChildrenDs(), tables);
+        }
+    }
+
+    /** Validate all physical fields, including unselected fields, against their own table metadata. */
+    private void validateAllFieldOriginNames(DatasetGroupInfoDTO dataset,
+                                              Map<Long, DatasourceSchemaDTO> sources) throws Exception {
+        Map<Long, DatasetTableDTO> tables = new LinkedHashMap<>();
+        collectFieldTables(dataset.getUnion(), tables);
+        Map<Long, List<DatasetTableFieldDTO>> fieldsByTable = new LinkedHashMap<>();
+        if (dataset.getAllFields() == null) return;
+        for (DatasetTableFieldDTO field : dataset.getAllFields()) {
+            if (field == null) DEException.throwException(Translator.get("i18n_sql_invalid"));
+            if (!isPhysicalField(field)) continue;
+            if (!tables.containsKey(field.getDatasetTableId())) {
+                DEException.throwException(Translator.get("i18n_sql_invalid"));
+            }
+            fieldsByTable.computeIfAbsent(field.getDatasetTableId(), key -> new ArrayList<>()).add(field);
+        }
+        for (Map.Entry<Long, List<DatasetTableFieldDTO>> entry : fieldsByTable.entrySet()) {
+            DatasetTableDTO table = tables.get(entry.getKey());
+            // Resolve permission before a metadata cache hit as well as before a cache miss.
+            putObj2Map(sources, table, dataset.getIsCross());
+            validateOriginNames(table, entry.getValue());
+        }
+    }
+
+    private void validateOriginNames(DatasetTableDTO table, List<DatasetTableFieldDTO> fields) throws Exception {
+        DatasetTableInfoDTO info = JsonUtil.parseObject(table.getInfo(), DatasetTableInfoDTO.class);
+        // Metadata is loaded independently of the client field list, before any identifier is rendered.
+        List<DatasetTableFieldDTO> physicalFields = fields.stream()
+                .filter(DatasetSqlCompiler::isPhysicalField).toList();
+        if (!physicalFields.isEmpty()) {
+            boolean sqlTable = StringUtils.equalsIgnoreCase(table.getType(), DatasetTableType.SQL);
+            CoreDatasource source = dataSourceManage.getCoreDatasource(table.getDatasourceId());
+            if (source == null) {
+                DEException.throwException(Translator.get("i18n_invalid_ds"));
+            }
+            String version = org.apache.commons.codec.digest.DigestUtils.sha256Hex(source.getType() + ":" + source.getConfiguration());
+            String cacheTable = version + ":" + info.getTable();
+            List<String> names = sqlTable ? null
+                    : datasetCacheManage.getCachedFieldsByTable(table.getDatasourceId(), cacheTable);
+            if (names == null) {
+                // Use a metadata-only request; never include submitted originName values.
+                DatasetTableDTO metadataTable = new DatasetTableDTO();
+                BeanUtils.copyBean(metadataTable, table);
+                metadataTable.setIsCross(false);
+                List<DatasetTableFieldDTO> metadata = getTableFields(metadataTable);
+                names = metadata.stream().map(DatasetTableFieldDTO::getOriginName).toList();
+                if (!sqlTable) {
+                    datasetCacheManage.cacheFieldsByTable(table.getDatasourceId(), cacheTable, metadata);
+                }
+            }
+            for (DatasetTableFieldDTO field : physicalFields) {
+                if (StringUtils.isBlank(field.getOriginName()) || !names.contains(field.getOriginName())) {
+                    DEException.throwException(Translator.get("i18n_sql_invalid"));
+                }
+            }
+        }
+    }
+
     private List<SqlVariableDetails> filterParameters(ChartExtRequest chartExtRequest, Long datasetTableId) {
         List<SqlVariableDetails> parameters = new ArrayList<>();
         if (chartExtRequest != null && ObjectUtils.isNotEmpty(chartExtRequest.getOuterParamsFilters())) {
@@ -124,14 +358,62 @@ public class DatasetSqlCompiler {
     }
 
     public Map<String, Object> getUnionSQLForEdit(DatasetGroupInfoDTO dataTableInfoDTO, ChartExtRequest chartExtRequest, CoreDatasource coreDatasource, boolean isFromDataSet) throws Exception {
-        Map<Long, DatasourceSchemaDTO> dsMap = new LinkedHashMap<>();
+        return compile(dataTableInfoDTO, chartExtRequest, coreDatasource, isFromDataSet, new LinkedHashMap<>());
+    }
+
+    Map<String, Object> compileCrossPreview(DatasetGroupInfoDTO dataset) throws Exception {
+        // Resolve authorized sources before compiling SQL or looking up remote index names.
+        Map<Long, DatasourceSchemaDTO> sources = new LinkedHashMap<>();
+        collectPreviewSources(dataset.getUnion(), sources);
+        for (var source : sources.values()) {
+            checkCrossSource(source, sources.size() > 1);
+        }
+        return compile(dataset, null, null, true, sources);
+    }
+
+    private void collectPreviewSources(List<UnionDTO> nodes, Map<Long, DatasourceSchemaDTO> sources) {
+        for (var node : nodes) {
+            var table = node.getCurrentDs();
+            if (!sources.containsKey(table.getDatasourceId())) putObj2Map(sources, table, true);
+            if (node.getChildrenDs() != null) collectPreviewSources(node.getChildrenDs(), sources);
+        }
+    }
+
+    static void checkCrossSource(DatasourceSchemaDTO source, boolean multiple) {
+        if (!ProviderFactory.isCalciteDatasource(source.getType())) {
+            throw DEException.of(ErrorCategory.VALIDATION, multiple ? "i18n_ds_cross_error_multiple" : "i18n_ds_cross_error",
+                    source.getName());
+        }
+    }
+
+    private static String fieldAlias(DatasetTableFieldDTO field) {
+        return StringUtils.isEmpty(field.getDataeaseName())
+                ? TableUtils.fieldNameShort(field.getDatasetTableId() + "_" + field.getOriginName())
+                : field.getDataeaseName();
+    }
+
+    // A root SELECT may expose the physical name directly. Joined children always emit AS.
+    private static boolean usesPhysicalName(String sourceType, boolean root) {
+        return root && StringUtils.equalsIgnoreCase(sourceType, "es");
+    }
+
+    /** Use the compiler's naming rules before a restricted column is removed from a preview. */
+    public static String projectedName(DatasetTableFieldDTO field, String sourceType, boolean root) {
+        return usesPhysicalName(sourceType, root) ? field.getOriginName() : fieldAlias(field);
+    }
+
+    private Map<String, Object> compile(DatasetGroupInfoDTO dataTableInfoDTO, ChartExtRequest chartExtRequest, CoreDatasource coreDatasource,
+                                        boolean isFromDataSet, Map<Long, DatasourceSchemaDTO> dsMap) throws Exception {
         // 获取所有字段，将dataeaseName赋值给currentField中的dataeaseName
         List<DatasetTableFieldDTO> allFields = dataTableInfoDTO.getAllFields();
         List<UnionDTO> union = dataTableInfoDTO.getUnion();
+        validateAllFieldOriginNames(dataTableInfoDTO, dsMap);
         // 所有选中的字段，即select后的查询字段
         Map<String, String[]> checkedInfo = new LinkedHashMap<>();
         List<UnionParamDTO> unionList = new ArrayList<>();
         List<DatasetTableFieldDTO> checkedFields = new ArrayList<>();
+        // Capture the name emitted by each SELECT item before permission filtering or alias updates.
+        List<String> projectedColumns = new ArrayList<>();
         List<TableFieldWithValue> tableFieldWithValues = new ArrayList<>();
         String sql = "";
         if (ObjectUtils.isEmpty(union)) {
@@ -166,6 +448,7 @@ public class DatasetSqlCompiler {
             // 获取前端传过来选中的字段
             List<DatasetTableFieldDTO> fields = unionDTO.getCurrentDsFields();
             fields = fields.stream().filter(DatasetTableFieldDTO::getChecked).collect(Collectors.toList());
+            validateOriginNames(datasetTable, fields);
 
             String[] array = fields.stream()
                     .map(f -> {
@@ -179,12 +462,7 @@ public class DatasetSqlCompiler {
                             Utils.validateSqlInjectionRisk(f.getDateFormat());
                         }
 
-                        String alias;
-                        if (StringUtils.isEmpty(f.getDataeaseName())) {
-                            alias = TableUtils.fieldNameShort(f.getDatasetTableId() + "_" + f.getOriginName());
-                        } else {
-                            alias = f.getDataeaseName();
-                        }
+                        String alias = fieldAlias(f);
                         f.setFieldShortName(alias);
                         f.setDataeaseName(f.getFieldShortName());
                         f.setDatasetTableId(datasetTable.getId());
@@ -201,7 +479,8 @@ public class DatasetSqlCompiler {
                                 suffix = datasourceType.getSuffix();
                             }
                         }
-                        if (StringUtils.equalsIgnoreCase(datasourceType.getType(), "es")) {
+                        projectedColumns.add(projectedName(f, datasourceType.getType(), true));
+                        if (usesPhysicalName(datasourceType.getType(), true)) {
                             return table.getTableAlias() + "." + prefix + f.getOriginName() + suffix;
                         } else {
                             return table.getTableAlias() + "." + prefix + f.getOriginName() + suffix + " AS " + prefix + alias + suffix;
@@ -212,7 +491,7 @@ public class DatasetSqlCompiler {
             checkedFields.addAll(fields);
             // 获取child的fields和union
             if (!CollectionUtils.isEmpty(unionDTO.getChildrenDs())) {
-                getUnionForEdit(datasetTable, table, unionDTO.getChildrenDs(), checkedInfo, unionList, checkedFields, dsMap, chartExtRequest, isCross, allFields, tableFieldWithValues);
+                getUnionForEdit(datasetTable, table, unionDTO.getChildrenDs(), checkedInfo, unionList, checkedFields, projectedColumns, dsMap, chartExtRequest, isCross, allFields, tableFieldWithValues);
             }
         }
         // build sql
@@ -272,6 +551,8 @@ public class DatasetSqlCompiler {
                     // 通过field id取得field详情，并且以第一组为准，寻找dataset table
                     DatasetTableFieldDTO parentField = unionItemDTO.getParentField();
                     DatasetTableFieldDTO currentField = unionItemDTO.getCurrentField();
+                    validateOriginNames(parentDs, List.of(parentField));
+                    validateOriginNames(currentDs1, List.of(currentField));
                     String pPrefix = "";
                     String pSuffix = "";
                     if (Objects.equals(parentField.getExtField(), ExtFieldConstant.EXT_NORMAL)) {
@@ -329,6 +610,7 @@ public class DatasetSqlCompiler {
         Map<String, Object> map = new HashMap<>();
         map.put("sql", sql);
         map.put("field", checkedFields);
+        map.put("projectedColumns", projectedColumns);
         map.put("join", unionList);
         map.put("dsMap", dsMap);
         map.put("isFullJoin", isFullJoin);
@@ -339,7 +621,7 @@ public class DatasetSqlCompiler {
     // 递归计算出所有子级的checkedFields和unionParam
     private void getUnionForEdit(DatasetTableDTO parentTable, SQLObj parentSQLObj,
                                  List<UnionDTO> childrenDs, Map<String, String[]> checkedInfo,
-                                 List<UnionParamDTO> unionList, List<DatasetTableFieldDTO> checkedFields,
+                                 List<UnionParamDTO> unionList, List<DatasetTableFieldDTO> checkedFields, List<String> projectedColumns,
                                  Map<Long, DatasourceSchemaDTO> dsMap, ChartExtRequest chartExtRequest,
                                  boolean isCross, List<DatasetTableFieldDTO> allFields,
                                  List<TableFieldWithValue> tableFieldWithValues) throws Exception {
@@ -360,6 +642,7 @@ public class DatasetSqlCompiler {
 
             List<DatasetTableFieldDTO> fields = unionDTO.getCurrentDsFields();
             fields = fields.stream().filter(DatasetTableFieldDTO::getChecked).collect(Collectors.toList());
+            validateOriginNames(datasetTable, fields);
 
             String[] array = fields.stream()
                     .map(f -> {
@@ -370,12 +653,7 @@ public class DatasetSqlCompiler {
                             }
                         }
 
-                        String alias;
-                        if (StringUtils.isEmpty(f.getDataeaseName())) {
-                            alias = TableUtils.fieldNameShort(f.getDatasetTableId() + "_" + f.getOriginName());
-                        } else {
-                            alias = f.getDataeaseName();
-                        }
+                        String alias = fieldAlias(f);
 
                         f.setFieldShortName(alias);
                         f.setDataeaseName(f.getFieldShortName());
@@ -392,6 +670,7 @@ public class DatasetSqlCompiler {
                                 suffix = datasourceType.getSuffix();
                             }
                         }
+                        projectedColumns.add(alias);
                         return table.getTableAlias() + "." + prefix + f.getOriginName() + suffix + " AS " + prefix + alias + suffix;
                     })
                     .toArray(String[]::new);
@@ -406,7 +685,7 @@ public class DatasetSqlCompiler {
             unionToParent.setCurrentSQLObj(table);
             unionList.add(unionToParent);
             if (!CollectionUtils.isEmpty(unionDTO.getChildrenDs())) {
-                getUnionForEdit(datasetTable, table, unionDTO.getChildrenDs(), checkedInfo, unionList, checkedFields, dsMap, chartExtRequest, isCross, allFields, tableFieldWithValues);
+                getUnionForEdit(datasetTable, table, unionDTO.getChildrenDs(), checkedInfo, unionList, checkedFields, projectedColumns, dsMap, chartExtRequest, isCross, allFields, tableFieldWithValues);
             }
         }
     }
@@ -509,16 +788,20 @@ public class DatasetSqlCompiler {
         SQLObj tableObj;
         String tableAlias = String.format(SQLConstants.TABLE_ALIAS_PREFIX, index);
         if (StringUtils.equalsIgnoreCase(currentDs.getType(), DatasetTableTypeConstants.DATASET_TABLE_DB)) {
+            // 与 Excel/API 分支一致：物理表必须存在于当前数据源，防止客户端传入非法表名造成 SQL 注入。
+            datasetCacheManage.validateTable(currentDs.getDatasourceId(), infoDTO.getTable());
             tableObj = SQLObj.builder().tableSchema(tableSchema).tableName(infoDTO.getTable()).tableAlias(tableAlias).build();
         } else if (StringUtils.equalsIgnoreCase(currentDs.getType(), DatasetTableTypeConstants.DATASET_TABLE_SQL)) {
             Provider provider = ProviderFactory.getProvider(dsMap.entrySet().iterator().next().getValue().getType());
             // parser sql params and replace default value
             String s = new String(Base64.getDecoder().decode(infoDTO.getSql()));
-            s = provider.replaceComment(s);
+            boolean postgres = !isCross && dsMap.size() == 1
+                    && "pg".equalsIgnoreCase(dsMap.values().iterator().next().getType());
+            s = postgres ? provider.replaceComment(s) : SqlUtil.removeSqlComments(s, false);
             SqlVariableHandleResult sqlResult = new SqlparserUtils().handleVariableDefaultValueWithPreparedParams(s, currentDs.getSqlVariableDetails(), false, isFromDataSet, parameters, isCross, dsMap, pluginManage, getUserEntity());
             String sql = sqlResult.getSql();
             try {
-                SqlUtil.checkSql(sql);
+                SqlUtil.checkSql(sql, postgres);
             } catch (Exception e) {
                 DEException.throwException(Translator.get("i18n_sql_invalid"));
             }

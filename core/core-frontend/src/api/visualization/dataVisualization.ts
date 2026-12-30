@@ -1,6 +1,6 @@
 import type { QueryRequest } from '@/config/axios/queryScope'
 import request from '@/config/axios'
-import type { BusiTreeRequest } from '@/models/tree/TreeNode'
+import type { BusiTreeNode, BusiTreeRequest } from '@/models/tree/TreeNode'
 import { originNameHandleWithArr } from '@/utils/CalculateFields'
 import { cloneDeep } from 'lodash-es'
 export interface ResourceOrFolder {
@@ -111,10 +111,18 @@ export const updateCanvas = data => {
 
 export const moveResource = data => request.post({ url: '/dataVisualization/move', data })
 
-export const copyResource = data => request.post({ url: '/dataVisualization/copy', data })
+type CopyResourceRequest = Required<
+  Pick<ResourceOrFolder, 'id' | 'pid' | 'name' | 'nodeType' | 'type'>
+> & { resourceTable?: 'core' | 'snapshot' }
 
-export const deleteLogic = (data: { id: number; busiFlag: string; rootOrgNode?: boolean }) =>
-  request.post({ url: '/dataVisualization/deleteLogic', data })
+export const copyResource = (data: CopyResourceRequest) =>
+  request.post({ url: '/dataVisualization/copy', data })
+
+export const deleteLogic = (data: {
+  id: BusiTreeNode['id']
+  busiFlag: string
+  rootOrgNode?: boolean
+}) => request.post({ url: '/dataVisualization/deleteLogic', data })
 
 export const querySubjectWithGroupApi = data =>
   request.post({ url: '/visualizationSubject/querySubjectWithGroup', data })

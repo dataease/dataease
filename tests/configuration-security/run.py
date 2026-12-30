@@ -1,4 +1,4 @@
-"""Compile and test changed production code without starting the application or a database."""
+"""Compile and test changed production code with synthetic fixtures and a temporary H2 database."""
 import argparse
 import os
 from pathlib import Path
@@ -18,6 +18,8 @@ entries = [str(root / 'core/core-backend/target/classes')]
 entries += [str(path) for path in (root / 'sdk').glob('**/target/classes')]
 entries += [args.classpath_file.read_text().strip(), str(spring_test)]
 sources = [
+    'core/core-backend/src/main/java/io/dataease/share/manage/XpackShareManage.java',
+    'core/core-backend/src/main/java/io/dataease/share/server/XpackShareServer.java',
     'sdk/api/api-permissions/src/main/java/io/dataease/api/permissions/auth/api/InteractiveAuthApi.java',
     'sdk/api/api-sync/src/main/java/io/dataease/api/sync/datasource/api/SyncDatasourceImportProvider.java',
     'sdk/api/api-sync/src/main/java/io/dataease/api/sync/datasource/dto/SyncDatasourceImport.java',
@@ -46,6 +48,9 @@ sources = [
     'core/core-backend/src/main/java/io/dataease/datasource/server/DatasourceServer.java',
     'core/core-backend/src/main/java/io/dataease/datasource/server/EngineServer.java',
     'tests/configuration-security/Regression.java',
+    'tests/configuration-security/StorageRegression.java',
+    'sdk/common/src/main/java/io/dataease/dao/auto/interceptor/EncryptDecryptConverter.java',
+    'sdk/common/src/main/java/io/dataease/utils/EncryptUtils.java',
     'tests/configuration-security/RsaRegression.java',
     'core/core-backend/src/main/java/io/dataease/commons/utils/EncryptKeyInitializer.java',
 ]
@@ -69,4 +74,10 @@ with tempfile.TemporaryDirectory(prefix='configuration-security-') as temporary:
         print(result.stdout)
         print(result.stderr)
         raise SystemExit(result.returncode)
-    print(next(line for line in result.stdout.splitlines() if line.startswith('PASS:')))
+    print(next(line for line in result.stdout.splitlines() if line.startswith('PASS:')), flush=True)
+
+    if not args.rsa_only:
+        for bits in ('1024', '2048'):
+            for phase in ('seed', 'upgrade', 'restart'):
+                subprocess.run(['java', '-cp', classpath, 'StorageRegression', temporary, bits, phase],
+                               check=True)

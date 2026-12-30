@@ -1,0 +1,147 @@
+package io.dataease.ai.scene.visualization;
+
+import io.dataease.ai.engine.conversation.AiConversationScene.Context;
+import io.dataease.ai.support.AiErrors;
+import io.dataease.api.ai.conversation.AiConversationDtos.Result;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.Open;
+import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.prompt.Prompt;
+
+import java.util.ArrayList;
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * One per authoring task, retained over transport and correction attempts. Called under the
+ * conversation lock. Scheduling, identity, cancellation and native reads belong to the runtime.
+ */
+public final class VisualizationOrchestrator {
+    private static final Set<String> OPTIONAL_FAILURES = Set.of(
+            "response_invalid", "response_empty", "response_incomplete", "response_truncated", "output_limit",
+            "timeout", "execution_timeout", "model_idle_timeout", "provider_request_timeout", "provider_gateway_timeout",
+            "connection_failed", "provider_rate_limit", "provider_unavailable", "upstream_failed");
+    private static final Set<String> LAYOUT_LIMITS = Set.of("step_limit", "concurrency", "input_limit", "unsupported");
+
+    private AiVisualizationScene.Analysis analysis;
+    private boolean requestedSupplement;
+    private boolean recovered;
+    private int proposals;
+
+    public static String stage(Open open, boolean correcting) {
+        if (correcting) return "repair";
+        if (open.checkLayout() != null && open.checkLayout().render() != null) return "visualReview";
+        if (open.route() != null && open.route().specialist() != null) return open.route().specialist();
+        return open.action();
+    }
+
+    public record Budget(long deadline, int remainingRequests, int inputLimit) {
+        public boolean canExplore(AiVisualizationScene.Exploration probe) {
+            return probe != null && fits(probe.requestBudget(), probe.instruction(), probe.input());
+        }
+
+        public boolean canReviewIntent(AiVisualizationScene.DataReview probe) {
+            // Reserve one call for a correction if the narrow route missed an operation.
+            return fits(2, probe.instruction(), probe.input());
+        }
+
+        private boolean fits(int requests, String instruction, String input) {
+            return remainingRequests >= requests
+                    && deadline - System.currentTimeMillis() >= 8000
+                    && (inputLimit <= 0 || instruction.length() + input.length() <= inputLimit);
+        }
+
+        // Do not cut off a useful plan at a fixed 12 s on slower deployments. Reserve time for
+        // chart generation, validation and the native layout even if the planner stalls.
+        public long explorationDeadline() {
+            long now = System.currentTimeMillis();
+            return Math.min(deadline - 5000, now + Math.clamp((deadline - now) / 3, 3000, 45000));
+        }
+
+        public long specialistDeadline() { return deadline - 2000; }
+    }
+
+    public static boolean optionalAnalysisFailure(Throwable failure) {
+        return failure instanceof AiErrors.Failure && OPTIONAL_FAILURES.contains(AiErrors.taskCode(failure));
+    }
+
+    public static boolean canUseNativeLayout(String code) {
+        return code != null && (OPTIONAL_FAILURES.contains(code) || LAYOUT_LIMITS.contains(code));
+    }
+
+    public void observed(AiVisualizationScene.Analysis value) { analysis = value; }
+
+    public Prompt content(Prompt prompt, int limit) {
+        requestedSupplement = false;
+        if (analysis == null) return prompt;
+        var messages = new ArrayList<>(prompt.getInstructions());
+        if (messages.getFirst() instanceof SystemMessage system) {
+            String selected = analysis.contentInstruction(system.getText());
+            if (!selected.equals(system.getText())) messages.set(0, new SystemMessage(selected));
+        }
+        var recovery = analysis.recoveryInstruction();
+        if (recovery != null) {
+            if (recovered || !(messages.getFirst() instanceof SystemMessage system)) return prompt;
+            messages.set(0, new SystemMessage(system.getText() + "\n\n" + recovery));
+        } else {
+            messages.set(messages.size() - 1, new UserMessage(analysis.enrich(messages.getLast().getText())));
+        }
+        if (limit > 0 && messages.stream().mapToInt(m -> m.getText().length()).sum() > limit) return prompt;
+        requestedSupplement = recovery != null;
+        return new Prompt(messages, prompt.getOptions());
+    }
+
+    // Only the first buffered report plan can be retried here. Never replay a partial
+    // reply, perform another exploration or substitute a different set of datasets.
+    public Prompt compactReport(Prompt accepted, Throwable failure, Budget budget) {
+        if (analysis == null || !(failure instanceof AiErrors.Failure known)
+                || !Set.of("response_limit", "output_limit", "response_truncated").contains(known.safeCode())
+                || budget.remainingRequests() < 1 || budget.deadline() <= System.currentTimeMillis()) return null;
+        var messages = new ArrayList<>(accepted.getInstructions());
+        if (!(messages.getFirst() instanceof SystemMessage system)) return null;
+        String compact = analysis.compactReportInstruction(system.getText());
+        if (compact == null || compact.length() >= system.getText().length()) return null;
+        messages.set(0, new SystemMessage(compact));
+        return new Prompt(messages, accepted.getOptions());
+    }
+
+    public boolean takeSupplement() {
+        if (!requestedSupplement || recovered) return false;
+        requestedSupplement = false;
+        recovered = true;
+        return true;
+    }
+
+    public sealed interface Step permits Review, Layout, Ready { }
+    public record Review(AiVisualizationScene.DataReview audit, boolean intent) implements Step { }
+    public record Layout(AiVisualizationScene.CreationLayout design) implements Step { }
+    public record Ready(Result result) implements Step { }
+
+    // The caller has already decoded and authorized the entire proposal, including a patch.
+    // A transport retry is not a new proposal. A repaired proposal must still answer the question.
+    public AiVisualizationScene.BindingCheck validate(AiVisualizationScene scene, Context context, Result result, String content) {
+        scene.checkProposal(context, result, content, ++proposals);
+        if (analysis != null) analysis.review(result.visualization());
+        return scene.checkBindings(context, result.visualization(), content, analysis);
+    }
+
+    public Step next(AiVisualizationScene scene, Context context, String question, String content,
+                     Result result, boolean reviewed) {
+        if (!reviewed) {
+            if (proposals == 1) {
+                var intent = VisualizationIntentReview.prepare(question, result);
+                if (intent != null) return new Review(intent, true);
+            }
+            var audit = scene.dataReview(context, question, result, analysis);
+            if (audit != null) return new Review(audit, false);
+        }
+        var design = scene.creationLayout(context, question, content, result, analysis);
+        return design == null ? new Ready(result) : new Layout(design);
+    }
+
+    public Result deliver(Result result, String question, Locale locale) {
+        if (analysis == null || result.visualization() == null) return result;
+        analysis.review(result.visualization());
+        return analysis.deliver(result, question, locale);
+    }
+}

@@ -172,9 +172,11 @@
               style="height: 100%"
               class="custom-position"
             >
-              <Icon name="dv-empty"
-                ><dvEmpty style="width: 125px; height: 125px" class="svg-icon"
-              /></Icon>
+              <img
+                :src="emptyStateIcons['select-left-resource']"
+                style="width: 125px; height: 125px"
+                alt=""
+              />
               <span style="margin-top: 8px; font-size: 14px">
                 {{ t('visualization.indicator_linkage') }}</span
               >
@@ -225,11 +227,7 @@
                         </el-select>
                       </div>
                     </div>
-                    <el-icon class="link-icon-join">
-                      <Icon style="width: 20px; height: 20px" name="dv-link-target"
-                        ><dvLinkTarget style="width: 20px; height: 20px" class="svg-icon"
-                      /></Icon>
-                    </el-icon>
+                    <span class="link-icon-join">=</span>
                     <div style="flex: 1">
                       <div class="select-filed">
                         <el-select
@@ -279,9 +277,11 @@
               </el-row>
             </el-row>
             <el-row v-else style="height: 100%" class="custom-position">
-              <Icon name="dv-empty"
-                ><dvEmpty style="width: 125px; height: 125px" class="svg-icon"
-              /></Icon>
+              <img
+                :src="emptyStateIcons['select-left-resource']"
+                style="width: 125px; height: 125px"
+                alt=""
+              />
               <span style="margin-top: 8px; font-size: 14px">
                 {{ t('visualization.select_linkage_tips') }}</span
               >
@@ -304,9 +304,8 @@ import { CaretBottom, CaretRight, Plus } from '@element-plus/icons-vue'
 import { iconFieldMap } from '@/components/icon-group/field-list'
 import { iconChartMap } from '@/components/icon-group/chart-list'
 import datasetOutline from '@/assets/svg/dataset-outline.svg'
-import dvLinkTarget from '@/assets/svg/dv-link-target.svg'
 import icon_deleteTrash_outlined from '@/assets/svg/icon_delete-trash_outlined.svg'
-import dvEmpty from '@/assets/svg/dv-empty.svg'
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { queryVisualizationJumpInfo } from '@/api/visualization/linkJump'
 import { reactive, ref, nextTick, watch, computed } from 'vue'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
@@ -382,7 +381,7 @@ const getLinkageFieldProps = chart => {
   if (chart?.type?.includes('chart-mix')) {
     props.push('extBubble')
   }
-  if (['table-normal', 'indicator'].includes(chart?.type)) {
+  if (['table-normal', 'indicator', 'metric-board'].includes(chart?.type)) {
     props.push('yAxis')
   }
   if (chart?.type === 'flow-map') {
@@ -963,8 +962,12 @@ span {
   margin-right: 16px;
 }
 .link-icon-join {
-  font-size: 20px;
-  margin-top: 7px;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--deTextSecondary, #646a73);
   margin-left: 8px;
   margin-right: 8px;
 }

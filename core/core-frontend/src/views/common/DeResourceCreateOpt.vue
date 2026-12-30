@@ -47,6 +47,7 @@
         <el-col :span="8" style="height: 100%; overflow-y: auto">
           <de-template-preview-list
             :template-list="state.templateList"
+            :cur-canvas-type="props.curCanvasType"
             @showCurrentTemplateInfo="showCurrentTemplateInfo"
           />
         </el-col>
@@ -104,6 +105,8 @@ const state = reactive({
     canvasStyleData: null,
     componentData: null,
     templateId: null,
+    type: props.curCanvasType,
+    version: null,
     dynamicData: null,
     staticResource: null
   },
@@ -138,6 +141,7 @@ const createInit = () => {
   state.dvCreateInfo.componentData = null
   state.importTemplateInfo.snapshot = null
   state.dvCreateInfo.templateId = null
+  state.dvCreateInfo.version = null
   delete state.dvCreateInfo['materialBundle']
 }
 
@@ -186,6 +190,7 @@ const save = () => {
     ElMessage.warning('chart.template_can_not_empty')
     return false
   }
+  state.dvCreateInfo.type = props.curCanvasType
   state.dvCreateInfo['newFrom'] = state.inputType
   state.loading = true
   decompression(state.dvCreateInfo)
@@ -206,15 +211,17 @@ const handleFileChange = e => {
   }
   const reader = new FileReader()
   reader.onload = res => {
-    state.templateSelected = true
     const result = res.target.result
+    if (typeof result !== 'string') return
     state.importTemplateInfo = JSON.parse(result)
+    state.templateSelected = true
     state.dvCreateInfo.name = state.importTemplateInfo['name']
     state.dvCreateInfo.canvasStyleData = state.importTemplateInfo['canvasStyleData']
     state.dvCreateInfo.componentData = state.importTemplateInfo['componentData']
     state.dvCreateInfo.dynamicData = state.importTemplateInfo['dynamicData']
     state.dvCreateInfo.staticResource = state.importTemplateInfo['staticResource']
     state.dvCreateInfo['materialBundle'] = state.importTemplateInfo['materialBundle']
+    state.dvCreateInfo.version = state.importTemplateInfo['version']
   }
   reader.readAsText(file)
 }

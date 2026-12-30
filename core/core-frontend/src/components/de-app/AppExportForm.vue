@@ -142,9 +142,21 @@ const gatherAppInfo = (viewIds, dsIds, componentDataCheck) => {
   componentDataCheck.forEach(item => {
     if (item.component === 'VQuery' && item.propValue?.length) {
       item.propValue.forEach(filterItem => {
-        if (filterItem.dataset?.id) {
-          dsIds.push(filterItem.dataset.id)
+        const datasetId = filterItem.dataset?.id
+        if (!datasetId) return
+        // 图表删除或切换数据集后，自动关联的查询项可能仍保留原数据集 ID。
+        if (
+          filterItem.auto === true &&
+          filterItem.checkedFields?.length === 0 &&
+          !filterItem.parameters?.length &&
+          !filterItem.treeFieldList?.length &&
+          !item.cascade?.some(group =>
+            group.some(entry => entry.datasetId?.split('--')[1] === filterItem.id)
+          )
+        ) {
+          return
         }
+        dsIds.push(datasetId)
       })
     } else if (item.component === 'UserView' && canvasViewInfo.value[item.id]) {
       const viewDetails = canvasViewInfo.value[item.id]
@@ -166,7 +178,7 @@ const downloadApp = () => {
       const viewIds = []
       const dsIds = []
       gatherAppInfo(viewIds, dsIds, componentData.value)
-      export2AppCheck({ dvId: dvInfo.value.id, viewIds, dsIds }).then(rsp => {
+      export2AppCheck({ dvId: dvInfo.value.id, viewIds, dsIds: [...new Set(dsIds)] }).then(rsp => {
         const params = {
           ...rsp.data,
           ...state.form,

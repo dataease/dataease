@@ -15,7 +15,7 @@ import org.hibernate.type.SqlTypes;
 public class CoreAiAuditExecution {
     @Id
     @Column(name = "id", length = 100)
-    @Comment("Runtime execution id")
+    @Comment("Execution ID, or the server request ID for a pre-admission refusal")
     private String id;
     @Column(name = "conversation_id", length = 100)
     @Comment("Trusted server-side conversation for foreground request association")
@@ -47,6 +47,9 @@ public class CoreAiAuditExecution {
     @Column(name = "resource_reference", length = 1000)
     @Comment("Server-authorized resource reference and version")
     private String resourceReference;
+    @Column(name = "dataset_ref", length = 64)
+    @Comment("Dataset editor ID or identity-scoped draft reference, independent of the datasource")
+    private String datasetRef;
     @Column(name = "deployment_mode", length = 32)
     @Comment("Execution deployment mode")
     private String deploymentMode;
@@ -87,7 +90,7 @@ public class CoreAiAuditExecution {
     @Comment("Audit retention expiry, independent from configurable result delivery")
     private Long retentionExpiresAt;
     @Column(name = "status", length = 24)
-    @Comment("RUNNING COMPLETED FAILED CANCELLED INTERRUPTED")
+    @Comment("QUEUED RUNNING COMPLETED FAILED CANCELLED INTERRUPTED PARTIAL REJECTED")
     private String status;
     @Column(name = "cancellation_reason", length = 32)
     @Comment("Known foreground cancellation cause: USER_CANCELLED or SESSION_INVALIDATED")

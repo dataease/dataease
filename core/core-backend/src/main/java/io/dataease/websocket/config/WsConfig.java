@@ -45,8 +45,8 @@ public class WsConfig implements WebSocketMessageBrokerConfigurer {
     @Override
     public void configureWebSocketTransport(WebSocketTransportRegistration registry) {
         registry.addDecoratorFactory(new DeWsHandlerFactory());
-        registry.setMessageSizeLimit(8192) //设置消息字节数大小
-                .setSendBufferSizeLimit(8192)//设置消息缓存大小
+        registry.setMessageSizeLimit(512 * 1024) //设置消息字节数大小
+                .setSendBufferSizeLimit(512 * 1024)//设置消息缓存大小
                 .setSendTimeLimit(10000); //设置消息发送时间限制毫秒
     }
 }

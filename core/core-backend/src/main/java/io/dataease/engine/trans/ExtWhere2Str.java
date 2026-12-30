@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -94,12 +95,11 @@ public class ExtWhere2Str {
                     if (ObjectUtils.isNotEmpty(field.getExtField()) && field.getExtField() == 2) {
                         // 解析origin name中有关联的字段生成sql表达式
                         String calcFieldExp = Utils.calcFieldRegex(field, tableObj, originFields, isCross, dsMap, paramMap, pluginManage);
-                        // 给计算字段处加一个占位符，后续SQL方言转换后再替换
-                        originName = String.format(SqlPlaceholderConstants.CALC_FIELD_PLACEHOLDER, field.getId());
-                        fieldsDialect.put(originName, calcFieldExp);
-                        if (isCross) {
-                            originName = calcFieldExp;
-                        }
+                        // 方言转换会移除占位符外的括号，须在替换值中保留整条公式的分组。
+                        String grouped = "(" + calcFieldExp + ")";
+                        String placeholder = String.format(SqlPlaceholderConstants.CALC_FIELD_PLACEHOLDER, field.getId());
+                        fieldsDialect.put(placeholder, grouped);
+                        originName = isCross ? grouped : placeholder;
                     } else if (ObjectUtils.isNotEmpty(field.getExtField()) && field.getExtField() == 1) {
                         if (StringUtils.equalsIgnoreCase(dsType, "es")) {
                             originName = String.format(SQLConstants.FIELD_NAME, tableObj.getTableAlias(), field.getOriginName());
@@ -419,6 +419,37 @@ public class ExtWhere2Str {
             meta.setExtWheres(predicates.isEmpty() ? null : "(" + String.join(" AND ", predicates) + ")");
         }
         meta.setExtWheresDialect(fieldsDialect);
+    }
+
+    /**
+     * 对已按展示粒度分组的维度限定成员，保留空值与空字符串的区别
+     */
+    public static String dimensionMembers(String expression, ChartViewFieldDTO field, Set<String> members,
+                                          boolean cross, Map<Long, DatasourceSchemaDTO> sources) {
+        String type = sources.values().iterator().next().getType();
+        boolean escapes = cross || !DatasourceConfiguration.DatasourceType.oracle.getType().equalsIgnoreCase(type);
+        boolean unicode = !cross && DatasourceConfiguration.DatasourceType.sqlServer.getType().equalsIgnoreCase(type)
+                && StringUtils.containsAnyIgnoreCase(field.getType(), "NVARCHAR", "NCHAR");
+        boolean numeric = field.getDeType() == 2 || field.getDeType() == 3;
+        List<String> clauses = new ArrayList<>();
+        List<String> values = new ArrayList<>();
+        for (String member : members) {
+            if (member == null) {
+                clauses.add(expression + " IS NULL");
+                continue;
+            }
+            values.add(numeric ? sanitizeNumberLiteral(member)
+                    : unicode ? toSqlServerNQuotedValue(member, escapes) : toQuotedValue(member, escapes));
+            // 兼容单个 IN 最多接收 1000 项的数据源
+            if (values.size() == 1000) {
+                clauses.add(expression + " IN (" + String.join(",", values) + ")");
+                values.clear();
+            }
+        }
+        if (!values.isEmpty()) {
+            clauses.add(expression + " IN (" + String.join(",", values) + ")");
+        }
+        return "(" + String.join(" OR ", clauses) + ")";
     }
 
     private static String renderTreePaths(List<List<String>> paths, List<DatasetTableFieldDTO> fields,

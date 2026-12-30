@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.ai.support.AiErrors;
 import io.dataease.api.ai.conversation.AiConversationDtos.Metering;
+import io.dataease.api.ai.conversation.AiConversationDtos.ModelExchange;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -16,6 +17,10 @@ public final class AiModelUsage {
     private final List<Request> sent = new ArrayList<>();
     private final int maxModelRequests;
     private boolean finished;
+    private String stage;
+
+    // Set by the task scheduler before dispatch, never derived from a provider's response.
+    public synchronized void stage(String stage) { this.stage = stage; }
 
     AiModelUsage(int maxModelRequests) {
         if (maxModelRequests < 1) throw AiErrors.error("configuration_unavailable");
@@ -62,13 +67,43 @@ public final class AiModelUsage {
         private final ProviderReport report = new ProviderReport();
 
         private final Runnable onSend;
+        private String step;
+        private long sentAt;
+        private volatile Long firstResponse, firstContent, duration;
+        private Integer reasoning;
+
+        void progress(boolean content) {
+            if (step == null || firstContent != null || !content && firstResponse != null) return;
+            long elapsed = elapsed();
+            if (firstResponse == null) firstResponse = elapsed;
+            if (content) firstContent = elapsed;
+        }
+
+        void end() {
+            if (step != null) duration = elapsed();
+        }
+
+        private long elapsed() { return (System.nanoTime() - sentAt) / 1_000_000; }
+
+        private ModelExchange exchange() {
+            return new ModelExchange(step, duration == null ? elapsed() : duration, firstResponse, firstContent,
+                    report.input == null ? null : report.input.intValue(), report.output == null ? null : report.output.intValue(),
+                    report.output != null && reasoning != null && reasoning > report.output.intValue() ? null : reasoning);
+        }
+
         Request(Runnable onSend) { this.onSend = onSend; }
+
+        ObjectNode reportedUsage() {
+            synchronized (AiModelUsage.this) { return report.json(); }
+        }
 
         void sent() {
             synchronized (AiModelUsage.this) {
                 if (finished) throw AiErrors.error("cancelled");
                 requireRemaining();
                 onSend.run();
+                step = stage;
+                sentAt = System.nanoTime();
                 sent.add(this);
             }
         }
@@ -78,6 +113,12 @@ public final class AiModelUsage {
             if (!usage.isObject()) throw AiErrors.error("response_invalid");
             synchronized (AiModelUsage.this) {
                 report.merge(usage, this::reported);
+                if (step != null && reasoning == null) {
+                    var count = usage.path("completion_tokens_details").path("reasoning_tokens");
+                    if (count.isMissingNode()) count = usage.path("reasoning_tokens");
+                    if (count.isIntegralNumber() && count.canConvertToInt() && count.intValue() >= 0)
+                        reasoning = count.intValue();
+                }
                 if (allocation > 0 && report.output != null && report.output.intValue() > allocation)
                     throw AiErrors.error("output_limit");
             }
@@ -107,6 +148,7 @@ public final class AiModelUsage {
         }
         String status = inputReports == 0 && outputReports == 0 ? "MISSING"
                 : inputReports == sent.size() && outputReports == sent.size() ? "COMPLETE" : "PARTIAL";
-        return new Metering(elapsedMillis, inputReports == 0 ? null : input, outputReports == 0 ? null : output, status);
+        return new Metering(elapsedMillis, inputReports == 0 ? null : input, outputReports == 0 ? null : output, status,
+                stage == null ? null : sent.stream().map(Request::exchange).toList());
     }
 }

@@ -1,4 +1,5 @@
 package io.dataease.visualization.server;
+import io.dataease.ai.scene.visualization.VisualizationLinkageEdits;
 import io.dataease.resource.CoreResourceMoveStore;
 import io.dataease.resource.move.LockedResourceManageCheck;
 import io.dataease.resource.move.ResourceMoveGuard;
@@ -133,6 +134,12 @@ public class DataVisualizationServer implements DataVisualizationApi {
 
     @Resource
     private VisualizationDraftManage visualizationDraftManage;
+
+    @Resource
+    private VisualizationLinkageEdits visualizationLinkageEdits;
+
+    @Resource
+    private VisualizationPublishValidator publishValidator;
 
     @Resource
     private ChartDataManage chartDataManage;
@@ -336,7 +343,16 @@ public class DataVisualizationServer implements DataVisualizationApi {
         }
     }
 
-    private DataVisualizationInfo requireVisualizationDraftAccess(Long id) {
+    public DataVisualizationInfo requirePublishedVisualizationRead(Long id) {
+        DataVisualizationInfo resource = requireVisualizationPermission(id, AuthEnum.READ);
+        if (!"leaf".equals(resource.getNodeType()) || !Objects.equals(resource.getStatus(), CommonConstants.DV_STATUS.PUBLISHED)
+                && !Objects.equals(resource.getStatus(), CommonConstants.DV_STATUS.SAVED_UNPUBLISHED)) {
+            denyVisualizationRead();
+        }
+        return resource;
+    }
+
+    public DataVisualizationInfo requireVisualizationDraftAccess(Long id) {
         DataVisualizationInfo resource = requireVisualizationResource(id);
         InteractiveAuthApi auth = visualizationAuth(resource);
         if (Objects.equals(resource.getPid(), -1L)) {
@@ -716,7 +732,7 @@ public class DataVisualizationServer implements DataVisualizationApi {
             });
         }
         //保存图表信息
-        chartDataManage.saveChartViewFromVisualization(VisualizationUtils.canvasViewIds(request.getComponentData()), newDvId, canvasViews);
+        saveCanvasCharts(request, VisualizationUtils.canvasViewIds(request.getComponentData()), canvasViews);
         return newDvId.toString();
     }
 
@@ -823,8 +839,23 @@ public class DataVisualizationServer implements DataVisualizationApi {
             queryFactory.update(draft).setNull(draft.orgId).where(draft.id.eq(dvId)).execute();
         }
         //保存图表信息
-        chartDataManage.saveChartViewFromVisualization(viewIds, dvId, request.getCanvasViewInfo());
+        saveCanvasCharts(request, viewIds, request.getCanvasViewInfo());
         return new DataVisualizationVO(visualizationInfo.getStatus());
+    }
+
+    private void saveCanvasCharts(DataVisualizationBaseRequest request, Set<Long> viewIds, Map<Long, ChartViewDTO> views) {
+        Long canvas = request.getId();
+        if (request.getCanvasLinkages() == null || request.getCanvasLinkages().isEmpty()) {
+            chartDataManage.saveChartViewFromVisualization(viewIds, canvas, views);
+            return;
+        }
+        if (views == null || request.getAppData() != null || "copy".equals(request.getOptType())
+                || views.entrySet().stream().anyMatch(e -> e.getValue() == null || !Objects.equals(e.getKey(), e.getValue().getId())))
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_error_invalid_parameter");
+        var active = new HashSet<>(viewIds);
+        active.retainAll(views.keySet());
+        visualizationLinkageEdits.saveWithCharts(canvas, active, request.getCanvasLinkages(),
+                () -> chartDataManage.saveChartViewFromVisualization(viewIds, canvas, views));
     }
 
     private void preserveBusinessMetadata(DataVisualizationInfo edit, DataVisualizationInfo stored) {
@@ -881,9 +912,10 @@ public class DataVisualizationServer implements DataVisualizationApi {
         visualizationDraftManage.lockAndCheck(request);
         Long dvId = request.getId();
         Integer status = request.getStatus();
-        if (status == CommonConstants.DV_STATUS.PUBLISHED
-                && snapshotDataVisualizationInfoRepository.findSnapshotDvInfoEntity(dvId, null).isEmpty()) {
-            throw DEException.of(ErrorCategory.NOT_FOUND, "i18n_error_not_found");
+        if (status == CommonConstants.DV_STATUS.PUBLISHED) {
+            var draft = snapshotDataVisualizationInfoRepository.findSnapshotDvInfoEntity(dvId, null)
+                    .orElseThrow(() -> DEException.of(ErrorCategory.NOT_FOUND, "i18n_error_not_found"));
+            publishValidator.validate(draft);
         }
 
         DataVisualizationInfo visualizationInfo = new DataVisualizationInfo();
@@ -1064,13 +1096,16 @@ public class DataVisualizationServer implements DataVisualizationApi {
         resourceMoveGuard.lock();
         Long sourceDvId = request.getId();
         DataVisualizationInfo source = visualizationDraftManage.lock(sourceDvId);
+        boolean fromDraft = CommonConstants.RESOURCE_TABLE.SNAPSHOT.equals(request.getResourceTable());
+        if (fromDraft) requireVisualizationDraftAccess(sourceDvId);
         Long newDvId = IDUtils.snowID();
         DataVisualizationInfo target = BeanUtils.copyBean(new DataVisualizationInfo(), source);
         target.setId(newDvId);
         target.setPid(-1L);
         target.setName(request.getName());
+        if (fromDraft) target.setStatus(CommonConstants.DV_STATUS.UNPUBLISHED);
         coreVisualizationManage.preInnerSave(target);
-        coreVisualizationManage.copyResource(sourceDvId, newDvId);
+        coreVisualizationManage.copyResource(sourceDvId, newDvId, fromDraft);
         return String.valueOf(newDvId);
     }
 
@@ -1127,6 +1162,8 @@ public class DataVisualizationServer implements DataVisualizationApi {
                 staticResource = request.getStaticResource();
                 name = request.getName();
                 dvType = request.getType();
+                // Preserve the exported grid density. Only legacy files without a version or at v2 need rescaling.
+                version = request.getVersion();
             } else if (DataVisualizationConstants.NEW_PANEL_FROM.NEW_MARKET_TEMPLATE.equals(newFrom)) {
                 TemplateManageFileDTO templateFileInfo = templateCenterManage.getTemplateFromMarketV2(request.getResourceName());
                 if (templateFileInfo == null) {

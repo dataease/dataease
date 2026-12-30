@@ -1,18 +1,18 @@
 <script setup lang="ts">
 import { captureCanvasSave, failCanvasEditSession } from '@/utils/canvasEditSession'
 import { CopyDocument, Delete, EditPen } from '@element-plus/icons-vue'
-import dvBatch from '@/assets/svg/dv-batch.svg'
-import dvDashboard from '@/assets/svg/dv-dashboard.svg'
-import dvHidden from '@/assets/svg/dv-hidden.svg'
-import dvFilter from '@/assets/svg/dv-filter.svg'
-import dvMedia from '@/assets/svg/dv-media.svg'
-import dvMoreCom from '@/assets/svg/dv-more-com.svg'
-import dvTab from '@/assets/svg/dv-tab.svg'
-import dvText from '@/assets/svg/dv-text.svg'
-import dvView from '@/assets/svg/dv-view.svg'
-import icon_params_setting from '@/assets/svg/icon_params_setting.svg'
-import icon_phone_outlined from '@/assets/svg/icon_phone_outlined.svg'
-import icon_copy_filled from '@/assets/svg/icon_copy_filled.svg'
+import dvBatch from '@/assets/svg/dv-batch.svg?component'
+import dvDashboard from '@/assets/svg/dv-dashboard.svg?component'
+import dvHidden from '@/assets/svg/dv-hidden.svg?component'
+import dvFilter from '@/assets/svg/dv-filter.svg?component'
+import dvMedia from '@/assets/svg/dv-media.svg?component'
+import dvMoreCom from '@/assets/svg/dv-more-com.svg?component'
+import dvTab from '@/assets/svg/dv-tab.svg?component'
+import dvText from '@/assets/svg/dv-text.svg?component'
+import dvView from '@/assets/svg/dv-view.svg?component'
+import icon_params_setting from '@/assets/svg/icon_params_setting.svg?component'
+import icon_phone_outlined from '@/assets/svg/icon_phone_outlined.svg?component'
+import icon_copy_filled from '@/assets/svg/icon_copy_filled.svg?component'
 import icon_left_outlined from '@/assets/svg/icon_left_outlined.svg'
 import icon_undo_outlined from '@/assets/svg/icon_undo_outlined.svg'
 import icon_redo_outlined from '@/assets/svg/icon_redo_outlined.svg'
@@ -113,7 +113,7 @@ const { wsCache } = useCache('localStorage')
 const userStore = useUserStoreWithOut()
 const isIframe = computed(() => appStore.getIsIframe)
 const desktop = wsCache.get('app.desktop')
-const emits = defineEmits(['recoverToPublished'])
+const emits = defineEmits(['recoverToPublished', 'openNativePanel'])
 
 const editCanvasName = () => {
   nameEdit.value = true
@@ -389,11 +389,13 @@ onBeforeUnmount(() => {
   dvMainStore.setAppDataInfo(null)
 })
 const openDataBoardSetting = () => {
+  emits('openNativePanel')
   dvMainStore.setCurComponent({ component: null, index: null })
   dvMainStore.setHiddenListStatus(false)
 }
 
 const openHiddenList = () => {
+  emits('openNativePanel')
   dvMainStore.setHiddenListStatus()
 }
 
@@ -700,6 +702,7 @@ const userGroupShow = ref(false)
             <component-button @custom-click="openHiddenList" :icon-name="dvHidden" />
           </el-tooltip>
           <div class="divider"></div>
+          <slot name="authoring" />
           <template v-if="!desktop">
             <el-tooltip
               :offset="14"
@@ -946,6 +949,7 @@ const userGroupShow = ref(false)
       }
     }
     .opt-area {
+      position: relative;
       width: 300px;
       text-align: left;
       color: #a6a6a6;
@@ -955,6 +959,38 @@ const userGroupShow = ref(false)
       }
     }
   }
+  // Reserve the full width of the actions when the AI entry is present.
+  // The original 400px right column lets its icons spill over the component picker.
+  &:has(.editor-assistant-button) {
+    .left-area {
+      flex: 1;
+      min-width: 96px;
+
+      .name-area,
+      .opt-area {
+        width: 100%;
+        max-width: 300px;
+      }
+    }
+
+    .middle-area {
+      flex: none;
+    }
+
+    .right-area {
+      flex: 1;
+      min-width: max-content;
+      padding-inline-start: 12px;
+
+      @media (max-width: 1080px) {
+        :deep(.ed-button) {
+          min-width: 64px;
+          padding-inline: 10px;
+        }
+      }
+    }
+  }
+
   .middle-area {
     flex: 1;
     display: flex;

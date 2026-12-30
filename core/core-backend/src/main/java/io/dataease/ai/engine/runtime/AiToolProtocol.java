@@ -129,9 +129,13 @@ public final class AiToolProtocol {
     public static String result(Object value) {
         try {
             String result = JSON.writeValueAsString(value);
-            if (result.length() > MAX_RESULTS || result.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_RESULTS) throw AiErrors.error("tool_result_limit");
+            checkResultSize(result);
             return result;
         } catch (java.io.IOException invalid) { throw AiErrors.diagnostic("tool_result_invalid", "TOOL_RESULT", null, "encoding"); }
+    }
+    public static void checkResultSize(String result) {
+        if (result.length() > MAX_RESULTS || result.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_RESULTS)
+            throw AiErrors.error("tool_result_limit");
     }
     /** Shared across all model steps; independent of provider-reported usage and packet sizes. */
     public static final class Budget {

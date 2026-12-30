@@ -279,6 +279,23 @@ const getDsSchema = () => {
 const validatorSchema = () => {
   dsForm.value?.validateField("configuration.schema");
 };
+/**
+ * Doris 保存的 HTTP 端口可能是字符串，避免数字输入框挂载时改写原配置并触发凭据校验
+ */
+const dorisHttpPort = (key: 'fePort' | 'bePort') =>
+  computed({
+    get: () => {
+      const port = form.value.configuration[key]
+      return port == null || port === '' ? undefined : Number(port)
+    },
+    set: (value: number | null | undefined) => {
+      const config = form.value.configuration
+      config[key] = typeof config[key] === 'string' && value != null ? String(value) : value
+    }
+  })
+const fePort = dorisHttpPort('fePort')
+const bePort = dorisHttpPort('bePort')
+
 const dorisFeLabelPrefix = computed(() => {
   return (form.value.type === "doris" ? "FE " : "");
 });
@@ -363,7 +380,7 @@ const defaultReplication = computed(() => {
             prop="configuration.fePort"
           >
             <el-input-number
-              v-model="form.configuration.fePort"
+              v-model="fePort"
               autocomplete="off"
               step-strictly
               class="text-left"
@@ -393,7 +410,7 @@ const defaultReplication = computed(() => {
             prop="configuration.bePort"
           >
             <el-input-number
-              v-model="form.configuration.bePort"
+              v-model="bePort"
               autocomplete="off"
               step-strictly
               class="text-left"

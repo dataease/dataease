@@ -193,7 +193,7 @@ test('selected folder and confirmation button use enterprise theme colors', asyn
 
 test('a directory containing only resources offers cascade and submits the selected value', async ({ page }) => {
   const { dialog, requests, submit } = await open(page, '?source=leaf-only')
-  const label = '同步处理下级目录及资源'
+  const label = '同步处理下级目录及资源授权'
   const cascade = dialog.getByRole('checkbox', { name: label })
   await expect(dialog.getByText(label, { exact: true })).toBeVisible()
   await expect(cascade).not.toBeChecked()
@@ -248,3 +248,24 @@ test('folder load failure is distinct from an empty search result', async ({ pag
   await expect(dialog.getByText('没有找到相关内容')).toHaveCount(0)
   await expect(submit).toBeDisabled()
 })
+
+for (const [kind, key, original, expected, closes] of [
+  ['dashboard', 'i18n_error_conflict', '请确认是否覆盖', '请刷新资源列表，然后重新选择目标目录。', true],
+  ['dataV', 'i18n_error_conflict', '请确认是否覆盖', '请刷新资源列表，然后重新选择目标目录。', true],
+  ['dataV', 'i18n_move_visualization_metadata_mismatch', '移动失败：资源的目录或组织记录不一致，请联系管理员核对。', '请联系管理员核对', true],
+  ['dataV', 'i18n_resource_name_repeat', '目标目录下已存在同名资源', '目标目录下已存在同名资源', false],
+  ['dataset', 'i18n_error_conflict', '原始冲突提示', '原始冲突提示', true]
+]) {
+  test(`move conflict feedback for ${kind} and ${key}`, async ({ page }) => {
+    const { dialog, submit, requests } = await open(page, `?kind=${kind}&source=leaf`, {
+      status: 409,
+      json: { category: 'CONFLICT', code: 50005, messageKey: key, msg: original }
+    })
+    await dialog.getByText('A 归档').click()
+    await submit.click()
+    await expect(page.locator('.ed-message')).toContainText(expected)
+    if (closes) await expect(dialog).toBeHidden()
+    else await expect(dialog).toBeVisible()
+    expect(requests).toHaveLength(1)
+  })
+}

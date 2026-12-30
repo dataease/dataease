@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -45,17 +46,17 @@ public class DatasourceRelationManage {
     }
 
     @Transactional
-    public int addSuggestions(Long datasourceId, List<Relation> suggestions) {
+    public Set<Integer> addSuggestions(Long datasourceId, Map<Integer, Relation> suggestions) {
         access.lock(datasourceId);
         var keys = new java.util.HashSet<RelationKey>();
         repository.findWithConditions(datasourceId).stream().map(this::relationView).forEach(row -> keys.add(key(row)));
-        int added = 0;
-        for (var suggestion : suggestions) {
+        var added = new LinkedHashSet<Integer>();
+        suggestions.forEach((index, suggestion) -> {
             if (keys.add(key(suggestion))) {
                 saveRelation(datasourceId, suggestion, false);
-                added++;
+                added.add(index);
             }
-        }
+        });
         return added;
     }
 
@@ -69,18 +70,50 @@ public class DatasourceRelationManage {
                 .map(c -> new Condition(c.rightField(), c.leftField())).collect(java.util.stream.Collectors.toSet()));
     }
 
+    private static String duplicateMessage(Relation existing, Relation input) {
+        boolean reversed = !existing.leftTable().equals(input.leftTable());
+        var join = existing.joinType();
+        var cardinality = existing.cardinality();
+        if (reversed) {
+            join = switch (join) {
+                case LEFT -> JoinType.RIGHT;
+                case RIGHT -> JoinType.LEFT;
+                default -> join;
+            };
+            cardinality = switch (cardinality) {
+                case ONE_TO_MANY -> Cardinality.MANY_TO_ONE;
+                case MANY_TO_ONE -> Cardinality.ONE_TO_MANY;
+                default -> cardinality;
+            };
+        }
+        String message = Translator.get("i18n_datasource_metadata_duplicate_relation", existing.name());
+        if (join != input.joinType() || cardinality != input.cardinality()) {
+            message += Translator.get("i18n_datasource_metadata_compare_direction", input.leftTable(), input.rightTable());
+        }
+        if (join != input.joinType()) {
+            message += Translator.get("i18n_datasource_metadata_join_difference", join, input.joinType());
+        }
+        if (cardinality != input.cardinality()) {
+            message += Translator.get("i18n_datasource_metadata_cardinality_difference",
+                    Translator.get("i18n_datasource_metadata_" + cardinality),
+                    Translator.get("i18n_datasource_metadata_" + input.cardinality()));
+        }
+        return message;
+    }
+
     private void saveRelation(Long datasourceId, Relation relation, boolean confirmed) {
         var datasource = access.lock(datasourceId);
         boolean create = relation.id() == null;
         var row = create ? new CoreDatasourceRelation() : relation(datasourceId, relation.id());
         if (confirmed) {
             var relationKey = key(relation);
-            boolean duplicate = repository.findWithConditions(datasourceId).stream()
+            var duplicate = repository.findWithConditions(datasourceId).stream()
                     .filter(existing -> !Objects.equals(existing.getId(), relation.id()))
                     .map(this::relationView)
-                    .anyMatch(existing -> relationKey.equals(key(existing)));
-            if (duplicate) {
-                DEException.throwException(Translator.get("i18n_datasource_metadata_duplicate_relation"));
+                    .filter(existing -> relationKey.equals(key(existing)))
+                    .findFirst();
+            if (duplicate.isPresent()) {
+                DEException.throwException(duplicateMessage(duplicate.get(), relation));
             }
         }
         if (create) {
@@ -100,8 +133,9 @@ public class DatasourceRelationManage {
         row.setValid(true);
         row.setLeftTableMissing(false);
         row.setRightTableMissing(false);
+        var pairs = List.copyOf(new LinkedHashSet<>(relation.conditions()));
         var conditions = row.getConditions();
-        for (int i = 0; i < relation.conditions().size(); i++) {
+        for (int i = 0; i < pairs.size(); i++) {
             if (i == conditions.size()) {
                 var condition = new CoreDatasourceRelationCondition();
                 condition.setId(IDUtils.snowID());
@@ -111,13 +145,13 @@ public class DatasourceRelationManage {
                 condition.setPosition(i);
                 conditions.add(condition);
             }
-            var input = relation.conditions().get(i);
+            var input = pairs.get(i);
             conditions.get(i).setLeftField(input.leftField());
             conditions.get(i).setRightField(input.rightField());
             conditions.get(i).setLeftFieldMissing(false);
             conditions.get(i).setRightFieldMissing(false);
         }
-        conditions.subList(relation.conditions().size(), conditions.size()).clear();
+        conditions.subList(pairs.size(), conditions.size()).clear();
         if (create) {
             repository.save(row);
         }

@@ -108,24 +108,6 @@ source-ds-state-switch:not(.is-checked) {
     }
   }
 }
-
-.right-filter {
-  .filter-button {
-    &:hover {
-      color: #bbbfc4;
-      border-color: #bbbfc4;
-      background-color: #f5f6f7;
-      outline: 0;
-    }
-
-    &:focus {
-      color: #bbbfc4;
-      border-color: #bbbfc4;
-      background-color: #eff0f1;
-      outline: 0;
-    }
-  }
-}
 </style>
 
 <style lang="less">

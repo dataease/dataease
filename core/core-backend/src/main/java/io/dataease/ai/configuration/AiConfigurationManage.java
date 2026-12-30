@@ -66,7 +66,9 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 s.getModelIdleTimeoutSeconds(), s.getInteractiveTimeoutSeconds(), s.getBackgroundTimeoutSeconds(), s.getInteractiveMaxWaitSeconds(),
                 new AiLengthLimit(s.getMaxInputChars(), s.getMaxInputUnit()).display(),
                 new AiLengthLimit(s.getMaxOutputTokens(), s.getMaxOutputUnit()).display(),
-                s.getInteractiveConcurrency(), CALL_LIMIT_DEFAULTS);
+                s.getInteractiveConcurrency(), CALL_LIMIT_DEFAULTS,
+                Boolean.TRUE.equals(s.getAllowReviewImages()), Boolean.TRUE.equals(s.getAllowOnlineMaterials()),
+                Boolean.TRUE.equals(s.getAllowReviewImages()) && Boolean.TRUE.equals(s.getAllowOriginalReviewImages()));
         access.verify(identity, true);
         return result;
     }
@@ -83,6 +85,13 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
         if (parsed == null) throw AiErrors.error("invalid");
         return parsed;
     }
+    // Only an explicit pair grants original screenshots. Legacy and partial writes can retain or revoke consent.
+    private static boolean originalReviewImages(Boolean images, Boolean original, Boolean nextImages, Boolean nextOriginal) {
+        if (Boolean.FALSE.equals(nextImages) || Boolean.FALSE.equals(nextOriginal)) return false;
+        if (Boolean.TRUE.equals(nextImages) && Boolean.TRUE.equals(nextOriginal)) return true;
+        return Boolean.TRUE.equals(images) && Boolean.TRUE.equals(original);
+    }
+
     public Settings saveSettings(SettingsChange c) {
         access.configuration(); validate(c);
         if (c.requestTimeoutSeconds() != LEGACY_TIMEOUT || c.interactiveConcurrency() != LEGACY_INTERACTIVE
@@ -108,6 +117,10 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 }
                 if (Boolean.TRUE.equals(s.getEnabled()) && !c.enabled()) s.setUsageEpoch(Math.addExact(s.getUsageEpoch(), 1L));
                 s.setEnabled(c.enabled()); s.setDefaultModelId(c.defaultModelId()); s.setAllowSamples(c.allowSamples());
+                s.setAllowOriginalReviewImages(originalReviewImages(s.getAllowReviewImages(), s.getAllowOriginalReviewImages(),
+                        c.allowReviewImages(), c.allowOriginalReviewImages()));
+                if (c.allowReviewImages() != null) s.setAllowReviewImages(c.allowReviewImages());
+                if (c.allowOnlineMaterials() != null) s.setAllowOnlineMaterials(c.allowOnlineMaterials());
                 if (c.maxModelRequests() != null) s.setMaxModelRequests(c.maxModelRequests().intValueExact());
                 var input = resolveLength(c.maxInputCharsText(), c.inputChars(), s.getMaxInputChars(), s.getMaxInputUnit());
                 var output = resolveLength(c.maxOutputTokensText(), c.outputTokens(), s.getMaxOutputTokens(), s.getMaxOutputUnit());
@@ -382,7 +395,7 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 if (Objects.equals(id, s.getDefaultModelId())) throw AiErrors.error("referenced");
                 if (references(id) != 0) throw AiErrors.error(access.mode().organizations() ? "referenced" : "historical_referenced");
                 m.setDeletedAt(System.currentTimeMillis()); m.setEnabled(false); m.setKeyEnvelope(null);
-                m.setName("[deleted]"); m.setNameKey("deleted:" + id); m.setBaseUrl("deleted"); m.setModelIdentifier("deleted");
+                m.setNameKey(CoreAiModel.retiredNameKey(id)); m.setBaseUrl("deleted");
                 m.setProcessingNote(null); m.setProcessingLocation("UNKNOWN"); m.setValidatedRevision(null); m.setLastTestTime(null); m.setLastTestStatus("UNTESTED"); m.setLastTestErrorCode(null);
             } else {
                 if (a.enabled() == null) throw AiErrors.error("invalid");
@@ -414,8 +427,10 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
             CoreAiModel model = modelsById.get("SPECIFIED".equals(mode) ? selected : defaultId);
             String reason = "DISABLED".equals(mode) ? "organization_disabled" : model == null || !Boolean.TRUE.equals(model.getEnabled())
                     || !Objects.equals(model.getValidatedRevision(), model.getConfigRevision()) ? "model_unavailable" : null;
+            boolean images = p != null && !"DISABLED".equals(mode) && Boolean.TRUE.equals(p.getAllowReviewImages());
             result.add(new Org(node.id(), node.name(), names.getOrDefault(node.parentId(), ""), mode, selected,
-                    p == null ? null : p.getRowVersion(), reason == null ? model.getName() : null, reason));
+                    p == null ? null : p.getRowVersion(), reason == null ? model.getName() : null, reason,
+                    images, images && Boolean.TRUE.equals(p.getAllowOriginalReviewImages())));
         }
         result.sort(Comparator.comparing(Org::name).thenComparing(Org::id));
         return new OrgPage(result, result.size(), true);
@@ -447,6 +462,10 @@ public class AiConfigurationManage implements io.dataease.api.permissions.org.ap
                 boolean create = p == null;
                 if (create) { p = new CoreAiOrgPolicy(); p.setOrgId(expected.id()); p.setCreateBy(V3UserUtil.getUid()); }
                 if ("DISABLED".equals(batch.mode()) && !"DISABLED".equals(p.getMode())) p.setUsageEpoch(Math.addExact(p.getUsageEpoch(), 1L));
+                Boolean nextImages = "DISABLED".equals(batch.mode()) ? Boolean.FALSE : batch.allowReviewImages();
+                p.setAllowOriginalReviewImages(originalReviewImages(p.getAllowReviewImages(), p.getAllowOriginalReviewImages(),
+                        nextImages, batch.allowOriginalReviewImages()));
+                if (nextImages != null) p.setAllowReviewImages(nextImages);
                 p.setMode(batch.mode()); p.setModelId("SPECIFIED".equals(batch.mode()) ? batch.modelId() : null); touch(p);
                 if (create) em.persist(p);
                 if ("DISABLED".equals(batch.mode())) disabled(expected.id(), "organization_disabled");

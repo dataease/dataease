@@ -1,6 +1,9 @@
 name: Typos Check
 on: [push, pull_request]
 
+permissions:
+  contents: read
+
 jobs:
   run:
     name: Spell Check with Typos

@@ -47,6 +47,7 @@ import { storeToRefs } from 'pinia'
 import { BASE_VIEW_CONFIG, getViewConfig } from '@/views/chart/components/editor/util/chart'
 import { useRouter, useRoute } from 'vue-router_2'
 import CompareEdit from '@/views/chart/components/editor/drag-item/components/CompareEdit.vue'
+import { formatterItem as defaultFormatter } from '@/views/chart/components/js/formatter'
 import ValueFormatterEdit from '@/views/chart/components/editor/drag-item/components/ValueFormatterEdit.vue'
 import CustomSortEdit from '@/views/chart/components/editor/drag-item/components/CustomSortEdit.vue'
 import SortPriorityEdit from '@/views/chart/components/editor/drag-item/components/SortPriorityEdit.vue'
@@ -57,6 +58,7 @@ import { cloneDeep, get, debounce, set, concat, merge } from 'lodash-es'
 import { deleteField, saveField } from '@/api/dataset'
 import { getWorldTree, listCustomGeoArea } from '@/api/map'
 import chartViewManager from '@/views/chart/components/js/panel'
+import { changeEditorChartType } from './util/changeChartType'
 import {
   matchesAxisFieldFilter,
   getAxisFieldError,
@@ -66,6 +68,7 @@ import {
 import DatasetSelect from '@/views/chart/components/editor/dataset-select/DatasetSelect.vue'
 import { useDraggable } from '@vueuse/core'
 import { PluginComponent } from '@/components/plugin'
+import { legacyMetricThreshold, remapMetricDates } from '@/custom-component/metric-board/model'
 import { Field, getFieldByDQ, copyChartField, deleteChartField } from '@/api/chart'
 import ChartTemplateInfo from '@/views/chart/components/editor/common/ChartTemplateInfo.vue'
 import { useEmbedded } from '@/store/modules/embedded'
@@ -101,6 +104,15 @@ const VQueryChartStyle = defineAsyncComponent(
   () => import('@/views/chart/components/editor/editor-style/VQueryChartStyle.vue')
 )
 
+const MetricData = defineAsyncComponent(
+  () => import('@/custom-component/metric-board/MetricData.vue')
+)
+const MetricBasic = defineAsyncComponent(
+  () => import('@/custom-component/metric-board/MetricBasic.vue')
+)
+const MetricStyle = defineAsyncComponent(
+  () => import('@/custom-component/metric-board/MetricStyle.vue')
+)
 const ChartStyle = defineAsyncComponent(
   () => import('@/views/chart/components/editor/editor-style/ChartStyle.vue')
 )
@@ -208,6 +220,29 @@ const templateStatusShow = computed(() => {
 })
 
 const { view } = toRefs(props)
+const metricFocus = ref()
+const seniorRef = ref()
+const seniorChart = computed(() => {
+  const chart = view.value
+  if (chart.type !== 'metric-board') return chart
+  // 只在编辑条件样式时写回新结构，打开历史看板或取消编辑不改动原配置
+  const legacy = legacyMetricThreshold(chart)
+  if (!legacy && chart.senior.threshold) return chart
+  const threshold = legacy ?? cloneDeep(BASE_VIEW_CONFIG.senior.threshold)
+  return { ...chart, senior: { ...chart.senior, threshold } }
+})
+useEmitt({
+  name: 'metric-board-focus',
+  callback: target => {
+    if (view.value?.type !== 'metric-board' || target.viewId !== view.value.id) return
+    if (tabActive.value === 'senior' && target.part === 'current') {
+      seniorRef.value?.openThreshold()
+      return
+    }
+    tabActive.value = 'style'
+    metricFocus.value = target
+  }
+})
 
 const normalizeRichTextTitle = () => {
   if (view.value?.type !== 'rich-text') {
@@ -283,7 +318,7 @@ const state = reactive({
   quotaItemCompare: {},
   showEditQuotaCompare: false,
   showValueFormatter: false,
-  valueFormatterItem: {},
+  valueFormatterItem: null as Axis & { index: number; formatterType: string },
   showCustomSort: false,
   showSortPriority: false,
   sortPriority: [],
@@ -304,6 +339,7 @@ provide('filedList', () => filedList.value)
 provide('quota', () => state.quota)
 const quotaFieldsReady = ref(false)
 let fieldsRequestId = 0
+let metricDatasetChange: { chart: ChartObj; datasetId: Field['id']; previous: Field[] } | undefined
 watch(
   [() => view.value['tableId'], () => view.value.id],
   () => {
@@ -337,6 +373,16 @@ const getFields = (id, chartId, type) => {
         state.dimensionData = JSON.parse(JSON.stringify(state.dimension))
         state.quotaData = JSON.parse(JSON.stringify(state.quota))
 
+        if (
+          metricDatasetChange?.chart === view.value &&
+          metricDatasetChange.datasetId === id &&
+          type === 'metric-board'
+        ) {
+          if (remapMetricDates(view.value, metricDatasetChange.previous, state.dimension)) {
+            ElMessage.warning(t('chart.mb.reselectDate'))
+          }
+          metricDatasetChange = undefined
+        }
         quotaFieldsReady.value = true
         fieldLoading.value = false
         emitter.emit('dataset-change')
@@ -417,7 +463,10 @@ const recordSnapshotInfo = type => {
   snapshotStore.recordSnapshotCache(type, view.value.id)
 }
 
-const changeDataset = () => {
+const changeDataset = (datasetId: Field['id']) => {
+  if (view.value.type === 'metric-board') {
+    metricDatasetChange = { chart: view.value, datasetId, previous: state.dimension }
+  }
   dvMainStore.invalidateChartLinkage(view.value.id)
   view.value['calParams'] = []
   recordSnapshotInfo('calcData')
@@ -721,7 +770,12 @@ const axisErrorMessage = computed(() => {
   return error ? `${chartViewInstance.value.axisConfig[error.axis].name}: ${t(error.message)}` : ''
 })
 
+const metricResultDisabled = computed(
+  () => view.value.type === 'metric-board' && !view.value.xAxis?.length
+)
+
 const disableUpdate = computed(() => {
+  if (view.value.type === 'metric-board' && !view.value.yAxis?.length) return true
   let flag = false
   if (view.value.type === 'table-info') {
     return flag
@@ -860,10 +914,12 @@ const onAxisChange = (e, axis: AxisType) => {
 }
 
 const calcData = (view, resetDrill = false, updateQuery = '') => {
-  const refreshTime = Number(view.refreshTime)
-  if (!Number.isInteger(refreshTime) || refreshTime < 1 || refreshTime > 3600) {
-    ElMessage.error(t('chart.only_input_number'))
-    return
+  if (view.refreshViewEnable) {
+    const refreshTime = Number(view.refreshTime)
+    if (!Number.isInteger(refreshTime) || refreshTime < 1 || refreshTime > 3600) {
+      ElMessage.error(t('chart.only_input_number'))
+      return
+    }
   }
   if (resetDrill) {
     useEmitt().emitter.emit('resetDrill-' + view.id, 0)
@@ -919,69 +975,24 @@ const onAreaChange = val => {
 }
 
 const onTypeChange = (render, type) => {
-  if (view.value.type !== type) {
-    chartViewManager.getChartView(view.value.render, view.value.type)?.onTypeLeave?.(view.value)
+  changeEditorChartType(curComponent.value, view.value, type, render, {
+    typeChanged() {
+      emitter.emit('chart-type-change')
+      emitter.emit('chart-type-change-' + view.value.id)
+    },
+    axisRemoved(axisType, axis) {
+      emitter.emit('removeAxis', { axisType, axis, editType: 'remove' })
+    },
+    drillReset() {
+      recordSnapshotInfo('calcData')
+    },
+    fieldsRemoved(count) {
+      ElMessage.warning(t('chart.axis_switch_removed', { count }))
+    }
+  })
+  if (chartViewInstance.value && !['line', 'area', 'bar', 'bar-group'].includes(type)) {
+    document.getElementById('point_' + view.value.id)?.remove()
   }
-  const viewConf = getViewConfig(type)
-  if (viewConf.isPlugin) {
-    view.value.plugin = {
-      isPlugin: true,
-      staticMap: viewConf.staticMap
-    }
-    view.value.isPlugin = true
-  } else {
-    view.value.isPlugin = false
-    delete view.value.plugin
-  }
-  view.value.render = render
-  view.value.type = type
-  emitter.emit('chart-type-change')
-  emitter.emit('chart-type-change-' + view.value.id)
-  // 处理配置项默认值，不同图表的同一配置项默认值不同
-  const chartViewInstance = chartViewManager.getChartView(view.value.render, view.value.type)
-  if (chartViewInstance) {
-    view.value = chartViewInstance.setupDefaultOptions(
-      view.value,
-      'type-change'
-    ) as unknown as ChartObj
-    // 切换类型是显式编辑操作；移除不兼容字段并告知，普通加载只提示不修改
-    let removedCount = 0
-    for (const [key, spec] of Object.entries(chartViewInstance.axisConfig)) {
-      const fields: Axis[] = view.value[key] || []
-      const removed: Axis[] = []
-      const ids = new Set()
-      for (let i = 0; i < fields.length; ) {
-        if (
-          getAxisFieldError(fields[i], spec, view.value) ||
-          (!spec.duplicate && ids.has(fields[i].id))
-        ) {
-          removed.push(...fields.splice(i, 1))
-        } else {
-          ids.add(fields[i].id)
-          i++
-        }
-      }
-      const limit = getAxisLimit(spec, view.value)
-      if (limit && fields.length > limit) removed.push(...fields.splice(limit))
-      removedCount += removed.length
-      if (removed.length)
-        emitter.emit('removeAxis', { axisType: key, axis: removed, editType: 'remove' })
-    }
-    if (!chartViewInstance.axis.includes('drill') && view.value.drillFields?.length) {
-      removedCount += view.value.drillFields.length
-      removeItems('drillFields')
-    }
-    if (removedCount) ElMessage.warning(t('chart.axis_switch_removed', { count: removedCount }))
-    if (!['line', 'area', 'bar', 'bar-group'].includes(view.value.type)) {
-      // 清除图表标注
-      const pointElement = document.getElementById('point_' + view.value.id)
-      if (pointElement) {
-        pointElement.remove()
-        pointElement.parentNode?.removeChild(pointElement)
-      }
-    }
-  }
-  curComponent.value.innerType = type
   calcData(view.value, true)
 }
 
@@ -1579,18 +1590,21 @@ const onPriorityChange = val => {
   state.sortPriority = val
 }
 const valueFormatter = item => {
-  recordSnapshotInfo('render')
-  state.valueFormatterItem = JSON.parse(JSON.stringify(item))
+  const draft = JSON.parse(JSON.stringify(item))
+  if (view.value.type === 'metric-board') {
+    draft.formatterCfg = { ...defaultFormatter, ...draft.formatterCfg }
+  } else recordSnapshotInfo('render')
+  state.valueFormatterItem = draft
   state.showValueFormatter = true
 }
 const closeValueFormatter = () => {
   state.showValueFormatter = false
 }
 const saveValueFormatter = () => {
-  const ele = state.valueFormatterItem.formatterCfg.decimalCount
+  const ele = state.valueFormatterItem.formatterCfg.decimalCount?.toString()
   if (
     ele === undefined ||
-    ele.toString().indexOf('.') > -1 ||
+    ele.includes('.') ||
     parseInt(ele).toString() === 'NaN' ||
     parseInt(ele) < 0 ||
     parseInt(ele) > 10
@@ -1600,8 +1614,14 @@ const saveValueFormatter = () => {
   }
   // 更新指标
   if (state.valueFormatterItem.formatterType === 'quota') {
-    view.value.yAxis[state.valueFormatterItem.index].formatterCfg =
-      state.valueFormatterItem.formatterCfg
+    const field = view.value.yAxis[state.valueFormatterItem.index]
+    field.formatterCfg = state.valueFormatterItem.formatterCfg
+    if (view.value.type === 'metric-board') {
+      const { prefix, note } = state.valueFormatterItem.metricBoard
+      field.metricBoard.prefix = prefix
+      field.metricBoard.note = note?.trim()
+      renderChart(view.value)
+    }
   } else if (state.valueFormatterItem.formatterType === 'quotaExt') {
     view.value.yAxisExt[state.valueFormatterItem.index].formatterCfg =
       state.valueFormatterItem.formatterCfg
@@ -1710,7 +1730,9 @@ const { y, isDragging } = useDraggable(el, {
 const previewHeight = ref(0)
 const calcEle = debounce(() => {
   nextTick(() => {
-    previewHeight.value = (elDrag.value as HTMLDivElement).offsetHeight
+    // 切换到移动端设计后，延迟回调对应的 PC 字段区可能已经卸载
+    if (!elDrag.value) return
+    previewHeight.value = elDrag.value.offsetHeight
     y.value = previewHeight.value / 2 + 200
   })
 }, 500)
@@ -2014,6 +2036,17 @@ const chartStyleScroll = (val: any) => {
             />
           </template>
           <template v-else>
+            <metric-style
+              v-if="view.type === 'metric-board'"
+              :key="view.id"
+              mobile
+              :chart="view"
+              :element="curComponent"
+              :dates="state.dimension"
+              :themes="themes"
+              @render="renderChart(view)"
+              @query="calcData({ ...view, metricTrendOnly: true })"
+            />
             <chart-style
               v-if="chartStyleShow"
               :properties="chartViewInstance.properties"
@@ -2665,7 +2698,40 @@ const chartStyleScroll = (val: any) => {
 
                         <template v-if="view.type !== 'bar-range'">
                           <!--yAxis-->
-                          <el-row v-if="showAxis('yAxis')" class="padding-lr drag-data">
+                          <metric-data
+                            class="padding-lr drag-data"
+                            v-if="view.type === 'metric-board'"
+                            :key="view.id"
+                            :chart="view"
+                            :element="curComponent"
+                            :themes="themes"
+                            :spec="chartViewInstance.axisConfig.yAxis"
+                            :dates="state.dimension"
+                            :dragging="activeDimension.length ? activeDimension : activeQuota"
+                            @change="recordSnapshotInfo('calcData')"
+                            @query="calcData(view)"
+                            @render="renderChart(view)"
+                          >
+                            <template #default="{ field, index, compare, remove }">
+                              <quota-item
+                                :dimension-data="state.dimension"
+                                :quota-data="state.quota"
+                                :chart="view"
+                                :item="field"
+                                :index="index"
+                                type="quota"
+                                :themes="props.themes"
+                                @onQuotaItemChange="item => quotaItemChange(item, 'yAxis')"
+                                @onQuotaItemRemove="item => remove([item])"
+                                @onNameEdit="showRename"
+                                @editItemFilter="showQuotaEditFilter"
+                                @editItemCompare="compare"
+                                @valueFormatter="valueFormatter"
+                                @editSortPriority="editSortPriority"
+                              />
+                            </template>
+                          </metric-data>
+                          <el-row v-else-if="showAxis('yAxis')" class="padding-lr drag-data">
                             <div class="form-draggable-title">
                               <span class="data-area-label">
                                 <span style="margin-right: 4px">
@@ -3403,10 +3469,28 @@ const chartStyleScroll = (val: any) => {
                         <div class="result-style-input">
                           <span v-if="view.type !== 'richTextView'">
                             {{ t('chart.result_count') }}
+                            <el-tooltip
+                              v-if="metricResultDisabled"
+                              :effect="toolTip"
+                              :content="t('chart.mb.resultDimensionHint')"
+                              placement="top"
+                            >
+                              <el-icon
+                                class="hint-icon"
+                                :class="{ 'hint-icon--dark': themes === 'dark' }"
+                                tabindex="0"
+                                :aria-label="t('chart.mb.resultDimensionHint')"
+                              >
+                                <Icon name="icon_info_outlined"
+                                  ><icon_info_outlined class="svg-icon"
+                                /></Icon>
+                              </el-icon>
+                            </el-tooltip>
                           </span>
                           <span style="padding-left: 8px" v-if="view.type !== 'richTextView'">
                             <el-radio-group
                               v-model="view.resultMode"
+                              :disabled="metricResultDisabled"
                               :effect="themes"
                               class="radio-span"
                               size="small"
@@ -3414,14 +3498,20 @@ const chartStyleScroll = (val: any) => {
                             >
                               <el-radio class="margin20-radio" label="all" :effect="themes">
                                 <span
-                                  class="result-count-label"
-                                  :class="{ dark: themes === 'dark' }"
+                                  :class="{
+                                    'result-count-label': !metricResultDisabled,
+                                    dark: themes === 'dark'
+                                  }"
                                 >
                                   {{ t('chart.result_mode_all') }}
                                 </span>
                               </el-radio>
                               <el-radio label="custom" :effect="themes">
                                 <el-input-number
+                                  :key="
+                                    view.type === 'metric-board' &&
+                                    (metricResultDisabled || view.resultMode === 'all')
+                                  "
                                   v-model="view.resultCount"
                                   :min="1"
                                   :max="1000000"
@@ -3429,7 +3519,7 @@ const chartStyleScroll = (val: any) => {
                                   :effect="themes"
                                   :step-strictly="true"
                                   :value-on-clear="1000"
-                                  :disabled="view.resultMode === 'all'"
+                                  :disabled="metricResultDisabled || view.resultMode === 'all'"
                                   class="result-count"
                                   size="small"
                                   @change="recordSnapshotInfo('calcData')"
@@ -3521,6 +3611,27 @@ const chartStyleScroll = (val: any) => {
                           @onChangeQuadrantForm="onChangeQuadrantForm"
                           @onChangeFlowMapLineForm="onChangeFlowMapLineForm"
                           @onChangeFlowMapPointForm="onChangeFlowMapPointForm"
+                        >
+                          <template v-if="view.type === 'metric-board'" #after-position>
+                            <metric-basic
+                              :key="view.id"
+                              :chart="view"
+                              :themes="themes"
+                              @render="renderChart(view)"
+                            />
+                          </template>
+                        </chart-style>
+                        <metric-style
+                          v-if="view.type === 'metric-board'"
+                          :key="view.id"
+                          :focus="metricFocus"
+                          :basic-in-chart="chartStyleShow"
+                          :chart="view"
+                          :element="curComponent"
+                          :dates="state.dimension"
+                          :themes="themes"
+                          @render="renderChart(view)"
+                          @query="calcData({ ...view, metricTrendOnly: true })"
                         />
                       </template>
                     </el-scrollbar>
@@ -3547,7 +3658,8 @@ const chartStyleScroll = (val: any) => {
                       </template>
                       <template v-else>
                         <senior
-                          :chart="view"
+                          ref="seniorRef"
+                          :chart="seniorChart"
                           :quota-data="view.yAxis"
                           :quota-ext-data="view.yAxisExt"
                           :fields-data="allFields"
@@ -3610,12 +3722,12 @@ const chartStyleScroll = (val: any) => {
                   @on-dataset-weight-change="onDatasetWeightChange"
                 />
                 <el-tooltip
+                  v-if="curDatasetWeight >= 7 && !isDataEaseBi"
                   :effect="toolTip"
                   :content="$t('deDataset.edit_dataset')"
                   placement="top"
                 >
                   <el-icon
-                    v-if="curDatasetWeight >= 7 && !isDataEaseBi"
                     class="field-search-icon-btn"
                     :class="{ dark: themes === 'dark' }"
                     style="margin-left: 8px"
@@ -4130,6 +4242,7 @@ const chartStyleScroll = (val: any) => {
       v-model="state.showValueFormatter"
       :title="t('chart.value_formatter') + ' - ' + state.valueFormatterItem.name"
       :visible="state.showValueFormatter"
+      :class="{ 'metric-format-dialog': view.type === 'metric-board' }"
       :close-on-click-modal="false"
       width="420px"
       class="dialog-css"
@@ -4219,6 +4332,14 @@ const chartStyleScroll = (val: any) => {
   </Teleport>
 </template>
 
+<style lang="less">
+.ed-dialog.metric-format-dialog {
+  max-width: calc(100vw - 24px);
+  margin-top: min(8vh, 40px);
+  max-height: calc(100dvh - 64px);
+  overflow: auto;
+}
+</style>
 <style lang="less" scoped>
 @import '@/style/mixin.less';
 

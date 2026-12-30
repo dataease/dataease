@@ -35,6 +35,10 @@
 
 先查看本轮工具返回的结果。仍需提交这项调用时，单独发起一次调用。
 
+## oversizedRead
+
+本次读取结果过大，未返回内容。已有依据足够时继续完成任务。需要补查时缩小读取范围。整表读取超限且已知列名时，用 get_named_table_fields 只查所需字段。仍缺少必要依据时说明具体限制。
+
 ## singleSourceDatabaseVersion
 
 按 databaseVersion 中已确认的数据库服务端版本选择语法和函数。SQL Server 还要核对当前数据库的 databaseCompatibilityLevel。值为 null 表示该项未知。专题标注的资料版本不能代替连接实测版本。普通问题照常回答；版本差异会影响结果时，优先使用兼容写法，只有答案取决于缺失的信息时才询问作者。

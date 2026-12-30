@@ -332,6 +332,16 @@ export class Line extends G2ChartView {
               return labelCfg.position
             }
           },
+          ...(labelAttr.outsideGap > 0 && labelAttr.position === 'top'
+            ? {
+                dy: -Math.min(24, labelAttr.outsideGap),
+                ...(labelAttr.labelShadow &&
+                  labelAttr.labelShadowColor && {
+                    stroke: labelAttr.labelShadowColor,
+                    lineWidth: 4
+                  })
+              }
+            : {}),
           textBaseline: d => {
             if (
               (d.extremum && showExtremumIds.includes(d.quotaList?.[0]?.id)) ||

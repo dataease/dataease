@@ -49,6 +49,7 @@ export const useCache = (type: CacheType = 'localStorage') => {
   })
 
   return {
+    prefix,
     wsCache: wrappedCache
   }
 }

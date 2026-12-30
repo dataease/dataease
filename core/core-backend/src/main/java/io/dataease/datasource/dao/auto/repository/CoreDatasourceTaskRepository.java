@@ -44,4 +44,15 @@ public interface CoreDatasourceTaskRepository extends JpaRepository<CoreDatasour
         });
     }
 
+    /**
+     * 查询调度注册状态为 PENDING 或 FAILED 的任务，避免每轮恢复加载全量任务。
+     */
+    default List<CoreDatasourceTask> findPendingScheduleTasks() {
+        Specification<CoreDatasourceTask> spec = (root, query, cb) -> cb.or(
+                cb.like(root.get("extraData"), "%\"schedule\":\"PENDING\"%"),
+                cb.like(root.get("extraData"), "%\"schedule\":\"FAILED\"%")
+        );
+        return findAll(spec);
+    }
+
 }

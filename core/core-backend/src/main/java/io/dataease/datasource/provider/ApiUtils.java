@@ -248,7 +248,8 @@ public class ApiUtils {
         String response = "";
         HttpClientConfig httpClientConfig = new HttpClientConfig();
         httpClientConfig.setSocketTimeout(socketTimeout * 1000);
-        httpClientConfig.setMaxResponseSizeMb(apiDefinition.getMaxResponseSizeMb());
+        // 旧 API 数据源沿用高级设置的默认值，不随公共 HTTP 响应上限变化。
+        httpClientConfig.setMaxResponseSizeMb(Objects.requireNonNullElse(apiDefinition.getMaxResponseSizeMb(), 16));
         httpClientConfig.setResponseTimeout(RemoteTransfer.timeoutMillis(apiDefinition.getTransferTimeoutSeconds()));
         ApiDefinitionRequest apiDefinitionRequest = apiDefinition.getRequest();
         for (Map header : apiDefinitionRequest.getHeaders()) {

@@ -11,6 +11,7 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.data.domain.Page;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -19,7 +20,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 @Tag(name = "可视化管理:分享:TICKET")
 public interface ShareTicketApi {
 
-    @PostMapping("/saveTicket")
+    @PostMapping(value = "/saveTicket", produces = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "保存Ticket")
     String saveTicket(@RequestBody TicketCreator creator);
 

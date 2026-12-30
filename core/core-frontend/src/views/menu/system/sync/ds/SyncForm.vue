@@ -85,9 +85,9 @@ const getDsDirList = async () => {
 }
 watch(syncTargetToDatasourceFormVisible, visible => {
   if (visible) {
-    request.value = undefined
     getDsDirList()
   } else {
+    request.value = undefined
     directoryRequest++
   }
 })
@@ -204,7 +204,7 @@ defineExpose({
     </template>
     <template #footer>
       <span class="dialog-footer">
-        <el-button @click="closeDialog">{{ t('common.cancel') }}</el-button>
+        <el-button secondary @click="closeDialog">{{ t('common.cancel') }}</el-button>
         <el-button
           type="primary"
           :disabled="loadingDirectories || !state.tData.length || !request"

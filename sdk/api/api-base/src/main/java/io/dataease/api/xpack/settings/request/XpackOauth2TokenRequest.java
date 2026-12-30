@@ -13,4 +13,6 @@ public class XpackOauth2TokenRequest implements Serializable {
     private String code;
 
     private String state;
+
+    private String encryptedNonce;
 }

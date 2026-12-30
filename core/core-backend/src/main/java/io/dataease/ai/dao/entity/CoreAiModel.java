@@ -11,6 +11,11 @@ import org.hibernate.annotations.Comment;
 @Table(name = "core_ai_model", uniqueConstraints = @UniqueConstraint(name = "uk_ai_model_name", columnNames = "name_key"))
 @Comment("AI 服务配置")
 public class CoreAiModel extends AiConfigEntity {
+    // Legacy deleted:<id> rows have placeholder names and identifiers.
+    public static String retiredNameKey(Long id) {
+        return "retired:" + id;
+    }
+
     @Id
     @Column(name = "id", nullable = false)
     @Comment("id")

@@ -109,6 +109,7 @@ declare interface BaseFormatter {
    * 单位换算
    */
   unitLanguage: 'ch' | 'en'
+  explicitUnitLanguage?: boolean
   unit: number
   /**
    * 单位后缀
@@ -166,6 +167,7 @@ declare interface SeriesFormatter extends Axis {
 }
 
 declare interface Axis extends ChartViewField {
+  metricBoard?: import('@/custom-component/metric-board/model').Metric
   /**
    * 格式化设置
    */

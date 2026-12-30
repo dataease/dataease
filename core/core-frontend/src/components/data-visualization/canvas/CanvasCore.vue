@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hasExactGrid, type GridRect } from '@/utils/dashboardGridPosition'
 import { provideQueryScope, useLatestQuery } from '@/hooks/web/useQueryScope'
 
 provideQueryScope(true)
@@ -1244,6 +1245,14 @@ const canvasInit = () => {
 
   reCalcCellWidth()
   resetPositionBox()
+  const keepPositions =
+    isDashboard() &&
+    hasExactGrid(
+      dvMainStore.canvasStyleData,
+      canvasId.value,
+      componentData.value as GridRect[],
+      snapshotStore.snapshotData[snapshotStore.snapshotIndex]
+    )
   // 根据高度排序
   if (isDashboard()) {
     componentPreSort(componentData.value)
@@ -1258,7 +1267,7 @@ const canvasInit = () => {
     } else {
       let item = componentData.value[i]
       // 移动 Tab 加载/同步只重建占位，不压缩用户布局；拖拽添加仍沿用原逻辑
-      addItem(item, i, mobileInPc.value && isTabCanvas(canvasId.value))
+      addItem(item, i, keepPositions || (mobileInPc.value && isTabCanvas(canvasId.value)))
       i++
     }
   }, 1)
@@ -1690,6 +1699,20 @@ onMounted(() => {
   subscribe('addDashboardItem', addItemBox)
   subscribe('snapshotChange', canvasInit)
   subscribe('doCanvasInit', canvasInit)
+  subscribe('restoreDashboardGrid', () => {
+    // The dashboard assistant already validated these positions. Refresh drag hit testing
+    // against the new native objects without invoking the drag-and-drop compaction pass.
+    positionBox.value = []
+    coordinates.value = []
+    resetPositionBox()
+    fillPositionBox(maxYCount())
+    const items = componentData.value as Array<GridRect & { _dragId?: number }>
+    items.forEach((item, index) => {
+      item._dragId = index
+      addItemToPositionBox(item)
+      changeItemCoordinate(item)
+    })
+  })
 })
 
 onBeforeUnmount(() => {

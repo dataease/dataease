@@ -11,11 +11,13 @@ import io.dataease.ai.security.identity.AiDeploymentMode;
 import io.dataease.ai.support.AiErrors;
 
 import io.dataease.api.ai.audit.AiAuditApi.TaskDiagnostics;
+import io.dataease.api.ai.conversation.AiVisualizationDtos;
 import io.dataease.api.ai.runtime.*;
 import io.dataease.permission.util.V3UserUtil;
 import org.springframework.ai.chat.model.*;
 import org.springframework.ai.chat.prompt.*;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.context.request.*;
@@ -45,6 +47,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         volatile AiAdmission.Ticket ticket;
         volatile io.dataease.ai.engine.task.AiTaskManage.SdkSlot backgroundSlot;
         boolean externalTask;
+        String datasetRef;
         AiAuditManage.Session capture;
         boolean closed;
         synchronized void fail(RuntimeException failure) {
@@ -85,6 +88,11 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
     private final ObjectMapper json;
     private final AiAccess access;
     private final AiAuditManage audit;
+    private final AiReviewImages reviewImages = new AiReviewImages();
+
+    @Scheduled(fixedDelay = 15000)
+    void expireReviewImages() { reviewImages.cleanUp(); }
+
     public AiRuntimeManage(ObjectProvider<AiFeature> features, AiConfigurationManage configuration,
                            CoreAiOrgPolicyRepository policies, AiSecrets secrets, AiTransport transport, ObjectMapper json, AiAccess access) {
         this(features, configuration, policies, secrets, transport, json, access, null);
@@ -100,8 +108,10 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         return foreground(feature, scope, false);
     }
     /** Delivery and history validation are part of the same audited synchronous turn. */
-    public <T> T conversation(String feature, AiDataScope scope, java.util.function.Function<AiExecutionContext, T> turn) {
+    public <T> T conversation(String feature, AiDataScope scope, String datasetRef,
+                              java.util.function.Function<AiExecutionContext, T> turn) {
         var context = foreground(feature, scope, true);
+        context.snapshot().lifecycle.datasetRef = datasetRef;
         try {
             return turn.apply(context);
         } catch (RuntimeException failure) {
@@ -151,10 +161,10 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
     }
     @Override public ChatModel current(AiExecutionContext value) {
         if (!(value instanceof Context context)) throw AiErrors.error("forbidden");
-        return current(context, null);
+        return current(context, null, null);
     }
     /** All validated prompts emitted by a durable business attempt share its selected model, limits and retry budget. */
-    public record BusinessCalls(ModelSnapshot model, java.util.function.Function<Prompt, ChatResponse> send) { }
+    public record BusinessCalls(ModelSnapshot model, java.util.function.BiFunction<Prompt, java.util.function.Consumer<String>, ChatResponse> send) { }
     public BusinessCalls businessCalls(String feature, AiDataScope scope,
             AiAuditManage.TaskAttempt attempt, io.dataease.api.ai.config.AiConfigDtos.Recovery policy, int maxRequests) {
         var c = (Context) task(feature, attempt.taskId(), scope, attempt.deadline());
@@ -162,14 +172,15 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         recovery.freeze(policy);
         var snapshot = new ExecutionSnapshot(settings(c), c.snapshot().model(), null, recovery);
         var model = snapshot.model();
-        return new BusinessCalls(new ModelSnapshot(model.getId(), model.getConfigRevision(), model.getCredentialRevision(), model.getModelIdentifier()), prompt -> {
+        return new BusinessCalls(new ModelSnapshot(model.getId(), model.getConfigRevision(), model.getCredentialRevision(), model.getModelIdentifier()), (prompt, delta) -> {
             var bound = new AiDataScope(scope.reference(), scope.permissionVersion(), AiPromptFingerprint.of(prompt), false, null);
             var context = new Context(c.executionId(), c.feature(), c.actorId(), c.organizationId(), true, c.deadline(),
                     c.request(), c.proxyBinding(), c.taskId(), c.taskVersion(), bound, c.deployment(), c.usageRevision(), snapshot);
-            return current(context, attempt).call(prompt);
+            return current(context, attempt, delta).call(prompt);
         });
     }
-    private ChatModel current(Context context, AiAuditManage.TaskAttempt attempt) {
+    private ChatModel current(Context context, AiAuditManage.TaskAttempt attempt,
+                              java.util.function.Consumer<String> delta) {
         caller(context);
         return new ChatModel() {
             @Override public ChatResponse call(Prompt prompt) {
@@ -201,6 +212,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                         life.backgroundSlot = configuration.admitSdk(context);
                     if (audit != null && attempt == null && life.capture == null) {
                         life.capture = auditSession(context, snapshot, s.getRevision(), recovery, s.getAuditRetentionDays());
+                        if (life.datasetRef != null) life.capture.bindConversation(context.scope().reference(), life.datasetRef);
                         if (ticket != null) life.capture.acceptForeground(ticket);
                     }
                     capture = life.capture;
@@ -221,7 +233,9 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
                     AiAuditManage.ModelCapture modelCapture = capture == null ? null : capture::beginModel;
                     if (audit != null && attempt != null) modelCapture = attempt.model(audit, context, snapshot, s.getRevision(),
                             feature(context.feature()).auditReference(context), s.getAuditRetentionDays(), recovery);
-                    ChatResponse response = transport.callModel(connection, s, finalPrompt, deadline, recheck, modelCapture, recovery);
+                    ChatResponse response = delta == null
+                            ? transport.callModel(connection, s, finalPrompt, deadline, recheck, modelCapture, recovery)
+                            : transport.streamBusiness(connection, s, finalPrompt, deadline, recheck, modelCapture, recovery, delta);
                     caller(context); recheck.run();
                     if (!context.background() && feature(context.feature()) instanceof AiToolConversationFeature
                             && response.getResult().getOutput().getText().contains(connection.key()))
@@ -243,6 +257,22 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         if (audit != null) audit.recordRequest(executionId, null, null);
     }
 
+    public AiErrors.Refusal reject(AiAccess.Identity owner, String feature, String stage, String reason) {
+        var refusal = reject(owner, feature, stage, reason, null, null);
+        return refusal != null ? refusal : new AiErrors.Refusal(reason, null);
+    }
+
+    public AiErrors.Refusal reject(AiAccess.Identity owner, String feature, String stage, String reason,
+                                   String submission, String receiptKey) {
+        return audit == null ? new AiErrors.Refusal(reason, null)
+                : audit.recordRejection(owner, feature, stage, reason, submission, receiptKey);
+    }
+
+    public void checkSubmissionRefusal(String receiptKey) {
+        var refusal = audit == null ? null : audit.submissionRefusal(receiptKey);
+        if (refusal != null) throw refusal.replay();
+    }
+
     public boolean wasConversationInvalidated(String sessionId, String executionId) {
         return audit != null && audit.wasConversationInvalidated(sessionId, executionId);
     }
@@ -260,6 +290,53 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
     }
     /** Created only in the authenticated request; the worker receives no Servlet state or request-bound model. */
     public record ModelSnapshot(Long id, Long revision, Long credentialRevision, String identifier) { }
+
+    private enum ReviewMode { DISABLED, MASKED, ORIGINAL }
+
+    private ReviewMode reviewMode(Context ctx, ModelSnapshot expected) {
+        if (ctx.background() || !"development-assistant".equals(ctx.feature())) return ReviewMode.DISABLED;
+        var live = configuration.setting();
+        var policy = enabledPolicy(ctx.organizationId(), live);
+        // Organization (including proxy) consent is independent of the administrator's system setting.
+        boolean original;
+        if (ctx.organizationId() != null) {
+            if (policy == null || !Boolean.TRUE.equals(policy.getAllowReviewImages())) return ReviewMode.DISABLED;
+            original = Boolean.TRUE.equals(policy.getAllowOriginalReviewImages());
+        } else {
+            if (!Boolean.TRUE.equals(live.getAllowReviewImages())) return ReviewMode.DISABLED;
+            original = Boolean.TRUE.equals(live.getAllowOriginalReviewImages());
+        }
+        var model = resolveModel(live, policy);
+        if (!expected.equals(new ModelSnapshot(model.getId(), model.getConfigRevision(),
+                model.getCredentialRevision(), model.getModelIdentifier()))) return ReviewMode.DISABLED;
+        return original ? ReviewMode.ORIGINAL : ReviewMode.MASKED;
+    }
+
+    private AiReviewImages.Scope reviewScope(Context ctx, ModelSnapshot model, String resource,
+                                             AiVisualizationDtos.Open open, ReviewMode mode) {
+        return new AiReviewImages.Scope(ctx.actorId(), ctx.organizationId(), ctx.proxyOrganizationId(),
+                ctx.deployment().revision(), model, resource, open.canvasType(), open.draftRevision(), mode == ReviewMode.ORIGINAL);
+    }
+
+    /** The caller has verified a completed creation receipt. No screenshot is requested until the probe succeeds. */
+    public AiVisualizationDtos.ReviewAccess prepareReview(String session, String version, String execution,
+            ModelSnapshot expected, String resource, AiVisualizationDtos.Open open, AiVisualizationDtos.ReviewThumbnail thumbnail) {
+        var probe = new AiReviewImages.Probe();
+        var prompt = probe.prompt();
+        var scope = new AiDataScope(session, version, AiPromptFingerprint.of(prompt), false, null);
+        try (Context ctx = foreground("development-assistant", scope, true)) {
+            var mode = reviewMode(ctx, expected);
+            if (mode == ReviewMode.DISABLED) return AiVisualizationDtos.ReviewAccess.textOnly();
+            var owner = reviewScope(ctx, expected, resource, open, mode);
+            if (thumbnail != null) return reviewImages.stage(owner, execution, thumbnail);
+            return reviewImages.negotiate(owner, execution, () -> {
+                var attempt = stream(ctx, prompt, 1);
+                attempt.recovery().usage().stage("vision");
+                return attempt;
+            }, probe, json);
+        }
+    }
+
     public interface StreamHandle extends AutoCloseable {
         AiAdmission.Ticket admitForeground();
         ModelSnapshot model();
@@ -319,7 +396,9 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         private final CoreAiSetting settings;
         private Runnable verify;
         private final Runnable delivery;
-        private final AiTransport.Stream stream;
+        private AiTransport.Stream stream;
+        private boolean exploring, planRetried, dataReviewed, delegated, closed;
+        private int drawingAttempts;
         private final ModelSnapshot model;
         private final AiRecovery recovery;
         private Streaming(Context context, Prompt prompt, AiConfigurationManage.Connection connection, CoreAiSetting settings, Runnable verify, Runnable delivery, ModelSnapshot model, Integer maxRequests) {
@@ -336,14 +415,151 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         public AiAdmission.Ticket admitForeground() { return admit(context); }
         public void verifyDelivery() { delivery.run(); }
         public synchronized void start(Runnable progress, java.util.function.Consumer<String> delta, Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            start(null, context.deadline(), progress, delta, completed, failed);
+        }
+        public int inputLimit() { return settings.getMaxInputChars(); }
+
+        /** One optional preflight, sharing this execution's authorization, model, deadline and usage. */
+        public synchronized void explore(Prompt input, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
+                                         Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            if (connection == null || exploring || !"development-assistant".equals(context.feature()))
+                throw AiErrors.error("cancelled");
+            exploring = true;
+            startDelegate(input, deadline, progress, delta, completed, failed);
+        }
+
+        /** Re-authorize the enriched content request under the same admission ticket. */
+        public synchronized void resumePlan(Prompt input, Runnable progress, java.util.function.Consumer<String> delta,
+                                            Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            if (!exploring || connection == null || closed) throw AiErrors.error("cancelled");
+            connection = null;
+            prompt = null;
+            verify = null;
+            startDelegate(input, context.deadline(), progress, delta, completed, failed);
+        }
+
+        /** One smaller, independently buffered plan before any review or illustration.
+         * Reuse the accepted ticket, authorization, model, request counter and deadline. */
+        public synchronized void retryPlan(Prompt input, Runnable progress, java.util.function.Consumer<String> delta,
+                                           Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            if (!exploring || connection != null || closed || planRetried || dataReviewed || delegated || drawingAttempts != 0)
+                throw AiErrors.error("cancelled");
+            planRetried = true;
+            startDelegate(input, context.deadline(), progress, delta, completed, failed);
+        }
+
+        // Limit only the relevant JSON contract. A short art brief should never
+        // consume the space reserved for an entire page of native components.
+        private static final int BRIEF_CHARS = 4096;
+        private static final int DRAWING_CHARS = 24576;
+
+        public synchronized void startPlan(AiVisualizationDtos.Open open, Runnable progress,
+                                           java.util.function.Consumer<String> delta, Runnable completed,
+                                           java.util.function.Consumer<Throwable> failed) {
+            int limit = AiTransport.PlanBuffer.DEFAULT_LIMIT;
+            if (open != null && "illustrate".equals(open.action())) {
+                boolean patch = open.illustration() != null && open.illustration().region() != null;
+                limit = patch ? DRAWING_CHARS : BRIEF_CHARS;
+            }
+            start(null, context.deadline(), progress, delta, completed, failed, limit);
+        }
+
+        public synchronized void startReview(String resource, AiVisualizationDtos.Open open, Runnable progress,
+                                             java.util.function.Consumer<String> delta, Runnable completed,
+                                             java.util.function.Consumer<Throwable> failed) {
+            var mode = reviewMode(context, model);
+            if (!"check".equals(open.action()) || mode == ReviewMode.DISABLED) throw AiErrors.error("scope_changed");
+            var scope = reviewScope(context, model, resource, open, mode);
+            var render = open.checkLayout().render();
+            String before = render.designer() == null ? null : render.designer().beforeId();
+            var image = before == null ? reviewImages.take(scope, render.previewId())
+                    : reviewImages.compare(scope, before, render.previewId());
+            // Both capture modes use the same execution and idle limits as text.
+            start(image, context.deadline(), progress, delta, completed, failure -> {
+                // An oversized answer does not invalidate a verified model's vision capability.
+                // The designer may request one smaller revision using fresh, authorized frames.
+                String code = AiErrors.taskCode(failure);
+                boolean retryDesign = render.designer() != null && ("response_limit".equals(code) || "output_limit".equals(code));
+                if (!"cancelled".equals(code) && !retryDesign) reviewImages.coolDown(model);
+                failed.accept(failure);
+            });
+        }
+        synchronized void start(AiReviewImages.Image image, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
+                                Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            start(image, deadline, progress, delta, completed, failed, 0);
+        }
+
+        private void start(AiReviewImages.Image image, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
+                           Runnable completed, java.util.function.Consumer<Throwable> failed, int planLimit) {
             if (connection == null) throw AiErrors.error("cancelled");
             try {
                 var text = new ConversationText(connection.key(), delta);
-                stream.start(connection, settings, prompt, context.deadline(), verify, progress,
-                        context.background() ? delta : text::append, () -> { text.finish(); completed.run(); }, failed, recovery);
+                var accepted = verify;
+                Runnable guard = image == null ? accepted : () -> {
+                    accepted.run();
+                    var mode = reviewMode(context, model);
+                    if (mode == ReviewMode.DISABLED || image.original() && mode != ReviewMode.ORIGINAL)
+                        throw AiErrors.error("scope_changed");
+                };
+                stream.start(connection, settings, prompt, deadline, guard, progress,
+                        context.background() ? delta : text::append, () -> { text.finish(); completed.run(); }, failed, recovery, image, planLimit);
             } finally { connection = null; prompt = null; verify = null; }
         }
+        /** A bounded read-only review may precede the existing layout stage of a multi-source draft. */
+        public synchronized void reviewData(Prompt input, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
+                                            Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            if (dataReviewed || delegated || !"development-assistant".equals(context.feature())) throw AiErrors.error("cancelled");
+            dataReviewed = true;
+            startDelegate(input, deadline, progress, delta, completed, failed);
+        }
+
+        /** Run one server-authored follow-up under the accepted model, identity, audit and request budget. */
+        public synchronized void delegate(Prompt input, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
+                                          Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            if (delegated) throw AiErrors.error("cancelled");
+            delegated = true;
+            startDelegate(input, deadline, progress, delta, completed, failed);
+        }
+
+        /** At most two artwork placements. Each gets a draft, a format retry, optional layer assignment and two reviews.
+         * The existing total request, deadline, authorisation and cancellation limits still apply. */
+        public synchronized void illustrate(Prompt input, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
+                                            Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            // A standalone picture has one slot; a page can have a header and a backdrop.
+            if (drawingAttempts >= (delegated ? 10 : 5) || !"development-assistant".equals(context.feature()))
+                throw AiErrors.error("cancelled");
+            drawingAttempts++;
+            startDelegate(input, deadline, progress, delta, completed, failed, DRAWING_CHARS);
+        }
+
+        private void startDelegate(Prompt input, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
+                                   Runnable completed, java.util.function.Consumer<Throwable> failed) {
+            startDelegate(input, deadline, progress, delta, completed, failed, AiTransport.PlanBuffer.DEFAULT_LIMIT);
+        }
+
+        private void startDelegate(Prompt input, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
+                                   Runnable completed, java.util.function.Consumer<Throwable> failed, int planLimit) {
+            if (closed || context.background() || context.snapshot() == null) throw AiErrors.error("cancelled");
+            progress.run();
+            recovery.usage().requireRemaining();
+            var accepted = resolve(context, settings);
+            Prompt child = AiPromptPolicy.constrain(input, accepted.getModelIdentifier(), settings.getMaxOutputTokens(),
+                    settings.getMaxInputChars(), json, accepted.getOutputTokenParameter());
+            var original = context.scope();
+            var scope = new AiDataScope(original.reference(), original.permissionVersion(), AiPromptFingerprint.of(child), false, null);
+            // The shared admission ticket tracks the whole turn. Keep the shorter stage deadline for transport.
+            long stageDeadline = Math.min(context.deadline(), deadline);
+            Context childContext = new Context(context.executionId(), context.feature(), context.actorId(), context.organizationId(), false,
+                    stageDeadline, null, context.proxyBinding(), null, null, scope,
+                    context.deployment(), context.usageRevision(), context.snapshot());
+            Runnable recheck = () -> { resolve(childContext, settings); inspect(childContext, child); };
+            var childConnection = new AiConfigurationManage.Connection(accepted.getId(), accepted.getConfigRevision(), accepted.getProvider(),
+                    accepted.getBaseUrl(), secrets.decrypt(accepted.getKeyEnvelope(), accepted.getId()), accepted.getModelIdentifier());
+            stream = transport.stream(true);
+            stream.start(childConnection, settings, child, stageDeadline, recheck, progress, delta, completed, failed, recovery, null, planLimit);
+        }
         @Override public synchronized void close() {
+            closed = true;
             stream.close();
             // A background attempt owns its audit outcome, even when transport closes before commit.
             if (!context.background()) { context.close(); finishAudit("CANCELLED"); }

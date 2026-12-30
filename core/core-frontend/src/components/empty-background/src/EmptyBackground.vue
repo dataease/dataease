@@ -1,17 +1,14 @@
 <script lang="ts" setup>
 import { PropType } from 'vue'
-import nothingInput from '@/assets/img/nothing-input.png'
-import nothingSelect from '@/assets/img/nothing-select.png'
-import nothingTable from '@/assets/img/nothing-table.png'
-import none from '@/assets/img/none.png'
-import error from '@/assets/img/error.png'
-import nothingTree from '@/assets/img/nothing-tree.png'
-import nothingNone from '@/assets/img/nothing-none.png'
+import { emptyStateIcons, EmptyStateIconName } from '@/utils/emptyStateIcons'
+
+type LegacyImgType = 'input' | 'select' | 'table' | 'none' | 'noneWhite' | 'tree' | 'error'
+
+type EmptyImgType = LegacyImgType | EmptyStateIconName
+
 defineProps({
   imgType: {
-    type: String as PropType<
-      'input' | 'select' | 'table' | 'none' | 'noneWhite' | 'tree' | 'error'
-    >,
+    type: String as PropType<EmptyImgType>,
     default: 'table'
   },
   imageSize: {
@@ -23,14 +20,19 @@ defineProps({
     default: ''
   }
 })
-const getAssetsFile = {
-  input: nothingInput,
-  select: nothingSelect,
-  table: nothingTable,
-  noneWhite: nothingNone,
-  tree: nothingTree,
-  error,
-  none
+
+const legacyImgTypeMap: Partial<Record<LegacyImgType, EmptyStateIconName>> = {
+  input: 'no-results',
+  select: 'select-left-resource',
+  table: 'no-data',
+  none: 'no-data',
+  noneWhite: 'no-data',
+  tree: 'no-results'
+}
+
+const getAssetsFile = (type: EmptyImgType) => {
+  const iconName = legacyImgTypeMap[type as LegacyImgType] ?? (type as EmptyStateIconName)
+  return emptyStateIcons[iconName] ?? emptyStateIcons['no-data']
 }
 </script>
 
@@ -39,7 +41,7 @@ const getAssetsFile = {
     class="empty-info"
     :imageSize="imageSize"
     :description="description"
-    :image="getAssetsFile[imgType]"
+    :image="getAssetsFile(imgType)"
   >
     <slot></slot>
   </el-empty>

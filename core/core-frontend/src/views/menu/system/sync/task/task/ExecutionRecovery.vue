@@ -182,7 +182,7 @@ onBeforeUnmount(() => generation++)
         <el-alert v-if="error" :title="error" type="error" :closable="false" />
       </div>
       <template #footer>
-        <el-button :disabled="busy" @click="visible = false">{{ t('common.cancel') }}</el-button>
+        <el-button secondary :disabled="busy" @click="visible = false">{{ t('common.cancel') }}</el-button>
         <el-button
           type="primary"
           :disabled="busy || !result || !note.trim() || !confirmed"

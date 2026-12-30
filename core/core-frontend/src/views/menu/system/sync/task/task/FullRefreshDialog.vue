@@ -248,7 +248,7 @@ defineExpose({ open })
     </div>
     <p v-if="recoveryInitialization">{{ t('sync_maintenance.recovery_job_check') }}</p>
     <template #footer>
-      <el-button @click="close">{{ t('common.cancel') }}</el-button>
+      <el-button secondary @click="close">{{ t('common.cancel') }}</el-button>
       <el-button
         v-if="!data?.executionRecovery"
         type="primary"

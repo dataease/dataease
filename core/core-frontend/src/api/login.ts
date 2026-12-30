@@ -1,3 +1,4 @@
+import type { RefreshAttempt } from '@/config/axios/refreshCoordinator'
 import request from '@/config/axios'
 import { beginPlatformLogin, clearPlatformLogin, platformLoginHeaders } from '@/utils/platformLogin'
 
@@ -7,7 +8,19 @@ export const queryDekey = () => request.get({ url: 'dekey' })
 
 export const modelApi = () => request.get({ url: 'model' })
 
-export const platformLoginApi = (origin: number, token = '') => {
+export interface Oauth2Exchange {
+  token: string
+  nonce: string
+}
+
+export const platformLoginApi = (origin: number, token = '', exchange?: Oauth2Exchange) => {
+  if (origin === 9) {
+    if (!exchange) return Promise.reject(new Error('Missing OAuth2 exchange'))
+    return request.post({
+      url: '/login/platformLogin/9',
+      headers: { 'X-DE-TOKEN': exchange.token, 'X-DE-Platform-Nonce': exchange.nonce }
+    })
+  }
   const headers = platformLoginHeaders(token, origin)
   return request.post({ url: '/login/platformLogin/' + origin, headers }).finally(() => {
     clearPlatformLogin(headers)
@@ -24,11 +37,11 @@ const platformPaths: Record<number, string> = {
 
 export const platformTokenApi = (
   origin: number,
-  data: { code: string; state: string },
+  data: { code: string; state: string; encryptedNonce?: string },
   headers: Record<string, string> = beginPlatformLogin(origin)
 ) => {
   return request.post({ url: `/${platformPaths[origin]}/token`, data, headers }).catch(error => {
-    clearPlatformLogin(headers)
+    if (origin !== 9) clearPlatformLogin(headers)
     throw error
   })
 }
@@ -43,7 +56,8 @@ export const samlLoginApi = () => {
 
 export const logoutApi = () => request.get({ url: '/logout' })
 
-export const refreshApi = (time?: any) => request.get({ url: '/login/refresh', params: { time } })
+export const refreshApi = (time?: number, refreshAttempt?: RefreshAttempt) =>
+  request.get({ url: '/login/refresh', params: { time }, refreshAttempt })
 
 export const uiLoadApi = () => request.get({ url: '/sysParameter/ui' })
 

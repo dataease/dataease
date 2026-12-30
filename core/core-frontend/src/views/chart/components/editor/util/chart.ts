@@ -846,6 +846,45 @@ export const DEFAULT_YAXIS_STYLE: ChartAxisStyle = {
     thousandSeparator: true
   }
 }
+
+/**
+ * 旧箱线图的平均值开关独立于标签总开关，迁移时不能额外显示中位数
+ */
+export function initBoxPlotLabels(
+  attr: ChartAttr,
+  yAxis?: DeepPartial<ChartAxisStyle>,
+  typeChange = false
+) {
+  // 公共默认值保留显式 null，旧箱线图的空配置在此按未配置处理
+  attr.label ??= deepCopy(DEFAULT_LABEL)
+  attr.basicStyle ??= deepCopy(DEFAULT_BASIC_STYLE)
+  const { label, basicStyle } = attr
+  if (label.boxPlotShowMedian == null) {
+    // 旧图的通用标签开关和位置可能来自其他图表，仅主动切换类型时沿用已开启的标签
+    const showMedian = typeChange && label.show
+    label.show = showMedian || !!basicStyle.showMean
+    label.boxPlotShowMedian = showMedian || !label.show
+    label.position = 'top'
+  }
+  const mean = label.boxPlotMean
+  label.boxPlotMean = {
+    ...mean,
+    position: mean?.position ?? 'top',
+    fontSize: mean?.fontSize ?? DEFAULT_LABEL.fontSize,
+    color:
+      mean?.color ??
+      basicStyle.themeContrastColor ??
+      yAxis?.axisLabel?.color ??
+      DEFAULT_YAXIS_STYLE.axisLabel.color,
+    fullDisplay: mean?.fullDisplay ?? false,
+    labelFormatter: {
+      ...DEFAULT_YAXIS_STYLE.axisLabelFormatter,
+      ...yAxis?.axisLabelFormatter,
+      ...mean?.labelFormatter
+    }
+  }
+}
+
 export const DEFAULT_YAXIS_EXT_STYLE: ChartAxisStyle = {
   show: true,
   position: 'right',
@@ -1372,6 +1411,12 @@ export const DEFAULT_MAP = {
   lineAnimateTrailLength: 0.1
 }
 
+/**
+ * 仅过滤新建和切换候选，保留已保存视图的类型解析
+ */
+export const selectableCharts = <T extends { value: string; hidden?: unknown }>(items: T[]) =>
+  items.filter(item => item.value !== 'metric-board' || item.hidden !== true)
+
 export const CHART_TYPE_CONFIGS = [
   {
     category: 'quota',
@@ -1398,6 +1443,14 @@ export const CHART_TYPE_CONFIGS = [
         value: 'indicator',
         title: t('chart.chart_indicator'),
         icon: 'indicator'
+      },
+      {
+        render: 'custom',
+        category: 'quota',
+        value: 'metric-board',
+        title: t('chart.metric_board'),
+        icon: 'metric-board',
+        hidden: false
       }
     ]
   },

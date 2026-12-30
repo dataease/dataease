@@ -1,5 +1,10 @@
 export const DataEaseToolbarUIEnUS = {
   'dataease-spreadsheet': {
+    replaceBlocked: {
+      detail: '{0}. Matches include read-only cells in detail tables.',
+      pivot: '{0}. Matches include read-only cells in pivot tables.',
+      both: '{0}. Matches include read-only cells in detail and pivot tables.'
+    },
     menu: {
       add: 'Add',
       insert: 'Insert',

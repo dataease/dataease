@@ -22,7 +22,7 @@ public final class JdbcDriverPolicy {
             Map.entry("starrocks", "org.mariadb.jdbc.Driver"),
             Map.entry("doris", "org.mariadb.jdbc.Driver"),
             Map.entry("tidb", "org.mariadb.jdbc.Driver"),
-            Map.entry("impala", "com.cloudera.impala.jdbc.Driver"),
+            Map.entry("impala", "org.apache.hive.jdbc.HiveDriver"),
             Map.entry("sqlserver", "com.microsoft.sqlserver.jdbc.SQLServerDriver"),
             Map.entry("oracle", "oracle.jdbc.driver.OracleDriver"),
             Map.entry("db2", "com.ibm.db2.jcc.DB2Driver"),
@@ -57,6 +57,11 @@ public final class JdbcDriverPolicy {
         }
         if (StringUtils.equalsIgnoreCase(trustedDriver, requestedDriver)) {
             return trustedDriver;
+        }
+        // 存量 Impala 数据源允许继续使用用户提供的 Cloudera Impala JDBC 驱动。
+        if (StringUtils.equalsIgnoreCase(type, "impala")
+                && StringUtils.equalsIgnoreCase(requestedDriver, "com.cloudera.impala.jdbc.Driver")) {
+            return requestedDriver;
         }
         DEException.throwException("Illegal driver class: " + requestedDriver);
         return trustedDriver;

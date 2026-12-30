@@ -7,6 +7,7 @@ import { useCache } from '@/hooks/web/useCache'
 import { useEmbedded } from '@/store/modules/embedded'
 import { setTitle } from '@/utils/utils'
 import { mixColor } from '@/utils/color'
+import { setEmptyStateThemeColor } from '@/utils/emptyStateIcons'
 
 const basePath = import.meta.env.VITE_API_BASEPATH
 const baseUrl = basePath + '/appearance/image/'
@@ -19,8 +20,6 @@ interface AppearanceState {
   mobileLogin?: string
   mobileLoginBg?: string
   help?: string
-  showAi?: string
-  showCopilot?: string
   showDoc?: string
   showAbout?: string
   bg?: string
@@ -49,8 +48,6 @@ export const useAppearanceStore = defineStore('appearanceStore', {
       mobileLoginBg: '',
       help: '',
       showDoc: '0',
-      showAi: '0',
-      showCopilot: '0',
       showAbout: '0',
       bg: '',
       login: '',
@@ -142,12 +139,6 @@ export const useAppearanceStore = defineStore('appearanceStore', {
     },
     getCommunity(): boolean {
       return this.community
-    },
-    getShowAi(): boolean {
-      return isBtnShow(this.showAi)
-    },
-    getShowCopilot(): boolean {
-      return isBtnShow(this.showCopilot)
     },
     getShowDoc(): boolean {
       return isBtnShow(this.showDoc)
@@ -255,6 +246,7 @@ export const useAppearanceStore = defineStore('appearanceStore', {
       this.loaded = true
       const resData = res.data
       if (!resData?.length) {
+        setEmptyStateThemeColor()
         if (!isDataEaseBi) {
           document.title = 'DataEase'
           setLinkIcon()
@@ -275,6 +267,7 @@ export const useAppearanceStore = defineStore('appearanceStore', {
         this.showDemoTips = data.showDemoTips
         this.demoTipsContent = data.demoTipsContent
         this.loaded = true
+        setEmptyStateThemeColor()
         setLinkIcon()
         return
       }
@@ -282,8 +275,6 @@ export const useAppearanceStore = defineStore('appearanceStore', {
       this.mobileLogin = data.mobileLogin
       this.mobileLoginBg = data.mobileLoginBg
       this.help = data.help
-      this.showAi = data.showAi
-      this.showCopilot = data.showCopilot
       this.showDoc = data.showDoc
       this.showAbout = data.showAbout
       this.navigateBg = data.navigateBg
@@ -336,6 +327,9 @@ export const useAppearanceStore = defineStore('appearanceStore', {
         document.documentElement.style.removeProperty('--ed-color-primary-dark-2')
         document.documentElement.style.removeProperty('--ed-color-primary-dark-20')
       }
+      setEmptyStateThemeColor(
+        this.themeColor === 'custom' && this.customColor ? this.customColor : undefined
+      )
       this.bg = data.bg
       this.login = data.login
       this.showSlogan = data.showSlogan

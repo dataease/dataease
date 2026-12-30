@@ -9,6 +9,7 @@ import java.util.List;
 @Data
 public class SqlVariableHandleResult {
     private String sql;
+    private boolean parametersSkipped;
     private List<TableFieldWithValue> tableFieldWithValues = new ArrayList<>();
 
     public SqlVariableHandleResult(String sql) {

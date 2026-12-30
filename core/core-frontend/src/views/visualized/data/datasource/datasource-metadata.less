@@ -73,13 +73,13 @@
   line-height: 20px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
 
-  > span {
-    display: block;
-    max-height: min(480px, 60vh);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
+:global(.metadata-content-tooltip > span:not(.ed-popper__arrow)) {
+  display: block;
+  max-height: min(480px, 60vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 :global(.metadata-content-tooltip .metadata-tooltip-scroll) {

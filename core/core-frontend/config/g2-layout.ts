@@ -12,8 +12,7 @@ const G2_PACKAGE_NAME = '@antv/g2'
 /**
  * 最近一次完整通过 DataEase 图表回归验证的 G2 版本
  *
- * package.json 保留小版本自动升级能力，生产构建只接受这里登记的已验证版本
- * 验证新版本通过后更新此值，后续自动升级到其他版本时会再次触发构建保护
+ * package.json 固定 G2 版本，升级时须在回归验证通过后同步更新此值
  */
 export const VERIFIED_G2_VERSION = '5.4.9'
 
@@ -76,7 +75,7 @@ ${rebuildStep}. 重新执行生产构建，并提交版本记录与对应的 pac
 
 /**
  * 开发环境只提醒，便于直接启动新版本完成回归验证
- * 生产构建必须使用已验证版本，避免 npm install 自动升级后静默生成风险产物
+ * 生产构建检查实际安装版本，防止本地依赖与已验证版本不一致
  */
 const verifyG2Version = (
   root: string,

@@ -52,6 +52,8 @@ public class SqlparserUtils {
     private static final String PREPARED_BINDING_TOKEN_PREFIX = "DE_BIND_";
     private static final String SubstitutedSql = " 'DE-BI' = 'DE-BI' ";
     private boolean removeSysParams;
+    private boolean parametersSkipped;
+    private final boolean skipIncompletePredicates;
     boolean hasVariables = false;
     private UserFormVO userEntity;
     private final List<Map<String, String>> sysParams = new ArrayList<>();
@@ -59,6 +61,12 @@ public class SqlparserUtils {
     private int preparedBindingIndex;
     private static final String deVariablePattern = "\\$DE_PARAM\\{(.*?)\\}";
     private List<SqlVariableDetails> defaultsSqlVariableDetails = new ArrayList<>();
+
+    public SqlparserUtils() { this(false); }
+
+    public SqlparserUtils(boolean skipIncompletePredicates) {
+        this.skipIncompletePredicates = skipIncompletePredicates;
+    }
 
     public String handleVariableDefaultValue(String sql, String sqlVariableDetails, boolean isEdit, boolean isFromDataSet, List<SqlVariableDetails> parameters, boolean isCross, Map<Long, DatasourceSchemaDTO> dsMap, PluginManageApi pluginManage, UserFormVO userEntity) {
         return handleVariableDefaultValueWithPreparedParams(sql, sqlVariableDetails, isEdit, isFromDataSet, parameters, isCross, dsMap, pluginManage, userEntity).getSql();
@@ -72,7 +80,9 @@ public class SqlparserUtils {
         Pattern r = Pattern.compile(deVariablePattern);
         Matcher m = r.matcher(sql);
         if (m.find()) {
-            return new DeSqlparserUtils().handleVariableDefaultValueWithPreparedParams(sql, sqlVariableDetails, isEdit, isFromDataSet, parameters, isCross, dsMap, pluginManage, userEntity);
+            var parser = new DeSqlparserUtils();
+            parser.skipIncompletePredicates = skipIncompletePredicates;
+            return parser.handleVariableDefaultValueWithPreparedParams(sql, sqlVariableDetails, isEdit, isFromDataSet, parameters, isCross, dsMap, pluginManage, userEntity);
         }
 
         DatasourceSchemaDTO ds = dsMap.entrySet().iterator().next().getValue();
@@ -80,6 +90,7 @@ public class SqlparserUtils {
         this.preparedBindings.clear();
         this.preparedBindingIndex = 0;
         hasVariables = false;
+        parametersSkipped = false;
         sql = sql.trim();
         if (sql.endsWith(";")) {
             sql = sql.substring(0, sql.length() - 1);
@@ -186,7 +197,8 @@ public class SqlparserUtils {
         }
     }
 
-    private static boolean isParams(String paramId) {
+    public static boolean isSystemVariableId(String paramId) {
+        if (paramId == null) return false;
         if (Arrays.asList("sysParams.userId", "sysParams.userEmail", "sysParams.userName", "sysParams.userPhone", "sysParams.orgName").contains(paramId)) {
             return true;
         }
@@ -219,7 +231,7 @@ public class SqlparserUtils {
             matcher = pattern.matcher(tmpSql);
             while (matcher.find()) {
                 String paramId = matcher.group().substring(7, matcher.group().length() - 1);
-                if (!isParams(paramId)) {
+                if (!isSystemVariableId(paramId)) {
                     continue;
                 }
                 hasVariables = true;
@@ -235,7 +247,7 @@ public class SqlparserUtils {
                     continue;
                 }
                 String paramId = matcher.group().substring(7, matcher.group().length() - 1);
-                if (!isParams(paramId)) {
+                if (!isSystemVariableId(paramId)) {
                     continue;
                 }
                 QuotedLiteralContext quotedLiteralContext = findQuotedLiteralContext(tmpSql, matcher.start(), matcher.end());
@@ -958,7 +970,7 @@ public class SqlparserUtils {
                 preparedValueBuilder.append(unescapeQuotedLiteralText(literalSegment.content()));
                 continue;
             }
-            if (!isParams(literalSegment.content())) {
+            if (!isSystemVariableId(literalSegment.content())) {
                 return null;
             }
             hasVariable = true;
@@ -1196,6 +1208,7 @@ public class SqlparserUtils {
         matcher.appendTail(sqlBuilder);
         SqlVariableHandleResult result = new SqlVariableHandleResult(sqlBuilder.toString());
         result.setTableFieldWithValues(orderedBindings);
+        result.setParametersSkipped(parametersSkipped);
         return result;
     }
 
@@ -1208,16 +1221,74 @@ public class SqlparserUtils {
     private record LiteralSegment(boolean variable, String content) {
     }
 
-    private String replaceQuotedIdentifiers(String sql, String prefix, String suffix) {
-        Matcher matcher = Pattern.compile("(`.*?`)").matcher(sql);
-        StringBuilder builder = new StringBuilder();
-        while (matcher.find()) {
-            String group = matcher.group();
-            String info = group.substring(1, group.length() - 1);
-            matcher.appendReplacement(builder, Matcher.quoteReplacement(prefix + info + suffix));
+    // Match only the opening delimiter at the current position, never the body of a dollar quote.
+    private static final Pattern DOLLAR_QUOTE_START =
+            Pattern.compile("(?<![\\p{L}\\p{N}_$])\\$(?:[\\p{L}_][\\p{L}\\p{N}_]*+)?\\$");
+
+    static String replaceQuotedIdentifiers(String sql, String prefix, String suffix) {
+        if (sql.indexOf('`') < 0 || ("`".equals(prefix) && "`".equals(suffix))) return sql;
+        boolean brackets = "[".equals(prefix);
+        StringBuilder result = null;
+        int copied = 0;
+        Matcher dollar = null;
+        Map<String, Integer> lastTags = null;
+        for (int i = 0; i < sql.length(); i++) {
+            char open = sql.charAt(i);
+            if (open == '$') {
+                if (dollar == null) dollar = DOLLAR_QUOTE_START.matcher(sql).useTransparentBounds(true);
+                if (!dollar.region(i, sql.length()).lookingAt()) continue;
+                String tag = dollar.group();
+                if (lastTags != null && lastTags.getOrDefault(tag, -1) < dollar.end()) continue;
+                int close = sql.indexOf(tag, dollar.end());
+                if (close < 0) {
+                    // Keep searching after an unmatched opener, without rescanning the tail for every tag.
+                    lastTags = lastDollarTags(sql, dollar.end());
+                } else {
+                    i = close + tag.length() - 1;
+                }
+                continue;
+            }
+            if (open != '\'' && open != '"' && open != '`' && !(brackets && open == '[')) continue;
+            int end = closingQuote(sql, i + 1, open == '[' ? ']' : open);
+            if (end < 0) {
+                if (open == '[') brackets = false; // No remaining unescaped closing bracket.
+                continue;
+            }
+            if (open == '`') {
+                if (result == null) result = new StringBuilder(sql.length());
+                String name = sql.substring(i + 1, end).replace("``", "`");
+                if (StringUtils.isNotEmpty(suffix)) name = name.replace(suffix, suffix + suffix);
+                result.append(sql, copied, i).append(prefix).append(name).append(suffix);
+                copied = end + 1;
+            }
+            i = end;
         }
-        matcher.appendTail(builder);
-        return builder.toString();
+        return result == null ? sql : result.append(sql, copied, sql.length()).toString();
+    }
+
+    private static int closingQuote(String sql, int from, char quote) {
+        int end = sql.indexOf(quote, from);
+        while (end >= 0 && end + 1 < sql.length() && sql.charAt(end + 1) == quote) {
+            end = sql.indexOf(quote, end + 2);
+        }
+        return end;
+    }
+
+    private static Map<String, Integer> lastDollarTags(String sql, int from) {
+        Map<String, Integer> last = new HashMap<>();
+        int start = sql.indexOf('$', from);
+        while (start >= 0) {
+            int end = sql.indexOf('$', start + 1);
+            if (end < 0) break;
+            last.put(sql.substring(start, end + 1), start);
+            start = end;
+        }
+        return last;
+    }
+
+    private String skipPredicate() {
+        parametersSkipped = true;
+        return SubstitutedSql;
     }
 
     private String handleSubstitutedSql(String sql) {
@@ -1227,14 +1298,14 @@ public class SqlparserUtils {
             while (matcher.find()) {
                 PreparedSqlFragment preparedSqlFragment = buildPreparedSysSqlFragment(matcher.group(1), false);
                 if (preparedSqlFragment == null) {
-                    return SubstitutedSql;
+                    return skipPredicate();
                 }
                 matcher.appendReplacement(sqlBuffer, Matcher.quoteReplacement(preparedSqlFragment.replacement()));
             }
             matcher.appendTail(sqlBuffer);
             return sqlBuffer.toString();
         } else {
-            return SubstitutedSql;
+            return skipPredicate();
         }
     }
 
@@ -1246,14 +1317,14 @@ public class SqlparserUtils {
             while (matcher.find()) {
                 PreparedSqlFragment preparedSqlFragment = buildPreparedSysSqlFragment(matcher.group(1), true);
                 if (preparedSqlFragment == null) {
-                    return SubstitutedSql;
+                    return skipPredicate();
                 }
                 matcher.appendReplacement(sqlBuffer, Matcher.quoteReplacement(preparedSqlFragment.replacement()));
             }
             matcher.appendTail(sqlBuffer);
             return sqlBuffer.toString();
         } else {
-            return SubstitutedSql;
+            return skipPredicate();
         }
     }
 

@@ -290,6 +290,10 @@ const lineThresholdChange = val => {
   state.lineThresholdArr = val
 }
 const editLineThreshold = () => {
+  // 看板重新打开时按已保存的规则校验，避免上一次取消的草稿参与确认
+  if (props.chart.type === 'metric-board') {
+    state.lineThresholdArr = state.thresholdForm.lineThreshold ?? []
+  }
   state.editLineThresholdDialog = true
 }
 const closeLineThreshold = () => {

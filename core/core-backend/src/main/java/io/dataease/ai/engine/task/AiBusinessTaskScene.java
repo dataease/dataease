@@ -2,6 +2,7 @@ package io.dataease.ai.engine.task;
 
 import io.dataease.ai.engine.conversation.AiConversationScene;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.api.ds.DatasourceMetadataAiApi.MetadataResult;
 import org.springframework.ai.chat.prompt.Prompt;
 
 import java.util.List;
@@ -28,15 +29,25 @@ public interface AiBusinessTaskScene extends AiConversationScene {
         return List.of(resourceClaim(context.resourceId()));
     }
 
+    /** Facts known at acceptance before metadata I/O or the first item write. */
+    default BatchProgress initialProgress(Context context) { return null; }
+
     void execute(Context context, Execution execution);
 
     interface BatchProgress {
         int written();
-        int skipped();
+        MetadataResult metadata();
     }
 
     interface Execution {
         void check();
+        default void preview(String summary, String text) {}
+        default void tableProgress(java.util.List<io.dataease.api.ds.DatasourceMetadataAiApi.TableProgress> tables) {}
+        default <T> T stream(Prompt prompt, java.util.function.Consumer<String> delta, Function<String, T> validate) {
+            return call(prompt, validate);
+        }
+        /** Project the in-flight item if the deadline prevents its normal write. No business I/O here. */
+        void onItemTimeout(Supplier<BatchProgress> summary);
         /** Called before continuing past a failed item in a batch. */
         void itemFailed(String item, RuntimeException cause);
         default String call(Prompt prompt) { return call(prompt, Function.identity()); }

@@ -16,6 +16,7 @@ import java.net.http.*;
 import java.lang.reflect.Field;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Isolated font storage regression. No application database or existing font directory is used. */
 public class FontUploadRegression {
@@ -142,13 +143,17 @@ public class FontUploadRegression {
         tomcat.setBaseDir(base.toString()); tomcat.setHostname("127.0.0.1"); tomcat.setPort(0);
         tomcat.getConnector().setProperty("address", "127.0.0.1");
         var context = tomcat.addContext("", base.toString());
+        // 串行请求的拒绝原因仅供测试线程断言，不写入 HTTP 响应。
+        var rejection = new AtomicReference<String>();
         var servlet = Tomcat.addServlet(context, "upload", new HttpServlet() {
             protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
                 try {
                     var multipart = new StandardMultipartHttpServletRequest(request);
                     manage.upload(multipart.getFile("file")); response.setStatus(200);
-                } catch (DEException e) { response.setStatus(400); response.getWriter().write(e.getMessage()); }
-                finally {
+                } catch (DEException e) {
+                    rejection.set(e.getMessage());
+                    response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                } finally {
                     try { for (var part : request.getParts()) part.delete(); }
                     catch (Exception e) { throw new IOException(e); }
                 }
@@ -166,7 +171,10 @@ public class FontUploadRegression {
                 body.write(payload); body.write("\r\n--test--\r\n".getBytes());
                 var result = client.send(HttpRequest.newBuilder(uri).header("Content-Type", "multipart/form-data; boundary=test")
                         .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())).build(), HttpResponse.BodyHandlers.ofString());
-                check(result.statusCode() == (payload == font ? 200 : 400), "HTTP upload result: " + result.body());
+                check(result.statusCode() == (payload == font ? 200 : 400), "HTTP upload status: " + result.statusCode());
+                check(result.body().isEmpty(), "HTTP upload returned unexpected response content");
+                check(Objects.equals(payload == font ? null : "i18n_font_upload_invalid", rejection.getAndSet(null)),
+                        "Unexpected HTTP upload rejection reason");
                 check(count(directory) == (payload == font ? 2 : 1), "HTTP upload left unexpected files");
             }
             var largeBody = HttpRequest.BodyPublishers.concat(
@@ -185,7 +193,9 @@ public class FontUploadRegression {
                     HttpRequest.BodyPublishers.ofString("\r\n--test--\r\n"));
             var large = client.send(HttpRequest.newBuilder(uri).header("Content-Type", "multipart/form-data; boundary=test")
                     .POST(largeBody).build(), HttpResponse.BodyHandlers.ofString());
-            check(large.statusCode() == 400 && large.body().equals("i18n_font_upload_size_limit"), "Large HTTP upload accepted");
+            check(large.statusCode() == 400, "Large HTTP upload accepted");
+            check(large.body().isEmpty(), "Large HTTP upload returned unexpected response content");
+            check("i18n_font_upload_size_limit".equals(rejection.get()), "Unexpected large upload rejection reason");
             check(count(directory) == 2, "Large HTTP upload left files");
         } finally {
             tomcat.stop(); tomcat.destroy();

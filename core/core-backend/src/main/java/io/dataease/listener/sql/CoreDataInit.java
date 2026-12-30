@@ -181,7 +181,6 @@ public class CoreDataInit implements CoreSqlBlock {
         List<CoreSysSetting> settings = Arrays.asList(
                 new CoreSysSetting(1L, "basic.dsIntervalTime", "6", "text", 11),
                 new CoreSysSetting(2L, "basic.dsExecuteTime", "minute", "text", 3),
-                new CoreSysSetting(3L, "ai.baseUrl", "https://maxkb.fit2cloud.com/ui/chat/2ddd8b594ce09dbb?mode=embed", "text", 0),
                 new CoreSysSetting(7L, "template.url", "https://templates.dataease.cn", "text", 0),
                 new CoreSysSetting(8L, "template.accessKey", "dataease", "text", 1),
                 new CoreSysSetting(9L, "basic.frontTimeOut", "60", "text", 1),

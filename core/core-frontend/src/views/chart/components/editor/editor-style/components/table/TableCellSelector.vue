@@ -539,14 +539,10 @@ onMounted(() => {
       >
         <span class="data-area-label">
           <span style="margin-right: 4px">{{ t('chart.table_freeze') }}</span>
-          <el-tooltip
-            class="item"
-            effect="dark"
-            placement="bottom"
-            v-if="state.tableCellForm.mergeCells"
-          >
+          <el-tooltip class="item" effect="dark" placement="bottom">
             <template #content>
-              <div>{{ t('chart.table_freeze_tip') }}</div>
+              <div v-if="state.tableCellForm.mergeCells">{{ t('chart.table_freeze_tip') }}</div>
+              <div v-else>{{ t('chart.table_freeze_overflow_tip') }}</div>
             </template>
             <el-icon class="hint-icon" :class="{ 'hint-icon--dark': themes === 'dark' }">
               <Icon name="icon_info_outlined"><icon_info_outlined class="svg-icon" /></Icon>

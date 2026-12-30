@@ -14,6 +14,7 @@ import {
   saveAiOrgPolicies,
   saveAiSettings,
   type AiSettings,
+  type AiReviewSettings,
   type AiOrg,
   type AiModel
 } from '@/api/aiService'
@@ -33,8 +34,22 @@ const targets = ref<AiOrg[]>([])
 const showSelected = ref(false)
 const mode = ref('')
 const selectedModel = ref<string | null>(null)
+const orgReview = ref<AiReviewSettings>()
 const modelOptions = ref<AiModel[]>([])
 const settingsDraft = ref<AiSettings>()
+const reviewDraft = computed(() => {
+  if (drawer.value === 'data') return settingsDraft.value
+  if (drawer.value === 'org' && mode.value !== 'DISABLED') return orgReview.value
+  return undefined
+})
+const updateReviewImages = (value: boolean | string | number) => {
+  const draft = reviewDraft.value
+  if (!draft) return
+  draft.allowReviewImages = value === true
+  if (!draft.allowReviewImages && draft.allowOriginalReviewImages) {
+    draft.allowOriginalReviewImages = false
+  }
+}
 const limitEditor = ref<InstanceType<typeof CallLimitsSettings>>()
 const duration = (seconds: number) =>
   seconds % 60 === 0 ? seconds / 60 + ' ' + tr('call.minutes') : seconds + ' ' + tr('call.seconds')
@@ -65,7 +80,8 @@ const effective = computed(() => {
       : null
   return choices.value.find(m => m.id === id && m.enabled && m.validated)?.name
 })
-const formValue = () => JSON.stringify([mode.value, selectedModel.value, settingsDraft.value])
+const formValue = () =>
+  JSON.stringify([mode.value, selectedModel.value, settingsDraft.value, orgReview.value])
 const valid = computed(() => {
   if (drawer.value === 'org' || drawer.value === 'batch')
     return (
@@ -119,6 +135,11 @@ const openOrg = async (org?: AiOrg) => {
   if (!targets.value.length) return
   mode.value = org?.mode ?? ''
   selectedModel.value = org?.modelId ?? null
+  // A batch model change must not silently opt other organizations into sharing previews.
+  orgReview.value = org && {
+    allowReviewImages: org.allowReviewImages,
+    allowOriginalReviewImages: org.allowOriginalReviewImages
+  }
   settingsDraft.value = undefined
   if (selectedModel.value && !choices.value.some(m => m.id === selectedModel.value))
     modelOptions.value.push(await getAiModel(selectedModel.value))
@@ -126,6 +147,7 @@ const openOrg = async (org?: AiOrg) => {
   drawer.value = org ? 'org' : 'batch'
 }
 const openSettings = (kind: 'data' | 'limits') => {
+  orgReview.value = undefined
   settingsDraft.value = { ...props.settings }
   mode.value = ''
   selectedModel.value = null
@@ -156,7 +178,13 @@ const save = async () => {
   saving.value = true
   try {
     if (drawer.value === 'org' || drawer.value === 'batch') {
-      await saveAiOrgPolicies(targets.value, mode.value, selectedModel.value)
+      await saveAiOrgPolicies(
+        targets.value,
+        mode.value,
+        selectedModel.value,
+        reviewDraft.value?.allowReviewImages,
+        reviewDraft.value?.allowOriginalReviewImages
+      )
       selected.clear()
       await load()
       ElMessage.success(tr('save_success'))
@@ -271,6 +299,9 @@ watch(
         <div>
           <h2>{{ tr('data_title') }}</h2>
           <p>{{ tr(settings.allowSamples ? 'samples_summary' : 'metadata_summary') }}</p>
+          <p v-if="settings.allowReviewImages && settings.allowOriginalReviewImages">
+            {{ tr('original_review_summary') }}
+          </p>
         </div>
         <el-button
           link
@@ -412,16 +443,6 @@ watch(
         <p v-if="mode === 'DISABLED'" class="ai-policy-notice">
           {{ tr(drawer === 'batch' ? 'batch_disabled_hint' : 'org_disabled_hint') }}
         </p>
-        <details class="ai-rules">
-          <summary>
-            {{ tr('rules') }}<el-icon aria-hidden="true"><CaretBottom /></el-icon>
-          </summary>
-          <ul>
-            <li v-for="rule in ['rules_identity', 'rules_task', 'rules_policy']" :key="rule">
-              {{ tr(rule) }}
-            </li>
-          </ul>
-        </details>
       </el-form>
       <div v-else-if="drawer === 'data' && settingsDraft">
         <p class="ai-data-hint">{{ tr('data_hint') }}</p>
@@ -443,6 +464,17 @@ watch(
             :aria-label="tr('samples')"
           />
         </div>
+        <div v-if="settingsDraft.allowOnlineMaterials != null" class="ai-data-row">
+          <div>
+            <strong>{{ tr('online_materials') }}</strong>
+            <p class="ai-secondary">{{ tr('online_materials_hint') }}</p>
+          </div>
+          <el-switch
+            v-model="settingsDraft.allowOnlineMaterials"
+            :disabled="saving"
+            :aria-label="tr('online_materials')"
+          />
+        </div>
       </div>
       <CallLimitsSettings
         v-else-if="drawer === 'limits' && settingsDraft"
@@ -450,6 +482,47 @@ watch(
         :limits="settingsDraft"
         :disabled="saving"
       />
+      <template v-if="reviewDraft?.allowReviewImages != null">
+        <div class="ai-data-row">
+          <div>
+            <strong>{{ tr('review_images') }}</strong>
+            <p
+              v-if="drawer === 'data' && settings.organizationPolicyAvailable"
+              class="ai-secondary"
+            >
+              {{ tr('review_system_scope') }}
+            </p>
+            <p class="ai-secondary">{{ tr('review_images_hint') }}</p>
+          </div>
+          <el-switch
+            :model-value="reviewDraft.allowReviewImages"
+            :disabled="saving"
+            :aria-label="tr('review_images')"
+            @update:model-value="updateReviewImages"
+          />
+        </div>
+        <div v-if="reviewDraft.allowOriginalReviewImages != null" class="ai-data-row">
+          <div>
+            <strong>{{ tr('original_review_images') }}</strong>
+            <p class="ai-secondary">{{ tr('original_review_images_hint') }}</p>
+          </div>
+          <el-switch
+            v-model="reviewDraft.allowOriginalReviewImages"
+            :disabled="saving || !reviewDraft.allowReviewImages"
+            :aria-label="tr('original_review_images')"
+          />
+        </div>
+      </template>
+      <details v-if="drawer === 'org' || drawer === 'batch'" class="ai-rules">
+        <summary>
+          {{ tr('rules') }}<el-icon aria-hidden="true"><CaretBottom /></el-icon>
+        </summary>
+        <ul>
+          <li v-for="rule in ['rules_identity', 'rules_task', 'rules_policy']" :key="rule">
+            {{ tr(rule) }}
+          </li>
+        </ul>
+      </details>
       <template #footer>
         <div :class="{ 'limits-footer': drawer === 'limits' }">
           <div v-if="drawer === 'limits'" class="restore">

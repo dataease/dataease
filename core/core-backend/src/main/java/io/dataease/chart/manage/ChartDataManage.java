@@ -5,6 +5,7 @@ import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.api.permissions.dataset.dto.DataSetRowPermissionsTreeDTO;
 import io.dataease.chart.charts.ChartHandlerManager;
+import io.dataease.chart.charts.impl.numeric.MetricBoardHandler;
 import io.dataease.chart.constant.ChartConstants;
 import io.dataease.constant.AuthEnum;
 import io.dataease.constant.BusiResourceEnum;
@@ -138,7 +139,7 @@ public class ChartDataManage {
         }
 
         SQLMeta sqlMeta = new SQLMeta();
-        Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
+        Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
         // 行权限条件可能引用隐藏列，使用完整字段解析；公式仅能引用经过列权限过滤的字段。
         WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, allFields, crossDs, dsMap, Utils.getParams(allFields), request.getParams(), pluginManage);
         Quota2SQLObj.quota2sqlObj(sqlMeta, Collections.singletonList(field), fields, crossDs, dsMap, Utils.getParams(fields), request.getParams(), pluginManage);
@@ -165,8 +166,7 @@ public class ChartDataManage {
         if (StringUtils.isBlank(expression)) {
             return;
         }
-        // 严格白名单校验：只允许字段/参数引用、字面量、算术运算和白名单函数，
-        // 拒绝子查询、SQL 关键字、注释、分号等任意 SQL 结构，避免原样进入 SQL。
+        // 按可见字段和参数核对表达式边界与危险调用，函数和类型由后续查询验证。
         CalcFieldValidator.validate(expression, fieldIds, paramIds);
     }
 
@@ -194,6 +194,11 @@ public class ChartDataManage {
         customFilter = chartFilterTreeService.charReplace(customFilter);
 
         QuerySource source = prepareQuerySource(dataset.table(), request);
+        if (handler instanceof MetricBoardHandler board) {
+            // 各时间窗口独立构造查询，始终叠加同一份服务端行权限
+            return board.query(view, axes, filters, customFilter, dataset.permittedFieldIds(), source.sqlMap(),
+                    source.provider(), (batch, tree) -> buildChartSqlMeta(view, source, dataset, batch, tree));
+        }
         SQLMeta sqlMeta = buildChartSqlMeta(view, source, dataset, filters, customFilter);
         if (BooleanUtils.isTrue(view.getIsPlugin())) {
             String querySql = buildPluginQuerySql(view, source, sqlMeta, dataset.allFields(), xAxis, yAxis);
@@ -541,7 +546,7 @@ public class ChartDataManage {
         var dsMap = source.dsMap();
         boolean crossDs = source.crossDs();
         SQLMeta sqlMeta = new SQLMeta();
-        Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + source.sql() + ")", crossDs);
+        Table2SQLObj.datasetTable(sqlMeta, source.sql(), crossDs, source.sqlMap());
         CustomWhere2Str.customWhere2sqlObj(sqlMeta, customFilter, fields, crossDs, dsMap, fieldParams, view.getCalParams(), pluginManage);
         ExtWhere2Str.extWhere2sqlOjb(sqlMeta, filters, fields, crossDs, dsMap, fieldParams, view.getCalParams(), pluginManage);
         WhereTree2Str.transFilterTrees(sqlMeta, dataset.rowPermissions(), fields, crossDs, dsMap, fieldParams, view.getCalParams(), pluginManage);
@@ -981,7 +986,7 @@ public class ChartDataManage {
         }
 
         SQLMeta sqlMeta = new SQLMeta();
-        Table2SQLObj.table2sqlobj(sqlMeta, null, "(" + sql + ")", crossDs);
+        Table2SQLObj.datasetTable(sqlMeta, sql, crossDs, sqlMap);
         WhereTree2Str.transFilterTrees(sqlMeta, rowPermissionsTree, transFields(allFields), crossDs, dsMap, Utils.getParams(transFields(allFields)), view.getCalParams(), pluginManage);
 
         if (StringUtils.equalsAnyIgnoreCase(view.getType(), "indicator", "gauge", "liquid")) {

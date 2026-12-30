@@ -24,6 +24,7 @@ import { exportPermission } from '@/utils/utils'
 import { useCache } from '@/hooks/web/useCache'
 import { isDesktop } from '@/utils/ModelUtil'
 import { canvasRestoredChannel } from '@/api/visualization/canvasRevision'
+const AiReading = defineAsyncComponent(() => import('@/views/visualization/ai/AiReading.vue'))
 const OpenHandler = defineAsyncComponent(
   () => import('@/views/component/embedded-iframe/OpenHandler.vue')
 )
@@ -134,12 +135,12 @@ const initOpenHandler = newWindow => {
       {{ t('visualization.publish_update_tips') }}
     </div>
     <el-tooltip
+      v-if="dvInfo.status !== 0"
       effect="dark"
       :content="favorited ? t('visualization.cancel_store') : t('visualization.store')"
       placement="top"
     >
       <el-icon
-        v-if="dvInfo.status !== 0"
         class="custom-icon hover-icon"
         @click="executeStore"
         :style="{ color: favorited ? '#FFC60A' : '#646A73' }"
@@ -167,6 +168,14 @@ const initOpenHandler = newWindow => {
       </el-popover>
     </div>
     <div class="canvas-opt-button">
+      <AiReading
+        v-if="
+          !isIframe && !isDataEaseBi && dvInfo.id && (dvInfo.status === 1 || dvInfo.status === 2)
+        "
+        :key="dvInfo.id"
+        :resource-id="String(dvInfo.id)"
+        :canvas-type="dvInfo.type === 'dataV' ? 'dataV' : 'dashboard'"
+      />
       <el-button
         v-if="!isIframe"
         :disabled="dvInfo.status === 0"

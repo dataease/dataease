@@ -102,7 +102,12 @@ public class ChartDataServer implements ChartDataApi {
                 chartDataManage.encodeData(dto);
                 return dto;
             }
-        }  catch (Exception e) {
+        } catch (Exception e) {
+            // 指标看板的已知业务提示不附加技术堆栈
+            if (e instanceof DEException de && de.getCode() == ResultCode.DATA_IS_WRONG.code()
+                    && StringUtils.startsWith(de.getMessageKey(), "metric_board.")) {
+                throw de;
+            }
             DEException.throwException(ResultCode.DATA_IS_WRONG.code(), e.getMessage() + "\n\n" + ExceptionUtils.getStackTrace(e));
         }
         return null;
@@ -205,20 +210,23 @@ public class ChartDataServer implements ChartDataApi {
 
                     request.getViewInfo().getChartExtRequest().setPageSize(Long.valueOf(extractPageSize));
                     ChartViewDTO chartViewDTO = findExcelData(request);
-                    for (long i = 1; i < chartViewDTO.getTotalPage() + 1; i++) {
+                    // 循环内还会再次调用 findExcelData，它会重新计算并覆盖 view 的 totalPage。
+                    // 这里用局部变量保存归一后的页数，避免 0 行数据时循环体和表头写出被跳过。
+                    long totalPage = chartViewDTO != null ? Math.max(chartViewDTO.getTotalPage(), 1L) : 1L;
+                    for (long i = 1; i < totalPage + 1; i++) {
                         request.getViewInfo().getChartExtRequest().setGoPage(i);
                         ChartViewDTO pageDto = findExcelData(request);
                         details.addAll(request.getDetails());
 
                         if (summaryEnabled) {
                             excelExportContentService.accumulatePageStats(summaryAcc, request.getDetails(), allExportColumns, summaryConfig);
-                            if (i == chartViewDTO.getTotalPage() && pageDto.getData() != null && pageDto.getData().get("customSumResult") != null) {
+                            if (i == totalPage && pageDto.getData() != null && pageDto.getData().get("customSumResult") != null) {
                                 customSumResult = (Map<String, BigDecimal>) pageDto.getData().get("customSumResult");
                             }
                         }
 
-                        if ((details.size() + extractPageSize) > sheetLimit || i == chartViewDTO.getTotalPage()) {
-                            boolean hasSummaryRow = i == chartViewDTO.getTotalPage() && summaryEnabled && summaryAcc.totalCount > 0;
+                        if ((details.size() + extractPageSize) > sheetLimit || i == totalPage) {
+                            boolean hasSummaryRow = i == totalPage && summaryEnabled && summaryAcc.totalCount > 0;
                             if (hasSummaryRow) {
                                 Object[] totalRow = excelExportContentService.buildSummaryRow(allExportColumns, summaryConfig, summaryAcc, customSumResult);
                                 details.add(totalRow);
@@ -293,7 +301,7 @@ public class ChartDataServer implements ChartDataApi {
     public void innerExportDataSetDetails(ChartExcelRequest request, HttpServletResponse response) throws Exception {
         HttpServletRequest httpServletRequest = ((ServletRequestAttributes) RequestContextHolder.getRequestAttributes()).getRequest();
         if (StringUtils.isNotEmpty(httpServletRequest.getHeader(AuthConstant.LINK_TOKEN_KEY))) {
-            DEException.throwException("Anonymous public share links cannot export underlying raw dataset tables");
+            DEException.throwException(Translator.get("i18n_share_raw_export_denied"));
         }
         doExportDetails(request, response, true);
     }

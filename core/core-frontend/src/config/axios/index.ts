@@ -1,3 +1,4 @@
+import { epoch } from './session'
 import { service } from './service'
 import { needsConfigurationEncryption, sealConfiguration } from './configurationTransport'
 import { conversationRouteParams, needsConversationRoute } from './conversationRoute'
@@ -21,6 +22,7 @@ const request = async (option: any): Promise<any> => {
     onUploadProgress,
     headers = {}
   } = option
+  const requestEpoch = epoch()
   let requestData = data
   if (needsConfigurationEncryption(url, method)) {
     const challenge = await request({
@@ -32,7 +34,14 @@ const request = async (option: any): Promise<any> => {
   }
   const result = service({
     url: url,
+    requestEpoch,
+    refreshAttempt: option.refreshAttempt,
     timeout: option.timeout,
+    // The normal authentication, routing and signing interceptors also apply to the
+    // final small, bodyless release requests when an editor page goes away.
+    ...(option.keepalive && method === 'delete' && !requestData
+      ? { adapter: 'fetch', fetchOptions: { keepalive: true } }
+      : {}),
     method,
     loading,
     signal,

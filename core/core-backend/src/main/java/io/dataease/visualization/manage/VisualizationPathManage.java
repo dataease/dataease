@@ -1,65 +1,114 @@
 package io.dataease.visualization.manage;
 
+import com.querydsl.core.Tuple;
+import com.querydsl.core.types.dsl.BooleanExpression;
+import com.querydsl.jpa.JPAExpressions;
+import com.querydsl.jpa.impl.JPAQueryFactory;
+import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.chart.manage.ChartViewManege;
-import io.dataease.dao.auto.entity.DataVisualizationInfo;
+import io.dataease.commons.constants.DataVisualizationConstants;
+import io.dataease.constant.AuthEnum;
+import io.dataease.constant.BusiResourceEnum;
+import io.dataease.dao.auto.entity.QDataVisualizationInfo;
+import io.dataease.dao.auto.entity.QPerBusiResource;
 import io.dataease.extensions.view.dto.ChartViewDTO;
-import io.dataease.visualization.dao.auto.mapper.DataVisualizationInfoRepository;
+import io.dataease.license.utils.LicenseUtil;
+import io.dataease.permission.util.V3UserUtil;
+import io.dataease.system.manage.CorePermissionManage;
 import jakarta.annotation.Resource;
-import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
+import java.util.ArrayDeque;
+import java.util.HashSet;
 
-/**
- * 可视化资源路径只读服务：计算图表/仪表板等资源的绝对路径。
- * 不依赖任何 *Server。
- */
 @Component
 public class VisualizationPathManage {
 
     @Resource
     private ChartViewManege chartViewManege;
     @Resource
-    private DataVisualizationInfoRepository dataVisualizationInfoRepository;
+    private JPAQueryFactory queryFactory;
+    @Resource
+    private CorePermissionManage corePermissionManage;
 
     public String getAbsPath(Long id) {
-        ChartViewDTO viewDTO = chartViewManege.findChartViewAround(String.valueOf(id));
-        if (viewDTO == null) {
+        if (id == null) {
             return null;
         }
-        if (viewDTO.getPid() == null) {
-            return viewDTO.getTitle();
+        ChartViewDTO view = chartViewManege.findChartViewAround(id.toString());
+        if (view == null) {
+            return null;
         }
-        List<DataVisualizationInfo> parents = getParents(viewDTO.getPid());
-        StringBuilder stringBuilder = new StringBuilder();
-        parents.forEach(ele -> {
-            if (ObjectUtils.isNotEmpty(ele)) {
-                stringBuilder.append(ele.getName()).append("/");
+        // 正式图表和快照的 sceneId 都指向所属画布，pid 只用于沿画布目录向上查找。
+        String title = view.getTitle();
+        Long sceneId = view.getSceneId();
+        if (sceneId == null || sceneId <= 0 || StringUtils.isBlank(title)
+                || V3UserUtil.getUid() == null || V3UserUtil.getLink() != null) {
+            return title;
+        }
+
+        var dv = QDataVisualizationInfo.dataVisualizationInfo;
+        var visible = dv.deleteFlag.isFalse().or(dv.deleteFlag.isNull());
+        boolean enterprise = LicenseUtil.licenseValid();
+        if (!enterprise) {
+            if (V3UserUtil.getProxy().isProxy()) {
+                return title;
             }
-        });
-        stringBuilder.append(viewDTO.getTitle());
-        return stringBuilder.toString();
+            // 社区版历史目录的 orgId 可能不同，按资源树规则排除已登记的企业资源。
+            var registered = QPerBusiResource.perBusiResource;
+            visible = visible.and(JPAExpressions.selectOne().from(registered)
+                    .where(registered.id.eq(dv.id)).notExists());
+        }
+        // 列表展示只需目录信息，避免加载完整的画布配置和组件数据。
+        var scene = queryFactory.select(dv.name, dv.pid, dv.type, dv.orgId)
+                .from(dv)
+                .where(dv.id.eq(sceneId), dv.nodeType.eq(DataVisualizationConstants.NODE_TYPE.LEAF),
+                        dv.type.in("dashboard", "dataV"), visible)
+                .fetchOne();
+        if (scene == null || StringUtils.isBlank(scene.get(dv.name))) {
+            return title;
+        }
+        if (enterprise) {
+            BusiResourceEnum resource = "dashboard".equals(scene.get(dv.type))
+                    ? BusiResourceEnum.PANEL : BusiResourceEnum.SCREEN;
+            if (!corePermissionManage.checkAuth(new BusiPerCheckDTO(sceneId, resource, AuthEnum.READ))) {
+                return title;
+            }
+            Long orgId = scene.get(dv.orgId);
+            visible = visible.and(orgId == null ? dv.orgId.isNull() : dv.orgId.eq(orgId));
+        }
+
+        return buildPath(view, scene, visible);
     }
 
-    public List<DataVisualizationInfo> getParents(Long id) {
-        List<DataVisualizationInfo> list = new ArrayList<>();
-        DataVisualizationInfo dataVisualizationInfo = dataVisualizationInfoRepository.findById(id).orElse(null);
-        list.add(dataVisualizationInfo);
-        if (dataVisualizationInfo.getPid().equals(dataVisualizationInfo.getId())) {
-            return list;
+    private String buildPath(ChartViewDTO view, Tuple scene, BooleanExpression visible) {
+        var dv = QDataVisualizationInfo.dataVisualizationInfo;
+        var names = new ArrayDeque<String>();
+        names.add(scene.get(dv.name));
+        names.add(view.getTitle());
+        var visited = new HashSet<Long>();
+        visited.add(view.getSceneId());
+        Long pid = scene.get(dv.pid);
+        while (pid != null && pid > 0) {
+            if (!visited.add(pid)) {
+                return view.getTitle();
+            }
+            var folder = queryFactory.select(dv.name, dv.pid)
+                    .from(dv)
+                    .where(dv.id.eq(pid), dv.nodeType.eq(DataVisualizationConstants.NODE_TYPE.FOLDER),
+                            dv.type.eq(scene.get(dv.type)), visible)
+                    .fetchOne();
+            // 工作空间根节点可能只存在于权限树中。
+            if (folder == null || StringUtils.isBlank(folder.get(dv.name))) {
+                break;
+            }
+            names.addFirst(folder.get(dv.name));
+            if (pid.equals(folder.get(dv.pid))) {
+                break;
+            }
+            pid = folder.get(dv.pid);
         }
-        getParent(list, dataVisualizationInfo);
-        Collections.reverse(list);
-        return list;
-    }
-
-    public void getParent(List<DataVisualizationInfo> list, DataVisualizationInfo dataVisualizationInfo) {
-        if (ObjectUtils.isNotEmpty(dataVisualizationInfo) && dataVisualizationInfo.getPid() != null && !dataVisualizationInfo.getPid().equals(dataVisualizationInfo.getId())) {
-            DataVisualizationInfo d = dataVisualizationInfoRepository.findById(dataVisualizationInfo.getPid()).orElse(null);
-            list.add(d);
-            getParent(list, d);
-        }
+        return String.join("/", names);
     }
 }

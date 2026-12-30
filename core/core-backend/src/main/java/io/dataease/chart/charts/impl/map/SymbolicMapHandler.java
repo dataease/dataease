@@ -98,7 +98,7 @@ public class SymbolicMapHandler extends GroupChartHandler {
             String sql = (String) sqlMap.get("sql");
             sql = Utils.replaceSchemaAlias(sql, dsMap);
             SQLMeta sqlMeta2 = new SQLMeta();
-            Table2SQLObj.table2sqlobj(sqlMeta2, null, "(" + sql + ")", crossDs);
+            Table2SQLObj.datasetTable(sqlMeta2, sql, crossDs, sqlMap);
             Field2SQLObj.field2sqlObj(sqlMeta2, allFieldsTmp, allFieldsTmp, crossDs, dsMap, Utils.getParams(allFieldsTmp), null, pluginManage);
             String querySQL;
             querySQL = SQLProvider.createQuerySQL(sqlMeta2, false, needOrder, false);

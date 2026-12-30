@@ -82,6 +82,30 @@ public class AiTransport {
     public ChatResponse call(Connection connection, CoreAiSetting settings, Prompt prompt, long deadline, Runnable recheck) {
         return completion(connection, settings, prompt, deadline, recheck, null, null);
     }
+    ChatResponse streamBusiness(Connection connection, CoreAiSetting settings, Prompt prompt, long deadline,
+                                Runnable recheck, AiAuditManage.ModelCapture capture, AiRecovery recovery,
+                                java.util.function.Consumer<String> delta) {
+        var output = new StringBuilder();
+        var finished = new java.util.concurrent.CompletableFuture<Void>();
+        try (var stream = stream(true)) {
+            stream.businessCapture = capture;
+            stream.start(connection, settings, prompt, deadline, recheck, () -> {}, part -> {
+                output.append(part);
+                delta.accept(part);
+            }, () -> finished.complete(null), finished::completeExceptionally, recovery);
+            finished.get(Math.max(1, deadline - System.currentTimeMillis()), java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            throw AiErrors.error("cancelled");
+        } catch (java.util.concurrent.TimeoutException timeout) {
+            throw AiErrors.error("execution_timeout");
+        } catch (java.util.concurrent.ExecutionException failed) {
+            throw safeFailure(failed.getCause(), deadline);
+        }
+        return new ChatResponse(List.of(new org.springframework.ai.chat.model.Generation(
+                new org.springframework.ai.chat.messages.AssistantMessage(output.toString()))));
+    }
+
     public ChatResponse callModel(Connection connection, CoreAiSetting settings, Prompt prompt, long deadline,
                                   Runnable recheck, AiAuditManage.ModelCapture audit, AiRecovery recovery) {
         return recovery.model(deadline, () -> {
@@ -155,6 +179,11 @@ public class AiTransport {
     private <T> T perform(Connection c, CoreAiSetting s, long deadline, Runnable recheck,
                           RequestCancellation cancellation, Work<T> work, AiAuditManage.ModelCapture audit,
                           AiModelUsage.Request usage) {
+        return perform(c, s, deadline, recheck, cancellation, work, audit, usage, null);
+    }
+    private <T> T perform(Connection c, CoreAiSetting s, long deadline, Runnable recheck,
+                          RequestCancellation cancellation, Work<T> work, AiAuditManage.ModelCapture audit,
+                          AiModelUsage.Request usage, AiReviewImages.Image image) {
         cancellation.providerTimeout = null; // A technical retry owns a new HTTP exchange.
         recheck.run();
         outbound.normalize(c.url());
@@ -195,8 +224,13 @@ public class AiTransport {
                     if (audit == null) dispatch.run();
                     else capture[0] = audit.begin(new String(bytes, java.nio.charset.StandardCharsets.UTF_8), c.key(), dispatch);
                 };
-                var response = bounded(execution.execute(request, bytes), deadline, capture[0]);
-                var observed = capture[0] == null ? response : captured(response, capture[0]);
+                // The audit owns only the text envelope. Attach the server-encoded raster at the last
+                // hop and never persist the raw response (including provider error bodies that echo it).
+                byte[] wire = image == null ? bytes : image.attach(json, bytes);
+                if (wire.length > 4 * 1024 * 1024) throw AiErrors.error("input_limit");
+                if (image != null) request.getHeaders().setContentLength(wire.length);
+                var response = bounded(execution.execute(request, wire), deadline, image == null ? capture[0] : null);
+                var observed = capture[0] == null || image != null ? response : captured(response, capture[0]);
                 int status = observed.getStatusCode().value();
                 if (status < 300) return observed;
                 try (observed) {
@@ -225,13 +259,20 @@ public class AiTransport {
             if (expired != null && !rejected) failure = cancellation.timeout(expired);
             error = failure instanceof AiErrors.Failure ? AiErrors.taskCode(failure) : connectionFailure(failure); throw failure;
         } finally {
+            if (usage != null) usage.end();
             clock.close();
+            if (capture[0] != null && image != null) {
+                var metadata = json.createObjectNode().put("image", image.kind).put("content", "omitted");
+                if (usage != null) metadata.set("usage", usage.reportedUsage());
+                capture[0].output(metadata.toString());
+            }
             if (capture[0] != null) capture[0].finish(succeeded, succeeded ? null : error != null ? error : cancellation.cancelled() ? "cancelled" : "upstream_failed");
         }
     }
     /** One controlled interactive upstream stream. No default WebClient, retry or model-side tool execution. */
     public final class Stream implements AutoCloseable {
         private final boolean includeUsage;
+        private AiAuditManage.ModelCapture businessCapture;
         private Stream(boolean includeUsage) { this.includeUsage = includeUsage; }
         private final RequestCancellation cancellation = new RequestCancellation();
         private Future<?> future;
@@ -239,6 +280,16 @@ public class AiTransport {
         public synchronized void start(Connection c, CoreAiSetting s, Prompt prompt, long deadline, Runnable recheck, Runnable progress,
                                        java.util.function.Consumer<String> delta, Runnable completed,
                                        java.util.function.Consumer<Throwable> failed, AiRecovery recovery) {
+            start(c, s, prompt, deadline, recheck, progress, delta, completed, failed, recovery, null);
+        }
+        synchronized void start(Connection c, CoreAiSetting s, Prompt prompt, long deadline, Runnable recheck, Runnable progress,
+                                java.util.function.Consumer<String> delta, Runnable completed,
+                                java.util.function.Consumer<Throwable> failed, AiRecovery recovery, AiReviewImages.Image image) {
+            start(c, s, prompt, deadline, recheck, progress, delta, completed, failed, recovery, image, 0);
+        }
+        synchronized void start(Connection c, CoreAiSetting s, Prompt prompt, long deadline, Runnable recheck, Runnable progress,
+                                java.util.function.Consumer<String> delta, Runnable completed,
+                                java.util.function.Consumer<Throwable> failed, AiRecovery recovery, AiReviewImages.Image image, int planLimit) {
             if (started || closed) throw AiErrors.error("cancelled");
             started = true;
             Runnable guard = () -> {
@@ -251,7 +302,7 @@ public class AiTransport {
                     try {
                         var delivered = new java.util.concurrent.atomic.AtomicBoolean();
                         var budget = new AiToolProtocol.Budget(s.getMaxOutputTokens());
-                        recovery.model(deadline, guard, delivered::get, modelRequest -> perform(c, s, deadline, recheck, cancellation, (builder, usage, clock) -> {
+                        recovery.model(deadline, guard, () -> image != null || delivered.get(), modelRequest -> perform(c, s, deadline, recheck, cancellation, (builder, usage, clock) -> {
                             var options = (org.springframework.ai.openai.OpenAiChatOptions) prompt.getOptions();
                             var payload = json.createObjectNode();
                             if (includeUsage) payload.putObject("stream_options").put("include_usage", true);
@@ -272,11 +323,18 @@ public class AiTransport {
                                     .post().uri(outbound.completionPath(c.url())).contentType(MediaType.APPLICATION_JSON).body(payload)
                                     .exchange((request, response) -> {
                                         return readStream(response, clock, input -> {
-                                            readEvents(input, options.getMaxTokens() != null ? options.getMaxTokens() : options.getMaxCompletionTokens() != null ? options.getMaxCompletionTokens() : 0, guard, text -> { delivered.set(true); delta.accept(text); }, budget, usage, clock);
+                                            // A broken connection must never concatenate two partial plans.
+                                            // Keep the normal stream semantics for visible text and image reviews.
+                                            var pending = planLimit > 0 ? new PlanBuffer(planLimit) : null;
+                                            java.util.function.Consumer<String> emit = text -> { delivered.set(true); delta.accept(text); };
+                                            int max = options.getMaxTokens() != null ? options.getMaxTokens()
+                                                    : options.getMaxCompletionTokens() != null ? options.getMaxCompletionTokens() : 0;
+                                            readEvents(input, max, guard, pending == null ? emit : pending::append, budget, usage, clock);
+                                            if (pending != null) emit.accept(pending.content.toString());
                                             return Boolean.TRUE;
                                         });
                                     });
-                        }, modelCapture(recovery), modelRequest));
+                        }, businessCapture != null ? businessCapture : modelCapture(recovery), modelRequest, image));
                         if (!cancellation.cancelled()) completed.run();
                     } catch (Throwable failure) {
                         if (!cancellation.cancelled()) failed.accept(safeFailure(failure, deadline));
@@ -636,6 +694,40 @@ public class AiTransport {
             throw AiErrors.diagnostic("response_incomplete", "RESPONSE", null, received ? "missing_end" : "empty_body");
         }
     }
+    // A model can keep emitting a broken JSON string indefinitely without
+    // hitting the idle timer. Check only buffered visualization plans. A cycle
+    // must repeat verbatim for at least 1,024 characters and four periods.
+    static final class PlanBuffer {
+        static final int DEFAULT_LIMIT = 262144;
+        private final int limit;
+        private final StringBuilder content = new StringBuilder();
+        private int checkpoint = 1536;
+
+        PlanBuffer(int limit) {
+            this.limit = Math.min(DEFAULT_LIMIT, limit);
+        }
+
+        void append(String chunk) {
+            if (content.length() + chunk.length() > limit) {
+                if (limit < DEFAULT_LIMIT)
+                    throw AiErrors.diagnostic("response_invalid", "RESPONSE", null, "plan_size");
+                throw AiErrors.error("output_limit");
+            }
+            content.append(chunk);
+            while (content.length() >= checkpoint) {
+                int start = checkpoint - 1024;
+                for (int period = 1; period <= 256; period++) {
+                    if (content.charAt(start) != content.charAt(start - period)) continue;
+                    int i = start;
+                    while (i < checkpoint && content.charAt(i) == content.charAt(i - period)) i++;
+                    if (i == checkpoint)
+                        throw AiErrors.diagnostic("response_invalid", "RESPONSE", null, "repeated_output");
+                }
+                checkpoint += 512;
+            }
+        }
+    }
+
     /** Bounded SSE framing, incrementally decoded UTF-8 including split multibyte characters. */
     private void readEvents(InputStream input, int maxTokens, Runnable guard, java.util.function.Consumer<String> delta, AiToolProtocol.Budget budget, AiModelUsage.Request usage, ExchangeDeadline clock) throws IOException {
         var bounded = new FilterInputStream(input) {
@@ -658,10 +750,14 @@ public class AiTransport {
             var choice = streamChoice(event, usage, maxTokens, finished, signals);
             if (choice == null) continue;
             var chunk = choice.path("delta");
-            if (!streamText(chunk.path("reasoning")).isEmpty() || !streamText(chunk.path("reasoning_content")).isEmpty()) clock.progress();
+            if (!streamText(chunk.path("reasoning")).isEmpty() || !streamText(chunk.path("reasoning_content")).isEmpty()) {
+                usage.progress(false);
+                clock.progress();
+            }
             if (chunk.hasNonNull("content")) {
                 String content = chunk.path("content").asText();
                 if (!content.isEmpty()) {
+                    usage.progress(true);
                     clock.progress();
                     characters += content.length(); budget.generated(content.length());
                     if (characters > (maxTokens > 0 ? Math.min(262144L, maxTokens * 16L) : 262144L)) throw AiErrors.error("output_limit");

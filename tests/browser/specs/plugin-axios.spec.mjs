@@ -1,13 +1,8 @@
 import { test, expect } from "@playwright/test";
 import {
-  randomBytes,
-  createCipheriv,
-  createPublicKey,
-  publicEncrypt,
-  constants,
-  createHmac,
-} from "node:crypto";
-const secret = Buffer.from("synthetic-plugin-hmac-fixture-key");
+  envelope,
+  validSignature,
+} from "../fixtures/hmac/synthetic-gateway.cjs";
 async function gateway(page, options = {}) {
   const requests = [];
   await page.route("**/*", async (route) => {
@@ -35,48 +30,10 @@ async function gateway(page, options = {}) {
       return respond({ version: 2, enabled: options.enabled !== false });
     }
     if (url.pathname.endsWith("/hmac/exchange")) {
-      const { publicKey, requestId } = req.postDataJSON();
-      const wrapping = randomBytes(32),
-        iv = randomBytes(12);
-      const cipher = createCipheriv("aes-256-gcm", wrapping, iv);
-      cipher.setAAD(Buffer.from(`2\n${requestId}\ntrue`));
-      const ciphertext = Buffer.concat([
-        cipher.update(secret),
-        cipher.final(),
-        cipher.getAuthTag(),
-      ]);
-      const key = createPublicKey({
-        key: Buffer.from(publicKey, "base64"),
-        type: "spki",
-        format: "der",
-      });
-      return respond({
-        version: 2,
-        enabled: true,
-        requestId,
-        iv: iv.toString("base64"),
-        ciphertext: ciphertext.toString("base64"),
-        encryptedKey: publicEncrypt(
-          {
-            key,
-            padding: constants.RSA_PKCS1_OAEP_PADDING,
-            oaepHash: "sha256",
-          },
-          wrapping
-        ).toString("base64"),
-      });
+      return respond(envelope(req));
     }
     const headers = await req.allHeaders();
-    const path =
-      url.pathname.replace(/\/(casbi|oidcbi)(?=\/de2api(?:\/|$))/, "") +
-      url.search;
-    const signature = createHmac("sha256", secret)
-      .update(
-        `dataease-key\n${req.method()} ${path}\nX-Date: ${headers["x-date"]}\n`
-      )
-      .digest("base64");
-    const valid =
-      headers.authorization?.includes(`signature="${signature}"`) || false;
+    const valid = validSignature(req, url, headers);
     requests.push({
       path: url.pathname + url.search,
       headers,
@@ -144,7 +101,7 @@ for (const prefix of ["/dataease/casbi/", "/dataease/oidcbi/", "/"])
     );
   });
 
-test("div host rebases legacy API and supplies embedded and proxy context", async ({
+test("div host rebases legacy API without joining ordinary refresh or proxy context", async ({
   page,
 }) => {
   const seen = await gateway(page);
@@ -163,22 +120,53 @@ test("div host rebases legacy API and supplies embedded and proxy context", asyn
   });
   expect(seen[0].path).toBe("/dataease/de2api/visualizationBackground/findAll");
   expect(seen[0].headers["x-embedded-token"]).toBe("embedded-test-token");
+  expect(seen[0].headers["x-de-token"]).toBeUndefined();
+  expect(seen[0].headers["x-de-admin-proxy"]).toBeUndefined();
+  expect(await page.evaluate(() => window.fixture.contextCalls)).toBe(0);
+  expect(seen[0].valid).toBe(true);
+});
+
+test("ordinary plugin requests retain the active proxy", async ({ page }) => {
+  const seen = await gateway(page);
+  await page.evaluate(async () => {
+    window.fixture.cache["user.proxyInfo"] = {
+      proxy: true,
+      proxySecret: "proxy-test-secret",
+    };
+    await window.AxiosDe.get("/de2api/echo");
+  });
+  expect(seen[0].headers["x-de-token"]).toBe("host-test-token");
   expect(seen[0].headers["x-de-admin-proxy"]).toBe("proxy-test-secret");
   expect(seen[0].valid).toBe(true);
 });
 
-test("share context takes precedence over embedded context", async ({
-  page,
-}) => {
-  const seen = await gateway(page);
-  await page.evaluate(async () => {
-    window.fixture.link = "share-test-token";
-    window.fixture.embedded.token = "embedded-test-token";
-    await window.AxiosDe.get("/de2api/echo");
-  });
-  expect(seen[0].headers["x-de-link-token"]).toBe("share-test-token");
-  expect(seen[0].headers["x-embedded-token"]).toBeUndefined();
-});
+for (const embedded of [false, true]) {
+  test(
+    embedded
+      ? "share context takes precedence over embedded context"
+      : "mobile PC share bypasses the ordinary plugin refresh context",
+    async ({ page }) => {
+      const seen = await gateway(page);
+      await page.evaluate(async (embedded) => {
+        history.replaceState(null, "", "/mobile.html#/pc/de-link/example");
+        window.fixture.link = "share-test-token";
+        window.fixture.cache["user.proxyInfo"] = {
+          proxy: true,
+          proxySecret: "proxy-test-secret",
+        };
+        if (embedded) window.fixture.embedded.token = "embedded-test-token";
+        await window.AxiosDe.get("/de2api/echo");
+      }, embedded);
+      expect(seen).toHaveLength(1);
+      expect(seen[0].valid).toBe(true);
+      expect(seen[0].headers["x-de-link-token"]).toBe("share-test-token");
+      expect(seen[0].headers["x-embedded-token"]).toBeUndefined();
+      expect(seen[0].headers["x-de-token"]).toBeUndefined();
+      expect(seen[0].headers["x-de-admin-proxy"]).toBeUndefined();
+      expect(await page.evaluate(() => window.fixture.contextCalls)).toBe(0);
+    }
+  );
+}
 
 test("absolute API URL, callable root and nested create retain compatibility", async ({
   page,
@@ -318,6 +306,29 @@ test("cancellation during async context preparation never dispatches", async ({
   expect(result).toBe(true);
   expect(seen).toHaveLength(0);
 });
+
+for (const mode of ["embedded", "share"]) {
+  test(
+    "switching to " + mode + " during ordinary preparation cancels delivery",
+    async ({ page }) => {
+      const seen = await gateway(page);
+      const cancelled = await page.evaluate(async (mode) => {
+        window.fixture.waitContext = true;
+        const result = window.AxiosDe.get("/de2api/echo").catch((error) =>
+          window.AxiosDe.isCancel(error)
+        );
+        while (!window.releaseContext)
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        if (mode === "share") window.fixture.link = "share-test-token";
+        else window.fixture.embedded.token = "embedded-test-token";
+        window.releaseContext();
+        return result;
+      }, mode);
+      expect(cancelled).toBe(true);
+      expect(seen).toHaveLength(0);
+    }
+  );
+}
 
 test("unadapted legacy behavior reproduces unsigned 401", async ({ page }) => {
   const seen = await gateway(page);

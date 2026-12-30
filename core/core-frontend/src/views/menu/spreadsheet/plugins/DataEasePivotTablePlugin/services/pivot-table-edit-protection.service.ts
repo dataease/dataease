@@ -66,6 +66,7 @@ import type { PivotTableDisplayState } from './pivot-table-display-state.service
 import { PluginRenderStatusService } from '../../DataEaseRuntimePlugin/services/table'
 import { SpreadsheetModeService } from '../../../services/spreadsheet-mode.service'
 import { isPresentationOnlyCellValueMutation } from '../../../services/plugin-render-range-edit-policy'
+import { recordReplaceAllBlock } from '../../../services/replace-all-context'
 import {
   ApplyThreeSlashCellOperation,
   ApplyTwoSlashCellOperation,
@@ -198,11 +199,10 @@ export class PivotTableEditProtectionService {
       return
     }
 
-    if (commandInfo.id === SetCellEditVisibleOperation.id) {
-      throw new CustomCommandExecutionError('Pivot table render range is readonly')
+    const reportedByReplaceAll = recordReplaceAllBlock(commandInfo, 'pivot')
+    if (commandInfo.id !== SetCellEditVisibleOperation.id && !reportedByReplaceAll) {
+      ElMessage.warning('透视表渲染区域不允许编辑')
     }
-
-    ElMessage.warning('透视表渲染区域不允许编辑')
     throw new CustomCommandExecutionError('Pivot table render range is readonly')
   }
 

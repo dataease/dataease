@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { emptyStateIcons } from '@/utils/emptyStateIcons'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
-import { useCanvasEditSession } from '@/hooks/web/useCanvasEditSession'
+import { useCanvasEditSession, useCanvasEditorLocation } from '@/hooks/web/useCanvasEditSession'
 const canvasQuery = useLatestQuery('canvas-load')
 import {
   computed,
@@ -15,7 +16,6 @@ import {
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { storeToRefs } from 'pinia'
 import DvSidebar from '../../components/visualization/DvSidebar.vue'
-import router from '@/router'
 import { useAppStoreWithOut } from '@/store/modules/app'
 import { useEmitt } from '@/hooks/web/useEmitt'
 import DbToolbar from '@/components/dashboard/DbToolbar.vue'
@@ -34,7 +34,6 @@ import ChartError from '@/views/chart/components/views/components/ChartError.vue
 import { check, compareStorage } from '@/utils/CrossPermission'
 import { useCache } from '@/hooks/web/useCache'
 import { cloneDeep } from 'lodash-es'
-import { useEmbedded } from '@/store/modules/embedded'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import { interactiveStoreWithOut } from '@/store/modules/interactive'
 import { watermarkFind } from '@/api/watermark'
@@ -45,6 +44,8 @@ const interactiveStore = interactiveStoreWithOut()
 import { useRequestStoreWithOut } from '@/store/modules/request'
 import { usePermissionStoreWithOut } from '@/store/modules/permission'
 import eventBus from '@/utils/eventBus'
+import { useEditorAuthoring } from '@/views/visualization/ai/useEditorAuthoring'
+import EditorAssistantButton from '@/views/visualization/ai/EditorAssistantButton.vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { checkCanvasChange, findCopyResource } from '@/api/visualization/dataVisualization'
 import CanvasCacheDialog from '@/components/visualization/CanvasCacheDialog.vue'
@@ -57,7 +58,6 @@ const ThresholdDialog = defineAsyncComponent(
   () => import('@/views/component/threshold-warning/ThresholdDialog.vue')
 )
 const contextmenuStore = contextmenuStoreWithOut()
-const embeddedStore = useEmbedded()
 const { wsCache } = useCache()
 const canvasCacheOutRef = ref(null)
 const canvasCacheOutRefShow = ref(false)
@@ -95,6 +95,19 @@ const templateLoadError = ref(false)
 const appStore = useAppStoreWithOut()
 const isDataEaseBi = computed(() => appStore.getIsDataEaseBi)
 const { t } = useI18n()
+const pageStage = ref<HTMLElement>()
+const AiEditorPanel = defineAsyncComponent(
+  () => import('@/views/visualization/ai/AiEditorPanel.vue')
+)
+const {
+  ready: authoringReady,
+  open: authoringOpen,
+  mounted: authoringMounted,
+  key: authoringKey,
+  resourceId: authoringResourceId,
+  bindUnsavedCanvas,
+  toggle: toggleAuthoring
+} = useEditorAuthoring()
 const renderChartAllLoading = useRenderChartAllLoading()
 const pageLoading = computed(
   () => requestStore.loadingMap[permissionStore.currentPath] || renderChartAllLoading.value
@@ -108,15 +121,7 @@ const state = reactive({
   resourceId: null
 })
 
-const editorRoutePath = router.currentRoute.value.path
-const editorLocation = () => ({
-  id: embeddedStore.resourceId || router.currentRoute.value.query.resourceId,
-  type: router.currentRoute.value.path === editorRoutePath ? 'dashboard' : '',
-  opt: embeddedStore.opt || router.currentRoute.value.query.opt,
-  template: embeddedStore.templateParams || router.currentRoute.value.query.templateParams,
-  parent: embeddedStore.pid || router.currentRoute.value.query.pid,
-  createType: embeddedStore.createType || router.currentRoute.value.query.createType
-})
+const editorLocation = useCanvasEditorLocation('dashboard')
 const editorSession = useCanvasEditSession(dvMainStore, editorLocation, () => dvInfo.value)
 
 const initDataset = () => {
@@ -344,12 +349,15 @@ onMounted(async () => {
   })
   window.addEventListener('storage', eventCheck)
   window.addEventListener('message', winMsgHandle)
-  const resourceId = embeddedStore.resourceId || router.currentRoute.value.query.resourceId
-  const pid = embeddedStore.pid || router.currentRoute.value.query.pid
-  const opt = embeddedStore.opt || router.currentRoute.value.query.opt
-  const createType = embeddedStore.createType || router.currentRoute.value.query.createType
-  const templateParams =
-    embeddedStore.templateParams || router.currentRoute.value.query.templateParams
+  const {
+    type,
+    id: resourceId,
+    parent: pid,
+    opt,
+    createType,
+    template: templateParams
+  } = editorLocation()
+  if (!type) return
   state.sourcePid = pid
   state.opt = opt
   state.resourceId = resourceId
@@ -410,6 +418,7 @@ onMounted(async () => {
     nextTick(() => {
       dvMainStore.createInit('dashboard', null, pid, watermarkBaseInfo, preName)
       if (!load.ready()) return
+      bindUnsavedCanvas(pid, load.isCurrent)
       // 从模板新建
       if (createType === 'template') {
         wsCache.delete('de-template-data')
@@ -493,21 +502,37 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <el-empty v-if="templateLoadError" :description="t('visualization.template_load_failed')" />
+  <el-empty
+    v-if="templateLoadError"
+    :image="emptyStateIcons['load-failed']"
+    :description="t('visualization.template_load_failed')"
+  />
   <div
     class="dv-common-layout dv-teleport-query"
     :class="isDataEaseBi && !newWindowFromDiv && 'dataease-w-h'"
     v-loading="pageLoading"
     v-if="loadFinish && !mobileConfig && !templateLoadError"
   >
-    <DbToolbar @recoverToPublished="doRecoverToPublished" />
+    <DbToolbar
+      @recoverToPublished="doRecoverToPublished"
+      @open-native-panel="authoringOpen = false"
+    >
+      <template #authoring>
+        <EditorAssistantButton
+          v-if="authoringReady"
+          :expanded="authoringOpen"
+          :controls="authoringMounted ? 'editor-assistant-panel' : undefined"
+          @click="toggleAuthoring"
+        />
+      </template>
+    </DbToolbar>
     <el-container
       class="dv-layout-container"
       :class="{ 'preview-content': editMode === 'preview' }"
       element-loading-background="rgba(0, 0, 0, 0)"
     >
       <!-- 中间画布 -->
-      <main class="center" :class="{ 'de-screen-full': fullscreenFlag }">
+      <main ref="pageStage" class="center" :class="{ 'de-screen-full': fullscreenFlag }">
         <de-canvas
           style="overflow-x: hidden"
           v-if="dataInitState"
@@ -519,9 +544,22 @@ onUnmounted(() => {
           :font-family="canvasStyleData.fontFamily"
         ></de-canvas>
       </main>
+      <AiEditorPanel
+        id="editor-assistant-panel"
+        v-if="authoringMounted"
+        v-show="authoringOpen"
+        :visible="authoringOpen"
+        :page-stage="pageStage"
+        :dataset-tree="state.datasetTree"
+        :key="authoringKey"
+        :resource-id="authoringResourceId"
+        canvas-type="dashboard"
+        @close="authoringOpen = false"
+      />
       <!-- 右侧侧组件列表 -->
       <dv-sidebar
         v-if="otherEditorShow"
+        v-show="!authoringOpen"
         :theme-info="'light'"
         :title="otherEditorTitle"
         :width="420"
@@ -535,7 +573,7 @@ onUnmounted(() => {
         <component v-else :is="currentAttr" :key="curComponent.id" :themes="'light'" />
       </dv-sidebar>
       <dv-sidebar
-        v-show="!curComponent && !batchOptStatus && !hiddenListStatus"
+        v-show="!authoringOpen && !curComponent && !batchOptStatus && !hiddenListStatus"
         :theme-info="'light'"
         :title="t('visualization.dashboard_configuration')"
         :width="420"
@@ -545,7 +583,7 @@ onUnmounted(() => {
       >
         <DbCanvasAttr></DbCanvasAttr>
       </dv-sidebar>
-      <div v-if="viewEditorShow" style="height: 100%">
+      <div v-if="viewEditorShow" v-show="!authoringOpen" style="height: 100%">
         <chart-error v-if="currentChartError" :err-msg="currentChartError" />
         <view-editor
           v-else
@@ -567,6 +605,7 @@ onUnmounted(() => {
       </dv-sidebar>
       <dv-sidebar
         v-if="hiddenListStatus"
+        v-show="!authoringOpen"
         :theme-info="'light'"
         :title="t('visualization.hidden_components')"
         :width="280"

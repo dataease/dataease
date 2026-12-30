@@ -541,11 +541,8 @@ const subTaskRef = ref();
           <el-button
             @click="drawerMainOpen"
             :plain="!!state.conditions.length"
-            :class="
-              state.conditions.length
-                ? 'filter-condition-button'
-                : 'filter-button'
-            "
+            :secondary="!state.conditions.length"
+            :class="{ 'filter-condition-button': state.conditions.length }"
           >
             <template #icon>
               <Icon name="icon-filter">
@@ -872,22 +869,6 @@ const subTaskRef = ref();
   .ed-input__wrapper {
     padding-left: 12px;
     padding-right: 12px;
-  }
-
-  .filter-button {
-    &:hover {
-      color: #bbbfc4;
-      border-color: #bbbfc4;
-      background-color: #f5f6f7;
-      outline: 0;
-    }
-
-    &:focus {
-      color: #bbbfc4;
-      border-color: #bbbfc4;
-      background-color: #eff0f1;
-      outline: 0;
-    }
   }
 }
 

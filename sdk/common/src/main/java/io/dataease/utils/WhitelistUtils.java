@@ -1,5 +1,7 @@
 package io.dataease.utils;
 
+import java.util.Locale;
+
 import io.dataease.constant.AuthConstant;
 import io.dataease.exception.DEException;
 import org.apache.commons.lang3.StringUtils;
@@ -155,7 +157,7 @@ public class WhitelistUtils {
     }
 
     private static void invalidUrl(String requestURI) {
-        if (requestURI.contains("./") || requestURI.contains(".%") || requestURI.toLowerCase().contains("%2e") || (requestURI.contains(";") && !requestURI.contains("?"))) {
+        if (requestURI.contains("./") || requestURI.contains(".%") || requestURI.toLowerCase(Locale.ROOT).contains("%2e") || (requestURI.contains(";") && !requestURI.contains("?"))) {
             DEException.throwException(INTERFACE_ADDRESS_INVALID.code(), String.format("%s [%s]", INTERFACE_ADDRESS_INVALID.message(), requestURI));
         }
     }

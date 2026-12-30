@@ -192,7 +192,10 @@ onMounted(() => {
         </div>
       </div>
       <div style="height: 178px; margin-top: 142px" v-else>
-        <empty-background :description="$t('work_branch.relevant_content_found')" img-type="tree" />
+        <empty-background
+          :description="$t('work_branch.relevant_content_found')"
+          img-type="no-results"
+        />
       </div>
     </div>
   </div>

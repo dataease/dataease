@@ -30,6 +30,7 @@
 
 <script setup lang="ts">
 import { formatDataEaseBi, getResourceBaseUrl } from '@/utils/url'
+import { getEditorLanguage } from '@/components/rich-text/editorLanguage'
 import tinymce from 'tinymce/tinymce' // tinymce默认hidden，不引入不显示
 import 'tinymce/tinymce'
 import Editor from '@tinymce/tinymce-vue'
@@ -37,8 +38,6 @@ import 'tinymce/models/dom'
 import 'tinymce/themes/silver'
 // Icon
 import 'tinymce/icons/default'
-// 語言包
-import 'tinymce-i18n/langs6/zh-Hans.js'
 // 引入插件
 // 源代码
 import 'tinymce/plugins/code'
@@ -63,7 +62,7 @@ import { computed, nextTick, reactive, ref, toRefs, watch, onMounted, PropType }
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import eventBus from '@/utils/eventBus'
 import { guid } from '@/views/visualized/data/dataset/form/util'
-import { getData } from '@/api/chart'
+import { useChartDataLoader } from '@/hooks/web/useChartDataLoader'
 import { useLatestQuery } from '@/hooks/web/useQueryScope'
 import { provideChartRuntimeCache } from '@/hooks/web/useChartRuntimeCache'
 import { storeToRefs } from 'pinia'
@@ -81,8 +80,6 @@ const dvMainStore = dvMainStoreWithOut()
 const { mobileInPc } = storeToRefs(dvMainStore)
 const isError = ref(false)
 const appearanceStore = useAppearanceStoreWithOut()
-import { useUserStoreWithOut } from '@/store/modules/user'
-const userStore = useUserStoreWithOut()
 import { useI18n } from '@/hooks/web/useI18n'
 const { t } = useI18n()
 const props = defineProps({
@@ -136,13 +133,6 @@ const state = reactive({
   firstRender: true,
   previewFirstRender: true
 })
-const language_map = {
-  en: 'en_US',
-  tw: 'zh_TW',
-  'zh-CN': 'zh_CN'
-}
-
-const language = language_map[userStore.getLanguage]
 const dataRowSelect = ref({})
 const dataRowNameSelect = ref({})
 const dataRowNameSelectSource = ref({})
@@ -183,10 +173,7 @@ const outerPlaceholder = t('visualization.component_input_tips')
 const init = ref({
   selector: '#' + tinymceId,
   toolbar_items_size: 'small',
-  language_url: formatDataEaseBi(
-    `${getResourceBaseUrl()}tinymce-dataease-private/langs/${language}.js`
-  ), // 汉化路径是自定义的，一般放在public或static里面
-  language: language,
+  ...getEditorLanguage(),
   skin_url: formatDataEaseBi(`${getResourceBaseUrl()}tinymce-dataease-private/skins/ui/oxide`), // 皮肤
   content_css: formatDataEaseBi(
     `${getResourceBaseUrl()}tinymce-dataease-private/skins/content/default/content.css`
@@ -346,7 +333,7 @@ watch(
       canEdit.value = false
       reShow()
       myValue.value = assignment(element.value.propValue.textValue)
-      ed.setContent(myValue.value)
+      ed?.setContent(myValue.value)
     }
   }
 )
@@ -401,8 +388,31 @@ const initCurFieldsChange = () => {
   if (!canEdit.value) {
     myValue.value = assignment(element.value.propValue.textValue)
     const ed = tinymce.get(tinymceId)
-    ed.setContent(myValue.value)
+    ed?.setContent(myValue.value)
   }
+}
+
+// A report uses the native formatting rules. In automatic mode the requested
+// precision is a minimum, so a model cannot round away significant decimals.
+function formatReportToken(mark: HTMLElement, fieldName: string, value: string) {
+  const raw = dataRowNameSelectSource.value[fieldName]
+  if (mark.closest('.dr-delta')) {
+    const measured = Number(raw)
+    mark.classList.toggle('dr-up', measured > 0)
+    mark.classList.toggle('dr-down', measured < 0)
+  }
+  const config = props.view?.yAxis?.find((axis: Axis) => axis.name === fieldName)?.formatterCfg
+  const unit = mark.nextElementSibling
+  if (
+    unit?.classList.contains('dr-unit') &&
+    (raw == null || config?.suffix || config?.type === 'percent' || Number(config?.unit || 1) !== 1)
+  )
+    unit.remove()
+  if (config?.type !== 'auto' || !/^-?[0-9,]+(?:\.[0-9]+)?$/.test(value)) return value
+  const digits = Math.min(4, config.decimalCount || 0)
+  if (digits <= 0) return value
+  const [whole, fraction = ''] = value.split('.')
+  return whole + '.' + fraction.padEnd(digits, '0')
 }
 
 const assignment = (templateHtml: string) => {
@@ -427,9 +437,14 @@ const assignment = (templateHtml: string) => {
       fragment.append(text.slice(offset, index))
       const value = dataRowNameSelect.value[fieldName]
       const thresholdStyle = thresholdStyleInfo?.[fieldName]
-      const replacement = String((value || state.emptyValue) ?? '')
-      if (!initReady.value && !value) {
-        fragment.append('[获取中...]')
+      const mark = node.parentElement
+      const formatted = String((value === 0 ? 0 : value || state.emptyValue) ?? '')
+      const replacement =
+        mark?.classList.contains('dr-number') && mark.closest('.de-report')
+          ? formatReportToken(mark, fieldName, formatted)
+          : formatted
+      if (!initReady.value && !value && value !== 0) {
+        fragment.append(`[${t('visualization.data_loading')}]`)
       } else if (thresholdStyle) {
         const span = document.createElement('span')
         span.style.color = thresholdStyle.color
@@ -459,6 +474,25 @@ const assignment = (templateHtml: string) => {
   initFontFamily(content)
   return content
 }
+
+// Applying an editor proposal and restoring history replace the component object. TinyMCE
+// keeps its own document; typing in the mounted editor mutates the current object in place.
+watch(
+  () => element.value,
+  (current, previous) => {
+    const html = current.propValue?.textValue
+    if (html === previous?.propValue?.textValue) return
+    const next = canEdit.value ? sanitizeRichTextHtml(html) : assignment(html)
+    const ed = tinymce.get(tinymceId)
+    const bookmark = canEdit.value && ed?.hasFocus() ? ed.selection.getBookmark(2, true) : null
+    if (ed?.initialized && ed.getContent() !== next) {
+      ed.setContent(next)
+      if (bookmark) ed.selection.moveToBookmark(bookmark)
+    }
+    myValue.value = next
+  },
+  { flush: 'post' }
+)
 
 const encodeHTMLEntities = (text: unknown): string =>
   String(text ?? '')
@@ -618,6 +652,7 @@ const checkCompareCalc = view => {
   return compareCount > 0
 }
 
+const getData = useChartDataLoader()
 const dataQuery = useLatestQuery('chart-data')
 const invalidateQuery = () => dataQuery.invalidate()
 
@@ -830,6 +865,8 @@ defineExpose({
   renderChart
 })
 </script>
+
+<style lang="less" src="./report.less"></style>
 
 <style lang="less" scoped>
 .rich-main-class {

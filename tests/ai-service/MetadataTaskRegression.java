@@ -47,10 +47,19 @@ public final class MetadataTaskRegression {
     private final List<JsonNode> requests = new CopyOnWriteArrayList<>();
     private final List<Object> controllers = new ArrayList<>();
     private final AtomicReference<Runnable> beforeCustomers = new AtomicReference<>();
+    public volatile boolean notesMissing;
+    public volatile boolean listUnavailable;
+    public volatile boolean removeNotesAfterAnswer;
+    public volatile boolean failRelationWrite;
+    private final AtomicReference<String> nextAnswer = new AtomicReference<>();
+
+    public void answerOnce(String answer) { nextAnswer.set(answer); }
+
     private volatile Set<String> invalidSemanticTables = Set.of();
     private volatile Map<String, Integer> tableHttpErrors = Map.of();
     private CountDownLatch timeoutBodies = new CountDownLatch(0);
-    private volatile CountDownLatch customerResponseGate;
+    private volatile CountDownLatch responseGate;
+    private volatile String heldTable;
     private volatile boolean rejectStreaming;
 
     public void beforeCustomers(Runnable operation) { beforeCustomers.set(operation); }
@@ -60,7 +69,7 @@ public final class MetadataTaskRegression {
         timeoutBodies = new CountDownLatch(errors.isEmpty() ? 0 : 1);
         tableHttpErrors = Map.copyOf(errors);
     }
-    public void holdCustomerResponse(CountDownLatch gate) { customerResponseGate = gate; }
+    public void holdResponse(String table, CountDownLatch gate) { heldTable = table; responseGate = gate; }
     public int requestCount() { return requests.size(); }
     public void rejectStreaming(boolean reject) { rejectStreaming = reject; }
 
@@ -90,8 +99,23 @@ public final class MetadataTaskRegression {
         var fieldRepo = repositories.getRepository(CoreDatasourceFieldSemanticRepository.class);
         var relationRepo = repositories.getRepository(CoreDatasourceRelationRepository.class);
         var access = new DatasourceMetadataAccess(sources, relationRepo, fieldRepo, tableRepo);
-        var relations = transactional(new DatasourceRelationManage(access, relationRepo), manager);
-        var semantics = transactional(new DatasourceSemanticManage(access, relations, tableRepo, fieldRepo), manager);
+        var relations = transactional(new DatasourceRelationManage(access, relationRepo) {
+            @Override public Set<Integer> addSuggestions(Long datasourceId,
+                    Map<Integer, io.dataease.api.ds.DatasourceRelationApi.Relation> suggestions) {
+                var added = super.addSuggestions(datasourceId, suggestions);
+                if (failRelationWrite) {
+                    em.flush();
+                    throw new IllegalStateException("controlled relation rollback");
+                }
+                return added;
+            }
+        }, manager);
+        var semantics = transactional(new DatasourceSemanticManage(access, relations, tableRepo, fieldRepo) {
+            @Override public io.dataease.api.ds.DatasourceSemanticApi.Semantics list(Long datasourceId) {
+                if (listUnavailable) throw new IllegalStateException("controlled table listing failure");
+                return super.list(datasourceId);
+            }
+        }, manager);
         var source = new CoreDatasource();
         source.setId(11L);
         source.setName("Controlled customer orders");
@@ -106,7 +130,8 @@ public final class MetadataTaskRegression {
             @Override public boolean visible(Long id) { return Objects.equals(id, 11L); }
             @Override public Map<String, DatasetTableDTO> tables(Long id, CoreDatasource ds) {
                 var result = new LinkedHashMap<String, DatasetTableDTO>();
-                for (String name : TABLES) {
+                for (String name : List.of("Orders", "Customers", "Regions", "Notes")) {
+                    if (notesMissing && name.equals("Notes")) continue;
                     var table = new DatasetTableDTO();
                     table.setTableName(name);
                     table.setName(switch (name) {
@@ -147,7 +172,7 @@ public final class MetadataTaskRegression {
         controllers.add(new DatasourceSemanticServer(semantics, physical));
         controllers.add(new DatasourceRelationServer(relations, physical));
         beans.addBean("datasetSql", new AiDatasetSqlScene(editorTools, new AiQueryDialect(new EngineManage(), null),
-                new DatasetSqlSemanticTools(editorTools, semantics), relations));
+                new DatasetSqlSemanticTools(editorTools, semantics), relations, new io.dataease.dataset.manage.DatasetDataManage()));
     }
 
     public List<Object> controllers() {
@@ -169,8 +194,8 @@ public final class MetadataTaskRegression {
             return;
         }
         var data = JSON.readTree(messages.get(messages.size() - 1).path("content").asText());
-        var gate = customerResponseGate;
-        if (gate != null && "Customers".equals(data.path("metadata").path("name").asText())) {
+        var gate = responseGate;
+        if (gate != null && Objects.equals(heldTable, data.path("metadata").path("name").asText())) {
             try {
                 if (!gate.await(30, TimeUnit.SECONDS)) throw new AssertionError("fixture did not release the provider");
             } catch (InterruptedException stopped) {
@@ -196,7 +221,11 @@ public final class MetadataTaskRegression {
             }
             return;
         }
-        if (data.isObject() && invalidSemanticTables.contains(data.path("metadata").path("name").asText())) {
+        var scripted = nextAnswer.getAndSet(null);
+        if (scripted != null) {
+            answer = scripted;
+            if (removeNotesAfterAnswer) notesMissing = true;
+        } else if (data.isObject() && invalidSemanticTables.contains(data.path("metadata").path("name").asText())) {
             answer = "controlled invalid business JSON";
         } else if (data.isObject() && data.path("metadata").path("name").asText().equals("Orders")) {
             answer = """

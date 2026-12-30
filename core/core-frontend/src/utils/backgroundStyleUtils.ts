@@ -79,6 +79,47 @@ export function getCornerValuesStyle(
   return `${topLeft}px`
 }
 
+// A banner can also be used behind a metric. Protect its label and digits without
+// changing the stored material, border, color or the appearance of manual replacements.
+export function illustrationTreatment(bg?: CommonBackground) {
+  if (
+    bg?.backgroundImageEnable &&
+    bg.backgroundType === 'outerImage' &&
+    bg.outerImage &&
+    bg.illustration?.reference === bg.outerImage
+  )
+    return bg.illustration.treatment
+}
+
+export function imageBackgroundClass(bg?: CommonBackground, innerType?: string) {
+  if (illustrationTreatment(bg)) return 'illustration-background'
+  if (innerType === 'DePageHeader') return 'page-header-background'
+}
+
+export function imageBackground(bg: CommonBackground, color: string, blur = false) {
+  const tone = illustrationTreatment(bg)
+  const image = `url(${imgUrlTrans(bg.outerImage!)}) no-repeat`
+  // Keep circles and silhouettes proportional at any canvas size. The title occupies the
+  // left of a banner. Elsewhere crop toward its subject and keep the text veil full-size.
+  if (tone === 'banner') return `${image} right center/auto 100% ${color}`
+  if (tone === 'framed') {
+    const amount = Number(bg.illustration?.frameWidth)
+    const span = (Number.isFinite(amount) ? Math.max(4, Math.min(72, amount)) : 20) + '%'
+    const ground = color || 'transparent'
+    return `linear-gradient(90deg, ${ground} 2%, transparent 62%) right center/${span} 100% no-repeat, ${image} right center/${span} auto ${ground}`
+  }
+  if (tone !== 'light' && tone !== 'dark') return `${image}${blur ? ' center/cover' : ' ' + color}`
+  const rgb = tone === 'light' ? '255, 255, 255' : '10, 31, 55'
+  const veil = (alpha: number) => `rgba(${rgb}, ${alpha})`
+  if (bg.illustration?.protect)
+    return `linear-gradient(105deg, ${veil(0.96)}, ${veil(0.91)} 68%, ${veil(
+      0.74
+    )}), ${image} 80% center/cover ${color}`
+  return `linear-gradient(105deg, ${veil(0.94)}, ${veil(0.84)} 55%, ${veil(
+    0.52
+  )}), ${image} 80% center/cover ${color}`
+}
+
 /**
  * 生成背景模糊层样式
  * @param commonBackground 组件背景配置
@@ -92,11 +133,11 @@ export function getBlurBgStyle(
   if (!isBlurBgEnabled(commonBackground)) {
     return {}
   }
-  const { outerImage, backdropFilter, borderRadius } = commonBackground
+  const { backdropFilter, borderRadius } = commonBackground
   return {
     position: 'absolute',
     inset: '0',
-    background: `url(${imgUrlTrans(outerImage!)}) no-repeat center/cover`,
+    background: imageBackground(commonBackground, '', true),
     filter: `blur(${backdropFilter ?? 0}px)`,
     borderRadius: getCornerValuesStyle(borderRadius, scale),
     pointerEvents: 'none'
@@ -147,7 +188,7 @@ export function getComponentBackgroundStyle(
     if (blurEnabled) {
       style['background-color'] = colorRGBA
     } else if (backgroundType === 'outerImage' && typeof outerImage === 'string') {
-      style['background'] = `url(${imgUrlTrans(outerImage)}) no-repeat ${colorRGBA}`
+      style['background'] = imageBackground(commonBackground, colorRGBA)
     } else {
       style['background-color'] = colorRGBA
     }

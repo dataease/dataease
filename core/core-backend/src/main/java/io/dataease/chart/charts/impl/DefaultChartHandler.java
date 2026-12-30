@@ -493,6 +493,13 @@ public class DefaultChartHandler extends AbstractChartPlugin {
         return new ArrayList<>(idSet);
     }
 
+    /**
+     * 同环比的差值百分比使用基期绝对值作分母，零基期没有可比百分比
+     */
+    protected static BigDecimal comparisonRate(BigDecimal delta, BigDecimal base) {
+        return base.signum() == 0 ? null : delta.divide(base.abs(), 8, RoundingMode.HALF_UP);
+    }
+
     protected void quickCalc(List<ChartViewFieldDTO> xAxis, List<ChartViewFieldDTO> yAxis
             , List<ChartViewFieldDTO> xAxisExt, List<ChartViewFieldDTO> extStack, String chartType, List<String[]> data) {
         for (int i = 0; i < yAxis.size(); i++) {
@@ -550,15 +557,9 @@ public class DefaultChartHandler extends AbstractChartPlugin {
                                 if (StringUtils.equalsIgnoreCase(resultData, "sub")) {
                                     item[dataIndex] = new BigDecimal(cValue).subtract(new BigDecimal(lastValue)).toString();
                                 } else if (StringUtils.equalsIgnoreCase(resultData, "percent")) {
-                                    if (new BigDecimal(lastValue).compareTo(BigDecimal.ZERO) == 0) {
-                                        item[dataIndex] = null;
-                                    } else {
-                                        BigDecimal numerator = new BigDecimal(cValue).subtract(new BigDecimal(lastValue));
-                                        BigDecimal denominator = new BigDecimal(lastValue).abs();
-                                        item[dataIndex] = numerator
-                                                .divide(denominator, 8, RoundingMode.HALF_UP)
-                                                .toString();
-                                    }
+                                    BigDecimal base = new BigDecimal(lastValue);
+                                    BigDecimal rate = comparisonRate(new BigDecimal(cValue).subtract(base), base);
+                                    item[dataIndex] = rate == null ? null : rate.toString();
                                 } else if (StringUtils.equalsIgnoreCase(resultData, "pre")) {
                                     item[dataIndex] = new BigDecimal(lastValue).toString();
                                 }

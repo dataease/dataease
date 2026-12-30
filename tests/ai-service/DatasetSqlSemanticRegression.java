@@ -9,13 +9,19 @@ import io.dataease.ai.tool.datasource.DatasetSqlSemanticTools;
 import io.dataease.api.ds.DatasourceSemanticApi.*;
 import io.dataease.api.ai.conversation.AiConversationDtos.Tool;
 import io.dataease.datasource.manage.DatasourceSemanticManage;
-import org.springframework.test.util.ReflectionTestUtils;
+import io.dataease.datasource.provider.PhysicalTableCatalog;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Real editor scene and tool protocol with a synthetic registry and a controlled live metadata boundary. */
 public final class DatasetSqlSemanticRegression {
+    static AiDatasetSqlScene scene(AiDatasourceTools metadata) {
+        return new AiDatasetSqlScene(metadata, new AiQueryDialect(new io.dataease.datasource.manage.EngineManage(), null),
+                new DatasetSqlSemanticTools(metadata, registry()), DatasetSqlRelationRegression.registry(List.of()),
+                DatasetSqlPreviewRegression.assistantPreview());
+    }
+
     public static void main(String[] args) throws Exception {
         var json = new ObjectMapper();
         var allowed = new AtomicBoolean(true);
@@ -26,9 +32,8 @@ public final class DatasetSqlSemanticRegression {
                 if (!allowed.get()) throw new SecurityException("READ revoked");
                 return resolve(scope.resourceId());
             }
-            @Override public List<Table> tables(Scope scope) { throw new AssertionError("search accessed remote catalog"); }
-            @Override public TableFields fields(Scope scope, String table) {
-                return new TableFields(table, List.of(new Field("actual_amt", "DECIMAL", ""), new Field("pending", "CHAR", "")));
+            @Override protected PhysicalTableCatalog openCatalog(long id) {
+                throw new AssertionError("registration search accessed the remote catalog");
             }
             @Override public TableFields namedFields(Scope scope, String table, List<String> names) {
                 if (names.equals(List.of("pending"))) return new TableFields(table, List.of(new Field("pending", "CHAR", "")));
@@ -42,19 +47,12 @@ public final class DatasetSqlSemanticRegression {
             }
         };
         var registry = registry();
-        ReflectionTestUtils.setField(source, "semantics", registry);
-        var scope = new AiDatasourceTools.Scope("11", "1");
-        var registered = json.readTree(source.getTableFields().execute(scope, Map.of("table", "orders"), () -> {}, Long.MAX_VALUE));
-        var meanings = registered.path("fieldSemantics");
-        if (meanings.size() != 2 || !meanings.get(0).path("confirmed").asBoolean()
-                || meanings.get(1).path("confirmed").asBoolean(true) || !"待结算说明".equals(meanings.get(1).path("description").asText())
-                || registered.has("confirmedFieldSemantics"))
-            throw new AssertionError("The datasource tool must keep both origins for current field names: " + registered);
-        var unavailable = json.readTree(source.getTableFields().execute(scope, Map.of("table", "old_orders"), () -> {}, Long.MAX_VALUE));
-        if (!unavailable.has("fields") || unavailable.has("fieldSemantics"))
-            throw new AssertionError("Unavailable registrations must return physical structure only: " + unavailable);
-        var scene = new AiDatasetSqlScene(source, new AiQueryDialect(new io.dataease.datasource.manage.EngineManage(), null), new DatasetSqlSemanticTools(source, registry), DatasetSqlRelationRegression.registry(List.of()));
+        var scene = scene(source);
         var context = scene.resolve("11", "");
+        var unavailable = json.readTree(scene.execute(context, "get_table_fields", Map.of("table", "old_orders")));
+        if (unavailable.path("fields").isEmpty() || unavailable.hasNonNull("description")
+                || unavailable.path("fields").findValues("businessName").stream().anyMatch(value -> !value.isNull()))
+            throw new AssertionError("Unavailable registrations must return physical structure only: " + unavailable);
         RegisteredTableHistoryRegression.verify(scene, context);
         if (scene.tools(context).stream().anyMatch(tool -> tool.name().equals("search_semantics")))
             throw new AssertionError("Historical tool name was advertised for new searches");

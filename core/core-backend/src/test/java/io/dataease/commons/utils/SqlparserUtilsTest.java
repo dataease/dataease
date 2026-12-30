@@ -1,0 +1,66 @@
+package io.dataease.commons.utils;
+
+import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
+import org.junit.Test;
+
+import java.util.List;
+import java.util.Map;
+
+import static io.dataease.commons.utils.SqlparserUtils.replaceQuotedIdentifiers;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
+
+public class SqlparserUtilsTest {
+    @Test
+    public void convertsOnlyBacktickIdentifiersAndEscapesTheTargetQuote() {
+        String protectedText = "'a''`x`$1', \"a\"\"`x`\", ";
+        String sql = "SELECT " + protectedText + "`a``b`, `a\"b`, `c]d`, `$1`";
+        assertEquals("SELECT " + protectedText + "\"a`b\", \"a\"\"b\", \"c]d\", \"$1\"",
+                replaceQuotedIdentifiers(sql, "\"", "\""));
+        assertEquals("SELECT " + protectedText + "[a`b], [a\"b], [c]]d], [$1]",
+                replaceQuotedIdentifiers(sql, "[", "]"));
+        assertSame(sql, replaceQuotedIdentifiers(sql, "`", "`"));
+        assertEquals("SELECT id", replaceQuotedIdentifiers("SELECT `id`", "", ""));
+    }
+
+    @Test
+    public void respectsBracketQuotingOnlyInBracketDialects() {
+        String sql = "SELECT [a]]`b`], `c`";
+        assertEquals("SELECT [a]]`b`], [c]", replaceQuotedIdentifiers(sql, "[", "]"));
+        assertEquals("SELECT items[\"idx\"]", replaceQuotedIdentifiers("SELECT items[`idx`]", "\"", "\""));
+    }
+
+    @Test
+    public void preservesDollarQuotedLiteralsAndChecksTokenBoundaries() {
+        String literals = "$$a`b`$$, $标签_1$line\n$other$`c`$标签_1$, ";
+        assertEquals(literals + "\"id\"", replaceQuotedIdentifiers(literals + "`id`", "\"", "\""));
+        assertEquals("a$$, \"id\", b$$", replaceQuotedIdentifiers("a$$, `id`, b$$", "\"", "\""));
+        assertEquals("$1$, \"id\", $1$", replaceQuotedIdentifiers("$1$, `id`, $1$", "\"", "\""));
+    }
+
+    @Test
+    public void preservesIncompleteTokensAndStillConvertsCompleteIdentifiers() {
+        assertEquals("SELECT \"a\", `unfinished", replaceQuotedIdentifiers("SELECT `a`, `unfinished", "\"", "\""));
+        assertEquals("$tag$ \"a\"", replaceQuotedIdentifiers("$tag$ `a`", "\"", "\""));
+        assertEquals("items[[a]", replaceQuotedIdentifiers("items[`a`", "[", "]"));
+        String prefix = "$first$ $second$ $body$`literal`$body$ ";
+        assertEquals(prefix + "\"id\"", replaceQuotedIdentifiers(prefix + "`id`", "\"", "\""));
+    }
+
+    @Test
+    public void preservesBindingsAndLiteralsForBothParameterSyntaxes() {
+        DatasourceSchemaDTO source = new DatasourceSchemaDTO();
+        source.setType("pg");
+        String details = """
+                [{"variableName":"id","deType":2,"operator":"eq","defaultValue":"42"}]
+                """;
+        for (String predicate : List.of("id = ${id}", "$DE_PARAM{id = $[id]}")) {
+            String sql = "SELECT `id`, 'a''`x`$1' FROM orders WHERE " + predicate;
+            var result = new SqlparserUtils().handleVariableDefaultValueWithPreparedParams(
+                    sql, details, true, true, null, false, Map.of(1L, source), null, null);
+            assertEquals("SELECT \"id\", 'a''`x`$1' FROM orders WHERE id = ?", result.getSql());
+            assertEquals(1, result.getTableFieldWithValues().size());
+            assertEquals("42", result.getTableFieldWithValues().getFirst().getValue().toString());
+        }
+    }
+}

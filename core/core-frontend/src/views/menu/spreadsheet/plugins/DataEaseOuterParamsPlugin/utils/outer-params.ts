@@ -43,7 +43,8 @@ const normalizeValues = (
 export const resolveSpreadsheetOuterParams = (
   config: SpreadsheetOuterParamsConfig,
   attachParams: Record<string, unknown> = {},
-  jumpParams?: SpreadsheetJumpParams['queryParams']
+  jumpParams?: SpreadsheetJumpParams['queryParams'],
+  useDefaults = false
 ): SpreadsheetOuterParamsRuntime => {
   const runtime: SpreadsheetOuterParamsRuntime = {
     queryValues: Object.create(null),
@@ -82,7 +83,8 @@ export const resolveSpreadsheetOuterParams = (
         const { t } = useI18n()
         throw new Error(`${t('visualization.no_params_tips')} [${name}]`)
       }
-      if (!hasInput && param.enabledDefault && param.defaultValue) {
+      // 仅独立预览页使用外参默认值，资源列表和嵌入页仍接收显式传参。
+      if (useDefaults && !hasInput && param.enabledDefault && param.defaultValue) {
         try {
           const defaults = JSON.parse(param.defaultValue)
           if (!Array.isArray(defaults)) throw invalidParam(name)
