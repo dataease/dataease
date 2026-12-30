@@ -4,6 +4,9 @@ import io.dataease.datasource.dao.auto.entity.CoreDatasourceTask;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
@@ -13,6 +16,11 @@ public interface CoreDatasourceTaskRepository extends JpaRepository<CoreDatasour
     List<CoreDatasourceTask> findByDsId(Long dsId);
 
     void deleteByDsId(Long dsId);
+
+    @Modifying
+    @Transactional
+    @Query("update CoreDatasourceTask t set t.extraData = :extraData where t.id = :id")
+    int updateExtraDataById(@Param("id") Long id, @Param("extraData") String extraData);
 
     @Transactional
     default void updateTaskStatus(Long id, String taskStatus) {
