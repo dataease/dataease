@@ -126,8 +126,11 @@ export const enumValueObj = async (
   })
 }
 
-export const enumValueDs = async (data: any): Promise<Record<string, string>[]> => {
-  return request.post({ url: '/datasetData/enumValueDs', data }).then(res => {
+export const enumValueDs = async (
+  data: any,
+  queryRequest?: QueryRequest
+): Promise<Record<string, string>[]> => {
+  return request.post({ url: '/datasetData/enumValueDs', data, queryRequest }).then(res => {
     return res?.data
   })
 }

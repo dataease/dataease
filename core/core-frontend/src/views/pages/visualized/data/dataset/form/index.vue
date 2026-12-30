@@ -1402,6 +1402,12 @@ const editGroupField = ref(false)
 const enumValueLoading = ref(false)
 const groupFields = shallowRef([])
 const enumValue = shallowRef([])
+const groupEnumQuery = useLatestQuery('dataset-group-enum')
+const resetGroupEnum = () => {
+  groupEnumQuery.invalidate()
+  enumValue.value = []
+  enumValueLoading.value = false
+}
 const addGroupField = () => {
   groupFields.value = allfields.value.filter(ele => ![2, 3].includes(ele.extField))
   Object.assign(currentGroupField, cloneDeep(defaultObj))
@@ -1409,7 +1415,7 @@ const addGroupField = () => {
   titleForGroup.value = t('dataset.create_grouping_field')
   editGroupField.value = true
 }
-const handleFieldschange = val => {
+const handleFieldschange = async val => {
   const field = groupFields.value.find(ele => ele.id === val)
   const { deType } = field
   if (deType !== currentGroupField.deExtractType || deType === 0) {
@@ -1427,22 +1433,27 @@ const handleFieldschange = val => {
     ]
   }
   currentGroupField.deTypeOrigin = deType
-  enumValue.value = []
-  if (deType !== 0) return
-  enumValueLoading.value = true
+  if (deType !== 0) {
+    resetGroupEnum()
+    return
+  }
   const arr = []
   const allfieldsCopy = cloneDeep(unref(allfields))
   dfsNodeList(arr, datasetDrag.value.getNodeList())
-  enumValueDs({ dataset: { union: arr, allFields: allfieldsCopy, isCross: isCross.value }, field })
-    .then(res => {
-      if (currentGroupField.originName === val) {
-        enumValue.value = res || []
-      }
-    })
-    .catch(presentError)
-    .finally(() => {
-      enumValueLoading.value = false
-    })
+  const query = groupEnumQuery.start()
+  enumValue.value = []
+  enumValueLoading.value = true
+  try {
+    const values = await enumValueDs(
+      { dataset: { union: arr, allFields: allfieldsCopy, isCross: isCross.value }, field },
+      query
+    )
+    if (query.isCurrent()) enumValue.value = values || []
+  } catch (error) {
+    if (query.isCurrent()) presentError(error)
+  } finally {
+    if (query.isCurrent()) enumValueLoading.value = false
+  }
 }
 const closeGroupField = () => {
   editGroupField.value = false
@@ -3338,6 +3349,7 @@ const getIconNameCalc = (deType, extField, dimension = false) => {
     :title="titleForGroup"
     v-model="editGroupField"
     width="1000px"
+    @close="resetGroupEnum"
   >
     <el-form
       ref="ruleGroupFieldRef"
