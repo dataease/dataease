@@ -34,6 +34,11 @@ public interface CoreExportTaskRepository extends JpaRepository<CoreExportTask, 
     @Query("select t from CoreExportTask t where t.id = :id and t.userId = :uid")
     Optional<CoreExportTask> lockOwnedTask(@Param("id") String id, @Param("uid") Long uid);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from CoreExportTask t where t.userId = :uid and (t.cancelFlag is null or t.cancelFlag = false) "
+            + "and (:status = 'ALL' or t.exportStatus = :status) order by t.id")
+    List<CoreExportTask> lockVisibleTasks(@Param("uid") Long uid, @Param("status") String status);
+
     /** 任务删除、跨节点取消或失联恢复后，迟到的生成结果不能重新发布。 */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     @Modifying
@@ -95,12 +100,14 @@ public interface CoreExportTaskRepository extends JpaRepository<CoreExportTask, 
                                     @Param("machineName") String machineName,
                                     @Param("msg") String msg);
 
-    /** 失联节点上已请求取消的未完成任务：按归属和旧状态原子删除，由调用方清理导出目录。 */
+    @Query("select t from CoreExportTask t where t.exportStatus in ('PENDING', 'IN_PROGRESS') or t.cancelFlag = true")
+    List<CoreExportTask> findRecoveryCandidates();
+
+    /** 接管失联节点的清理任务，保留删除标记直到目录清理成功。 */
     @Modifying
-    @Query("delete from CoreExportTask t where t.id = :id and t.exportMachineName = :machineName "
-            + "and t.exportStatus in ('PENDING', 'IN_PROGRESS') and t.cancelFlag = true")
-    int deleteCancelRequestedIfOwned(@Param("id") String id,
-                                     @Param("machineName") String machineName);
+    @Query("update CoreExportTask t set t.exportMachineName = :newOwner "
+            + "where t.id = :id and t.exportMachineName = :owner and t.cancelFlag = true")
+    int takeOverCancelledTask(@Param("id") String id, @Param("owner") String owner, @Param("newOwner") String newOwner);
 
     @Transactional
     default void deleteByExportTimeLessThan(long threshold) {

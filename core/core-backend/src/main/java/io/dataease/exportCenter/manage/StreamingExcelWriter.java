@@ -8,6 +8,7 @@ import io.dataease.datasource.provider.JdbcExport;
 import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.view.dto.ChartViewFieldDTO;
 import io.dataease.extensions.view.dto.ColumnPermissionItem;
+import io.dataease.extensions.view.dto.FormatterCfgDTO;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream;
@@ -307,7 +308,8 @@ final class StreamingExcelWriter {
             BigDecimal unit = formatter == null || "percent".equalsIgnoreCase(formatter.getType())
                     ? BigDecimal.ONE : BigDecimal.valueOf(formatter.getUnit());
             result.add(new Column(i, projection.headers()[i], projection.masks().get(name),
-                    projection.zeroFields().contains(name), numeric, !projection.chart() && numeric && !integer, unit, styles, general));
+                    projection.zeroFields().contains(name), numeric, !projection.chart() && numeric && !integer,
+                    unit, formatter, styles, general));
         }
         return result;
     }
@@ -317,7 +319,7 @@ final class StreamingExcelWriter {
     }
 
     private record Column(int index, String title, ColumnPermissionItem mask, boolean zero, boolean numeric, boolean datasetFloat,
-                          BigDecimal unit, CellStyle[] styles, CellStyle general) {
+                          BigDecimal unit, FormatterCfgDTO formatter, CellStyle[] styles, CellStyle general) {
         String value(String raw) {
             if (mask != null && datasetFloat && raw != null && (raw.indexOf('E') >= 0 || raw.indexOf('e') >= 0)) {
                 raw = String.format("%.8f", new BigDecimal(raw));
@@ -347,6 +349,9 @@ final class StreamingExcelWriter {
                         cell.setCellValue(converted);
                         cell.setCellStyle(styles[Math.min(scale, styles.length - 1)]);
                         return;
+                    }
+                    if (formatter != null) {
+                        value = ExcelExportContentService.preciseDetailText(number, formatter);
                     }
                 } catch (NumberFormatException | ArithmeticException ignored) {
                     // e.g. the "-" placeholder of an aggregate field in a detail export.

@@ -122,15 +122,18 @@ public class ExportCenterManage implements BaseExportApi {
     }
 
     public void delete(String id) {
-        CoreExportTask exportTask = getCurrentUserExportTask(validateExportTaskId(id));
-        deleteTask(exportTask);
+        delete(List.of(validateExportTaskId(id)));
+    }
+
+    private void validateStatus(String status) {
+        if (!STATUS.contains(status)) {
+            DEException.throwException("Invalid status: " + status);
+        }
     }
 
     // Cancellation is visible immediately, even when another node still owns the files.
     private Specification<CoreExportTask> visibleTasks(String status) {
-        if (!STATUS.contains(status)) {
-            DEException.throwException("Invalid status: " + status);
-        }
+        validateStatus(status);
         Long uid = V3UserUtil.getUid();
         return (root, query, cb) -> {
             Predicate visible = cb.and(cb.equal(root.get("userId"), uid),
@@ -140,18 +143,27 @@ public class ExportCenterManage implements BaseExportApi {
     }
 
     public void deleteAll(String type) {
-        List<CoreExportTask> exportTasks = coreExportTaskRepository.findAll(visibleTasks(type));
-        exportTasks.parallelStream().forEach(this::deleteTask);
-
+        validateStatus(type);
+        deleteTasks(coreExportTaskRepository.lockVisibleTasks(V3UserUtil.getUid(), type));
     }
 
     public void delete(List<String> ids) {
-        ids.forEach(this::delete);
+        if (ids == null || ids.isEmpty()) {
+            DEException.throwException("任务不存在");
+        }
+        Long uid = V3UserUtil.getUid();
+        // 与全部删除采用相同的加锁顺序，防止批量操作与任务完成、重试交错。
+        List<CoreExportTask> tasks = ids.stream().map(this::validateExportTaskId).distinct().sorted()
+                .map(id -> coreExportTaskRepository.lockOwnedTask(id, uid)
+                        .orElseThrow(() -> DEException.getException("任务不存在")))
+                .toList();
+        deleteTasks(tasks);
     }
 
     public void retry(String id) {
         String safeTaskId = validateExportTaskId(id);
         CoreExportTask exportTask = coreExportTaskRepository.lockOwnedTask(safeTaskId, V3UserUtil.getUid())
+                .filter(task -> !Boolean.TRUE.equals(task.getCancelFlag()))
                 .orElseThrow(() -> DEException.getException("任务不存在"));
         if (!exportTask.getExportStatus().equalsIgnoreCase("FAILED")) {
             DEException.throwException("正在导出中!");
@@ -487,37 +499,37 @@ public class ExportCenterManage implements BaseExportApi {
 
     private CoreExportTask getCurrentUserExportTask(String id) {
         CoreExportTask exportTask = coreExportTaskRepository.findById(id).orElse(null);
-        if (exportTask == null || !Objects.equals(exportTask.getUserId(), V3UserUtil.getUid())) {
+        if (exportTask == null || Boolean.TRUE.equals(exportTask.getCancelFlag())
+                || !Objects.equals(exportTask.getUserId(), V3UserUtil.getUid())) {
             DEException.throwException("任务不存在");
         }
         return exportTask;
     }
 
-    private void deleteTask(CoreExportTask exportTask) {
-        if (exportTask == null) {
-            return;
-        }
-        String id = validateExportTaskId(exportTask.getId());
-        ExportTaskExecutionService.CancelResult result = exportTaskExecutionService.cancel(id);
-        if (result == ExportTaskExecutionService.CancelResult.RUNNING_MARKED) {
-            // 运行中：真实 Future 已收到中断，任务退出后再清理文件与记录。
-            exportTask.setExportStatus("IN_PROGRESS");
-            exportTask.setCancelFlag(true);
-            coreExportTaskRepository.saveAndFlush(exportTask);
-            return;
-        }
+    private void deleteTasks(List<CoreExportTask> tasks) {
+        List<String> localTasks = new ArrayList<>();
         String nodeId = exportNodeIdentity.currentInstanceId();
-        if (result == ExportTaskExecutionService.CancelResult.NOT_FOUND
-                && StringUtils.isNotBlank(exportTask.getExportMachineName())
-                && !exportTask.getExportMachineName().equals(nodeId)
-                && "IN_PROGRESS".equalsIgnoreCase(exportTask.getExportStatus())) {
-            // 任务运行在其他节点：置取消标记，由运行节点心跳检测后停止并清理。
-            exportTask.setCancelFlag(true);
-            coreExportTaskRepository.saveAndFlush(exportTask);
-            return;
+        for (CoreExportTask task : tasks) {
+            String id = validateExportTaskId(task.getId());
+            resolveExportTaskDirectory(id);
+            task.setCancelFlag(true);
+            if (StringUtils.isBlank(task.getExportMachineName())) {
+                task.setExportMachineName(nodeId);
+            }
+            if (nodeId.equals(task.getExportMachineName())
+                    && StringUtils.equalsAnyIgnoreCase(task.getExportStatus(), "PENDING", "IN_PROGRESS")) {
+                localTasks.add(id);
+            }
         }
-        deleteExportTaskDirectory(resolveExportTaskDirectory(id));
-        coreExportTaskRepository.deleteById(id);
+        // 中断线程和删除文件都无法回滚。提交后立即通知本机，所属节点轮询清理文件，成功后再移除记录。
+        if (!localTasks.isEmpty()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    localTasks.forEach(exportTaskExecutionService::cancel);
+                }
+            });
+        }
     }
 
     private Path resolveExportBasePath() {
@@ -621,7 +633,7 @@ public class ExportCenterManage implements BaseExportApi {
             DEException.throwException(Translator.get("i18n_download_link_invalid"));
         }
         CoreExportTask exportTask = coreExportTaskRepository.findById(id).orElse(null);
-        if (exportTask == null) {
+        if (exportTask == null || Boolean.TRUE.equals(exportTask.getCancelFlag())) {
             DEException.throwException(Translator.get("i18n_download_link_invalid"));
         }
         try {
@@ -674,8 +686,7 @@ public class ExportCenterManage implements BaseExportApi {
                 .collect(Collectors.toList());
 
         String currentNodeId = exportNodeIdentity.currentInstanceId();
-        List<CoreExportTask> unfinishedTasks = coreExportTaskRepository.findByExportStatusIn(List.of("PENDING", "IN_PROGRESS"));
-        for (CoreExportTask task : unfinishedTasks) {
+        for (CoreExportTask task : coreExportTaskRepository.findRecoveryCandidates()) {
             String owner = task.getExportMachineName();
             if (StringUtils.isBlank(owner) || owner.equals(currentNodeId)) {
                 continue;
@@ -684,10 +695,7 @@ public class ExportCenterManage implements BaseExportApi {
                 continue;
             }
             if (Boolean.TRUE.equals(task.getCancelFlag())) {
-                int deleted = coreExportTaskRepository.deleteCancelRequestedIfOwned(task.getId(), owner);
-                if (deleted > 0) {
-                    deleteExportTaskDirectory(resolveExportTaskDirectory(validateExportTaskId(task.getId())));
-                }
+                coreExportTaskRepository.takeOverCancelledTask(task.getId(), owner, currentNodeId);
             } else {
                 coreExportTaskRepository.markExportTaskFailedIfOwned(task.getId(), owner, Translator.get("i18n_export_interrupted_retry"));
             }

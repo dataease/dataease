@@ -268,42 +268,25 @@ const sizeChange = size => {
 }
 
 const delAll = () => {
-  if (multipleSelection.value.length === 0) {
-    ElMessageBox.confirm(t('data_export.sure_del_all'), {
-      confirmButtonType: 'danger',
-      type: 'warning',
-      autofocus: false,
-      showClose: false
-    })
-      .then(() => {
-        exportDeleteAll(
-          activeName.value,
-          multipleSelection.value.map(ele => ele.id)
-        ).then(() => {
-          ElMessage.success(t('commons.delete_success'))
-          handleClick()
-        })
-      })
-      .catch(() => {
-        // info(t('commons.delete_cancel'))
-      })
-    return
-  }
-
-  ElMessageBox.confirm(t('data_export.sure_del'), {
+  // 轮询刷新会清空表格选中项，确认后只删除打开确认框时选定的任务。
+  const ids = multipleSelection.value.map(ele => ele.id)
+  const status = activeName.value
+  const all = ids.length === 0
+  ElMessageBox.confirm(all ? t('data_export.sure_del_all') : t('data_export.sure_del'), {
     confirmButtonType: 'danger',
     type: 'warning',
     autofocus: false,
     showClose: false
   })
     .then(() => {
-      exportDeletePost(multipleSelection.value.map(ele => ele.id)).then(() => {
+      const deletion = all ? exportDeleteAll(status, ids) : exportDeletePost(ids)
+      return deletion.then(() => {
         ElMessage.success(t('commons.delete_success'))
         handleClick()
       })
     })
     .catch(() => {
-      //   info(t('commons.delete_cancel'))
+      // 取消确认
     })
 }
 

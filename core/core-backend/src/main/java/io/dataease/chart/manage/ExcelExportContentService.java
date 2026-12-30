@@ -676,88 +676,63 @@ public class ExcelExportContentService {
             cellStyle.setDataFormat(format.getFormat("General"));
             return cellStyle;
         }
-        String formatStr = "";
-        if (formatter.getType().equals("auto")) {
+        boolean percent = "percent".equals(formatter.getType());
+        String formatStr;
+        if ("auto".equals(formatter.getType())) {
             formatStr = scientific ? "0.##############E+00" : buildAutoNumberFormat(value);
-            switch (formatter.getUnit()) {
-                case 1000:
-                    formatStr = formatStr + (formatter.getUnitLanguage().equalsIgnoreCase("ch") ? "\"千\"" : "\"K\"");
-                    break;
-                case 10000:
-                    formatStr = formatStr + "\"万\"";
-                    break;
-                case 1000000:
-                    formatStr = formatStr + (formatter.getUnitLanguage().equalsIgnoreCase("ch") ? "\"百万\"" : "\"M\"");
-                    break;
-                case 100000000:
-                    formatStr = formatStr + "\"亿\"";
-                    break;
-                case 1000000000:
-                    formatStr = formatStr + "\"B\"";
-                    break;
-                default:
-                    break;
-            }
-            if (!scientific && formatter.getThousandSeparator()) {
-                formatStr = "#,##" + formatStr;
-            }
-            if (StringUtils.isNotEmpty(formatter.getSuffix())) {
-                if (formatter.getSuffix().equals("%")) {
-                    formatStr = formatStr + "\"%\"";
-                } else {
-                    formatStr = formatStr + "\"" + formatter.getSuffix() + "\"";
-                }
-            }
-        }
-        if (formatter.getType().equals("value")) {
-            if (formatter.getDecimalCount() > 0) {
-                formatStr = "0." + new String(new char[formatter.getDecimalCount()]).replace('\0', '0');
-            } else {
-                formatStr = "0";
-            }
-            switch (formatter.getUnit()) {
-                case 1000:
-                    formatStr = formatStr + (formatter.getUnitLanguage().equalsIgnoreCase("ch") ? "\"千\"" : "\"K\"");
-                    break;
-                case 10000:
-                    formatStr = formatStr + "\"万\"";
-                    break;
-                case 1000000:
-                    formatStr = formatStr + (formatter.getUnitLanguage().equalsIgnoreCase("ch") ? "\"百万\"" : "\"M\"");
-                    break;
-                case 100000000:
-                    formatStr = formatStr + "\"亿\"";
-                    break;
-                case 1000000000:
-                    formatStr = formatStr + "\"B\"";
-                    break;
-                default:
-                    break;
-            }
-            if (formatter.getThousandSeparator()) {
-                formatStr = "#,##" + formatStr;
-            }
-            if (StringUtils.isNotEmpty(formatter.getSuffix())) {
-                if (formatter.getSuffix().equals("%")) {
-                    formatStr = formatStr + "\"%\"";
-                } else {
-                    formatStr = formatStr + "\"" + formatter.getSuffix() + "\"";
-                }
-            }
-        } else if (formatter.getType().equals("percent")) {
-            if (formatter.getDecimalCount() > 0) {
-                formatStr = "0." + new String(new char[formatter.getDecimalCount()]).replace('\0', '0');
-            } else {
-                formatStr = "0";
-            }
-            formatStr = formatStr + "%";
-        }
-        if (StringUtils.isNotEmpty(formatStr)) {
-            cellStyle.setDataFormat(format.getFormat(formatStr));
+        } else if ("value".equals(formatter.getType()) || percent) {
+            formatStr = formatter.getDecimalCount() > 0 ? "0." + "0".repeat(formatter.getDecimalCount()) : "0";
         } else {
             return null;
         }
+        if (percent) {
+            formatStr += "%";
+        } else {
+            if (!scientific && formatter.getThousandSeparator()) {
+                formatStr = "#,##" + formatStr;
+            }
+            String unit = unitLabel(formatter);
+            if (!unit.isEmpty()) {
+                formatStr += "\"" + unit + "\"";
+            }
+            if (StringUtils.isNotEmpty(formatter.getSuffix())) {
+                formatStr += "\"" + formatter.getSuffix() + "\"";
+            }
+        }
+        cellStyle.setDataFormat(format.getFormat(formatStr));
         return cellStyle;
+    }
+
+    private static String unitLabel(FormatterCfgDTO formatter) {
+        return switch (formatter.getUnit()) {
+            case 1000 -> "ch".equalsIgnoreCase(formatter.getUnitLanguage()) ? "千" : "K";
+            case 10000 -> "万";
+            case 1000000 -> "ch".equalsIgnoreCase(formatter.getUnitLanguage()) ? "百万" : "M";
+            case 100000000 -> "亿";
+            case 1000000000 -> "B";
+            default -> "";
+        };
+    }
+
+    // Excel 数字格式对文本单元格无效。沿用数值列的单位和后缀，同时保留超出 Excel 精度的有效位。
+    public static String preciseDetailText(BigDecimal scaled, FormatterCfgDTO formatter) {
+        boolean percent = "percent".equals(formatter.getType());
+        BigDecimal value = percent ? scaled.movePointRight(2) : scaled;
+        if (!"auto".equals(formatter.getType()) && value.scale() < formatter.getDecimalCount()) {
+            value = value.setScale(formatter.getDecimalCount());
+        }
+        StringBuilder text = new StringBuilder(value.toPlainString());
+        if (percent) {
+            return text.append('%').toString();
+        }
+        if (formatter.getThousandSeparator()) {
+            int end = text.indexOf(".");
+            int start = value.signum() < 0 ? 1 : 0;
+            for (int i = (end < 0 ? text.length() : end) - 3; i > start; i -= 3) {
+                text.insert(i, ',');
+            }
+        }
+        return text.append(unitLabel(formatter)).append(StringUtils.defaultString(formatter.getSuffix())).toString();
     }
 
     // A sheet with many distinct auto formats can exceed POI's 250-format budget.

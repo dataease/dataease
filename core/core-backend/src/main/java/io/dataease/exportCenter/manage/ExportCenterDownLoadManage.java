@@ -204,7 +204,7 @@ public class ExportCenterDownLoadManage {
         for (String taskId : exportTaskExecutionService.drainCompleted()) {
             try {
                 CoreExportTask exportTask = coreExportTaskRepository.findById(taskId).orElse(null);
-                if (exportTask == null) {
+                if (exportTask == null || Boolean.TRUE.equals(exportTask.getCancelFlag())) {
                     continue;
                 }
                 ExportTaskDTO exportTaskDTO = new ExportTaskDTO();
@@ -219,8 +219,7 @@ public class ExportCenterDownLoadManage {
     }
 
     /**
-     * 处理其他节点下发的取消标记：本节点任务收到 cancel_flag 后原子取消；
-     * 排队任务取消后没有工作线程清理，需要在这里直接删除目录和记录。
+     * 本节点仅在事务提交后处理删除标记。先确保任务退出，再清理目录和记录。
      */
     private void pollCancelRequests() {
         List<CoreExportTask> cancelRequests = coreExportTaskRepository.findByCancelFlagTrue();
@@ -449,10 +448,15 @@ public class ExportCenterDownLoadManage {
         Long proxyOid = V3UserUtil.getProxy().getProxyOid();
         try {
             exportTaskExecutionService.submit(exportTarget.taskId(), () -> {
+            boolean started = false;
             try {
                 LicenseUtil.set(null);
                 if (!LicenseUtil.validate() || !LicenseUtil.licenseValid()) {
                     throw DEException.of(io.dataease.exception.ErrorCategory.FORBIDDEN, "i18n_error_forbidden");
+                }
+                started = transitionTask(exportTask, "PENDING", "IN_PROGRESS", null);
+                if (!started) {
+                    return;
                 }
                 exportTarget.createParentDirectory();
                 LocaleContextHolder.setLocale(parseLocale(request));
@@ -460,7 +464,6 @@ public class ExportCenterDownLoadManage {
                 if (ObjectUtils.isNotEmpty(proxyOid) && proxyOid > 0) {
                     V3UserUtil.setProxy(proxyOid);
                 }
-                updateExportTask(exportTarget.taskId(), "IN_PROGRESS", null, null, null, null);
                 Object orgObj = request.get("org");
                 Long org = ObjectUtils.isNotEmpty(orgObj) ? Long.parseLong(orgObj.toString()) : null;
 
@@ -485,7 +488,7 @@ public class ExportCenterDownLoadManage {
                 if (isCancelled(exportTarget.taskId())) {
                         cleanupCancelledTask(exportTarget);
                     } else {
-                        updateExportTask(exportTarget.taskId(), "FAILED", null, e.getMessage(), null, null);
+                        transitionTask(exportTask, started ? "IN_PROGRESS" : "PENDING", "FAILED", e.getMessage());
                     }
             } finally {
                 LicenseUtil.set(null);
@@ -495,7 +498,7 @@ public class ExportCenterDownLoadManage {
         });
         } catch (Exception e) {
             LogUtil.error("Failed to enqueue data filling export task " + exportTarget.taskId(), e);
-            markTaskFailedInNewTransaction(exportTarget.taskId(), e.getMessage());
+            transitionTask(exportTask, "PENDING", "FAILED", e.getMessage());
         }
     }
 
@@ -515,10 +518,14 @@ public class ExportCenterDownLoadManage {
             }
             IPUtils.set(clientIp);
             LocaleContextHolder.setLocale(parseLocale(request));
+            boolean started = false;
             try {
                 // 入队成功后才创建导出目录；队列满被拒绝时不会留下孤儿目录。
+                started = transitionTask(exportTask, "PENDING", "IN_PROGRESS", null);
+                if (!started) {
+                    return;
+                }
                 exportTarget.createParentDirectory();
-                updateExportTask(exportTarget.taskId(), "IN_PROGRESS", null, null, null, null);
                 LogGridRequest logGridRequest = JsonUtil.parseObject(request.get("logGridRequest").toString(), LogGridRequest.class);
                 getLogApi().writeExcel(exportTarget.filePath(), logGridRequest, scope);
                 if (isCancelled(exportTarget.taskId())) {
@@ -531,7 +538,7 @@ public class ExportCenterDownLoadManage {
                 if (isCancelled(exportTarget.taskId())) {
                         cleanupCancelledTask(exportTarget);
                     } else {
-                        updateExportTask(exportTarget.taskId(), "FAILED", null, e.getMessage(), null, null);
+                        transitionTask(exportTask, started ? "IN_PROGRESS" : "PENDING", "FAILED", e.getMessage());
                     }
             } finally {
                 LocaleContextHolder.resetLocaleContext();
@@ -541,7 +548,7 @@ public class ExportCenterDownLoadManage {
         });
         } catch (Exception e) {
             LogUtil.error("Failed to enqueue log export task " + exportTarget.taskId(), e);
-            markTaskFailedInNewTransaction(exportTarget.taskId(), e.getMessage());
+            transitionTask(exportTask, "PENDING", "FAILED", e.getMessage());
         }
     }
 
@@ -927,10 +934,26 @@ public class ExportCenterDownLoadManage {
         copiedView.getChartExtRequest().setGoPage(1L);
         copiedView.getChartExtRequest().setPageSize(Long.valueOf(extractPageSize));
         var query = exportContentService.prepareDetailExport(copy);
-        if (query == null || query.fields().isEmpty() || query.fields().stream().allMatch(ChartViewFieldDTO::isHide)) {
+        if (query == null) {
             return false;
         }
         var fields = query.fields();
+        if (dataset) {
+            // 下钻追加的图表字段仍参与过滤和排序，原始明细仅写入数据集列。
+            var originals = copiedView.getXAxis();
+            if (fields.size() < originals.size()) {
+                return false;
+            }
+            fields = fields.subList(0, originals.size());
+            for (int i = 0; i < fields.size(); i++) {
+                if (!Objects.equals(originals.get(i).getId(), fields.get(i).getId())) {
+                    return false;
+                }
+            }
+        }
+        if (fields.isEmpty() || fields.stream().allMatch(ChartViewFieldDTO::isHide)) {
+            return false;
+        }
         String[] headers = fields.stream().map(f -> dataset || StringUtils.isBlank(f.getChartShowName())
                 ? f.getName() : f.getChartShowName()).toArray(String[]::new);
         var senior = view.getSenior();
@@ -977,20 +1000,10 @@ public class ExportCenterDownLoadManage {
         }
     }
 
-    private void markTaskFailedInNewTransaction(String taskId, String message) {
-        new TransactionTemplate(transactionManager).executeWithoutResult(tx ->
-            updateExportTask(taskId, "FAILED", null, message, null, null));
-    }
-
-    private void updateExportTask(String taskId, String exportStatus, String exportProgress, String msg, Double fileSize, String fileSizeUnit) {
-        CoreExportTask exportTask = coreExportTaskRepository.findById(taskId).orElse(null);
-        if (exportTask == null) return;
-        exportTask.setExportStatus(exportStatus);
-        if (exportProgress != null) exportTask.setExportProgress(exportProgress);
-        if (msg != null) exportTask.setMsg(msg);
-        if (fileSize != null) exportTask.setFileSize(fileSize);
-        if (fileSizeUnit != null) exportTask.setFileSizeUnit(fileSizeUnit);
-        coreExportTaskRepository.saveAndFlush(exportTask);
+    // 日志和填报也可能被批量取消，不能用工作线程里的旧实体覆盖已提交的取消标记。
+    private boolean transitionTask(CoreExportTask task, String expected, String status, String message) {
+        return coreExportTaskRepository.transitionExportAttempt(task.getId(), task.getExportMachineName(),
+                task.getExportTime(), expected, status, message) > 0;
     }
 
     private void downloadNotTableInfoData(ChartExcelRequest request, Workbook wb) {
@@ -1094,7 +1107,7 @@ public class ExportCenterDownLoadManage {
         } catch (IOException e) {
             LogUtil.error("Failed to cleanup cancelled export task " + taskId, e);
             if (retryOnFailure) {
-                // 保留电子表格的取消标记，下一轮继续清理快照。
+                // 保留删除标记，下一轮继续清理文件和快照。
                 return;
             }
         }
