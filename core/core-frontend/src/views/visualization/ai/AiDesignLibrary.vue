@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { designCases } from '@/api/visualization/authoringTypes'
 import type { usePageGuidance } from './usePageGuidance'
@@ -15,6 +15,13 @@ const { t } = useI18n('ai_authoring')
 const { library, pending, reference, mode, error } = props.guide
 const { entries, pinned, selected, current, failure } = library
 const source = ref<HTMLInputElement>()
+const referenceMessage = computed(() => {
+  if (pending.value === 'reference') return t('planning.reading')
+  if (error.value === 'reference') return t('planning.badFile')
+  if (mode.value === 'image') return t('planning.parsed')
+  if (mode.value === 'palette') return t('planning.colorsOnly')
+  return t('planning.photoHint')
+})
 function choose(value: typeof selected.value) {
   selected.value = value
   emit('choose')
@@ -68,20 +75,7 @@ function fileChange() {
         </button>
       </div>
       <p role="status" data-reference :data-mode="mode">
-        {{
-          t(
-            'planning.' +
-              (pending === 'reference'
-                ? 'reading'
-                : error === 'reference'
-                ? 'badFile'
-                : mode === 'image'
-                ? 'parsed'
-                : mode === 'palette'
-                ? 'colorsOnly'
-                : 'photoHint')
-          )
-        }}
+        {{ referenceMessage }}
         <span v-if="mode === 'image' && reference?.bands?.length">
           {{ t('planning.bands', { bands: reference.bands.join(' / ') }) }}
         </span>

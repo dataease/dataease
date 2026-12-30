@@ -126,7 +126,8 @@ const fieldSources = (direction: PageDirection) => {
     padding: 12px;
     border-radius: 12px;
     border: 1px solid var(--line);
-    transition: background-color 0.15s, border-color 0.15s;
+    transition-property: background-color, border-color;
+    transition-duration: 0.15s;
     &:hover:not(:disabled) {
       border-color: var(--accent);
       background-color: var(--notice-bg);

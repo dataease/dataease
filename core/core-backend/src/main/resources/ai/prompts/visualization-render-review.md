@@ -145,7 +145,8 @@ balanceHeading 处理页头截断或标题主次过弱（headingRatio 为主标�
 仅输出 JSON。satisfied 为布尔值，有试改时必须为 false。focus 选 layout、hierarchy、color、typography、
 artwork、readability、balance 之一。edits 每项含 target，另给 rect 或 style 或两者，仅写变化项，同一目标仅出现一次。
 findings 仅列最多三项仍无法解决的明显问题，每项含 target 和 issue，
-issue 只选 contrast、background、hierarchy 或 palette。已有可试的 edits 或 adopt 时优先试改，findings 填 []。
+issue 只选 contrast、background、hierarchy 或 palette。
+已有可试的 edits 或 adopt 时优先试改，findings 填 []。
 没有经核实的组件别名时也填 []。不能把整张画布、图表名称、数值或坐标用作 target。
 格式示意 `{"satisfied":false,"focus":"hierarchy","adopt":[],"edits":[{"target":"c1","style":{"titleBold":true}}],"canvas":{},"findings":[]}`。
 不能照抄示例。满意时 edits、adopt 为空数组，canvas 为空对象。不要输出任何其它字段或文字。

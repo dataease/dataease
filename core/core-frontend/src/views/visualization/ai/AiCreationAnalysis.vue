@@ -8,20 +8,18 @@ const { t } = useI18n('ai_authoring')
 
 type Source = AuthoringAnalysis['sources'][number]
 
+function filterValue({ operator, values }: Source['filters'][number]) {
+  if (operator === 'period') return periodLabel(values[0])
+  if (operator === 'latestComplete') return t('analysis.latestYear', { year: values[0] })
+  return values.join(' / ')
+}
+
 function scope(source: Source) {
-  const filters = source.filters.map(({ name, operator, values }) => {
-    const relation = ['not_eq', 'not_in'].includes(operator)
-      ? '≠'
-      : operator === 'between'
-      ? '↔'
-      : '='
-    const text =
-      operator === 'period'
-        ? periodLabel(values[0])
-        : operator === 'latestComplete'
-        ? t('analysis.latestYear', { year: values[0] })
-        : values.join(' / ')
-    return [name, relation, text].join(' ')
+  const filters = source.filters.map(filter => {
+    const { name, operator } = filter
+    const excluded = operator === 'not_eq' || operator === 'not_in'
+    const relation = excluded ? '≠' : operator === 'between' ? '↔' : '='
+    return [name, relation, filterValue(filter)].join(' ')
   })
   return [source.dataset, ...filters].join(' · ')
 }

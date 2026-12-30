@@ -21,7 +21,13 @@ questions 只放确实需要作者回答的问题，其他情况返回空数组�
 
 新建普通页面时，在 charts 同级返回 pageSpec。示例
 {"pageSpec":{"commonFilters":{"D1":[{"fieldId":"D1F4","operator":"eq","values":["原话中的值"]}]},"metrics":{"D1":{"v":{"fieldId":"D1F3","aggregation":"sum","unit":"元"}}},"sections":[["a","b","c"],["d","e"]],"primary":"e","style":{"pattern":"flow","composition":"feature","marks":{"a":"amount","b":"orders","c":"rate"}}}}。
-- 仅在同源各图范围一致时，把共同条件写入 commonFilters 以便逐图展开，顶层仍需 fixedFilterQuote。各图 filters 只填额外条件，范围不同时只逐图写 filters，省略 commonFilters。固定时点的指标与历史趋势共用来源时，固定时点只写进对应指标的 filters。折线唯一维度不能同时被等值筛选固定成单个值。图内 metrics 直接使用完整对象时省略 pageSpec.metrics。只有用 ["v"] 等短名称引用时才提供这个字典，字典首层键必须为 D1 等数据集别名，同一来源中的不同指标使用不同的短名称。
+
+- 仅在同源各图范围一致时，把共同条件写入 commonFilters 以便逐图展开，顶层仍需 fixedFilterQuote。
+  各图 filters 只填额外条件，范围不同时只逐图写 filters，省略 commonFilters。
+  固定时点的指标与历史趋势共用来源时，固定时点只写进对应指标的 filters。折线唯一维度不能同时被等值筛选固定成单个值。
+  图内 metrics 直接使用完整对象时省略 pageSpec.metrics。
+  只有用 ["v"] 等短名称引用时才提供这个字典，
+  字典首层键必须为 D1 等数据集别名，同一来源中的不同指标使用不同的短名称。
 - sections 用图表 key 按行分组，每图一次，查询栏单独自动安放。指标同排等宽，少量时期的总量趋势和分组比较紧邻并排。primary 指出要强调的图表。大屏突出主视觉，仪表板紧凑。只有两三个时间点时优先突出分组比较，勿将简单折线单独铺满。style.pattern 选 flow、landscape、city、geometry，composition 选 feature、compare、balanced。可在 style 中用 caption 摘录简短固定口径（原文，不超过 32 字），可用六位十六进制 accent 与 0 到 100 的 intensity。明确不要页头交给设计步骤。指标 marks 可选 amount、orders、rate、people、target、pulse、stock、time。
 - 明确要求素材、主题细节、插画、指定位置尺寸、悬浮叠放、复杂分栏或已有方案时，省略 sections、primary、style，保留下面的原话约束，交给布局设计步骤。复用已有页面时省略 pageSpec。
 

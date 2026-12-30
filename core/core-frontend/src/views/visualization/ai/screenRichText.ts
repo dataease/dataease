@@ -171,9 +171,10 @@ export function reportPanel(
     // Without a display unit, retain raw precision from the source.
     const formatted =
       format.type === 'percent' || (format.type === 'value' && (format.suffix || format.unit > 1))
+    const displayDecimals = format.decimalCount ?? 2
     Object.assign(format, {
       type: formatted ? format.type : 'auto',
-      decimalCount: digits ?? (formatted ? format.decimalCount ?? 2 : 0),
+      decimalCount: digits ?? (formatted ? displayDecimals : 0),
       thousandSeparator: true
     })
     const variable = node('number', undefined, 'span')

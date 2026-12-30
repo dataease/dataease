@@ -146,12 +146,10 @@ export function reportDesign(items: Item[], fixedFont: boolean, fixed?: Readonly
         const font = Math.round(parseFloat(root.style.fontSize) * 10)
         if (font >= 90 && font <= 240 && !g.pinned) style.panelFont = font
         if (root.querySelector('.dr-metric .dr-number')) style.panelDigits = digits(root)
-        if (root.querySelector('.dr-label,.dr-caption'))
-          style.panelLabels = has(root, 'large')
-            ? 'large'
-            : has(root, 'readable')
-            ? 'clear'
-            : 'native'
+        if (root.querySelector('.dr-label,.dr-caption')) {
+          const standard = has(root, 'readable') ? 'clear' : 'native'
+          style.panelLabels = has(root, 'large') ? 'large' : standard
+        }
       }
       if (!has(root, 'light')) style.panelInk = ink(root)
       if (!body.includes(row)) continue
@@ -167,7 +165,8 @@ export function reportDesign(items: Item[], fixedFont: boolean, fixed?: Readonly
     const ratio = (g: Group, key: string) => Number(patches.get(id(g.frame))?.[key] ?? 100)
     const vertical = body.map(row => {
       const changes = new Set(row.map(g => ratio(g, 'bandRatio')).filter(v => v !== 100))
-      return changes.size > 1 ? 0 : [...changes][0] ?? 100
+      if (changes.size > 1) return 0
+      return [...changes][0] ?? 100
     })
     if (vertical.includes(0)) return
     const heights = partition(

@@ -18,6 +18,13 @@ const props = defineProps<{
 const { t } = useI18n('ai_authoring')
 const { reference, saved, failed, canUndo } = props.model
 const palette = computed(() => reference.value ?? saved.value?.palette)
+const styleLabel = computed(() => {
+  if (props.blank && props.guide.mode.value === 'image') return t('planning.imageReady')
+  const design = props.blank && props.guide.library.current.value
+  if (design) return t('planning.cases.' + design.designCase)
+  if (reference.value) return t('art.colors')
+  return t(saved.value ? 'art.remembered' : 'art.style')
+})
 const root = ref<HTMLElement>()
 const show = ref(false)
 const loading = ref(false)
@@ -93,13 +100,7 @@ async function select(asset: string) {
           <circle cx="14.6" cy="9.3" r="1.25" />
         </g>
       </svg>
-      <span class="style-label">{{
-        blank && guide.mode.value === 'image'
-          ? t('planning.imageReady')
-          : blank && guide.library.current.value
-          ? t('planning.cases.' + guide.library.current.value.designCase)
-          : t(reference ? 'art.colors' : saved ? 'art.remembered' : 'art.style')
-      }}</span>
+      <span class="style-label">{{ styleLabel }}</span>
     </button>
     <div v-show="show" role="group" :aria-label="t('art.style')" class="style-panel">
       <AiDesignLibrary :guide="guide" :blank="blank" :loading="loading" @choose="show = false" />

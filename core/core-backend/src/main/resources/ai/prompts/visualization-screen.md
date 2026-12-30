@@ -80,7 +80,9 @@ visualBrief 或 design。不要返回像素、HTML、SVG、数据值或未经核
    已聚合计算字段可用 none。按类别展示单条已算好的比率用 max 和 unit="%"，不得累加比率。
    同一数据只在一个分区中呈现。分区中的富文本指标由系统绑定并取数，不再在 charts 重复。
 2. 在 charts 同级提供 screen 对象。badge 为一两个字的主题标志，kicker 为英文短标题。
-   作者明确给出年份时填 period（年份原文）。至少两份已用数据集名称都标明同一个年份时，以该年标识版本，不据此筛选。作者不要年份或这些年号与内容无关时，显式给出 period:null。仅在作者指定出处时填 source 原文。accent 为十六进制主色。
+   作者明确给出年份时填 period（年份原文）。至少两份已用数据集名称都标明同一个年份时，以该年标识版本，不据此筛选。
+   作者不要年份或这些年号与内容无关时，显式给出 period:null。
+   仅在作者指定出处时填 source 原文。accent 为十六进制主色。
    每组动态数值必须提供 datasetId 和 aggregation。分区可继承 screen 中的这两项，父级未指定时必须在每个数据分区上写明。
    单期单行公报原值用 max，订单流水按实际需求聚合。不得累计年度比率或跨年叠加存量。
 3. screen.rows 是一至三行的二维数组，每行是从左到右排列的分区对象。首行可以全是 card。
@@ -178,7 +180,8 @@ values 中 index、change、detail 分别是同 key 的 brief.metrics 内从零�
   在 screen.scene 给出 city、landscape、harbor、energy、geometry 或 flow，screen.art 用一句话描述插画主体。
   ledger 为三至八项清单，matrix 为四、六或八项网格。
 - 已核实单行的数据源不能画环图或分类排名。用 ledger 或 matrix 展示宽表中的类别，允许 charts 为 []。
-- 每张图只在一个分区里出现。mix 已引用的图不再放进 plot。独立 plot 只用 plot 指向 charts.key，省略 items。横向排名图用 bar-horizontal，单度量 sort 取 desc。
+- 每张图只在一个分区里出现。mix 已引用的图不再放进 plot。独立 plot 只用 plot 指向 charts.key，省略 items。
+  横向排名图用 bar-horizontal，单度量 sort 取 desc。
   可在分区指定 rank 如 {"top":2,"accent":"#FFBA52"}。mix 以 plot 引用分组表的 pie-donut，
   items 绑定宽表中的三类占比、增速和金额，后面可再加两张小卡和两行补充，每张图只引用一次。
 

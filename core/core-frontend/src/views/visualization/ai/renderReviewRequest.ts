@@ -83,7 +83,8 @@ export async function prepareImage<T extends NativeCanvasSnapshot>(
     // spent verifying the model does not consume the capture window.
     timer = window.setTimeout(cancel, 25000)
     if (!saved) advance(progress, original ? 'captureOriginal' : 'mask')
-    const detailId = original ? saved?.detailId ?? focus ?? detailTarget(task.boxes) : undefined
+    let detailId: string | undefined
+    if (original) detailId = saved?.detailId ?? focus ?? detailTarget(task.boxes)
     const image = saved?.image ?? (await capture(original, controller.signal, detailId))
     if (!live() || !image) return
     const receipt = await requestVisualizationReview(proof, controller.signal, {

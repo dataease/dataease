@@ -83,19 +83,20 @@ export function recipeFrom(
   const designCase = goal?.designCase ?? selected?.designCase ?? (report ? 'civic' : 'concise')
   const palette = style?.palette?.length ? style.palette : swatches[designCase]
   const illustrated = !!(plan.illustration || design?.asset || design?.effects?.backdrop)
+  const density = style?.density ?? 'balanced'
+  const focus = style?.focus ?? (design?.composition === 'feature' ? 'top' : 'balanced')
+  const decoration = style?.decoration ?? 'none'
   return {
     designCase,
     style: cleanStyle({
       ...style,
       ...proportions(plan),
       theme: plan.theme === 'keep' ? style?.theme : plan.theme === 'dark' ? 'dark' : 'light',
-      density: report ? 'dense' : style?.density ?? 'balanced',
+      density: report ? 'dense' : density,
       heading: design?.effects?.block === 'centered' ? 'center' : design ? 'left' : 'minimal',
-      focus: report
-        ? 'center'
-        : style?.focus ?? (design?.composition === 'feature' ? 'top' : 'balanced'),
+      focus: report ? 'center' : focus,
       surface: report ? 'outlined' : style?.surface,
-      decoration: illustrated ? 'illustration' : style?.decoration ?? 'none',
+      decoration: illustrated ? 'illustration' : decoration,
       palette: [
         ...new Set(
           [palette[0], design?.accent, ...palette].filter((color): color is string => !!color)
