@@ -20,6 +20,9 @@ const maxSetbacks = 3
 // the trial before a second image could be sent.
 const defects: RenderMetric[] = [
   'pointOverlap',
+  'reportOverflow',
+  'reportCollisions',
+  'rankSkipped',
   'brokenLabels',
   'labelCollisions',
   'tickCollisions',
@@ -58,7 +61,7 @@ async function compare<T extends NativeCanvasSnapshot>(
   best: ReviewFrame,
   boxes: AuthoringRenderBox[]
 ) {
-  let candidate = await prepareImage(task)
+  let candidate = await prepareImage(task, undefined, best.detailId)
   if (!task.current() || !candidate || candidate.original !== best.original) return
   if (candidate.image.pixels === best.image.pixels && candidate.image.width === best.image.width)
     return { same: true } as const
@@ -75,6 +78,7 @@ async function compare<T extends NativeCanvasSnapshot>(
     const reply = await askReviewer(task, [], {
       boxes,
       previewId: candidate.previewId,
+      detailId: candidate.detailId,
       designer: {
         round,
         width,
@@ -190,6 +194,17 @@ async function evaluate<T extends NativeCanvasSnapshot>(
     : { status: 'restored', retry: { feedback: compared.verdict.focus, priorChoice: 'before' } }
 }
 
+// A scaled screenshot may hide a skipped tick or text colliding with
+// an inset. Recheck the winning native render before accepting approval.
+function remainingDefect(boxes: AuthoringRenderBox[]): DesignRejection | undefined {
+  const missing = boxes.filter(b => b.metrics.rankSkipped)
+  if (missing.length) return { feedback: 'labels', affected: missing.map(b => b.id) }
+  const clipped = boxes.filter(
+    b => b.metrics.reportCollisions || (b.metrics.reportOverflow ?? 0) > 1
+  )
+  if (clipped.length) return { feedback: 'clipped', affected: clipped.map(b => b.id) }
+}
+
 export async function designGeneratedPage<T extends NativeCanvasSnapshot>(
   task: PageReview<T>,
   initial: ReviewFrame
@@ -200,6 +215,19 @@ export async function designGeneratedPage<T extends NativeCanvasSnapshot>(
   let setbacks = 0
   let invalidProposals = 0
   let tried = false
+  const finishOrRecheck = () => {
+    feedback = remainingDefect(task.boxes)
+    if (!feedback) {
+      progress.reviewStop = 'satisfied'
+      return true
+    }
+    if (++setbacks >= maxSetbacks) {
+      progress.reviewStop = 'stable'
+      return true
+    }
+    advance(progress, 'reviseDesign', feedback.feedback)
+    return false
+  }
   // Compare proposals relative to the winning baseline. Model property order does
   // not matter and a previously rejected trial need not be rendered again.
   const seen = new Set<string>()
@@ -228,6 +256,7 @@ export async function designGeneratedPage<T extends NativeCanvasSnapshot>(
     if (!frame) return unavailable()
     const plan = await askReviewer(task, space.options, {
       previewId: frame.previewId,
+      detailId: frame.detailId,
       designer: space.request
     })
     if (!current()) return
@@ -254,8 +283,8 @@ export async function designGeneratedPage<T extends NativeCanvasSnapshot>(
     }
     invalidProposals = 0
     if (decision.satisfied) {
-      progress.reviewStop = 'satisfied'
-      break
+      if (finishOrRecheck()) break
+      continue
     }
     const repairs = plan?.visualRepairs ?? []
     const key = signature(decision, repairs)
@@ -277,8 +306,8 @@ export async function designGeneratedPage<T extends NativeCanvasSnapshot>(
         return
       }
       if (result.status === 'satisfied') {
-        progress.reviewStop = 'satisfied'
-        break
+        if (finishOrRecheck()) break
+        continue
       }
       feedback = result.retry
       if (result.status === 'kept') {

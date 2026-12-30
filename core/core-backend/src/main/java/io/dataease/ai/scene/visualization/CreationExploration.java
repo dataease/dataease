@@ -23,7 +23,8 @@ final class CreationExploration {
     static final String INSTRUCTION = AiPromptResources.section(PROMPT, "单独规划") + "\n  " + SCOPE;
     static final String RECOVERY = AiPromptResources.section(PROMPT, "制图时补充") + "\n- " + SCOPE;
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(CreationExploration.class);
-    private static final int QUERY_LIMIT = 16;
+    private static final int QUERY_LIMIT = 48;
+    private static final int BATCH_SIZE = 4;
     private final Semaphore permits = new Semaphore(4);
     private final CreationQueries queries;
 
@@ -36,6 +37,9 @@ final class CreationExploration {
         var input = new LinkedHashMap<String, Object>();
         input.put("request", request);
         input.put("today", LocalDate.now().toString());
+        for (String key : List.of("canvasType", "frame", "creative", "stylePreferences")) {
+            if (context.has(key)) input.put(key, context.path(key));
+        }
         if (context.has("verifiedScope")) input.put("verifiedScope", context.get("verifiedScope"));
         if (context.has("selectedDatasetIds")) input.put("selectedDatasetIds", context.path("selectedDatasetIds"));
         // The full chart catalog is still sent to the content planner. This optional pass only needs
@@ -74,28 +78,32 @@ final class CreationExploration {
         if (!permits.tryAcquire()) return budget.finish(plans.size());
         try {
             if (!plans.isEmpty() && budget.available()) progress.profile();
-            // Give each source a chance to profile and total its own metrics before spending its share on drill-down.
-            for (var plan : plans) {
-                active.run();
-                if (!budget.available()) break;
-                var obs = new CreationObservations(plan);
-                if (read(obs, policies, budget, plans.size(), reader -> obs.collect(reader, progress)))
+            // Never pool permissions or filters between probes. Validate policy changes at each batch boundary.
+            for (int offset = 0; offset < plans.size() && budget.available(); offset += BATCH_SIZE) {
+                for (var plan : plans.subList(offset, Math.min(offset + BATCH_SIZE, plans.size()))) {
+                    active.run();
+                    if (!budget.available()) break;
+                    var obs = new CreationObservations(plan);
+                    if (!read(obs, policies, budget, plans.size(), reader -> obs.collect(reader, progress)))
+                        obs.limitations.add("unavailable");
                     budget.observations.add(obs);
+                }
+                active.run();
+                verify(policies);
             }
-            active.run();
-            verify(policies);
-            return budget.finish(plans.size());
+            return budget.finish((int) plans.stream().map(plan -> plan.dataset().id()).distinct().count());
         } finally {
             permits.release();
         }
     }
 
     CreationFindings confirm(CreationFindings previous, Map<CreationObservations, List<Metric>> extra,
+                              Map<String, CreationAnalysisPlan> reportChecks,
                               Map<String, String> policies, long deadline, Runnable active,
                               AiVisualizationScene.ExplorationProgress progress) {
         var budget = new Budget(active, Math.min(deadline - 4000, System.currentTimeMillis() + 5500));
         budget.count = previous.queries();
-        if (extra.isEmpty() || !budget.available() || !permits.tryAcquire()) return previous;
+        if ((extra.isEmpty() && reportChecks.isEmpty()) || !budget.available() || !permits.tryAcquire()) return previous;
         try {
             progress.confirm();
             for (var entry : extra.entrySet()) {
@@ -104,15 +112,31 @@ final class CreationExploration {
                 var obs = entry.getKey();
                 read(obs, policies, budget, 1, reader -> obs.confirm(reader, entry.getValue()));
             }
+            var current = new LinkedHashMap<CreationAnalysisPlan.Scope, CreationObservations>();
+            previous.observations().forEach(obs -> current.put(obs.plan.scope(), obs));
+            for (var entry : reportChecks.entrySet()) {
+                active.run();
+                if (!budget.available()) break;
+                var scope = entry.getValue().scope();
+                var prior = current.get(scope);
+                if (prior != null) prior.confirmed = true;
+                var fresh = new CreationObservations(entry.getValue());
+                fresh.confirmed = true;
+                if (read(fresh, policies, budget, 1, reader -> fresh.collect(reader, progress))
+                        && fresh.values.containsKey(fresh.plan.primary().fieldId())
+                        && Collections.disjoint(fresh.limitations, Set.of("unavailable", "changed", "budget")))
+                    current.put(scope, fresh);
+            }
             active.run();
             verify(policies);
-            var current = previous.observations().stream().map(obs -> {
+            current.replaceAll((id, obs) -> {
                 if (!obs.limitations.contains("changed")) return obs;
                 var expired = new CreationObservations(obs.plan);
                 expired.limitations.add("changed");
                 return expired;
-            }).toList();
-            return new CreationFindings(current, budget.count, previous.elapsedMillis() + budget.elapsed(), previous.expected());
+            });
+            return new CreationFindings(List.copyOf(current.values()), budget.count,
+                    previous.elapsedMillis() + budget.elapsed(), previous.expected(), previous.selected(), previous.annualRequests());
         } finally {
             permits.release();
         }
@@ -130,7 +154,19 @@ final class CreationExploration {
         try {
             var reader = queries.open(obs.plan);
             if (reader == null) return false;
-            observation.run(budget.bound(reader, sources));
+            int start = budget.count;
+            if (obs.plan.annual() != null && obs.year == null) {
+                obs.year = CreationYear.resolve(obs.plan, budget.bound(reader, sources, start));
+                if (obs.year == null && obs.plan.annual().explicit()) {
+                    obs.limitations.add("missingYear");
+                    return true;
+                }
+            }
+            if (obs.year != null) {
+                reader = queries.open(obs.plan.scoped(List.of(obs.year.current())));
+                if (reader == null) return false;
+            }
+            observation.run(budget.bound(reader, sources, start));
         } catch (Budget.Exhausted stopped) {
             obs.limitations.add("budget");
         } catch (AiErrors.Failure error) {
@@ -165,8 +201,8 @@ final class CreationExploration {
 
         boolean available() { return count < QUERY_LIMIT && System.currentTimeMillis() < stop; }
 
-        CreationQueries.Reader bound(CreationQueries.Reader reader, int sources) {
-            int limit = count + QUERY_LIMIT / sources;
+        CreationQueries.Reader bound(CreationQueries.Reader reader, int sources, int start) {
+            int limit = start + Math.max(3, Math.min(16, (QUERY_LIMIT - start) / Math.max(1, sources - observations.size())));
             return (axes, metrics, cap) -> {
                 active.run();
                 if (!available() || count >= limit) throw new Exhausted();

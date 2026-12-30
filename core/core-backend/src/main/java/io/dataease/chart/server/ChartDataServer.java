@@ -10,6 +10,7 @@ import io.dataease.auth.DeLinkPermit;
 import io.dataease.chart.constant.ChartConstants;
 import io.dataease.chart.manage.ChartDataManage;
 import io.dataease.chart.manage.ExcelExportContentService;
+import io.dataease.chart.util.AnnualSnapshot;
 import io.dataease.constant.*;
 import io.dataease.dataset.manage.PermissionManage;
 import io.dataease.dataset.server.DatasetFieldServer;
@@ -103,9 +104,10 @@ public class ChartDataServer implements ChartDataApi {
                 return dto;
             }
         } catch (Exception e) {
-            // 指标看板的已知业务提示不附加技术堆栈
+            // 保留指标看板和年度缺数提示的业务标识，不附加技术堆栈。
             if (e instanceof DEException de && de.getCode() == ResultCode.DATA_IS_WRONG.code()
-                    && StringUtils.startsWith(de.getMessageKey(), "metric_board.")) {
+                    && (StringUtils.startsWith(de.getMessageKey(), "metric_board.")
+                    || AnnualSnapshot.MISSING_YEAR.equals(de.getMessageKey()))) {
                 throw de;
             }
             DEException.throwException(ResultCode.DATA_IS_WRONG.code(), e.getMessage() + "\n\n" + ExceptionUtils.getStackTrace(e));

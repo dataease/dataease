@@ -11,7 +11,8 @@ export const previewData = 'de-authoring-native-preview-data'
 export const previewThumbnail = 'de-authoring-native-preview-thumbnail'
 export type CapturePreview = (
   original: boolean,
-  signal: AbortSignal
+  signal: AbortSignal,
+  detailId?: string
 ) => Promise<ReviewPixels | undefined>
 
 // A dedicated return port keeps the captured pixels off the page's message bus.
@@ -19,7 +20,8 @@ export function requestThumbnail(
   target: Window,
   requestId: number,
   original: boolean,
-  signal: AbortSignal
+  signal: AbortSignal,
+  detailId?: string
 ): Promise<ReviewPixels | undefined> {
   return new Promise(resolve => {
     if (signal.aborted) return resolve(undefined)
@@ -35,7 +37,11 @@ export function requestThumbnail(
     signal.addEventListener('abort', cancel, { once: true })
     port1.onmessage = event => finish(event.data)
     port1.onmessageerror = () => finish()
-    target.postMessage({ type: previewThumbnail, requestId, original }, location.origin, [port2])
+    target.postMessage(
+      { type: previewThumbnail, requestId, original, detailId: original ? detailId : undefined },
+      location.origin,
+      [port2]
+    )
   })
 }
 

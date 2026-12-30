@@ -5,6 +5,7 @@ import io.dataease.ai.support.AiErrors;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
 import io.dataease.api.ai.runtime.AiPromptFingerprint;
 import io.dataease.chart.manage.ChartDataManage;
+import io.dataease.chart.util.NativeAggregate;
 import io.dataease.chart.manage.ChartViewQueryManage;
 import io.dataease.dataset.manage.DatasetGroupManage;
 import io.dataease.dataset.manage.PermissionManage;
@@ -65,7 +66,7 @@ final class CreationQueries {
         }));
         if (!fields.keySet().containsAll(plan.tokens().keySet())) throw AiErrors.error("scope_changed");
         return (axes, metrics, cap) -> {
-            var view = view(id, plan.filters(), cap);
+            var view = NativeAggregate.view(id, conditions(plan.filters()), cap);
             for (var dimension : axes) {
                 var field = mapper.convertValue(fields.get(dimension.fieldId()), ChartViewFieldDTO.class);
                 if (dimension.dateStyle() != null) {
@@ -92,38 +93,6 @@ final class CreationQueries {
                     || new HashSet<>(keys.values()).size() != keys.size()) throw AiErrors.error("invalid");
             return project(charts.calcData(view), keys, cap);
         };
-    }
-
-    private static ChartViewDTO view(long dataset, List<Filter> filters, int cap) {
-        var view = new ChartViewDTO();
-        view.setTableId(dataset);
-        view.setSceneId(0L);
-        view.setRender("antv");
-        view.setType("bar");
-        view.setIsPlugin(false);
-        view.setXAxis(new ArrayList<>());
-        view.setYAxis(new ArrayList<>());
-        view.setXAxisExt(new ArrayList<>());
-        view.setYAxisExt(new ArrayList<>());
-        view.setExtLabel(new ArrayList<>());
-        view.setExtTooltip(new ArrayList<>());
-        view.setExtStack(new ArrayList<>());
-        view.setDrillFields(new ArrayList<>());
-        view.setViewFields(new ArrayList<>());
-        view.setCalParams(new ArrayList<>());
-        view.setCustomAttr(new HashMap<>());
-        view.setCustomStyle(new HashMap<>());
-        view.setSenior(new HashMap<>());
-        view.setCustomFilter(conditions(filters));
-        var request = new ChartExtRequest();
-        request.setCache(false);
-        request.setFilter(List.of());
-        request.setLinkageFilters(List.of());
-        request.setDrill(List.of());
-        request.setResultMode("custom");
-        request.setResultCount(cap + 1);
-        view.setChartExtRequest(request);
-        return view;
     }
 
     // Mirrors buildFilters in authoringChartOptions. A rejected predicate must never widen the query.

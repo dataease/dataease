@@ -173,10 +173,14 @@ function buildChart(
   mark?: PageMark
 ) {
   const compatible = authoringNativeType(spec)
+  // The chart grammar describes a family. Editing a unit or another
+  // binding must retain the orientation and shape chosen for this page.
   const type =
-    compatible === 'bar' && mark === 'horizontal' && spec.metrics.length === 1
+    compatible === 'bar' &&
+    (mark === 'horizontal' || previousType === 'bar-horizontal') &&
+    spec.metrics.length === 1
       ? 'bar-horizontal'
-      : compatible === 'pie' && mark === 'donut'
+      : compatible === 'pie' && (mark === 'donut' || previousType === 'pie-donut')
       ? 'pie-donut'
       : spec.type === 'dual' && previousType === 'chart-mix-dual-line'
       ? previousType
@@ -796,6 +800,8 @@ function mergeAxis(previous: Axis[] = [], next: Axis[] = [], dates: Set<string>)
     if (field.formatterCfg?.type === 'value' || field.formatterCfg?.type === 'percent') {
       merged.formatterCfg = { ...merged.formatterCfg, ...field.formatterCfg }
       if (!field.formatterCfg.explicitUnitLanguage) delete merged.formatterCfg.explicitUnitLanguage
+      if (!field.formatterCfg.sourceUnit) delete merged.formatterCfg.sourceUnit
+      if (!field.formatterCfg.wholeCountTicks) delete merged.formatterCfg.wholeCountTicks
     }
     return merged
   })

@@ -737,7 +737,7 @@ final class CreationLayoutAgent {
             boolean hasOverlay = false;
             boolean onlyIndicators = true;
             // Match dashboardCreationLayout. Only shrink a short, author-pinned KPI strip.
-            boolean compact = surface.dashboard() && row.size() <= 3 && row.stream().allMatch(CreationLayoutAgent::indicator)
+            boolean compact = surface.dashboard() && row.size() <= 4 && row.stream().allMatch(CreationLayoutAgent::indicator)
                     && row.stream().anyMatch(c -> c.slot() != null && Boolean.TRUE.equals(c.slot().fixedRow()));
             for (var chart : row) {
                 if (chart.slot() != null && chart.slot().overlay() != null) {

@@ -231,6 +231,8 @@ final class VisualizationIntentRouter {
                     specialist = "create".equals(first) ? null : first;
                     rearrange = taskPlan.steps().stream().anyMatch(step -> "arrange".equals(step.kind())) ? true : null;
                     review = taskPlan.operations().contains("check") ? true : null;
+                    if ("create".equals(action) && review != null && "apply".equals(result.path("delivery").asText()))
+                        throw new InvalidAnswer("新建时已自动核对数据与视觉。仅作者明确要求另做页面检查时才附加 check 并交付 preview，否则省略 check，按原话判断是否直接应用。");
                 } else if ("compose".equals(specialist)) {
                     throw new InvalidAnswer("用 tasks 列出本轮操作。");
                 }

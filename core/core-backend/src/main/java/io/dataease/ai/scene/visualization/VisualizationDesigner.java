@@ -26,6 +26,7 @@ final class VisualizationDesigner {
             "labels", "points", "repeat", "invalid", "unmeasured", "fixed", "unsupported", "value", "target", "option",
             "syntax", "structure", "observation", "isolate");
     private static final Set<String> DEFECTS = Set.of("pointOverlap", "brokenLabels", "labelCollisions", "tickCollisions",
+            "reportOverflow", "reportCollisions",
             "headingOverflow", "titleOverflow", "numberOverflow", "clipped", "controlOverflow", "controlOffset", "imageLoss");
     private final DesignReview review;
     private final Map<String, DesignItem> targets = new LinkedHashMap<>();
@@ -63,6 +64,10 @@ final class VisualizationDesigner {
             String ref = aliases.get(item.id());
             check(ref != null && targets.putIfAbsent(ref, item) == null && inside(item.rect()));
             checkStyles(item.style(), false);
+            // Report controls are typed-only macros. They can never act as native paths.
+            if (item.style().keySet().stream().anyMatch(k -> "report".equals(FIELDS.get(k).scope())))
+                check(item.fixed() && "rich-text".equals(components.get(ref).type())
+                        && item.style().keySet().stream().allMatch(k -> "report".equals(FIELDS.get(k).scope())));
             if (Boolean.TRUE.equals(components.get(ref).locked())) check(item.fixed() && item.style().isEmpty());
             var target = new LinkedHashMap<String, Object>();
             target.put("id", ref);
@@ -77,6 +82,8 @@ final class VisualizationDesigner {
         }
         check(targets.size() == aliases.size());
         context.put("items", directory);
+        context.put("movable", targets.entrySet().stream()
+                .filter(entry -> !entry.getValue().fixed()).map(Map.Entry::getKey).toList());
         context.put("controls", controls);
         if (review.priorChoice() != null) {
             boolean refocus = "before".equals(review.priorChoice()) && "isolate".equals(review.feedback());
@@ -162,7 +169,8 @@ final class VisualizationDesigner {
     }
 
     private static boolean valid(NativeVisualEdit.FieldDef field, Object value) {
-        if (!field.accepts(value) || !NativeVisualEdit.acceptsPresentation(field, value)) return false;
+        if (!field.accepts(value)) return false;
+        if (!"report".equals(field.scope()) && !NativeVisualEdit.acceptsPresentation(field, value)) return false;
         return switch (field.kind()) {
             case "color" -> opaque(value);
             case "colors" -> value instanceof List<?> list && list.size() <= 16 && list.stream().allMatch(VisualizationDesigner::opaque);

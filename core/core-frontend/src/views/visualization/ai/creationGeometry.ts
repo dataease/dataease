@@ -7,6 +7,7 @@ export const reportPictureKey = '__report_art'
 export type Tile = Pick<AuthoringChart, 'key'> &
   Pick<NonNullable<AuthoringChart['slot']>, 'focus' | 'anchor' | 'weight' | 'fixedRow'> & {
     type: AuthoringChart['type'] | 'query'
+    tableColumns?: number
   }
 
 export interface Position {
@@ -34,6 +35,12 @@ export interface CreationBands {
 
 export const metrics = (row: Tile[]) => row.every(tile => tile.type === 'indicator')
 export const table = (tile: Tile) => tile.type === 'table' || tile.type === 'detail'
+
+// Keep the title, column names and several rows readable. A fractional
+// cell height should not push a nine-row table past the first viewport.
+export function tableBandHeight(columns: number, cellHeight: number) {
+  return Math.max(240, Math.min(272, Math.floor(columns / 8) * cellHeight))
+}
 export const dashboardReading = { titleSize: 14, labelSize: 11 }
 export const numberRatio = 0.3
 

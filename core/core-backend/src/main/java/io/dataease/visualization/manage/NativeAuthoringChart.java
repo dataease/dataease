@@ -161,16 +161,11 @@ final class NativeAuthoringChart {
             if (points == null) return f;
             return points ? f.setType("value").setSuffix("%") : f.setType("percent");
         }
-        var units = Map.of("千", 1000, "万", 10000, "百万", 1000000, "亿", 100000000, "K", 1000, "M", 1000000, "B", 1000000000);
-        var scaled = java.util.regex.Pattern.compile("^(百万|亿|万|千|[KMB](?=$|[^a-zA-Z]))(.*)$").matcher(unit);
-        if (!alreadyScaled && scaled.matches()) {
-            var prefix = scaled.group(1);
-            return f.setType("value").setUnit(units.get(prefix)).setSuffix(scaled.group(2))
-                    .setUnitLanguage(Set.of("K", "M", "B").contains(prefix) ? "en" : "ch")
-                    .setExplicitUnitLanguage(true);
-        }
-        if (Set.of("count", "count_distinct").contains(metric.aggregation())) f.setDecimalCount(0);
-        return f.setType("value").setSuffix(unit);
+        var conversion = AuthoringDisplayUnit.conversion(source.getName(), unit, metric.aggregation());
+        if (conversion.target() > 0) f.setUnitLanguage(conversion.language()).setExplicitUnitLanguage(true);
+        else if (Set.of("count", "count_distinct").contains(metric.aggregation())) f.setDecimalCount(0);
+        return f.setType("value").setUnit(conversion.divisor()).setSourceUnit(conversion.multiplier())
+                .setSuffix(conversion.suffix());
     }
 
     private static List<ChartViewFieldDTO> match(List<ChartViewFieldDTO> expected, List<ChartViewFieldDTO> input) {
@@ -229,7 +224,13 @@ final class NativeAuthoringChart {
                     items.add(rule(field, "ge", f.values().getFirst()));
                     items.add(rule(field, "le", f.values().getLast()));
                 }
-                case "eq", "not_eq" -> items.add(rule(field, f.operator(), f.values().getFirst()));
+                case "eq", "not_eq" -> {
+                    var item = rule(field, f.operator(), f.values().getFirst());
+                    if (f.latestCompleteYear() != null)
+                        item.configurationExtension("latestCompleteYear", Map.of("year", f.values().getFirst(), "field", f.fieldId(),
+                                "fields", f.latestCompleteYear()));
+                    items.add(item);
+                }
                 default -> throw invalid();
             }
         }

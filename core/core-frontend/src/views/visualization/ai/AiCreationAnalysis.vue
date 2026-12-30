@@ -15,7 +15,12 @@ function scope(source: Source) {
       : operator === 'between'
       ? '↔'
       : '='
-    const text = operator === 'period' ? periodLabel(values[0]) : values.join(' / ')
+    const text =
+      operator === 'period'
+        ? periodLabel(values[0])
+        : operator === 'latestComplete'
+        ? t('analysis.latestYear', { year: values[0] })
+        : values.join(' / ')
     return [name, relation, text].join(' ')
   })
   return [source.dataset, ...filters].join(' · ')
@@ -96,10 +101,17 @@ function changeLabel(value: string, unit: string) {
           {{ t('analysis.portion', { rate: amount(row.share) }) }}
         </div>
       </div>
-      <div v-for="(metric, n) in source.metrics" :key="n" class="metric">
+      <div v-for="(metric, n) in source.metrics.slice(0, 4)" :key="n" class="metric">
         <span>{{ metric.name }} · {{ t('analysis.' + metric.aggregation) }}</span>
         <b>{{ amount(metric.value, metric.unit) }}</b>
       </div>
+      <details v-if="source.metrics.length > 4">
+        <summary>{{ t('analysis.moreMetrics', { count: source.metrics.length - 4 }) }}</summary>
+        <div v-for="(metric, n) in source.metrics.slice(4)" :key="n" class="metric">
+          <span>{{ metric.name }} · {{ t('analysis.' + metric.aggregation) }}</span>
+          <b>{{ amount(metric.value, metric.unit) }}</b>
+        </div>
+      </details>
       <div v-for="reason in source.limitations" :key="reason" class="scope">
         {{ t('analysis.' + reason) }}
       </div>
@@ -128,7 +140,16 @@ function changeLabel(value: string, unit: string) {
         <div v-if="source.change?.contributions.length">{{ t('analysis.verify') }}</div>
       </details>
     </section>
-    <div v-if="analysis.skipped" class="scope">
+    <details v-if="analysis.coverage?.length && (analysis.coverage.length > 1 || analysis.skipped)">
+      <summary>{{ t('analysis.coverage') }}</summary>
+      <div v-for="(item, key) in analysis.coverage" :key="key" class="scope">
+        <strong>{{ item.dataset }}</strong> ·
+        {{ t(item.charted ? 'analysis.charted' : 'analysis.notCharted') }} ·
+        {{ t('analysis.' + item.status) }}
+        <span v-if="item.scopes > 1">（{{ item.verified }} / {{ item.scopes }}）</span>
+      </div>
+    </details>
+    <div v-else-if="analysis.skipped" class="scope">
       {{ t('analysis.skipped', { count: analysis.skipped }) }}
     </div>
     <footer v-if="analysis.reused">{{ t('analysis.reused') }}</footer>

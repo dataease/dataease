@@ -10,6 +10,9 @@ import AiCreationAnalysis from './AiCreationAnalysis.vue'
 import AiPageReceipt from './AiPageReceipt.vue'
 import type { ArtRegion } from '@/api/visualization/authoringTypes'
 import AiArtControls from './AiArtControls.vue'
+import AiPageDirections from './AiPageDirections.vue'
+import AiPageGoal from './AiPageGoal.vue'
+import { usePageGuidance } from './usePageGuidance'
 import { useArtPreference } from './artPreference'
 import AiIllustrationCard from './AiIllustrationCard.vue'
 import {
@@ -61,6 +64,8 @@ import type { VisualizationDialogueTurn } from '@/api/aiVisualization'
 import { inspectionDatasets, proposalDatasets, useAuthoringCatalog } from './useAuthoringCatalog'
 import type {
   AuthoringCanvasType,
+  CreativeContext,
+  PageDirection,
   AuthoringAnalysis,
   AuthoringChart,
   AuthoringChartType,
@@ -290,7 +295,7 @@ const directory = computed(() =>
 function selectedSources() {
   return datasetIds.value.length ? { datasetIds: [...datasetIds.value] } : {}
 }
-const composer = ref<{ focus: () => void }>()
+const composer = ref<InstanceType<typeof AiChatComposer>>()
 const applying = ref(false)
 const pendingTheme = shallowRef<DashboardThemeOption>()
 const screenPalette = ref<ScreenPalette | 'keep'>('keep')
@@ -384,11 +389,19 @@ const pageStarters = [
   { key: 'trend', action: 'add' },
   { key: 'detail', action: 'add' }
 ] as const
-type PageStarter = (typeof pageStarters)[number]
+type PageStarter =
+  | (typeof pageStarters)[number]
+  | { key: 'auto'; action: 'create'; direction?: PageDirection }
 
 type Change = ReturnType<typeof prepareEditorChange>
 type TaskReceipt = { ctx: VisualizationContext; plan: AuthoringPlan; proof: AuthoringProof }
+interface Submission {
+  sources: string[]
+  preferred?: EditorAction
+  art: ReturnType<typeof artStyle.request>
+}
 interface Turn {
+  submitted?: Submission
   art?: ArtCard
   otherArt?: ArtCard
   artBackdrop?: boolean
@@ -398,6 +411,8 @@ interface Turn {
   input: string
   progress: AuthoringProgress
   starter?: PageStarter
+  displayPrompt?: string
+  creative?: CreativeContext
   sourceNames?: string[]
   selectedTitle?: string
   directPage?: boolean
@@ -472,6 +487,39 @@ const mobileCell = {
   height: ((375 - 4) / mobileGrid.columns) * 1.6
 }
 const turns = shallowRef<Turn[]>([])
+// Older messages remain readable, without retaining their full editable
+// canvases, authorization proofs, chart rows or generated images.
+const historyText = shallowRef<{ input: string; answer: string; names: string[] }[]>([])
+function archiveEarlierTurns() {
+  const end = turns.value.length - 7
+  if (end <= 0) return
+  const prior = turns.value.slice(0, end)
+  const history = prior
+    .filter(turn => !turn.automatic)
+    .map(turn => {
+      const summary =
+        pendingQuestions(turn.plan).join('\n') ||
+        turn.plan?.advice?.join('\n') ||
+        turn.plan?.charts?.map(c => c.title).join(t('editor.list_separator')) ||
+        turn.plan?.name
+      return {
+        input: turn.displayPrompt || turn.input,
+        names: turn.sourceNames || [],
+        answer:
+          turn.error ||
+          [turn.applied ? t('editor.done') : undefined, summary].filter(Boolean).join(' · ') ||
+          t('outdated')
+      }
+    })
+  historyText.value = [...historyText.value, ...history]
+  turns.value = turns.value.slice(end)
+  for (const turn of turns.value) {
+    if (turn.filterQuestion && prior.includes(turn.filterQuestion) && !turn.filterQuestion.proof)
+      turn.filterQuestion = undefined
+    if (turn.artOrigin && prior.includes(turn.artOrigin) && !turn.artOrigin.proof)
+      turn.artOrigin = undefined
+  }
+}
 const latest = computed(() => turns.value.at(-1))
 // A receipt describes the exact native snapshot that was committed. Undo or a subsequent
 // manual edit must not display live figures as if they belonged to the original result.
@@ -516,6 +564,26 @@ const fixIds = ref<string[]>([])
 const keyFor = (task: EditorAction) => actions.find(a => a.id === task)!.label
 const currentTask = computed(() => (explicitAction.value || latest.value ? action.value : 'home'))
 const emptyRoot = computed(() => canvasId.value === 'canvas-main' && !store.componentData.length)
+const guidanceActive = computed(
+  () =>
+    props.visible &&
+    emptyRoot.value &&
+    currentTask.value === 'home' &&
+    !busy.value &&
+    !applying.value
+)
+const guidance = usePageGuidance({
+  active: guidanceActive,
+  revision: computed(() => String(store.dvInfo.contentId ?? '') + '-' + revision.value),
+  canvas: computed(() => props.canvasType),
+  resource: computed(() => props.resourceId),
+  datasets: datasetIds,
+  selecting,
+  draft: input,
+  art: artStyle
+})
+const { pending: guidanceTask, error: guidanceError, revisionText } = guidance
+
 const greeting = computed(() => {
   if (!emptyRoot.value) return t('chat.editGreeting')
   return t(dashboard.value ? 'chat.greeting' : 'chat.screenGreeting')
@@ -534,7 +602,10 @@ const activePage = computed(() => {
       }
     : undefined
 })
-const canSend = computed(() => !!input.value.trim() && !busy.value && !applying.value)
+const preparingReference = computed(() => guidanceTask.value === 'reference')
+const canSend = computed(
+  () => !!input.value.trim() && !busy.value && !applying.value && !preparingReference.value
+)
 // A field check can finish after Enter. Drop the pending intent synchronously if a
 // failed check removes a dataset, so we can never silently send with a wider scope.
 watch(
@@ -623,6 +694,7 @@ function matchesFilterSource(turn: Turn) {
 type DeliveredTurn = Turn & { proof: AuthoringProof; plan: AuthoringPlan }
 function recentDialogue(): DeliveredTurn[] {
   const recent = turns.value
+    .slice(-7)
     .filter(
       (turn): turn is DeliveredTurn =>
         !!turn.proof &&
@@ -1209,12 +1281,18 @@ async function previewGeneratedPage(turn: Turn, current: () => boolean) {
   }
   let boxes = await render(base, 'query')
   if (!boxes || !current()) return
-  if (turn.analysis?.sources.length && !turn.ctx.plan && canStyleReadings(turn.route)) {
-    const styled = applyChartReadings(base, readings)
+  if (!turn.ctx.plan && canStyleReadings(turn.route)) {
+    const pinned = turn.plan?.charts.some(chart => chart.slot?.fixedRow || chart.slot?.anchor)
+    const styled = applyChartReadings(
+      base,
+      turn.analysis?.sources.length ? readings : [],
+      boxes,
+      pinned ? undefined : grid
+    )
     if (styled) {
       const checked = await render(styled, 'recheck')
       if (!current()) return
-      if (checked && readableAfter(boxes, checked)) {
+      if (checked && readableAfter(boxes, checked, styled.canvasViewInfo)) {
         base = styled
         boxes = checked
       } else {
@@ -1237,6 +1315,7 @@ async function previewGeneratedPage(turn: Turn, current: () => boolean) {
     },
     previous: turn.visualRepairs,
     context: turn.ctx,
+    goal: turn.analysis?.goal,
     input: turn.input,
     conversation,
     current: () => current() && activePage(),
@@ -1292,10 +1371,12 @@ async function retryPagePreview(turn: Turn) {
 
 function newChat() {
   if (applying.value) return
+  guidance.reset()
   clearReference()
   stop()
   conversation.close()
   turns.value = []
+  historyText.value = []
   input.value = ''
   datasetIds.value = []
   explicitAction.value = undefined
@@ -1373,7 +1454,11 @@ async function generatePage(turn: Turn, isCurrent: () => boolean, revisePage: bo
   const ctx: VisualizationContext = {
     action: 'create',
     canvasType: props.canvasType,
-    illustration: artStyle.request(),
+    illustration: turn.submitted?.art,
+    creative:
+      turn.creative || previous?.ctx.creative
+        ? { ...previous?.ctx.creative, ...turn.creative }
+        : undefined,
     creationFrame: cell
       ? {
           widthPx: Math.round(cell.width * store.pcMatrixCount.x),
@@ -1384,7 +1469,7 @@ async function generatePage(turn: Turn, isCurrent: () => boolean, revisePage: bo
     resourceId: props.resourceId,
     draftRevision: turn.ctx.draftRevision,
     components: [],
-    ...selectedSources(),
+    ...(turn.submitted?.sources.length && { datasetIds: [...turn.submitted.sources] }),
     dialogue: history.map(item => ({
       proof: item.proof,
       state: item === previous ? 'pending' : 'previous'
@@ -1621,7 +1706,7 @@ async function illustrate(
         : undefined
     )
   }
-  const style = artStyle.request()
+  const style = turn.submitted?.art
   if (ctx.illustration) ctx.illustration = { ...style, ...ctx.illustration, region }
   else if (style) ctx.illustration = style
   turn.ctx = ctx
@@ -1761,16 +1846,30 @@ async function generate(
   automatic = false,
   answer?: { question: Turn; fields: AuthoringFilterField[] },
   redraw?: Turn,
-  region?: ArtRegion
+  region?: ArtRegion,
+  replay?: Turn
 ) {
   preparationError.value = ''
-  const starter = typeof preset === 'object' ? preset : undefined
-  if (starter && !emptyRoot.value) return
+  if (preparingReference.value) return
+  const choice = replay?.starter ?? (typeof preset === 'object' ? preset : undefined)
+  if (choice && !emptyRoot.value) return
+  const direction = choice?.key === 'auto' ? choice.direction : undefined
+  // A typed request can include preview-only or chart-only intent. Always
+  // route the actual request and keep any chosen direction as optional context.
+  if (!replay && choice && input.value.trim()) preset = undefined
+  const starter = replay ? replay.starter : preset ? choice : undefined
+  // Keep model-suggested presentation separate from the author's filter and delivery evidence.
+  const refined = !replay && preset === undefined ? revisionText.value : undefined
   const text =
-    typeof preset === 'object' ? t('chat.starter.' + preset.key) : preset || input.value.trim()
+    replay?.input ??
+    (typeof preset === 'object'
+      ? preset.key === 'auto'
+        ? t(dashboard.value ? 'planning.autoDashboard' : 'planning.autoScreen')
+        : t('chat.starter.' + preset.key)
+      : preset || (refined?.before ?? input.value).trim())
   if (!text || busy.value || applying.value) return
   if (selecting.value) {
-    afterFieldCheck.value = () => void generate(preset, automatic, answer, redraw, region)
+    afterFieldCheck.value = () => void generate(preset, automatic, answer, redraw, region, replay)
     return
   }
   let arrange = arranging.value && automatic && !answer
@@ -1785,7 +1884,7 @@ async function generate(
   const edit = editingSelectedChart.value && !answer && !redraw
   let target = edit ? editTarget.value : undefined
   if (edit && (!target || editBlocked.value)) {
-    if (preset) input.value = text
+    if (preset && !replay) input.value = text
     selectBeforeSending.value = true
     showOptions.value = true
     scrollToActive()
@@ -1805,11 +1904,17 @@ async function generate(
       !sameConfig(snapshot(), question.appliedQuery?.version ?? question.version))
   )
     return
-  const requestedAction = explicitAction.value
+  const submitted: Submission = replay?.submitted ?? {
+    sources: [...datasetIds.value],
+    preferred: explicitAction.value,
+    art: cloneDeep(artStyle.request())
+  }
+  const requestedAction = submitted.preferred
   const revisePage =
     emptyRoot.value &&
     !requestedAction &&
     !question &&
+    !starter &&
     previous?.ctx.action === 'create' &&
     !!previous.proof &&
     !previous.error &&
@@ -1825,6 +1930,15 @@ async function generate(
   if (latest.value) latest.value.previewContents = undefined
   const turn: Turn = {
     input: text,
+    submitted,
+    displayPrompt: replay
+      ? replay.displayPrompt
+      : refined?.after ?? (starter ? direction?.title : undefined),
+    creative: replay
+      ? cloneDeep(replay.creative)
+      : emptyRoot.value
+      ? cloneDeep(guidance.creation(direction, starter?.key === 'auto'))
+      : undefined,
     progress: startProgress(),
     starter,
     sourceNames: datasetIds.value.map(
@@ -1832,7 +1946,8 @@ async function generate(
     ),
     selectedTitle: selectedTitle.value,
     automatic,
-    includeGridChecks: automatic || (!preset && layoutCheckPrompt.value === text),
+    includeGridChecks:
+      replay?.includeGridChecks ?? (automatic || (!preset && layoutCheckPrompt.value === text)),
     action: question?.action ?? action.value,
     scope: question?.scope ?? '',
     ctx: initial,
@@ -1848,7 +1963,7 @@ async function generate(
   turns.value = [...turns.value, turn]
   fixIds.value = []
   showOptions.value = false
-  if (!preset) input.value = ''
+  if (!preset && !replay) input.value = ''
   scrollToActive()
   const seq = ++run
   requesting.value = turn
@@ -1862,7 +1977,7 @@ async function generate(
     }
     if (question) {
       turn.route = question.route
-    } else if (!revisePage && !target && !arrange && !(requestedAction === 'check' && preset)) {
+    } else if (!target && !arrange && !(requestedAction === 'check' && preset)) {
       const resolved = await resolveRoute(turn, previous, requestedAction, isCurrent)
       routeSession = resolved?.routeSession
       if (!resolved || !isCurrent()) return
@@ -1902,12 +2017,13 @@ async function generate(
         if (blocked) throw Error(t(blocked))
       }
     }
-    if (emptyRoot.value && !question && (revisePage || turn.route?.action === 'create')) {
+    if (emptyRoot.value && !question && turn.route?.action === 'create') {
       // Only an empty root can accept a complete page. A requested preview or review remains pending.
       turn.directPage =
         !!props.pageStage &&
         !turn.route?.review &&
-        (revisePage ? previous?.directPage : turn.route?.delivery === 'apply')
+        turn.route?.delivery === 'apply' &&
+        replay?.directPage !== false
       explicitAction.value = undefined
       action.value = turn.action = 'add'
       await generatePage(turn, isCurrent, revisePage)
@@ -2137,6 +2253,7 @@ async function generate(
     turn.progress.ended ??= Date.now()
     if (seq === run) requesting.value = undefined
     recentDialogue()
+    if (seq === run) archiveEarlierTurns()
     update()
     if (seq === run && !arranging.value && turn.action !== 'check') {
       if (turn.directPage && turn.applied) scrollToActive('[data-active] .chat-message.assistant')
@@ -3155,6 +3272,17 @@ async function publishInspection() {
     eventBus.emit('save', true)
 }
 function retry(turn: Turn) {
+  if (busy.value || applying.value) return
+  if (
+    turn.ctx.resourceId !== props.resourceId ||
+    turn.ctx.canvasType !== props.canvasType ||
+    turn.originCanvasId !== canvasId.value ||
+    (turn.submitted && !isEqual(turn.submitted.sources, datasetIds.value))
+  ) {
+    preparationError.value = t('planning.retryScope')
+    update()
+    return
+  }
   if (turn.queryFailed && turn.proof && fresh(turn)) {
     void retryPagePreview(turn)
     return
@@ -3178,23 +3306,19 @@ function retry(turn: Turn) {
       matchesFilterSource(question) &&
       sameConfig(snapshot(), question.appliedQuery?.version ?? question.version)
     ) {
-      void generate(turn.input, false, { question, fields })
+      void generate(turn.input, false, { question, fields }, undefined, undefined, turn)
     } else if (question.applied) {
       turn.error = t('outdated')
       update()
     } else {
       while (question.filterQuestion) question = question.filterQuestion
-      void generate(question.input)
+      void generate(question.input, false, undefined, undefined, undefined, question)
     }
     return
   }
-  if (turn.starter && emptyRoot.value) {
-    void generate(turn.starter)
-    return
-  }
-  input.value = turn.input
-  if (turn.includeGridChecks) layoutCheckPrompt.value = turn.input
-  void generate()
+  // Re-submit the original turn. The composer can already contain a new
+  // message, an expanded prompt or a new reference while the user retries.
+  void generate(turn.input, !!turn.automatic, undefined, undefined, undefined, turn)
 }
 function canChooseFields(turn: Turn) {
   return (
@@ -3857,7 +3981,16 @@ function chartDiff(turn: Turn, id: string) {
     <section ref="panelBody" class="panel-content">
       <div v-if="currentTask === 'home'" class="chat-greeting">
         <p>{{ greeting }}</p>
-        <template v-if="emptyRoot">
+        <AiPageDirections
+          v-if="emptyRoot && datasetIds.length"
+          :guide="guidance"
+          :labels="directory.labels"
+          :has-draft="!!input.trim()"
+          :selecting="selecting"
+          @create="direction => generate({ key: 'auto', action: 'create', direction })"
+        />
+        <template v-else-if="emptyRoot">
+          <button type="button" @click="composer?.choose()">{{ t('planning.select') }}</button>
           <button
             v-for="item in pageStarters"
             :key="item.key"
@@ -3879,9 +4012,24 @@ function chartDiff(turn: Turn, id: string) {
         role="log"
         aria-live="polite"
       >
+        <article v-for="(entry, index) in historyText" :key="'archived-' + index">
+          <div class="chat-message user">
+            <p>
+              <AiContextChip
+                v-for="(name, i) in entry.names"
+                :key="i"
+                kind="dataset"
+                :label="name"
+              />{{ entry.input }}
+            </p>
+          </div>
+          <div class="chat-message assistant">
+            <p>{{ entry.answer }}</p>
+          </div>
+        </article>
         <article
           v-for="(turn, idx) in conversationTurns"
-          :key="idx"
+          :key="historyText.length + idx"
           :data-active="
             turn === latest &&
             turn.action === action &&
@@ -3903,7 +4051,7 @@ function chartDiff(turn: Turn, id: string) {
                 v-if="turn.selectedTitle"
                 kind="chart"
                 :label="turn.selectedTitle"
-              />{{ turn.input }}
+              />{{ turn.displayPrompt || turn.input }}
             </p>
           </div>
           <div class="chat-message assistant">
@@ -3913,6 +4061,21 @@ function chartDiff(turn: Turn, id: string) {
               :waiting="!!pendingQuestions(turn.plan).length"
               :stopped="turn.stopped"
               :sources="sourcesFor(turn)"
+            />
+            <AiPageGoal
+              v-if="
+                turn.ctx.action === 'create' &&
+                turn.plan &&
+                turn.change &&
+                !turn.error &&
+                !turn.stopped &&
+                turn !== requesting &&
+                (turn.applied ? currentPage(turn) : turn === latest)
+              "
+              :plan="turn.plan"
+              :goal="turn.analysis?.goal"
+              :creative="turn.ctx.creative"
+              :library="guidance.library"
             />
             <AiCreationAnalysis
               v-if="
@@ -4876,8 +5039,44 @@ function chartDiff(turn: Turn, id: string) {
       @clear-chart="clearChart"
       @stop="stop"
     >
+      <template #assist>
+        <div v-if="guidanceActive && preparingReference" class="refine">
+          <AiThinkingIndicator :label="t('planning.reading')" />
+          <button type="button" @click="guidance.removeReference()">
+            {{ t('planning.cancel') }}
+          </button>
+        </div>
+        <div v-else-if="guidanceActive && input.trim()" class="refine">
+          <template v-if="guidanceTask === 'expand'">
+            <AiThinkingIndicator :label="t('planning.expanding')" />
+            <button type="button" @click="guidance.stop()">{{ t('planning.cancel') }}</button>
+          </template>
+          <template v-else-if="revisionText">
+            <span>{{ t('planning.editHint') }}</span>
+            <button data-restore type="button" @click="guidance.undo()">
+              {{ t('planning.restore') }}
+            </button>
+          </template>
+          <template v-else>
+            <span v-if="guidanceError === 'expand'" role="status">{{
+              t('planning.expandFail')
+            }}</span>
+            <button
+              v-if="input.length < 1960"
+              data-expand
+              type="button"
+              :disabled="selecting || guidanceTask === 'reference'"
+              @click="guidance.expand()"
+            >
+              {{ t('planning.assist') }}
+            </button>
+          </template>
+        </div>
+      </template>
       <AiArtControls
         :key="artContext"
+        :guide="guidance"
+        :blank="guidanceActive"
         :model="artStyle"
         :dark="!dashboard"
         :disabled="busy || applying"
@@ -5321,6 +5520,26 @@ function chartDiff(turn: Turn, id: string) {
     margin-top: 12px;
     color: var(--muted);
     line-height: 22px;
+  }
+
+  .refine {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 4px 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 20px;
+    button {
+      background: none;
+      border: 0;
+      padding: 0 4px;
+      font: inherit;
+      color: var(--accent);
+      white-space: nowrap;
+      cursor: pointer;
+    }
   }
 
   .chat-greeting {

@@ -7,6 +7,7 @@ import type { AiAnswerMetering } from '@/api/aiConversation'
 import type {
   AuthoringAction,
   ArtPreference,
+  CreativeContext,
   ArtRegion,
   Illustration,
   AuthoringCheckFinding,
@@ -29,7 +30,7 @@ import type {
 } from '@/api/visualization/authoringTypes'
 
 export interface VisualizationScope {
-  action: AuthoringAction | 'route' | 'arrange' | 'illustrate'
+  action: AuthoringAction | 'route' | 'arrange' | 'illustrate' | 'guide'
   canvasType: AuthoringCanvasType
   resourceId: string
 }
@@ -44,6 +45,7 @@ export interface VisualizationDialogueTurn {
 }
 
 export interface VisualizationOpen {
+  creative?: CreativeContext
   illustration?: {
     regenerate: boolean
     placement?: Illustration['placement']
@@ -58,7 +60,7 @@ export interface VisualizationOpen {
   checkFindings?: AuthoringCheckFinding[]
   routeContext?: AuthoringRouteContext
   route?: AuthoringRoute
-  action: AuthoringAction | 'route' | 'arrange' | 'illustrate'
+  action: AuthoringAction | 'route' | 'arrange' | 'illustrate' | 'guide'
   canvasType: AuthoringCanvasType
   purpose?: string
   datasetIds?: string[]
@@ -148,6 +150,7 @@ export interface ReviewPixels {
   width: number
   height: number
   pixels: string
+  detail?: { width: number; height: number; pixels: string }
 }
 
 export interface ReviewAccess {
@@ -169,6 +172,9 @@ export async function requestVisualizationReview(
   const response = await request.post({
     url: `/ai/conversations/${sessionId}/executions/${executionId}/visualization-review`,
     data: { contextVersion, draftVersion, thumbnail },
+    // Allow the server to finish the probe and deliver the result. Older
+    // servers without execution timing use the regular request timeout.
+    timeout: !thumbnail && proof.reviewTimeoutMs ? proof.reviewTimeoutMs + 2000 : undefined,
     signal,
     handleErrorLocally: true
   })

@@ -340,6 +340,8 @@
     text-overflow: ellipsis;
   }
   .dr-title {
+    // Leave room for the CJK descent at fractional font sizes.
+    line-height: 1.42;
     flex-shrink: 0;
     max-width: 73%;
     color: var(--dr-ink);
@@ -361,6 +363,7 @@
     margin-left: auto;
   }
   .dr-leads {
+    align-items: flex-start;
     gap: 1.3em;
   }
   .dr-lead {
@@ -438,6 +441,30 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
+  // Keep both rows flush with the panel when the author has an odd
+  // number of metrics. Only the final row redistributes its available width.
+  .dr-cols-2 > .dr-tile:nth-child(3):last-child {
+    grid-column: span 2;
+  }
+  .dr-cols-3:has(> .dr-tile:nth-child(5):last-child) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    > .dr-tile {
+      grid-column: span 2;
+    }
+    > .dr-tile:nth-child(n + 4) {
+      grid-column: span 3;
+    }
+  }
+  .dr-cols-4:has(> .dr-tile:nth-child(7):last-child) {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    > .dr-tile {
+      grid-column: span 3;
+    }
+    > .dr-tile:nth-child(n + 5) {
+      grid-column: span 4;
+    }
+  }
+
   .dr-entries {
     display: grid;
     grid-auto-rows: 1fr;
@@ -468,6 +495,53 @@
     }
   }
 
+  &.dr-summary {
+    flex-direction: row;
+    align-items: center;
+    gap: 2em;
+    padding-block: 0.6em;
+
+    .dr-bar {
+      max-width: 34%;
+      height: auto;
+      padding-top: 0;
+    }
+    .dr-entries {
+      grid-auto-flow: column;
+      grid-auto-columns: 1fr;
+      gap: 1.6em;
+    }
+    .dr-entry {
+      border-left: 1px solid var(--dr-edge);
+      padding-left: 1.6em;
+      border-bottom: none;
+      gap: 0.6em;
+
+      .dr-label {
+        width: auto;
+        padding-right: 0;
+        font-size: 1.08em;
+      }
+
+      &:only-child {
+        .dr-metric {
+          font-size: 2.1em;
+        }
+        .dr-label {
+          display: flex;
+          flex: 1;
+          align-items: center;
+          gap: 1em;
+          &::after {
+            content: '';
+            flex: 1;
+            border-top: 1px dashed var(--dr-edge);
+          }
+        }
+      }
+    }
+  }
+
   .dr-minis,
   .dr-tail {
     .dr-tile {
@@ -494,6 +568,65 @@
       flex-wrap: wrap;
     }
   }
+  .dr-rates {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2em;
+    .dr-pair {
+      justify-content: space-between;
+    }
+    .dr-metric {
+      font-size: 1.12em;
+    }
+    .dr-label {
+      font-size: 0.97em;
+    }
+  }
+  &.dr-compact {
+    padding-inline: 0.94em;
+    .dr-grid,
+    .dr-minis,
+    .dr-tail,
+    .dr-entries,
+    .dr-shares {
+      gap: 0.38em;
+    }
+    .dr-tile,
+    .dr-facts {
+      padding: 0.38em 0.55em;
+    }
+  }
+
+  &.dr-open {
+    padding-inline: 1.58em;
+    .dr-grid,
+    .dr-minis,
+    .dr-tail,
+    .dr-shares {
+      gap: 1em;
+    }
+  }
+
+  &.dr-readable,
+  &.dr-large {
+    .dr-tile .dr-label,
+    .dr-meta,
+    .dr-entry .dr-label,
+    .dr-caption,
+    .dr-supplement,
+    .dr-fact .dr-label,
+    .dr-center .dr-label {
+      font-size: 1em;
+    }
+  }
+
+  &.dr-large {
+    .dr-label,
+    .dr-caption {
+      font-size: 1.08em;
+    }
+  }
+
   .dr-ring {
     display: flex;
     flex: 1;
@@ -521,13 +654,17 @@
     gap: 1.1em;
     padding-left: 1.12em;
   }
-  .dr-share {
+  .dr-share,
+  .dr-independent {
     padding-left: 0.72em;
-    border-left: 0.17em solid;
-    &:nth-child(2) {
+    border-left: 0.17em solid #31dcf9;
+    &.dr-independent {
+      border-left-color: transparent;
+    }
+    &.dr-share:nth-child(2) {
       border-color: #2b77dd;
     }
-    &:nth-child(3) {
+    &.dr-share:nth-child(3) {
       border-color: #ffbd58;
     }
     .dr-label {

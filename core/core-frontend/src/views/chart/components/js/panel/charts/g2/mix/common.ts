@@ -8,7 +8,7 @@ import {
   type LinearScale
 } from '@antv/g2'
 import { defaultsDeep } from 'lodash-es'
-import { valueFormatter } from '@/views/chart/components/js/formatter'
+import { valueFormatter, wholeCountAxis } from '@/views/chart/components/js/formatter'
 import { parseJson } from '@/views/chart/components/js/util'
 import { DEFAULT_BASIC_STYLE } from '@/views/chart/components/editor/util/chart'
 import { setGradientColor } from '../../../common/common_antv'
@@ -530,6 +530,7 @@ export const configMixAxisAlignment = (
   const state: MixAxisState = {
     auto: [yAxis.axisValue.auto !== false, yAxisExt.axisValue.auto !== false],
     column: leftMarks[0].type === 'interval',
+    wholeCount: [wholeCountAxis(yAxis, chart.yAxis), wholeCountAxis(yAxisExt, chart.yAxisExt)],
     preserve: [false, false]
   }
   const getState = () => state

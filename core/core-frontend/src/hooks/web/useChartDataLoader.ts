@@ -24,15 +24,25 @@ export function useChartQueryFailure(runtime: ChartRuntimeCache, getPosition: ()
     )
   })
   type Rerun = () => Promise<unknown> | void
-  const failed = shallowRef<{ request: QueryRequest; message: string; rerun: Rerun }>()
+  const failed = shallowRef<{
+    request: QueryRequest
+    message: string
+    messageKey?: string
+    rerun: Rerun
+  }>()
   const pendingRetry = shallowRef<Promise<unknown>>()
   const clear = () => {
     failed.value = undefined
     pendingRetry.value = undefined
   }
-  function capture(request: QueryRequest, message: string, rerun: Rerun) {
+  function capture(
+    request: QueryRequest,
+    message: string | undefined,
+    rerun: Rerun,
+    messageKey?: string
+  ) {
     if (!request.isCurrent()) return
-    failed.value = { request, message: message || t('chart.chart_error_tips'), rerun }
+    failed.value = { request, message: message || t('chart.chart_error_tips'), messageKey, rerun }
     runtime.beginReading?.()
     runtime.data = undefined
     runtime.originData = undefined
@@ -61,6 +71,7 @@ export function useChartQueryFailure(runtime: ChartRuntimeCache, getPosition: ()
   return {
     retrying: computed(() => !!pendingRetry.value),
     isError: computed(() => !!failed.value),
+    messageKey: computed(() => failed.value?.messageKey),
     errMsg: computed(() => failed.value?.message || ''),
     clear,
     capture,

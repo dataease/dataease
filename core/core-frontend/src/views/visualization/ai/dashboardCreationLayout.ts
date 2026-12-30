@@ -7,6 +7,7 @@ import {
   pageHeaderKey,
   queryBand,
   table,
+  tableBandHeight,
   type CreationBands,
   type Position,
   type Tile
@@ -19,6 +20,12 @@ const trend = (tile: Tile) => tile.type === 'line' || tile.type === 'dual'
 function analysisRows(group: Tile[][], width: number, composition?: CreationBands['composition']) {
   const items = group.flat()
   const capacity = Math.max(1, Math.min(4, Math.floor(width / 320)))
+  // Keep two deliberate pairs together. Flattening them into one strip
+  // can turn the ring and secondary charts into tall, narrow slivers.
+  if (items.length === 4 && capacity >= 2) {
+    if (group.length === 2 && group.every(row => row.length === 2)) return group
+    if (group.length === 1 && items.some(tile => tile.type === 'pie')) return balancedRows(items, 2)
+  }
   if (composition === 'compare') return balancedRows(items, capacity)
   const primary = items.find(tile => tile.focus) ?? items.find(trend)
   if (
@@ -41,7 +48,30 @@ function analysisRows(group: Tile[][], width: number, composition?: CreationBand
   return balancedRows(items, capacity)
 }
 
-function prepareRows(bands: CreationBands, columns: number, columnWidth: number) {
+// A table can share its row with another table or a plot when both fit.
+// Reserve plot labels on both sides and real space for each native column.
+function pairedSpan(tile: Tile, columnWidth: number) {
+  const pixels = table(tile) ? Math.max(360, (tile.tableColumns || 0) * 116 + 28) : 420
+  return Math.ceil(pixels / columnWidth)
+}
+
+function fitsTablePair(row: Tile[], columns: number, columnWidth: number) {
+  return (
+    row.length === 2 &&
+    row.some(table) &&
+    row.every(tile =>
+      table(tile) ? !!tile.tableColumns : tile.type !== 'indicator' && tile.type !== 'query'
+    ) &&
+    pairedSpan(row[0], columnWidth) + pairedSpan(row[1], columnWidth) <= columns
+  )
+}
+
+function prepareRows(
+  bands: CreationBands,
+  columns: number,
+  columnWidth: number,
+  shareBand: boolean
+) {
   const width = columns * columnWidth
   const min = (tile: Tile) =>
     Math.min(columns, Math.ceil((tile.type === 'indicator' ? 168 : 260) / columnWidth))
@@ -79,10 +109,15 @@ function prepareRows(bands: CreationBands, columns: number, columnWidth: number)
     }
   }
   const sections = analysisBands(groups, group => {
-    // Three plots can share a wide panoramic page without squeezing the ring
-    // into a short final row or stretching one trend over the entire viewport.
+    // A panorama or detail table already occupies a full band. On a wide grid
+    // share the remaining height so the ring has room for its labels and legend.
     const plots = group.flat()
-    if (bands.panorama && width >= 1020 && plots.length === 3) return [plots]
+    if (
+      plots.length === 3 &&
+      width >= 1020 &&
+      (bands.panorama || (shareBand && plots.some(tile => tile.type === 'pie')))
+    )
+      return [plots]
     return analysisRows(group, width, bands.composition)
   })
   const fit: Tile[][] = []
@@ -93,6 +128,10 @@ function prepareRows(bands: CreationBands, columns: number, columnWidth: number)
     }
     if (metrics(row)) {
       fit.push(...balancedRows(row, Math.max(1, Math.floor(columns / min(row[0])))))
+      continue
+    }
+    if (fitsTablePair(row, columns, columnWidth)) {
+      fit.push(row)
       continue
     }
     let part: Tile[] = []
@@ -129,7 +168,9 @@ export function dashboardCreationLayout(
   if (![cell.width, cell.height].every(n => Number.isFinite(n) && n > 0) || bands.floating.size)
     return
   const width = columns * cell.width
-  const rows = prepareRows(bands, columns, cell.width)
+  const pageHeight = Math.floor(columns / 2) * cell.height
+  const shareBand = width >= pageHeight && bands.rows.some(row => row.some(table))
+  const rows = prepareRows(bands, columns, cell.width, shareBand)
   if (!rows) return
   const query = queryBand(width, bands.queryWidths, true)
   const unit = (pixels: number) => Math.max(1, Math.ceil(pixels / cell.height))
@@ -143,26 +184,49 @@ export function dashboardCreationLayout(
     rows[0]?.length === 1 &&
     lead?.type === 'indicator' &&
     (lead.focus || lead.key === bands.hero)
-  const blocks = (alongside ? rows.slice(1) : rows).map(row => {
+  const body = alongside ? rows.slice(1) : rows
+  // A detail table still needs room for headers and rows. Count it when
+  // capping a split banner, even though it cannot join a comparison band.
+  const multipleBands = body.filter(row => !metrics(row) && row[0].type !== 'query').length > 1
+  const blocks = body.map(row => {
     const controls = row[0].type === 'query'
     const cards = metrics(row)
     const detail = row.some(table)
     const focus = row.some(tile => tile.focus || trend(tile)) && row.length === 1
-    const contentHeight = cards ? (bands.panorama ? 112 : 96) : detail ? 248 : 224
+    const pairedTable =
+      row.length === 2 && !row.some(tile => tile.fixedRow) ? row.find(table) : undefined
+    const tableHeight = tableBandHeight(columns, cell.height)
+    const contentHeight = cards ? (bands.panorama ? 112 : 96) : detail ? tableHeight : 224
     const minHeight = controls ? query.height : contentHeight
     const stacks = gridColumns(row)
     const depth = Math.max(...stacks.map(stack => stack.length))
-    const weight = controls || cards ? 0 : focus ? 1.14 : depth
+    // A ring's diameter and a ranking's category count are both limited by
+    // row height. Give mixed bands more of the available grid on short screens.
+    const pairedRing = row.length === 2 && analysis(row) && row.some(tile => tile.type === 'pie')
+    // A compact table beside its summary needs less height than a separate
+    // ranking. Give the latter room for all category ticks at smaller widths.
+    const summaryWidth =
+      pairedTable && row.some(tile => tile.type === 'pie')
+        ? Math.min(Math.ceil(columns * 0.44), columns - pairedSpan(pairedTable, cell.width))
+        : 0
+    const chartWeight = pairedRing ? 1.25 : summaryWidth ? 0.76 : depth
+    const weight = controls || cards ? 0 : focus ? 1.14 : chartWeight
     const peers = cards || row.every(item => item.type === row[0].type && !item.focus)
     // Match CreationLayoutAgent. Automatic bands still wrap to keep 168 px per card.
-    const cardMin = cards && row.length <= 3 && row.some(tile => tile.fixedRow) ? 112 : 168
+    const cardMin = cards && row.length <= 4 && row.some(tile => tile.fixedRow) ? 112 : 168
     // A ring with outside labels needs space on *both* sides. Reserve at
-    // least 30% for each chart in an automatic three-column panorama,
+    // least 30% for each chart when three plots share a band with a ring,
     // including after the editor panel closes and native fonts scale up.
-    const threeAcross = bands.panorama && stacks.length === 3 && analysis(row)
+    const threeAcross =
+      stacks.length === 3 &&
+      analysis(row) &&
+      (bands.panorama || (shareBand && row.some(tile => tile.type === 'pie')))
     const minWidths = stacks.map(([first]) =>
       Math.max(
         threeAcross ? Math.floor(columns * 0.3) : 0,
+        pairedRing && first.type === 'pie' ? Math.ceil(columns * 0.36) : 0,
+        first.type === 'pie' ? summaryWidth : 0,
+        pairedTable ? pairedSpan(first, cell.width) : 0,
         Math.min(columns, Math.ceil((first.type === 'indicator' ? cardMin : 260) / cell.width))
       )
     )
@@ -182,7 +246,10 @@ export function dashboardCreationLayout(
   // A wide illustration has a bounded height, leaving room for native charts.
   let header = bands.header ? slim : 0
   if (bands.header && bands.panorama) {
-    header = Math.max(slim, Math.min(Math.round(columns / 6), unit(288)))
+    // The banner shares its row with a hero KPI only in the split case.
+    // An illustration alone should not occupy a third of the first viewport.
+    const span = alongside ? columns / (multipleBands ? 10 : 6) : columns / 11
+    header = Math.max(slim, Math.min(Math.round(span), unit(alongside ? 288 : 168)))
   }
   const heights = distribute(
     Math.max(minimum, Math.floor(columns / 2) - header),

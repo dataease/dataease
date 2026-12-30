@@ -149,7 +149,7 @@ public final class IllustrationStudio {
         if (!corrected && !reviewing() && (oversized || "response_invalid".equals(code))) {
             return Recovery.REDRAW;
         }
-        if (oversized && (reviewing() || page != null)) return Recovery.DELIVER;
+        if (oversized) return reviewing() || page != null ? Recovery.DELIVER : Recovery.FAIL;
         return VisualizationOrchestrator.canUseNativeLayout(code) ? Recovery.DELIVER : Recovery.FAIL;
     }
 
@@ -169,7 +169,8 @@ public final class IllustrationStudio {
                     : look.report() != null ? "picture" : panorama(look) ? "panorama" : "banner");
             if (look.report() != null)
                 params.put("composition", "在指标下方的独立宽幅插画，宽高比约 2.6。画面左右贯通，主体轮廓高低错落。"
-                        + "不画数据、文字或卡片。城市优先用 landmarks 表达指定地标。");
+                        + "不画数据、文字或卡片。根据具体主体而非标题判断场景。天际线、楼群或滨水都市须用 city 和 landmarks，"
+                        + "由渲染器生成楼体、窗灯和倒影，即使描述要求矢量画、特定地标、颜色与位置，也不能改为 custom 或手绘层。");
             params.put("theme", page.theme());
             params.put("pattern", look.pattern());
             if (look.accent() != null) params.put("accent", look.accent());
@@ -246,6 +247,16 @@ public final class IllustrationStudio {
         }
         String theme = page == null ? open.theme() : page.theme();
         boolean night = "dark".equals(theme) || "keep".equals(theme) && "dataV".equals(open.canvasType());
+        // The abstract renderer cannot draw a skyline. Preserve an explicit
+        // landmark composition if a report artist echoed the default background.
+        if (!reviewing() && page != null && page.design().report() != null
+                && "geometry".equals(result.path("scene").asText()) && result.path("landmarks").isArray()
+                && !result.path("landmarks").isEmpty() && !result.hasNonNull("layers") && !result.hasNonNull("shapes"))
+            result.put("scene", "city");
+        if (!reviewing() && page != null && page.design().report() != null
+                && "city".equals(brief.path("scene").textValue())
+                && (!"city".equals(result.path("scene").textValue()) || result.path("landmarks").isEmpty()))
+            throw new InvalidAnswer("天际线请用 city 和 landmarks，核对具体建筑的轮廓、位置与灯光色。不要用图层代替地标。");
         var recipe = validateDrawing(result, night);
         if (page == null && !reviewing() && recipe.landmarks().isEmpty() && recipe.shapes().isEmpty()
                 && recipe.features().isEmpty())

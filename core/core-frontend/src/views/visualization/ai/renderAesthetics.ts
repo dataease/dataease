@@ -1,5 +1,6 @@
 import type { AuthoringRenderBox as Box } from '@/api/visualization/authoringTypes'
 import { isArtworkReference } from './artworkReference'
+import { colorContrast } from './renderContrast'
 import { waitForResourceImages } from '@/utils/resourceImageCache'
 import type { NativePreviewScene } from './nativePreviewScene'
 
@@ -18,6 +19,14 @@ function measureHeading(el: Element, box: Box, median: number) {
   const style = getComputedStyle(heading)
   const size = Math.round(parseFloat(style.fontSize))
   if (!size || size > 1000) return
+  // The title starts on the native header's ground color. Keep this estimate for
+  // gradient-only headings if the renderer cannot sample the background pixels.
+  // A measured sample below takes precedence. Never estimate a photo this way.
+  const art = heading.closest('.page-header-art')
+  if (art && !art.classList.contains('photo')) {
+    const ratio = colorContrast(style.color, style.getPropertyValue('--ground').trim())
+    if (ratio) box.metrics.artContrast = Math.round(100 * ratio)
+  }
   box.metrics.headingPx = size
   if (median) box.metrics.headingRatio = Math.min(10000, Math.round((100 * size) / median))
   const copy = heading.parentElement!
@@ -62,7 +71,7 @@ async function imageLoss(wrapper: Element, tile: Tile) {
   }
 }
 
-// Work only with actual local material bindings. No image request, document clone or
+// Work only with native header gradients and local artwork. No image request, document clone or
 // screenshot is sent to the model by this measurement pass.
 const localImage = /^data:image\/(?:svg\+xml|png|jpe?g|webp);base64,/i
 async function backgroundLayers(root: HTMLElement, wrappers: Element[]) {
@@ -246,7 +255,10 @@ export async function measureAesthetics(root: HTMLElement, page: Page, boxes: Bo
     const wrapper = root.children[index]
     if (!tile || !wrapper || tile.style?.rotate) return []
     if (tile.innerType === 'DePageHeader') measureHeading(wrapper, box, typical)
-    if (!isArtworkReference(materialOf(tile))) return []
+    // Native header gradients can obscure the title even without an image.
+    const gradient =
+      tile.innerType === 'DePageHeader' && !tile.commonBackground?.backgroundImageEnable
+    if (!gradient && !isArtworkReference(materialOf(tile))) return []
     return [{ tile, wrapper, id: box.id }]
   })
   if (!targets.length) return

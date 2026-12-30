@@ -15,6 +15,7 @@ final class VisualizationRenderReview {
             "numberHeight", "numberOverflow", "labelPx", "plotWidth", "plotHeight", "tickCollisions",
             "labelCollisions", "pointOverlap", "visibleLabels", "brokenLabels", "legendWidth", "legendHeight", "clipped",
             "controlHeight", "controlOverflow", "controlOffset", "empty",
+            "reportLabel", "reportValue", "fitLabel", "fitValue", "reportOverflow", "reportCollisions", "detailView", "rankSkipped",
             "headingPx", "headingOverflow", "headingRatio", "artContrast", "artEdges", "artHues", "imageLoss", "wrappedPercent");
     private static final Set<String> ACTIONS = Set.of("readableText", "fitTitle", "fitNumber", "emphasizeNumber", "restoreContrast",
             "rotateTicks", "dockLegend", "balanceRow", "splitSide", "fitControls", "fitPieLabels", "protectText", "fitArtwork", "balanceHeading");
@@ -57,7 +58,9 @@ final class VisualizationRenderReview {
             var metrics = box.metrics();
             check(metrics != null && metrics.size() <= METRICS.size());
             metrics.forEach((key, value) -> check(METRICS.contains(key) && value != null && value >= 0 && value <= 1_000_000));
+            check(!metrics.containsKey("detailView") || hasImage && metrics.get("detailView") == 1);
             check(!metrics.containsKey("empty") || metrics.get("empty") == 1);
+            check(!metrics.containsKey("rankSkipped") || metrics.get("rankSkipped") == 1 && "bar-horizontal".equals(kind));
             if (metrics.containsKey("wrappedPercent")) {
                 check(!hasImage && metrics.get("wrappedPercent") == 1 && ("pie".equals(kind) || "pie-donut".equals(kind))
                         && Integer.valueOf(0).equals(metrics.get("labelCollisions")));

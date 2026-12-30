@@ -6,6 +6,8 @@ interface Ink {
   dark: boolean
   accent?: string
   scale: number
+  width?: number
+  summary?: boolean
 }
 
 // Only the renderer controls elements and classes. Model text can never introduce
@@ -67,7 +69,7 @@ export function reportMasthead(name: string, report: ScreenReport, ink: Ink, foo
     )
     root.append(caption)
     if (source) root.append(node('source', source))
-    if (period) root.append(node('stamp', period))
+    if (source && period && /^\d{4}$/.test(period)) root.append(node('stamp', period))
   }
   return sanitizeRichTextHtml(root.outerHTML)
 }
@@ -90,6 +92,47 @@ export function hasMiniDetails(values: ScreenValue[]) {
   return values.slice(3, 5).some(item => item.detail != null)
 }
 
+// Match the native report header's padding, cap and tracking in em. Measure
+// the actual glyphs before committing the rich text, so both the isolated
+// preview and the applied page keep the same fitting labels.
+function panelHeading(title: string, tag: string | undefined, note: string | undefined, ink: Ink) {
+  const context = document.createElement('canvas').getContext('2d')
+  const label = node('title', title)
+  const em = 14 * ink.scale
+  const room = ink.width && em > 0 ? (ink.width - 2) / em - 2.86 : Infinity
+  const width = (text: string, scale: number, tracking: number, upper = false) => {
+    const content = upper ? text.toUpperCase() : text
+    if (!context) return Array.from(content).length * scale
+    context.font = upper
+      ? '700 100px "DIN Alternate","Roboto Condensed","Helvetica Neue",Arial,sans-serif'
+      : (scale > 1 ? '700' : '400') + ' 100px "PingFang SC","Microsoft YaHei",sans-serif'
+    return (
+      (context.measureText(content).width / 100 + Array.from(content).length * tracking) * scale
+    )
+  }
+  const measured = width(title, 1.39, 0.035)
+  const titleRoom = room * 0.71
+  if (measured > titleRoom) {
+    label.style.fontSize = Math.max(1, (1.39 * titleRoom) / measured).toFixed(2) + 'em'
+  }
+  // Leave room for the leading stripe, gaps and subpixel rounding. Keep
+  // the contextual note ahead of optional decorative lettering.
+  let free = room - Math.min(measured, titleRoom) - 1.5
+  let caption: HTMLElement | undefined
+  if (note && note !== title && note.length <= 12) {
+    const size = width(note, 0.81, 0) + 1.65
+    if (size <= room * 0.39 && size + 0.78 <= free) {
+      caption = node('note', note)
+      free -= size + 0.78
+    }
+  }
+  const kicker =
+    tag && tag !== title && tag.length <= 26 && width(tag, 0.74, 0.16, true) + 0.78 <= free
+      ? node('tag', tag)
+      : undefined
+  return line('bar', label, kicker, caption)
+}
+
 export function reportPanel(
   panel: ScreenPanel,
   title: string,
@@ -99,15 +142,38 @@ export function reportPanel(
 ) {
   const { kind, tag, note, values } = panel
   const root = block(kind, ink)
+  if (kind !== 'plot') root.classList.add('dr-readable')
   const fields = view.yAxis
-  const captions = (v: ScreenValue) => v.label || source(fields[v.index]).title
+  const captions = (v: ScreenValue, fallback?: string) => {
+    const { title: name, unit } = source(fields[v.index])
+    const label = v.label || fallback || name
+    if (unit && label === fields[v.index].name) return name
+    // An abbreviated rate can read as an amount. Keep the source qualifier
+    // for a standalone percentage, without expanding a labelled donut slice.
+    if (unit === '%' && v.change == null && v.detail == null && name.startsWith(label)) return name
+    // Preserve a quantity qualifier when the only difference between the
+    // short caption and the bound field is that qualifier.
+    if (
+      name.startsWith(label) &&
+      ['约', '約', '以上', '以下', '左右', '以内', '以內', '余', '餘'].includes(
+        name.slice(label.length)
+      )
+    )
+      return name
+    return label
+  }
   const quantity = (index: number, cls: string, digits?: number) => {
     const field = fields[index]
     const { unit } = source(field)
     const format = field.formatterCfg
+    // Keep the same native scale as an ordinary chart. Fractional rates
+    // need the percent formatter. Values already in points only need a suffix.
+    // Without a display unit, retain raw precision from the source.
+    const formatted =
+      format.type === 'percent' || (format.type === 'value' && (format.suffix || format.unit > 1))
     Object.assign(format, {
-      type: 'auto',
-      decimalCount: digits ?? 0,
+      type: formatted ? format.type : 'auto',
+      decimalCount: digits ?? (formatted ? format.decimalCount ?? 2 : 0),
       thousandSeparator: true
     })
     const variable = node('number', undefined, 'span')
@@ -124,8 +190,27 @@ export function reportPanel(
   const noteFor = (index: number, cls: string) => node(cls, source(fields[index]).title)
   const supplement = (v: ScreenValue) =>
     v.detail == null ? undefined : line('supplement', noteFor(v.detail, 'caption'), detail(v))
-  const tile = (v: ScreenValue) =>
-    line('tile', line('pair', metric(v), change(v)), node('label', captions(v)), supplement(v))
+  // Percentages of different subjects are peer values, never an
+  // unlabelled signed delta of one another. Preserve every native token.
+  const separateRates = (v: ScreenValue) => {
+    const indices = [v.index, v.change, v.detail].filter((i): i is number => i != null)
+    if (
+      indices.length < 2 ||
+      v.change == null ||
+      !indices.every(i => source(fields[i]).unit === '%')
+    )
+      return
+    return line(
+      'rates',
+      ...indices.map(i => line('pair', noteFor(i, 'label'), quantity(i, 'metric')))
+    )
+  }
+  const tile = (v: ScreenValue) => {
+    const rates = separateRates(v)
+    return rates
+      ? line('tile', rates)
+      : line('tile', line('pair', metric(v), change(v)), node('label', captions(v)), supplement(v))
+  }
   if (kind === 'card') {
     const v = values[0]
     const code = [String(ordinal + 1).padStart(2, '0'), v.code || tag].filter(Boolean).join(' / ')
@@ -134,6 +219,13 @@ export function reportPanel(
       const subtitle =
         note && note !== source(fields[v.index]).unit && note !== title ? note : undefined
       extra.append(subtitle ? node('caption', subtitle) : noteFor(v.change, 'caption'))
+    } else if (
+      v.detail == null &&
+      (view.customFilter as { items?: { latestCompleteYear?: unknown }[] })?.items?.some(
+        item => item.latestCompleteYear
+      )
+    ) {
+      extra.append(node('report-year', useI18n('ai_authoring').t('analysis.reportYear')))
     } else if (v.detail == null) {
       // Don't let a decorative note imply that an unfiltered total was filtered.
       const field = fields[v.index]
@@ -147,27 +239,31 @@ export function reportPanel(
       )
     }
     if (v.detail != null) extra.append(noteFor(v.detail, 'caption'), detail(v))
-    root.append(line('key', node('label', v.label || title), node('code', code)), metric(v), extra)
+    root.append(
+      line('key', node('label', captions(v, title)), node('code', code)),
+      metric(v),
+      extra
+    )
   } else {
-    // Preserve the heading when redundant long subtitles would compete for space.
-    const caption = note && note !== title && note.length <= 12 ? node('note', note) : undefined
-    const kicker = tag && tag !== title && tag.length <= 26 ? node('tag', tag) : undefined
-    root.append(line('bar', node('title', title), kicker, caption))
+    if (ink.summary) root.classList.add('dr-summary')
+    const heading = ink.summary ? { ...ink, width: (ink.width ?? 0) * 0.34 } : ink
+    root.append(panelHeading(title, tag, note, heading))
     if (kind === 'feature' && values.length) {
-      const main = values
-        .slice(0, 3)
-        .map(v =>
-          line(
-            'lead',
-            line('pair', metric(v), change(v)),
-            line(
-              'meta',
-              node('label', captions(v)),
-              v.detail == null ? undefined : noteFor(v.detail, 'caption'),
-              detail(v)
+      const main = values.slice(0, 3).map(v => {
+        const rates = separateRates(v)
+        return rates
+          ? line('lead', rates)
+          : line(
+              'lead',
+              line('pair', metric(v), change(v)),
+              line(
+                'meta',
+                node('label', captions(v)),
+                v.detail == null ? undefined : noteFor(v.detail, 'caption'),
+                detail(v)
+              )
             )
-          )
-        )
+      })
       root.append(line('leads', ...main))
       if (values.length > 3)
         root.append(
@@ -188,8 +284,10 @@ export function reportPanel(
           'entries',
           ...values
             .slice(0, count)
-            .map(v =>
-              line('entry', node('label', captions(v)), metric(v), supplement(v), change(v))
+            .map(
+              v =>
+                separateRates(v) ??
+                line('entry', node('label', captions(v)), metric(v), supplement(v), change(v))
             )
         )
       )
@@ -208,14 +306,16 @@ export function reportPanel(
         .slice(0, 3)
         .map(v =>
           line(
-            'share',
-            line('key', node('label', captions(v)), metric(v)),
+            panel.linkedLegend ? 'share' : 'independent',
+            line('key', node('label', panel.linkedLegend ? v.label : captions(v)), metric(v)),
             line('pair', detail(v), change(v))
           )
         )
       const ring = line(
         'ring',
-        line('center', metric(lead), node('label', captions(lead))),
+        panel.linkedLegend
+          ? line('center', metric(lead), node('label', lead.label))
+          : line('center'),
         line('shares', ...list)
       )
       root.append(ring)
