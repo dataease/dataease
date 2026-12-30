@@ -151,7 +151,7 @@ defineExpose({ jobLogDetailVisible, openLog, logId, stopInterval })
       <template #title>
         <div class="drawer-title">
           <div class="title">{{ t('sync_task.execute_log') }}</div>
-          <el-button v-if="readFailed" :loading="loading" @click="retryRead">{{
+          <el-button secondary v-if="readFailed" :loading="loading" @click="retryRead">{{
             t('common.refresh')
           }}</el-button>
         </div>

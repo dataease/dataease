@@ -454,7 +454,7 @@ const drawerMainClose = () => {
             type="primary"
             >{{ t('sync_task.clear_log') }}</el-button
           >
-          <el-button @click="showCleanupResult">{{ t('sync_task.cleanup_result') }}</el-button>
+          <el-button secondary @click="showCleanupResult">{{ t('sync_task.cleanup_result') }}</el-button>
         </el-col>
         <el-col :span="12" class="right-filter">
           <el-input
@@ -637,7 +637,7 @@ const drawerMainClose = () => {
       <p v-else-if="!cleanupReadError">{{ t('sync_task.cleanup_no_result') }}</p>
     </div>
     <template #footer>
-      <el-button @click="cleanupVisible = false">{{ t('sync_task.cleanup_close') }}</el-button>
+      <el-button secondary @click="cleanupVisible = false">{{ t('sync_task.cleanup_close') }}</el-button>
     </template>
   </el-dialog>
   <log-details
