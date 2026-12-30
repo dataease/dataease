@@ -101,6 +101,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.SimpleFileVisitor;
@@ -223,23 +224,14 @@ public class ExportCenterDownLoadManage {
      * 本节点仅在事务提交后处理删除标记。先确保任务退出，再清理目录和记录。
      */
     private void pollCancelRequests() {
-        List<CoreExportTask> cancelRequests = coreExportTaskRepository.findByCancelFlagTrue();
         String nodeId = exportNodeIdentity.exportInstanceId();
-        for (CoreExportTask task : cancelRequests) {
-            if (task.getExportMachineName() == null || !task.getExportMachineName().equals(nodeId)) {
-                continue;
-            }
-            ExportTaskExecutionService.CancelResult result = exportTaskExecutionService.cancel(task.getId());
+        for (String taskId : coreExportTaskRepository.findCancelledTaskIds(nodeId)) {
+            ExportTaskExecutionService.CancelResult result = exportTaskExecutionService.cancel(taskId);
             if (result == ExportTaskExecutionService.CancelResult.QUEUED_CANCELLED
                     || result == ExportTaskExecutionService.CancelResult.NOT_FOUND) {
-                cleanupCancelledTask(exportTarget(task.getId()));
+                cleanupCancelledTask(taskId, nodeId);
             }
         }
-    }
-
-    private ExportTaskFileTarget exportTarget(String taskId) {
-        Path base = Paths.get(exportData_path).toAbsolutePath().normalize();
-        return new ExportTaskFileTarget(taskId, base.resolve(taskId).resolve(taskId + ".xlsx"));
     }
 
     private void setExportFromName(ExportTaskDTO exportTaskDTO) {
@@ -997,12 +989,15 @@ public class ExportCenterDownLoadManage {
                 || handle.state == ExportTaskState.CANCELLED;
     }
 
-    private void cleanupCancelledTask(ExportTaskFileTarget exportTarget) {
-        String taskId = exportTarget.taskId();
+    private void cleanupCancelledTask(String taskId, String nodeId) {
         try {
             Path exportBasePath = Paths.get(exportData_path).toAbsolutePath().normalize();
             Path exportTaskPath = exportBasePath.resolve(taskId).normalize();
-            if (exportTaskPath.startsWith(exportBasePath) && !Files.notExists(exportTaskPath)) {
+            if (!exportBasePath.equals(exportTaskPath.getParent())
+                    || !taskId.equals(exportTaskPath.getFileName().toString())) {
+                throw new IOException("Invalid export task directory");
+            }
+            if (!Files.notExists(exportTaskPath)) {
                 Files.walkFileTree(exportTaskPath, new SimpleFileVisitor<>() {
                     @Override
                     public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
@@ -1020,12 +1015,12 @@ public class ExportCenterDownLoadManage {
                     }
                 });
             }
-        } catch (IOException e) {
+        } catch (IOException | InvalidPathException e) {
             LogUtil.error("Failed to cleanup cancelled export task " + taskId, e);
             // 保留删除标记，下一轮继续清理文件和快照。
             return;
         }
-        coreExportTaskRepository.deleteById(taskId);
+        coreExportTaskRepository.deleteCancelledTask(taskId, nodeId);
     }
 
     public void addWatermarkTools(Workbook wb) {

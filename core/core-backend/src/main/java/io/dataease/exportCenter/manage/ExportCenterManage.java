@@ -451,11 +451,8 @@ public class ExportCenterManage implements BaseExportApi {
         }
         long expTime = Long.parseLong(val) * 24L * 3600L * 1000L;
         long threshold = System.currentTimeMillis() - expTime;
-        List<CoreExportTask> expiredTasks = coreExportTaskRepository.findByExportTimeLessThan(threshold);
-        for (CoreExportTask task : expiredTasks) {
-            deleteExportTaskDirectory(resolveExportTaskDirectory(task.getId()));
-        }
-        coreExportTaskRepository.deleteByExportTimeLessThan(threshold);
+        // 重试会复用任务 ID 和目录，但会刷新 exportTime。只标记当前仍过期的任务，提交后由所属节点清理。
+        coreExportTaskRepository.markExpiredTasks(threshold, exportNodeIdentity.exportInstanceId());
     }
 
     public void addWatermarkTools(Workbook wb) {

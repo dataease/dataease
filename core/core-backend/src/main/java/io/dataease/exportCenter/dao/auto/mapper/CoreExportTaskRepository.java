@@ -2,7 +2,6 @@ package io.dataease.exportCenter.dao.auto.mapper;
 
 import io.dataease.dao.auto.entity.CoreExportTask;
 import jakarta.persistence.LockModeType;
-import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
@@ -59,16 +58,19 @@ public interface CoreExportTaskRepository extends JpaRepository<CoreExportTask, 
                               @Param("accepted") Long accepted, @Param("progress") String progress,
                               @Param("message") String message);
 
-    default List<CoreExportTask> findByExportTimeLessThan(long threshold) {
-        Specification<CoreExportTask> spec = (root, query, cb) ->
-                cb.lessThan(root.get("exportTime"), threshold);
-        return findAll(spec);
-    }
+    @Modifying
+    @Query("update CoreExportTask t set t.cancelFlag = true, "
+            + "t.exportMachineName = case when trim(t.exportMachineName) is null or trim(t.exportMachineName) = '' "
+            + "then :owner else t.exportMachineName end "
+            + "where t.exportTime < :threshold and (t.cancelFlag is null or t.cancelFlag = false)")
+    int markExpiredTasks(@Param("threshold") long threshold, @Param("owner") String owner);
 
-    default List<CoreExportTask> findByCancelFlagTrue() {
-        Specification<CoreExportTask> spec = (root, query, cb) -> cb.isTrue(root.get("cancelFlag"));
-        return findAll(spec);
-    }
+    @Query("select t.id from CoreExportTask t where t.cancelFlag = true and t.exportMachineName = :owner")
+    List<String> findCancelledTaskIds(@Param("owner") String owner);
+
+    @Modifying
+    @Query("delete from CoreExportTask t where t.id = :id and t.cancelFlag = true and t.exportMachineName = :owner")
+    void deleteCancelledTask(@Param("id") String id, @Param("owner") String owner);
 
     // 恢复只读取归属和轮次，避免定时扫描加载任务参数和工作簿信息。
     interface RecoveryCandidate {
@@ -103,12 +105,4 @@ public interface CoreExportTaskRepository extends JpaRepository<CoreExportTask, 
     @Query("update CoreExportTask t set t.exportMachineName = :newOwner " + SAME_ATTEMPT + "and t.cancelFlag = true")
     int takeOverCancelledTask(@Param("id") String id, @Param("owner") String owner,
                               @Param("accepted") Long accepted, @Param("newOwner") String newOwner);
-
-    @Transactional
-    default void deleteByExportTimeLessThan(long threshold) {
-        List<CoreExportTask> tasks = findByExportTimeLessThan(threshold);
-        if (!tasks.isEmpty()) {
-            deleteAll(tasks);
-        }
-    }
 }
