@@ -1,14 +1,19 @@
 package io.dataease.commons.utils;
 
 import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
+import io.dataease.visualization.manage.ResourcePermissionManage;
 import org.junit.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static io.dataease.commons.utils.SqlparserUtils.replaceQuotedIdentifiers;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 
 public class SqlparserUtilsTest {
     @Test
@@ -61,6 +66,21 @@ public class SqlparserUtilsTest {
             assertEquals("SELECT \"id\", 'a''`x`$1' FROM orders WHERE id = ?", result.getSql());
             assertEquals(1, result.getTableFieldWithValues().size());
             assertEquals("42", result.getTableFieldWithValues().getFirst().getValue().toString());
+        }
+    }
+
+    @Test
+    public void limitsSystemVariableTokenContentToThirtyCharacters() {
+        String content30 = "$f2cde[" + "a".repeat(30) + "]";
+        String content31 = "$f2cde[" + "a".repeat(31) + "]";
+        for (String regex : List.of(
+                SqlparserUtils.regex2,
+                DeSqlparserUtils.sysVariableRegex,
+                ResourcePermissionManage.regex2)) {
+            Matcher matcher = Pattern.compile(regex).matcher(content30);
+            assertTrue(matcher.find());
+            assertEquals("a".repeat(30), matcher.group(1));
+            assertFalse(Pattern.compile(regex).matcher(content31).find());
         }
     }
 }

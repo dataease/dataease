@@ -36,7 +36,7 @@ public class DeSqlparserUtils {
     private static final String deVariablePattern = "\\$DE_PARAM\\{(.*?)\\}";
 
     public static final String sqlParamsRegex = "\\$\\[(.*?)\\]";
-    public static final String sysVariableRegex = "\\$f2cde\\[(.*?)\\]";
+    public static final String sysVariableRegex = "\\$f2cde\\[(.{0,30}?)\\]";
     private static final String SysParamsSubstitutedParams = "DeSysParams_";
     private static final String PREPARED_BINDING_TOKEN_PREFIX = "DE_BIND_";
     private UserFormVO userEntity;

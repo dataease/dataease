@@ -30,7 +30,7 @@ public class ResourcePermissionManage {
     @Resource
     private CoreDatasetGroupRepository coreDatasetGroupRepository;
 
-    public static final String regex2 = "\\$f2cde\\[(.*?)\\]";
+    public static final String regex2 = "\\$f2cde\\[(.{0,30}?)\\]";
 
     public List<DatasetPermissionTemplate> queruDatasetPermissionTemplate(Long resourceId) {
         String componentDataText = dataVisualizationInfoRepository.queryComponentData(resourceId);
