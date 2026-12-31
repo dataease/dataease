@@ -3,6 +3,7 @@ package io.dataease.api.sync.task.api;
 import io.dataease.result.PageResult;
 import io.dataease.api.sync.task.dto.TaskLogGridRequest;
 import io.dataease.api.sync.task.dto.TaskEventLogGridRequest;
+import io.dataease.api.sync.task.dto.TaskEventLogRefreshRequest;
 import io.dataease.api.sync.task.dto.TaskLogType;
 import io.dataease.api.sync.task.vo.TaskEventLogVO;
 import io.dataease.api.sync.task.vo.TaskFieldChangeLogVO;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 
+import java.util.List;
 import java.util.Map;
 
 import static io.dataease.constant.AuthResourceEnum.TASK;
@@ -32,6 +34,10 @@ public interface TaskLogApi {
     @DePermit("m:read")
     PageResult<TaskEventLogVO> eventPager(@PathVariable("goPage") int goPage, @PathVariable("pageSize") int pageSize,
                                         @RequestBody TaskEventLogGridRequest request);
+
+    @PostMapping("/events/refresh")
+    @DePermit("m:read")
+    List<TaskEventLogVO> refreshEvents(@RequestBody TaskEventLogRefreshRequest request);
 
     @GetMapping("/changes/{logId}")
     @DePermit("m:read")
