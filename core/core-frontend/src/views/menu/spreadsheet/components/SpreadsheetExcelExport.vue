@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
 import dayjs from 'dayjs'
-import { ElMessage, messageDefaults } from 'element-plus-secondary/es'
+import { ElMessage } from 'element-plus-secondary/es'
 import { useI18n } from '@/hooks/web/useI18n'
 import { presentError } from '@/config/axios/errorPresenter'
 import { useLocaleStoreWithOut } from '@/store/modules/locale'
@@ -132,26 +132,7 @@ function toggleMatching(check: unknown) {
   selected.value = [...selection]
 }
 
-let lastFilterError: { message: string; shownAt: number } | undefined
-function presentExportError(error: unknown, fallback: string) {
-  if (!(error instanceof SpreadsheetFilterValidationError)) {
-    presentError(error, fallback)
-    return
-  }
-  // 摘要和提交均需校验，同一条提示显示期间不再重复弹出。
-  const now = Date.now()
-  if (
-    lastFilterError?.message === error.message &&
-    now - lastFilterError.shownAt < messageDefaults.duration
-  ) {
-    return
-  }
-  lastFilterError = { message: error.message, shownAt: now }
-  presentError(error, error.message)
-}
-
 watch(visible, async (opened, _, onCleanup) => {
-  lastFilterError = undefined
   filterValues.value = new Map()
   const instance = props.sheet?.getUniverInstance()
   if (!opened || !instance) return
@@ -162,7 +143,7 @@ watch(visible, async (opened, _, onCleanup) => {
     const values = await getExportFilterValuesBySheet(instance)
     if (active) filterValues.value = values
   } catch (error) {
-    if (active) presentExportError(error, t('spreadsheet.load_error'))
+    if (active) presentError(error, t('spreadsheet.load_error'))
   }
 })
 
@@ -180,11 +161,15 @@ async function submit() {
     return
   submitting.value = true
   try {
+    // 在异步读取前固定勾选范围和格式选项，条件快照和导出请求共用同一次选择。
+    const selection = selectedIds.value
+    const sheetIds = sheets.value.filter(sheet => selection.has(sheet.id)).map(sheet => sheet.id)
+    const format = keepFormat.value
     // 预览原文仍用于收集动态表格的筛选条件，只有缺少发布时间的旧数据才需要上传原文。
     const sheetData = source === 'edit' ? await getEditData?.() : publishedData
     if (!sheetData) throw new Error(t('spreadsheet.load_error'))
     const snapshot = JSON.parse(sheetData)
-    const conditions = await captureExportFilters(instance, snapshot)
+    const conditions = await captureExportFilters(instance, snapshot, selection, format)
     if (
       !visible.value ||
       props.sheet?.getUniverInstance() !== instance ||
@@ -192,14 +177,10 @@ async function submit() {
       props.publishedVersion !== publishedVersion
     )
       return
-    // 勾选顺序和搜索条件都不影响导出文件中的页签顺序。
-    const sheetIds = sheets.value
-      .filter(sheet => selectedIds.value.has(sheet.id))
-      .map(sheet => sheet.id)
     const options = {
       sheetIds,
       fileName: fileName.value.trim(),
-      keepFormat: keepFormat.value,
+      keepFormat: format,
       conditions,
       locale: localeStore.getCurrentLocale.lang,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -212,7 +193,10 @@ async function submit() {
     visible.value = false
     ElMessage.success(tr('submitted'))
   } catch (error) {
-    presentExportError(error, tr('failed'))
+    presentError(
+      error,
+      error instanceof SpreadsheetFilterValidationError ? error.message : tr('failed')
+    )
   } finally {
     submitting.value = false
   }
