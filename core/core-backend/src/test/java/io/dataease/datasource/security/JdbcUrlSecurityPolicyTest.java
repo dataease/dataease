@@ -216,4 +216,34 @@ public class JdbcUrlSecurityPolicyTest {
                 JdbcUrlSecurityPolicy.validate("kingbase", "com.kingbase8.Driver",
                         "jdbc:kingbase8://127.0.0.1:1/db", "currentSchema=configurepath_demo"));
     }
+
+    @Test
+    public void validateRejectsUntrustedDriverClasses() {
+        String dbUrl = "jdbc:postgresql://127.0.0.1:1/db";
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validate("pg", "java.lang.Runtime", dbUrl, ""));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validate("pg", "java.util.Timer", dbUrl, ""));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validate("pg", "org.postgresql.Driver ", dbUrl, ""));
+        assertEquals("jdbc:kingbase8://127.0.0.1:1/db",
+                JdbcUrlSecurityPolicy.validate("kingbase", "com.kingbase8.Driver",
+                        "jdbc:kingbase8://127.0.0.1:1/db", ""));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validate("kingbase", "java.util.Timer",
+                "jdbc:kingbase8://127.0.0.1:1/db", ""));
+        assertThrows(DEException.class, () -> JdbcUrlSecurityPolicy.validate("oracle", "java.util.Timer",
+                "jdbc:oracle:thin:@127.0.0.1:1521:XE", ""));
+    }
+
+    @Test
+    public void validateAllowsTrustedDefaultAndLegacyImpalaDriver() {
+        String dbUrl = "jdbc:postgresql://127.0.0.1:1/db";
+        assertEquals(dbUrl, JdbcUrlSecurityPolicy.validate("pg", "org.postgresql.Driver", dbUrl, ""));
+        assertEquals(dbUrl, JdbcUrlSecurityPolicy.validate("pg", "default", dbUrl, ""));
+        assertEquals(dbUrl, JdbcUrlSecurityPolicy.validate("pg", "", dbUrl, ""));
+        assertEquals(dbUrl, JdbcUrlSecurityPolicy.validate("pg", null, dbUrl, ""));
+        assertEquals("jdbc:impala://127.0.0.1:21050/default",
+                JdbcUrlSecurityPolicy.validate("impala", "com.cloudera.impala.jdbc.Driver",
+                        "jdbc:impala://127.0.0.1:21050/default", ""));
+        assertEquals("jdbc:impala://127.0.0.1:21050/default",
+                JdbcUrlSecurityPolicy.validate("impala", "org.apache.hive.jdbc.HiveDriver",
+                        "jdbc:impala://127.0.0.1:21050/default", ""));
+    }
 }

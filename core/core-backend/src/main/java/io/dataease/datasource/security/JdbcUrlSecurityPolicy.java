@@ -114,6 +114,10 @@ public final class JdbcUrlSecurityPolicy {
         if (StringUtils.isBlank(jdbcUrl)) {
             DEException.throwException("Illegal jdbcUrl: " + jdbcUrl);
         }
+        String trustedDriver = resolveDriverClass(type, driver);
+        if (!isDefaultCustomDriver(driver) && !StringUtils.equalsIgnoreCase(trustedDriver, driver)) {
+            DEException.throwException("Illegal jdbcUrl: " + jdbcUrl);
+        }
         String normalizedType = normalizeType(type);
         String normalizedUrl = canonicalize(jdbcUrl);
         String normalizedExtraParams = canonicalize(extraParams);

@@ -1634,15 +1634,16 @@ public class CalciteProvider extends Provider {
         }
     }
 
-    private void setDataSourceDriver(BasicDataSource dataSource, String driverClass) {
+    void setDataSourceDriver(BasicDataSource dataSource, String type, String driverClass) {
         if (StringUtils.isBlank(driverClass)) {
             return;
         }
+        String trustedDriverClass = JdbcUrlSecurityPolicy.resolveDriverClass(type, driverClass);
         try {
-            Driver driver = (Driver) extendedJdbcClassLoader.loadClass(driverClass).newInstance();
+            Driver driver = (Driver) extendedJdbcClassLoader.loadClass(trustedDriverClass).newInstance();
             dataSource.setDriver(driver);
         } catch (Exception e) {
-            LogUtil.error("Failed to load JDBC driver: " + driverClass, e);
+            LogUtil.error("Failed to load JDBC driver: " + trustedDriverClass, e);
             DEException.throwException(e.getMessage());
         }
     }
@@ -1780,7 +1781,7 @@ public class CalciteProvider extends Provider {
                 dataSource.setDefaultQueryTimeout(Integer.valueOf(configuration.getQueryTimeout()));
                 startSshSession(configuration, null, ds.getId());
                 dataSource.setUrl(configuration.getJdbc());
-                setDataSourceDriver(dataSource, ((Impala) configuration).resolveDriver());
+                setDataSourceDriver(dataSource, ds.getType(), ((Impala) configuration).resolveDriver());
                 databaseSchema = configuration.getDataBase();
                 break;
             case sqlServer:
@@ -1818,7 +1819,7 @@ public class CalciteProvider extends Provider {
                 ));
                 startSshSession(configuration, null, ds.getId());
                 dataSource.setUrl(configuration.getJdbc());
-                setDataSourceDriver(dataSource, configuration.getDriver());
+                setDataSourceDriver(dataSource, ds.getType(), configuration.getDriver());
                 LogUtil.info(ds.getName() + ": " + dataSource.getUrl());
                 databaseSchema = configuration.getSchema();
                 break;
