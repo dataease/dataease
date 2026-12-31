@@ -298,6 +298,7 @@ defineExpose({ open })
   .dialog-close {
     width: 20px;
     height: 20px;
+    font-size: 20px;
     color: #646a73;
     padding: 3px;
     cursor: pointer;
