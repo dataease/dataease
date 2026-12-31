@@ -2162,7 +2162,7 @@ export default {
     remove_member_confirm: 'Are you sure you want to remove this member from the organization?',
     member_role: 'Member Role',
     members: 'members',
-    selected_count: 'Selected {0} members',
+    selected_count: 'Selected: {0} members',
     select_org_first: 'Please select an organization from the left panel',
     select_org_first_top: 'Please select an organization from the top panel',
     search_name_account: 'Search name or account',
