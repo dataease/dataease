@@ -409,6 +409,7 @@ defineExpose({ open })
   margin: 0 8px;
   padding-left: 8px;
   border-radius: 6px;
+  cursor: pointer;
   :deep(.ed-checkbox) {
     flex: 1;
     min-width: 0;
@@ -488,6 +489,7 @@ defineExpose({ open })
   margin: 0 8px;
   padding: 0 4px 0 8px;
   border-radius: 6px;
+  cursor: pointer;
   &:hover {
     background-color: #1f23291a;
   }
