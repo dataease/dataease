@@ -47,17 +47,27 @@
               </el-skeleton>
             </div>
             <div v-else class="candidate-list">
-              <div v-for="user in filteredCandidates" :key="user.id" class="candidate-item">
-                <el-checkbox :model-value="isSelected(user.id)" @change="toggleSelect(user)">
-                  <span class="user-item-span">
-                    <span class="user-item-icon">
-                      <el-icon><User /></el-icon>
+              <el-tooltip
+                v-for="user in filteredCandidates"
+                :key="user.id"
+                :content="getDisplayName(user)"
+                placement="top"
+                effect="dark"
+                popper-class="member-tooltip"
+                :disabled="!overflowMap[`c-${user.id}`]"
+              >
+                <div class="candidate-item">
+                  <el-checkbox :model-value="isSelected(user.id)" @change="toggleSelect(user)">
+                    <span :ref="el => setSpanRef(`c-${user.id}`, el)" class="user-item-span">
+                      <span class="user-item-icon">
+                        <el-icon><User /></el-icon>
+                      </span>
+                      <span class="user-name">{{ user.name }}</span>
+                      <span class="user-account">({{ user.account }})</span>
                     </span>
-                    <span class="user-name">{{ user.name }}</span>
-                    <span class="user-account">({{ user.account }})</span>
-                  </span>
-                </el-checkbox>
-              </div>
+                  </el-checkbox>
+                </div>
+              </el-tooltip>
               <div v-if="!filteredCandidates.length" class="empty-tip">
                 {{ t('commons.no_result') }}
               </div>
@@ -98,18 +108,28 @@
               </span>
             </div>
             <div class="selected-list">
-              <div v-for="user in selectedUsers" :key="user.id" class="selected-item">
-                <span class="user-item-span">
-                  <span class="user-item-icon">
-                    <el-icon><User /></el-icon>
+              <el-tooltip
+                v-for="user in selectedUsers"
+                :key="user.id"
+                :content="getDisplayName(user)"
+                placement="top"
+                effect="dark"
+                popper-class="member-tooltip"
+                :disabled="!overflowMap[`s-${user.id}`]"
+              >
+                <div class="selected-item">
+                  <span :ref="el => setSpanRef(`s-${user.id}`, el)" class="user-item-span">
+                    <span class="user-item-icon">
+                      <el-icon><User /></el-icon>
+                    </span>
+                    <span class="user-name">{{ user.name }}</span>
+                    <span class="user-account">({{ user.account }})</span>
                   </span>
-                  <span class="user-name">{{ user.name }}</span>
-                  <span class="user-account">({{ user.account }})</span>
-                </span>
-                <el-icon class="remove-hover-icon" @click="removeSelected(user)">
-                  <Close />
-                </el-icon>
-              </div>
+                  <el-icon class="remove-hover-icon" @click="removeSelected(user)">
+                    <Close />
+                  </el-icon>
+                </div>
+              </el-tooltip>
               <el-empty
                 v-if="!selectedUsers.length"
                 :image="emptyStateIcons['no-data']"
@@ -136,7 +156,7 @@
 
 <script lang="ts" setup>
 import { emptyStateIcons } from '@/utils/emptyStateIcons'
-import { ref, computed } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { User, Close, Search } from '@element-plus/icons-vue'
 import { sysOrgMemberCandidatesApi, sysOrgMemberAddApi } from './api'
@@ -167,6 +187,41 @@ const filteredCandidates = computed(() => {
 })
 
 const selectedUsers = ref<any[]>([])
+
+const spanRefs = new Map<string, HTMLElement>()
+const overflowMap = ref<Record<string, boolean>>({})
+
+const getDisplayName = (user: any) => `${user.name} (${user.account})`
+
+const setSpanRef = (key: string, el: any) => {
+  if (el) {
+    spanRefs.set(key, el)
+  } else {
+    spanRefs.delete(key)
+  }
+}
+
+const measureOverflow = () => {
+  const next: Record<string, boolean> = {}
+  spanRefs.forEach((el, key) => {
+    next[key] = Array.from(el.querySelectorAll<HTMLElement>('.user-name, .user-account')).some(
+      child => child.scrollWidth > child.clientWidth + 1
+    )
+  })
+  overflowMap.value = next
+}
+
+watch(
+  [filteredCandidates, selectedUsers],
+  async () => {
+    await nextTick()
+    measureOverflow()
+  },
+  { deep: true, flush: 'post' }
+)
+
+onMounted(() => window.addEventListener('resize', measureOverflow))
+onBeforeUnmount(() => window.removeEventListener('resize', measureOverflow))
 
 const selectAll = computed(
   () =>
@@ -296,12 +351,19 @@ defineExpose({ open })
     color: #1f2329;
   }
   .dialog-close {
-    width: 20px;
-    height: 20px;
+    width: 28px;
+    height: 28px;
+    padding: 4px;
     font-size: 20px;
     color: #646a73;
-    padding: 3px;
+    border-radius: 4px;
     cursor: pointer;
+    &:hover {
+      background: #1f23291a;
+    }
+    &:active {
+      background: #1f232933;
+    }
   }
 }
 .member-dialog-main {
@@ -347,14 +409,20 @@ defineExpose({ open })
   display: flex;
   align-items: center;
   height: 44px;
-  padding-left: 16px;
+  margin: 0 8px;
+  padding-left: 8px;
+  border-radius: 6px;
   :deep(.ed-checkbox) {
+    flex: 1;
+    min-width: 0;
     height: 100%;
     margin-right: 0;
   }
   :deep(.ed-checkbox__label) {
     display: flex;
     align-items: center;
+    flex: 1;
+    min-width: 0;
   }
   &:hover {
     background-color: #1f23291a;
@@ -420,7 +488,9 @@ defineExpose({ open })
   align-items: center;
   justify-content: space-between;
   height: 44px;
-  padding: 0 12px 0 16px;
+  margin: 0 8px;
+  padding: 0 4px 0 8px;
+  border-radius: 6px;
   &:hover {
     background-color: #1f23291a;
   }
@@ -444,6 +514,7 @@ defineExpose({ open })
 .user-item-span {
   display: flex;
   align-items: center;
+  flex: 1;
   height: 22px;
   min-width: 0;
   font-size: 14px;
@@ -483,6 +554,33 @@ defineExpose({ open })
 }
 </style>
 <style lang="less">
+.member-tooltip.ed-popper.is-dark {
+  --ed-popper-bg-color-dark: #1f2329;
+  padding: 8px 12px;
+  font-size: 14px;
+  line-height: 22px;
+  color: #ffffff;
+  background-color: #1f2329;
+  border: none;
+  border-radius: 4px;
+  box-shadow: 0 4px 8px #1f23291a;
+
+  > .ed-popper__arrow {
+    width: 8px !important;
+    height: 8px !important;
+    &::before {
+      width: 8px;
+      height: 8px;
+      background-color: #1f2329;
+      border-color: #1f2329;
+    }
+  }
+
+  &[data-popper-placement^='top'] > .ed-popper__arrow {
+    bottom: -4px !important;
+  }
+}
+
 .role-mark_dialog {
   .role-mark,
   .role-mark-de {
