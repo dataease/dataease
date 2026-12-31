@@ -45,6 +45,9 @@ import static io.dataease.chart.manage.ChartDataManage.START_END_SEPARATOR;
 import static org.apache.calcite.sql.SqlKind.*;
 
 public class SqlparserUtils {
+    /**
+     * 仅保留兼容；内部变量解析改用 {@link #findVariableNames(String)} 线性扫描。
+     */
     public static final String regex = "\\$\\{(.*?)\\}";
     public static final String regex2 = "\\$f2cde\\[(.{0,30}?)\\]";
     private static final String SubstitutedParams = "DATAEASE_PATAMS_BI";
@@ -76,7 +79,7 @@ public class SqlparserUtils {
         if (StringUtils.isEmpty(sql)) {
             DEException.throwException(Translator.get("i18n_sql_not_empty"));
         }
-        validateParameterNames(sql, regex);
+        validateVariableNames(sql);
         Pattern r = Pattern.compile(deVariablePattern);
         Matcher m = r.matcher(sql);
         if (m.find()) {
@@ -101,17 +104,16 @@ public class SqlparserUtils {
             TypeReference<List<SqlVariableDetails>> listTypeReference = new TypeReference<List<SqlVariableDetails>>() {
             };
             defaultsSqlVariableDetails = JsonUtil.parseList(sqlVariableDetails, listTypeReference);
-            Pattern pattern = Pattern.compile(regex);
-            Matcher matcher = pattern.matcher(sql);
+            List<VariableSegment> variableSegments = findVariableSegments(sql);
             StringBuilder sqlBuilder = new StringBuilder();
             int lastIndex = 0;
-            while (matcher.find()) {
-                if (matcher.start() < lastIndex) {
+            for (VariableSegment segment : variableSegments) {
+                if (segment.start() < lastIndex) {
                     continue;
                 }
-                String variableName = matcher.group().substring(2, matcher.group().length() - 1);
-                QuotedLiteralContext quotedLiteralContext = findQuotedLiteralContext(sql, matcher.start(), matcher.end());
-                int appendEnd = quotedLiteralContext == null ? matcher.start() : quotedLiteralContext.start();
+                String variableName = segment.name();
+                QuotedLiteralContext quotedLiteralContext = findQuotedLiteralContext(sql, segment.start(), segment.end());
+                int appendEnd = quotedLiteralContext == null ? segment.start() : quotedLiteralContext.start();
                 if (appendEnd < lastIndex) {
                     continue;
                 }
@@ -127,11 +129,11 @@ public class SqlparserUtils {
                         replaced = true;
                     }
                 } else {
-                    boolean inOperator = isInExpression(sql, matcher.start());
+                    boolean inOperator = isInExpression(sql, segment.start());
                     preparedSqlFragment = resolvePreparedSqlFragment(variableName, parameters, isEdit, isFromDataSet, inOperator);
                     if (preparedSqlFragment != null) {
                         sqlBuilder.append(preparedSqlFragment.replacement());
-                        lastIndex = matcher.end();
+                        lastIndex = segment.end();
                         tableFieldWithValues.addAll(preparedSqlFragment.tableFieldWithValues());
                         replaced = true;
                     }
@@ -141,8 +143,8 @@ public class SqlparserUtils {
                         sqlBuilder.append(sql, appendEnd, quotedLiteralContext.end() + 1);
                         lastIndex = quotedLiteralContext.end() + 1;
                     } else {
-                        sqlBuilder.append(matcher.group());
-                        lastIndex = matcher.end();
+                        sqlBuilder.append(sql, segment.start(), segment.end());
+                        lastIndex = segment.end();
                     }
                 }
             }
@@ -188,6 +190,60 @@ public class SqlparserUtils {
         return finalizePreparedSql(sql);
     }
 
+    public static List<String> findVariableNames(String sql) {
+        return findVariableSegments(sql).stream().map(VariableSegment::name).toList();
+    }
+
+    private static List<VariableSegment> findVariableSegments(String content) {
+        List<VariableSegment> segments = new ArrayList<>();
+        if (content == null || content.isEmpty()) {
+            return segments;
+        }
+        int searchFrom = 0;
+        while (searchFrom < content.length()) {
+            int start = content.indexOf("${", searchFrom);
+            if (start < 0) {
+                break;
+            }
+            int end = -1;
+            int index = start + 2;
+            while (index < content.length()) {
+                char current = content.charAt(index);
+                if (current == '}') {
+                    end = index;
+                    break;
+                }
+                if (isRegexLineTerminator(current)) {
+                    break;
+                }
+                index++;
+            }
+            if (end < 0) {
+                if (index >= content.length()) {
+                    break;
+                }
+                // 未闭合的占位符不会跨行匹配，直接跳过当前行，避免重复扫描。
+                searchFrom = index + 1;
+                continue;
+            }
+            segments.add(new VariableSegment(start, end + 1, content.substring(start + 2, end)));
+            searchFrom = end + 1;
+        }
+        return segments;
+    }
+
+    private static boolean isRegexLineTerminator(char c) {
+        return c == '\n' || c == '\r' || c == '\u0085' || c == '\u2028' || c == '\u2029';
+    }
+
+    private static void validateVariableNames(String sql) {
+        for (VariableSegment segment : findVariableSegments(sql)) {
+            if (StringUtils.isBlank(segment.name())) {
+                DEException.throwException(Translator.get("i18n_sql_variable_name_empty"));
+            }
+        }
+    }
+
     static void validateParameterNames(String sql, String parameterPattern) {
         Matcher matcher = Pattern.compile(parameterPattern).matcher(sql);
         while (matcher.find()) {
@@ -217,18 +273,24 @@ public class SqlparserUtils {
 
     private String removeVariables(final String sql, String dsType) throws Exception {
         String tmpSql = sql.replaceAll("(?m)^\\s*$[\n\r]{0,}", "");
-        Pattern pattern = Pattern.compile(regex);
-        Matcher matcher = pattern.matcher(tmpSql);
-        while (matcher.find()) {
+        List<VariableSegment> variableSegments = findVariableSegments(tmpSql);
+        if (!variableSegments.isEmpty()) {
             hasVariables = true;
-            tmpSql = tmpSql.replace(matcher.group(), SubstitutedParams);
+            StringBuilder builder = new StringBuilder(tmpSql.length());
+            int lastIndex = 0;
+            for (VariableSegment segment : variableSegments) {
+                builder.append(tmpSql, lastIndex, segment.start()).append(SubstitutedParams);
+                lastIndex = segment.end();
+            }
+            builder.append(tmpSql, lastIndex, tmpSql.length());
+            tmpSql = builder.toString();
         }
         if (removeSysParams) {
             for (Map<String, String> sysParam : sysParams) {
                 tmpSql = tmpSql.replace(sysParam.get("replace"), sysParam.get("origin"));
             }
-            pattern = Pattern.compile(regex2);
-            matcher = pattern.matcher(tmpSql);
+            Pattern pattern = Pattern.compile(regex2);
+            Matcher matcher = pattern.matcher(tmpSql);
             while (matcher.find()) {
                 String paramId = matcher.group().substring(7, matcher.group().length() - 1);
                 if (!isSystemVariableId(paramId)) {
@@ -238,8 +300,8 @@ public class SqlparserUtils {
                 tmpSql = tmpSql.replace(matcher.group(), SubstitutedParams);
             }
         } else {
-            pattern = Pattern.compile(regex2);
-            matcher = pattern.matcher(tmpSql);
+            Pattern pattern = Pattern.compile(regex2);
+            Matcher matcher = pattern.matcher(tmpSql);
             StringBuilder sysBuilder = new StringBuilder();
             int sysLastIndex = 0;
             while (matcher.find()) {
@@ -940,14 +1002,13 @@ public class SqlparserUtils {
 
     private List<LiteralSegment> parseLiteralSegments(String literalContent) {
         List<LiteralSegment> literalSegments = new ArrayList<>();
-        Matcher matcher = Pattern.compile(regex).matcher(literalContent);
         int lastIndex = 0;
-        while (matcher.find()) {
-            if (matcher.start() > lastIndex) {
-                literalSegments.add(new LiteralSegment(false, literalContent.substring(lastIndex, matcher.start())));
+        for (VariableSegment segment : findVariableSegments(literalContent)) {
+            if (segment.start() > lastIndex) {
+                literalSegments.add(new LiteralSegment(false, literalContent.substring(lastIndex, segment.start())));
             }
-            literalSegments.add(new LiteralSegment(true, matcher.group().substring(2, matcher.group().length() - 1)));
-            lastIndex = matcher.end();
+            literalSegments.add(new LiteralSegment(true, segment.name()));
+            lastIndex = segment.end();
         }
         if (lastIndex < literalContent.length()) {
             literalSegments.add(new LiteralSegment(false, literalContent.substring(lastIndex)));
@@ -1219,6 +1280,9 @@ public class SqlparserUtils {
     }
 
     private record LiteralSegment(boolean variable, String content) {
+    }
+
+    private record VariableSegment(int start, int end, String name) {
     }
 
     // Match only the opening delimiter at the current position, never the body of a dollar quote.

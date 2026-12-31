@@ -83,4 +83,37 @@ public class SqlparserUtilsTest {
             assertFalse(Pattern.compile(regex).matcher(content31).find());
         }
     }
+
+    @Test
+    public void parsesStandardVariablesWithLineTerminatorSemantics() {
+        assertEquals(List.of("a"), SqlparserUtils.findVariableNames("${a}"));
+        assertEquals(List.of("a", "b"), SqlparserUtils.findVariableNames("${a}${b}"));
+        assertEquals(List.of("a"), SqlparserUtils.findVariableNames("prefix${a}suffix"));
+        assertEquals(List.of(""), SqlparserUtils.findVariableNames("${}"));
+        assertEquals(List.of("a${b"), SqlparserUtils.findVariableNames("${a${b}}"));
+        assertEquals(List.of("b"), SqlparserUtils.findVariableNames("${a\n${b}}"));
+        assertTrue(SqlparserUtils.findVariableNames("${a\nb}").isEmpty());
+        assertTrue(SqlparserUtils.findVariableNames("${a\u2028b}").isEmpty());
+        assertTrue(SqlparserUtils.findVariableNames("${a\r\nb}").isEmpty());
+        assertTrue(SqlparserUtils.findVariableNames("${a".repeat(100_000)).isEmpty());
+    }
+
+    @Test
+    public void resolvesStandardVariablesInsideQuotedLiterals() {
+        DatasourceSchemaDTO source = new DatasourceSchemaDTO();
+        source.setType("pg");
+        String details = """
+                [{"variableName":"id","deType":2,"operator":"eq","defaultValue":"42"}]
+                """;
+        for (String[] testCase : List.of(
+                new String[]{"SELECT 'prefix-${id}-suffix'", "prefix-42-suffix"},
+                new String[]{"SELECT '${id}'", "42"})) {
+            var result = new SqlparserUtils().handleVariableDefaultValueWithPreparedParams(
+                    testCase[0], details, true, true, null, false, Map.of(1L, source), null, null);
+            assertEquals("SELECT ?", result.getSql());
+            assertEquals(1, result.getTableFieldWithValues().size());
+            assertEquals("id", result.getTableFieldWithValues().getFirst().getFiledName());
+            assertEquals(testCase[1], result.getTableFieldWithValues().getFirst().getValue().toString());
+        }
+    }
 }

@@ -30,7 +30,6 @@ final class DatasetSqlValidation {
     static final Set<String> NAMESPACE_FAILURES = Set.of("CONNECTION", "TIMEOUT");
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Pattern SYSTEM_VARIABLE = Pattern.compile(DeSqlparserUtils.sysVariableRegex);
-    private static final Pattern PARAMETER = Pattern.compile(SqlparserUtils.regex);
     private static final Pattern OPTIONAL_PARAMETER = Pattern.compile(DeSqlparserUtils.sqlParamsRegex);
 
     private DatasetSqlValidation() {}
@@ -117,9 +116,9 @@ final class DatasetSqlValidation {
     private static String previewVariables(String sql, String variables) {
         var names = new LinkedHashSet<String>();
         var predicates = DatasetSqlProposal.OPTIONAL_PREDICATE.matcher(sql);
-        var legacy = PARAMETER.matcher(sql);
+        var legacyVariables = SqlparserUtils.findVariableNames(sql);
         if (predicates.find()) {
-            if (legacy.find()) return null;
+            if (!legacyVariables.isEmpty()) return null;
             do {
                 var predicate = predicates.group(1);
                 var optional = OPTIONAL_PARAMETER.matcher(predicate);
@@ -133,7 +132,7 @@ final class DatasetSqlValidation {
             // In optional mode the editor only binds system variables inside a block.
             if (SYSTEM_VARIABLE.matcher(predicates.replaceAll("")).find()) return null;
         } else {
-            while (legacy.find()) names.add(legacy.group(1));
+            names.addAll(legacyVariables);
         }
         if (names.stream().anyMatch(String::isBlank)) return null;
         if (names.isEmpty() || variables == null) return "[]";

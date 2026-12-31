@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jayway.jsonpath.Configuration;
 import com.jayway.jsonpath.JsonPath;
 import com.jayway.jsonpath.Option;
+import io.dataease.commons.utils.SqlparserUtils;
 import io.dataease.extensions.datasource.dto.ApiDefinition;
 import io.dataease.extensions.datasource.dto.ApiDefinitionRequest;
 import io.dataease.exception.DEException;
@@ -25,8 +26,6 @@ import org.springframework.util.ObjectUtils;
 import java.net.URLEncoder;
 import java.text.SimpleDateFormat;
 import java.util.*;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public class ApiUtils {
@@ -277,13 +276,7 @@ public class ApiUtils {
                         }
                     }
                 } else if (header.get("nameType") != null && header.get("nameType").toString().equalsIgnoreCase("custom")) {
-                    List<String> params = new ArrayList<>();
-                    String regex = "\\$\\{(.*?)\\}";
-                    Pattern pattern = Pattern.compile(regex);
-                    Matcher matcher = pattern.matcher(header.get("value").toString());
-                    while (matcher.find()) {
-                        params.add(matcher.group(1));
-                    }
+                    List<String> params = SqlparserUtils.findVariableNames(header.get("value").toString());
                     String result = header.get("value").toString();
                     for (String param : params) {
                         for (ApiDefinition definition : paramsList) {
@@ -346,13 +339,7 @@ public class ApiUtils {
                         }
                     }
                 } else if (argument.get("nameType") != null && argument.get("nameType").toString().equalsIgnoreCase("custom")) {
-                    List<String> arrayList = new ArrayList<>();
-                    String regex = "\\$\\{(.*?)\\}";
-                    Pattern pattern = Pattern.compile(regex);
-                    Matcher matcher = pattern.matcher(argument.get("value").toString());
-                    while (matcher.find()) {
-                        arrayList.add(matcher.group(1));
-                    }
+                    List<String> arrayList = SqlparserUtils.findVariableNames(argument.get("value").toString());
                     String result = argument.get("value").toString();
                     for (String param : arrayList) {
                         for (ApiDefinition definition : paramsList) {
@@ -396,13 +383,7 @@ public class ApiUtils {
                     if (apiDefinitionRequest.getBody().get("raw") != null) {
                         raw = apiDefinitionRequest.getBody().get("raw").toString();
 
-                        List<String> bodYparams = new ArrayList<>();
-                        String regex = "\\$\\{(.*?)\\}";
-                        Pattern pattern = Pattern.compile(regex);
-                        Matcher matcher = pattern.matcher(raw);
-                        while (matcher.find()) {
-                            bodYparams.add(matcher.group(1));
-                        }
+                        List<String> bodYparams = SqlparserUtils.findVariableNames(raw);
                         for (String param : bodYparams) {
                             if (param.equalsIgnoreCase("currentTimestamp")) {
                                 raw = raw.replace("${" + param + "}", String.valueOf(System.currentTimeMillis()));
@@ -470,13 +451,7 @@ public class ApiUtils {
                                             }
                                         }
                                     } else if (jsonNode.get("nameType") != null && jsonNode.get("nameType").asText().equalsIgnoreCase("custom")) {
-                                        List<String> bodYparams = new ArrayList<>();
-                                        String regex = "\\$\\{(.*?)\\}";
-                                        Pattern pattern = Pattern.compile(regex);
-                                        Matcher matcher = pattern.matcher(jsonNode.get("value").asText());
-                                        while (matcher.find()) {
-                                            bodYparams.add(matcher.group(1));
-                                        }
+                                        List<String> bodYparams = SqlparserUtils.findVariableNames(jsonNode.get("value").asText());
                                         String result = jsonNode.get("value").asText();
                                         for (String param : bodYparams) {
                                             for (ApiDefinition definition : paramsList) {
