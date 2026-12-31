@@ -33,8 +33,6 @@ import java.util.regex.Pattern;
 import static io.dataease.chart.manage.ChartDataManage.START_END_SEPARATOR;
 
 public class DeSqlparserUtils {
-    private static final String deVariablePattern = "\\$DE_PARAM\\{(.*?)\\}";
-
     public static final String sqlParamsRegex = "\\$\\[(.*?)\\]";
     public static final String sysVariableRegex = "\\$f2cde\\[(.{0,30}?)\\]";
     private static final String SysParamsSubstitutedParams = "DeSysParams_";
@@ -71,14 +69,12 @@ public class DeSqlparserUtils {
         }
         List<TableFieldWithValue> tableFieldWithValues = new ArrayList<>();
         boolean parametersSkipped = false;
-        Pattern pattern = Pattern.compile(deVariablePattern);
-        Matcher matcher = pattern.matcher(sql);
         StringBuilder sqlBuilder = new StringBuilder();
         int lastIndex = 0;
-        while (matcher.find()) {
-            sqlBuilder.append(sql, lastIndex, matcher.start());
-            String sqlItemWithParam = matcher.group();
-            String sqlItem = sqlItemWithParam.substring(10, sqlItemWithParam.length() - 1);
+        for (var segment : SqlparserUtils.findBraceSegments(sql, SqlparserUtils.DE_PARAM_OPEN)) {
+            sqlBuilder.append(sql, lastIndex, segment.start());
+            String sqlItemWithParam = sql.substring(segment.start(), segment.end());
+            String sqlItem = segment.content();
             boolean replaceParam = false;
             boolean missingParameter = false;
             List<TableFieldWithValue> sqlItemFieldWithValues = new ArrayList<>();
@@ -215,7 +211,7 @@ public class DeSqlparserUtils {
                 sqlBuilder.append(sqlItem);
                 tableFieldWithValues.addAll(sqlItemFieldWithValues);
             }
-            lastIndex = matcher.end();
+            lastIndex = segment.end();
         }
         sqlBuilder.append(sql.substring(lastIndex));
         sql = sqlBuilder.toString();

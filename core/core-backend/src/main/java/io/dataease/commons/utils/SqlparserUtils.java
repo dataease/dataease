@@ -62,7 +62,7 @@ public class SqlparserUtils {
     private final List<Map<String, String>> sysParams = new ArrayList<>();
     private final Map<String, TableFieldWithValue> preparedBindings = new LinkedHashMap<>();
     private int preparedBindingIndex;
-    private static final String deVariablePattern = "\\$DE_PARAM\\{(.*?)\\}";
+    static final String DE_PARAM_OPEN = "$DE_PARAM{";
     private List<SqlVariableDetails> defaultsSqlVariableDetails = new ArrayList<>();
 
     public SqlparserUtils() { this(false); }
@@ -80,9 +80,7 @@ public class SqlparserUtils {
             DEException.throwException(Translator.get("i18n_sql_not_empty"));
         }
         validateVariableNames(sql);
-        Pattern r = Pattern.compile(deVariablePattern);
-        Matcher m = r.matcher(sql);
-        if (m.find()) {
+        if (!findBraceSegments(sql, DE_PARAM_OPEN).isEmpty()) {
             var parser = new DeSqlparserUtils();
             parser.skipIncompletePredicates = skipIncompletePredicates;
             return parser.handleVariableDefaultValueWithPreparedParams(sql, sqlVariableDetails, isEdit, isFromDataSet, parameters, isCross, dsMap, pluginManage, userEntity);
@@ -104,14 +102,14 @@ public class SqlparserUtils {
             TypeReference<List<SqlVariableDetails>> listTypeReference = new TypeReference<List<SqlVariableDetails>>() {
             };
             defaultsSqlVariableDetails = JsonUtil.parseList(sqlVariableDetails, listTypeReference);
-            List<VariableSegment> variableSegments = findVariableSegments(sql);
+            List<DelimitedSegment> variableSegments = findVariableSegments(sql);
             StringBuilder sqlBuilder = new StringBuilder();
             int lastIndex = 0;
-            for (VariableSegment segment : variableSegments) {
+            for (DelimitedSegment segment : variableSegments) {
                 if (segment.start() < lastIndex) {
                     continue;
                 }
-                String variableName = segment.name();
+                String variableName = segment.content();
                 QuotedLiteralContext quotedLiteralContext = findQuotedLiteralContext(sql, segment.start(), segment.end());
                 int appendEnd = quotedLiteralContext == null ? segment.start() : quotedLiteralContext.start();
                 if (appendEnd < lastIndex) {
@@ -191,22 +189,26 @@ public class SqlparserUtils {
     }
 
     public static List<String> findVariableNames(String sql) {
-        return findVariableSegments(sql).stream().map(VariableSegment::name).toList();
+        return findVariableSegments(sql).stream().map(DelimitedSegment::content).toList();
     }
 
-    private static List<VariableSegment> findVariableSegments(String content) {
-        List<VariableSegment> segments = new ArrayList<>();
+    private static List<DelimitedSegment> findVariableSegments(String content) {
+        return findBraceSegments(content, "${");
+    }
+
+    static List<DelimitedSegment> findBraceSegments(String content, String opening) {
+        List<DelimitedSegment> segments = new ArrayList<>();
         if (content == null || content.isEmpty()) {
             return segments;
         }
         int searchFrom = 0;
         while (searchFrom < content.length()) {
-            int start = content.indexOf("${", searchFrom);
+            int start = content.indexOf(opening, searchFrom);
             if (start < 0) {
                 break;
             }
             int end = -1;
-            int index = start + 2;
+            int index = start + opening.length();
             while (index < content.length()) {
                 char current = content.charAt(index);
                 if (current == '}') {
@@ -226,7 +228,7 @@ public class SqlparserUtils {
                 searchFrom = index + 1;
                 continue;
             }
-            segments.add(new VariableSegment(start, end + 1, content.substring(start + 2, end)));
+            segments.add(new DelimitedSegment(start, end + 1, content.substring(start + opening.length(), end)));
             searchFrom = end + 1;
         }
         return segments;
@@ -237,8 +239,8 @@ public class SqlparserUtils {
     }
 
     private static void validateVariableNames(String sql) {
-        for (VariableSegment segment : findVariableSegments(sql)) {
-            if (StringUtils.isBlank(segment.name())) {
+        for (DelimitedSegment segment : findVariableSegments(sql)) {
+            if (StringUtils.isBlank(segment.content())) {
                 DEException.throwException(Translator.get("i18n_sql_variable_name_empty"));
             }
         }
@@ -273,12 +275,12 @@ public class SqlparserUtils {
 
     private String removeVariables(final String sql, String dsType) throws Exception {
         String tmpSql = sql.replaceAll("(?m)^\\s*$[\n\r]{0,}", "");
-        List<VariableSegment> variableSegments = findVariableSegments(tmpSql);
+        List<DelimitedSegment> variableSegments = findVariableSegments(tmpSql);
         if (!variableSegments.isEmpty()) {
             hasVariables = true;
             StringBuilder builder = new StringBuilder(tmpSql.length());
             int lastIndex = 0;
-            for (VariableSegment segment : variableSegments) {
+            for (DelimitedSegment segment : variableSegments) {
                 builder.append(tmpSql, lastIndex, segment.start()).append(SubstitutedParams);
                 lastIndex = segment.end();
             }
@@ -1003,11 +1005,11 @@ public class SqlparserUtils {
     private List<LiteralSegment> parseLiteralSegments(String literalContent) {
         List<LiteralSegment> literalSegments = new ArrayList<>();
         int lastIndex = 0;
-        for (VariableSegment segment : findVariableSegments(literalContent)) {
+        for (DelimitedSegment segment : findVariableSegments(literalContent)) {
             if (segment.start() > lastIndex) {
                 literalSegments.add(new LiteralSegment(false, literalContent.substring(lastIndex, segment.start())));
             }
-            literalSegments.add(new LiteralSegment(true, segment.name()));
+            literalSegments.add(new LiteralSegment(true, segment.content()));
             lastIndex = segment.end();
         }
         if (lastIndex < literalContent.length()) {
@@ -1282,7 +1284,7 @@ public class SqlparserUtils {
     private record LiteralSegment(boolean variable, String content) {
     }
 
-    private record VariableSegment(int start, int end, String name) {
+    record DelimitedSegment(int start, int end, String content) {
     }
 
     // Match only the opening delimiter at the current position, never the body of a dollar quote.

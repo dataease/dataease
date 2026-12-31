@@ -99,6 +99,17 @@ public class SqlparserUtilsTest {
     }
 
     @Test
+    public void parsesDeParameterSegmentsWithLineTerminatorSemantics() {
+        assertEquals(List.of("id = $[id]", "name = 'a'"),
+                SqlparserUtils.findBraceSegments("$DE_PARAM{id = $[id]}$DE_PARAM{name = 'a'}", SqlparserUtils.DE_PARAM_OPEN)
+                        .stream().map(SqlparserUtils.DelimitedSegment::content).toList());
+        assertEquals(List.of("b"),
+                SqlparserUtils.findBraceSegments("$DE_PARAM{a\n$DE_PARAM{b}}", SqlparserUtils.DE_PARAM_OPEN)
+                        .stream().map(SqlparserUtils.DelimitedSegment::content).toList());
+        assertTrue(SqlparserUtils.findBraceSegments("$DE_PARAM{a".repeat(100_000), SqlparserUtils.DE_PARAM_OPEN).isEmpty());
+    }
+
+    @Test
     public void resolvesStandardVariablesInsideQuotedLiterals() {
         DatasourceSchemaDTO source = new DatasourceSchemaDTO();
         source.setType("pg");
