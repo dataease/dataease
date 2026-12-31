@@ -329,7 +329,7 @@ const clearErrorRecord = () => {
   width: 100%;
   height: 40px;
   line-height: 40px;
-  background: #d6e2ff;
+  background: var(--ed-color-primary-light-7);
   border-radius: 4px;
   padding-left: 10px;
   .icon-span {
