@@ -591,7 +591,7 @@ span {
 
 .tip {
   font-size: 12px;
-  background: #d6e2ff;
+  background: var(--ed-color-primary-light-7);
   border-radius: 6px;
   padding: 10px 20px;
   display: flex;
