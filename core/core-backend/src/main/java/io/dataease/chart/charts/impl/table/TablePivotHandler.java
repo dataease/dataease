@@ -89,16 +89,20 @@ public class TablePivotHandler extends GroupChartHandler {
         DatasourceRequest datasourceRequest = new DatasourceRequest();
         fillDatasourceRequest(datasourceRequest, crossDs, dsMap, sqlMap);
         var allFields = (List<ChartViewFieldDTO>) filterResult.getContext().get("allFields");
-        var rowAxis = view.getXAxis();
-        var colAxis = view.getXAxisExt();
+        // 合计沿用主查询过滤后的维度，分别保留行、列顺序，不混入下钻追加的字段。
+        var permittedDimensions = getPermittedDimensions(formatResult);
+        var rowAxis = view.getXAxis().stream().filter(permittedDimensions::contains).toList();
+        var colAxis = view.getXAxisExt().stream().filter(permittedDimensions::contains).toList();
         var dataMap = new HashMap<String, Object>();
         if (CollectionUtils.isEmpty(rowAxis)) {
             return dataMap;
         }
+        var quotaAxis = formatResult.getAxisMap().get(ChartAxis.yAxis);
+        var quotaNames = quotaAxis.stream().map(ChartViewFieldDTO::getDataeaseName).collect(Collectors.toSet());
         // 行总计，列维度聚合加上自定义字段
         var row = tableTotal.getRow();
         if (row.isShowGrandTotals()) {
-            var yAxis = getCustomFields(view, row.getCalcTotals().getCfg());
+            var yAxis = getCustomFields(quotaNames, row.getCalcTotals().getCfg());
             if (!yAxis.isEmpty()) {
                 var tmpList = new ArrayList<>(allFields);
                 tmpList.addAll(yAxis);
@@ -113,7 +117,7 @@ public class TablePivotHandler extends GroupChartHandler {
         }
         // 行小计，列维度聚合，自定义指标数 * (行维度的数量 - 1)
         if (row.isShowSubTotals()) {
-            var yAxis = getCustomFields(view, row.getCalcSubTotals().getCfg());
+            var yAxis = getCustomFields(quotaNames, row.getCalcSubTotals().getCfg());
             if (!yAxis.isEmpty()) {
                 var tmpData = new ArrayList<Map<String, Object>>();
                 dataMap.put("rowSubTotal", tmpData);
@@ -141,7 +145,7 @@ public class TablePivotHandler extends GroupChartHandler {
         // 列总计，行维度聚合加上自定义字段
         var col = tableTotal.getCol();
         if (col.isShowGrandTotals() && CollectionUtils.isNotEmpty(colAxis)) {
-            var yAxis = getCustomFields(view, col.getCalcTotals().getCfg());
+            var yAxis = getCustomFields(quotaNames, col.getCalcTotals().getCfg());
             if (!yAxis.isEmpty()) {
                 var tmpList = new ArrayList<>(allFields);
                 tmpList.addAll(yAxis);
@@ -156,7 +160,7 @@ public class TablePivotHandler extends GroupChartHandler {
         }
         // 列小计，行维度聚合，自定义指标数 * (列维度的数量 - 1)
         if (col.isShowSubTotals() && colAxis.size() >= 2) {
-            var yAxis = getCustomFields(view, col.getCalcSubTotals().getCfg());
+            var yAxis = getCustomFields(quotaNames, col.getCalcSubTotals().getCfg());
             if (!yAxis.isEmpty()) {
                 var tmpData = new ArrayList<Map<String, Object>>();
                 dataMap.put("colSubTotal", tmpData);
@@ -183,7 +187,7 @@ public class TablePivotHandler extends GroupChartHandler {
         }
         // 行列交叉部分总计，无聚合，直接算，用列总计公式
         if (row.isShowGrandTotals() && col.isShowGrandTotals()) {
-            var yAxis = getCustomFields(view, col.getCalcTotals().getCfg());
+            var yAxis = getCustomFields(quotaNames, col.getCalcTotals().getCfg());
             if (!yAxis.isEmpty()) {
                 // 清掉聚合轴
                 var tmpList = new ArrayList<>(allFields);
@@ -199,7 +203,7 @@ public class TablePivotHandler extends GroupChartHandler {
         }
         // 行总计里面的列小计
         if (row.isShowGrandTotals() && col.isShowSubTotals() && colAxis.size() >= 2) {
-            var yAxis = getCustomFields(view, col.getCalcTotals().getCfg());
+            var yAxis = getCustomFields(quotaNames, col.getCalcTotals().getCfg());
             if (!yAxis.isEmpty()) {
                 var tmpData = new ArrayList<Map<String, Object>>();
                 dataMap.put("colSubInRowTotal", tmpData);
@@ -222,7 +226,7 @@ public class TablePivotHandler extends GroupChartHandler {
         }
         // 列总计里面的行小计
         if (col.isShowGrandTotals() && row.isShowSubTotals() && rowAxis.size() >= 2) {
-            var yAxis = getCustomFields(view, row.getCalcSubTotals().getCfg());
+            var yAxis = getCustomFields(quotaNames, row.getCalcSubTotals().getCfg());
             if (!yAxis.isEmpty()) {
                 var tmpData = new ArrayList<Map<String, Object>>();
                 dataMap.put("rowSubInColTotal", tmpData);
@@ -245,7 +249,7 @@ public class TablePivotHandler extends GroupChartHandler {
         }
         // 行小计和列小计相交部分
         if (row.isShowSubTotals() && col.isShowSubTotals() && colAxis.size() >= 2 && rowAxis.size() >= 2) {
-            var yAxis = getCustomFields(view, col.getCalcTotals().getCfg());
+            var yAxis = getCustomFields(quotaNames, col.getCalcTotals().getCfg());
             if (!yAxis.isEmpty()) {
                 var tmpData = new ArrayList<List<Map<String, Object>>>();
                 dataMap.put("rowSubInColSub", tmpData);
@@ -341,11 +345,10 @@ public class TablePivotHandler extends GroupChartHandler {
         });
     }
 
-    private List<ChartViewFieldDTO> getCustomFields(ChartViewDTO view, List<TableCalcTotalCfg> cfgList) {
-        var quotaIds = view.getYAxis().stream().map(ChartViewFieldDTO::getDataeaseName).collect(Collectors.toSet());
+    private List<ChartViewFieldDTO> getCustomFields(Set<String> quotaNames, List<TableCalcTotalCfg> cfgList) {
         var customFields = new ArrayList<ChartViewFieldDTO>();
         for (TableCalcTotalCfg totalCfg : cfgList) {
-            if (!quotaIds.contains(totalCfg.getDataeaseName())) {
+            if (!quotaNames.contains(totalCfg.getDataeaseName())) {
                 continue;
             }
             if (StringUtils.equalsIgnoreCase(totalCfg.getAggregation(), "CUSTOM")) {

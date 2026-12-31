@@ -95,6 +95,13 @@ public class DefaultChartHandler extends AbstractChartPlugin {
         return (T) new CustomFilterResult(filterList, formatResult.getContext());
     }
 
+    protected static Set<ChartViewFieldDTO> getPermittedDimensions(AxisFormatResult formatResult) {
+        // 合并维度轴时沿用原字段实例。二次查询按实例取交集，避免同 ID 的其他配置被一并放行。
+        Set<ChartViewFieldDTO> dimensions = Collections.newSetFromMap(new IdentityHashMap<>());
+        dimensions.addAll(formatResult.getAxisMap().get(ChartAxis.xAxis));
+        return dimensions;
+    }
+
     protected void fillDatasourceRequest(DatasourceRequest datasourceRequest, boolean crossDs, Map<Long, DatasourceSchemaDTO> dsMap, Map<String, Object> sqlMap) {
         datasourceRequest.setIsCross(crossDs);
         datasourceRequest.setDsList(dsMap);
