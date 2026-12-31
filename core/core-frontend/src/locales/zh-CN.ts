@@ -1975,7 +1975,7 @@ export default {
     remove_member_confirm: '确定将该成员移出当前组织吗？',
     member_role: '成员角色',
     members: '人',
-    selected_count: '已选 {0} 人',
+    selected_count: '已选：{0} 人',
     select_org_first: '请先在左侧选择组织',
     select_org_first_top: '请先在上方选择组织',
     search_name_account: '搜索姓名、账号',

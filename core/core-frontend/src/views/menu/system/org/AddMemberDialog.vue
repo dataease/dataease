@@ -1,251 +1,252 @@
 <template>
-  <el-dialog
-    v-model="dialogVisible"
-    :title="t('org.add_member')"
-    width="800px"
-    destroy-on-close
-    :close-on-click-modal="false"
-  >
-    <div class="member-dialog">
-      <!-- Left: candidate users -->
-      <div class="dialog-left">
-        <div class="dialog-section-title">{{ t("org.select_member") }}</div>
-        <div class="search-box">
-          <el-input
-            v-model="candidateKeyword"
-            clearable
-            :placeholder="t('commons.search')"
-            @input="loadCandidates"
-            :prefix-icon="Search"
-          />
+  <div class="member-dialog-wrap">
+    <el-dialog
+      v-model="dialogVisible"
+      width="840"
+      destroy-on-close
+      class="member-dialog"
+      align-center
+      :close-on-click-modal="false"
+    >
+      <div class="member-dialog-container">
+        <div class="member-dialog-header">
+          <span>{{ t('org.add_member') }}</span>
+          <el-icon class="dialog-close" @click="dialogVisible = false">
+            <Close />
+          </el-icon>
         </div>
-        <div class="candidate-toolbar">
-          <el-checkbox
-            :model-value="selectAll"
-            :indeterminate="selectAllIndeterminate"
-            @change="handleSelectAll"
-          >
-            {{ t("dataset.check_all") }}
-          </el-checkbox>
-        </div>
-        <div class="candidate-list">
-          <div
-            v-for="user in filteredCandidates"
-            :key="user.id"
-            class="candidate-item"
-          >
-            <el-checkbox
-              :model-value="isSelected(user.id)"
-              @change="toggleSelect(user)"
-            >
-              <span class="user-label">
-                <el-icon><User /></el-icon>
-                {{ user.name }}({{ user.account }})
-              </span>
-            </el-checkbox>
-          </div>
-          <el-empty
-            v-if="!filteredCandidates.length"
-            :image="emptyStateIcons['no-results']"
-            :description="t('commons.no_result')"
-            :image-size="60"
-          />
-        </div>
-      </div>
-
-      <!-- Right: selected users -->
-      <div class="dialog-right">
-        <div class="selected-header">
-          <span>{{ t("org.selected_count", [selectedUsers.length]) }}</span>
-          <el-select
-            v-model="selectedRoleIds"
-            multiple
-            filterable
-            collapse-tags
-            popper-class="role-mark_dialog"
-            :placeholder="t('org.select_member_role')"
-            size="small"
-            style="flex: 1; min-width: 120px"
-          >
-            <el-option-group
-              v-for="group in roleList"
-              :key="group.label"
-              :label="group.label"
-            >
-              <el-option
-                v-for="role in group.options"
-                :key="role.id"
-                :value="role.id"
-                :label="role.name"
+        <div class="member-dialog-main">
+          <!-- Left: candidate users -->
+          <div class="dialog-left">
+            <div class="search-head">
+              <el-input
+                v-model="candidateKeyword"
+                clearable
+                :placeholder="t('commons.search')"
+                :prefix-icon="Search"
+                @input="loadCandidates"
+              />
+            </div>
+            <div class="candidate-toolbar">
+              <el-checkbox
+                :model-value="selectAll"
+                :indeterminate="selectAllIndeterminate"
+                @change="handleSelectAll"
               >
-                <span>{{ role.name }}</span>
-                <span v-if="role.root" class="role-mark">{{
-                  $t("role.system")
-                }}</span>
-                <span v-else-if="role.readonly" class="role-mark-de">{{
-                  $t("role.staff")
-                }}</span>
-                <span v-else class="role-mark-de">{{
-                  $t("role.manager")
-                }}</span>
-              </el-option>
-            </el-option-group>
-          </el-select>
-          <el-button text type="primary" size="small" @click="clearSelected">
-            {{ t("sync_task.clear_button") }}
+                {{ t('dataset.check_all') }}
+              </el-checkbox>
+            </div>
+            <div v-if="candidateLoading" class="candidate-skeleton">
+              <el-skeleton animated>
+                <template #template>
+                  <div v-for="i in 8" :key="i" class="candidate-skeleton-item">
+                    <el-skeleton-item variant="circle" class="skeleton-avatar" />
+                    <el-skeleton-item variant="text" class="skeleton-text" />
+                  </div>
+                </template>
+              </el-skeleton>
+            </div>
+            <div v-else class="candidate-list">
+              <div v-for="user in filteredCandidates" :key="user.id" class="candidate-item">
+                <el-checkbox :model-value="isSelected(user.id)" @change="toggleSelect(user)">
+                  <span class="user-item-span">
+                    <span class="user-item-icon">
+                      <el-icon><User /></el-icon>
+                    </span>
+                    <span class="user-name">{{ user.name }}</span>
+                    <span class="user-account">({{ user.account }})</span>
+                  </span>
+                </el-checkbox>
+              </div>
+              <div v-if="!filteredCandidates.length" class="empty-tip">
+                {{ t('commons.no_result') }}
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: selected users -->
+          <div class="dialog-right">
+            <div class="selected-header">
+              <span>{{ t('org.selected_count', [selectedUsers.length]) }}</span>
+              <el-select
+                v-model="selectedRoleIds"
+                multiple
+                filterable
+                collapse-tags
+                popper-class="role-mark_dialog"
+                :placeholder="t('org.select_member_role')"
+                style="flex: 1; min-width: 120px"
+              >
+                <el-option-group v-for="group in roleList" :key="group.label" :label="group.label">
+                  <el-option
+                    v-for="role in group.options"
+                    :key="role.id"
+                    :value="role.id"
+                    :label="role.name"
+                  >
+                    <span>{{ role.name }}</span>
+                    <span v-if="role.root" class="role-mark">{{ $t('role.system') }}</span>
+                    <span v-else-if="role.readonly" class="role-mark-de">{{
+                      $t('role.staff')
+                    }}</span>
+                    <span v-else class="role-mark-de">{{ $t('role.manager') }}</span>
+                  </el-option>
+                </el-option-group>
+              </el-select>
+              <span class="clear-btn" @click="clearSelected">
+                {{ t('sync_task.clear_button') }}
+              </span>
+            </div>
+            <div class="selected-list">
+              <div v-for="user in selectedUsers" :key="user.id" class="selected-item">
+                <span class="user-item-span">
+                  <span class="user-item-icon">
+                    <el-icon><User /></el-icon>
+                  </span>
+                  <span class="user-name">{{ user.name }}</span>
+                  <span class="user-account">({{ user.account }})</span>
+                </span>
+                <el-icon class="remove-hover-icon" @click="removeSelected(user)">
+                  <Close />
+                </el-icon>
+              </div>
+              <el-empty
+                v-if="!selectedUsers.length"
+                :image="emptyStateIcons['no-data']"
+                :description="t('org.no_selected_member')"
+                :image-size="60"
+              />
+            </div>
+          </div>
+        </div>
+        <div class="member-dialog-footer">
+          <el-button @click="dialogVisible = false">{{ t('commons.cancel') }}</el-button>
+          <el-button
+            :type="selectedUsers.length ? 'primary' : 'info'"
+            :disabled="!selectedUsers.length"
+            @click="confirmAdd"
+          >
+            {{ t('commons.add') }}
           </el-button>
         </div>
-        <div class="selected-list">
-          <div
-            v-for="user in selectedUsers"
-            :key="user.id"
-            class="selected-item"
-          >
-            <span class="user-label">
-              <el-icon><User /></el-icon>
-              {{ user.name }}({{ user.account }})
-            </span>
-            <el-icon class="remove-icon" @click="removeSelected(user)">
-              <Close />
-            </el-icon>
-          </div>
-          <el-empty
-            v-if="!selectedUsers.length"
-            :image="emptyStateIcons['no-data']"
-            :description="t('org.no_selected_member')"
-            :image-size="60"
-          />
-        </div>
       </div>
-    </div>
-
-    <template #footer>
-      <el-button @click="dialogVisible = false">{{
-        t("commons.cancel")
-      }}</el-button>
-      <el-button
-        type="primary"
-        @click="confirmAdd"
-        :disabled="!selectedUsers.length"
-      >
-        {{ t("commons.add") }}
-      </el-button>
-    </template>
-  </el-dialog>
+    </el-dialog>
+  </div>
 </template>
 
 <script lang="ts" setup>
 import { emptyStateIcons } from '@/utils/emptyStateIcons'
-import { ref, computed } from "vue";
-import { useI18n } from "@/hooks/web/useI18n";
+import { ref, computed } from 'vue'
+import { useI18n } from '@/hooks/web/useI18n'
 import { User, Close, Search } from '@element-plus/icons-vue'
-import { sysOrgMemberCandidatesApi, sysOrgMemberAddApi } from "./api";
-import { roleOptionForUserApi } from "@/api/user";
-import { ElMessage } from "element-plus-secondary";
+import { sysOrgMemberCandidatesApi, sysOrgMemberAddApi } from './api'
+import { roleOptionForUserApi } from '@/api/user'
+import { ElMessage } from 'element-plus-secondary'
 
-const { t } = useI18n();
+const { t } = useI18n()
 
-const emit = defineEmits(["saved"]);
-const dialogVisible = ref(false);
+const emit = defineEmits(['saved'])
+const dialogVisible = ref(false)
 
-const orgId = ref<string>();
-const candidateKeyword = ref("");
-const allCandidates = ref<any[]>([]);
-const selectedUserIds = ref<Set<number>>(new Set());
-const selectedRoleIds = ref<number[]>([]);
+const orgId = ref<string>()
+const candidateKeyword = ref('')
+const allCandidates = ref<any[]>([])
+const candidateLoading = ref(false)
+const selectedUserIds = ref<Set<number>>(new Set())
+const selectedRoleIds = ref<number[]>([])
 const roleList = ref([
-  { label: t("role.system_role"), options: [] },
-  { label: t("role.custom_role"), options: [] },
-]);
+  { label: t('role.system_role'), options: [] },
+  { label: t('role.custom_role'), options: [] }
+])
 const filteredCandidates = computed(() => {
-  if (!candidateKeyword.value) return allCandidates.value;
-  const kw = candidateKeyword.value.toLowerCase();
+  if (!candidateKeyword.value) return allCandidates.value
+  const kw = candidateKeyword.value.toLowerCase()
   return allCandidates.value.filter(
-    (u) =>
-      u.name.toLowerCase().includes(kw) || u.account.toLowerCase().includes(kw),
-  );
-});
+    u => u.name.toLowerCase().includes(kw) || u.account.toLowerCase().includes(kw)
+  )
+})
 
-const selectedUsers = ref<any[]>([]);
+const selectedUsers = ref<any[]>([])
 
 const selectAll = computed(
   () =>
     filteredCandidates.value.length > 0 &&
-    filteredCandidates.value.every((u) => selectedUserIds.value.has(u.id)),
-);
+    filteredCandidates.value.every(u => selectedUserIds.value.has(u.id))
+)
 
 const selectAllIndeterminate = computed(() => {
-  const selectedCount = filteredCandidates.value.filter((u) =>
-    selectedUserIds.value.has(u.id),
-  ).length;
-  return selectedCount > 0 && selectedCount < filteredCandidates.value.length;
-});
+  const selectedCount = filteredCandidates.value.filter(u => selectedUserIds.value.has(u.id)).length
+  return selectedCount > 0 && selectedCount < filteredCandidates.value.length
+})
 
 const open = async (oid: string) => {
-  orgId.value = oid;
-  selectedUserIds.value = new Set();
-  selectedUsers.value = [];
-  selectedRoleIds.value = [];
-  candidateKeyword.value = "";
-  dialogVisible.value = true;
-  await loadCandidates();
-  await loadRoleOptions();
-};
+  orgId.value = oid
+  selectedUserIds.value = new Set()
+  selectedUsers.value = []
+  selectedRoleIds.value = []
+  candidateKeyword.value = ''
+  dialogVisible.value = true
+  await loadCandidates()
+  await loadRoleOptions()
+}
 
 const loadCandidates = async () => {
-  const res = await sysOrgMemberCandidatesApi({
-    keyword: candidateKeyword.value,
-  });
-  allCandidates.value = res.data || [];
-};
+  candidateLoading.value = true
+  try {
+    const res = await sysOrgMemberCandidatesApi({
+      keyword: candidateKeyword.value
+    })
+    allCandidates.value = res.data || []
+  } finally {
+    candidateLoading.value = false
+  }
+}
 
 const loadRoleOptions = async () => {
-  const res = await roleOptionForUserApi({ oid: orgId.value });
-  const roles = res.data || [];
-  roleList.value[0].options = roles.filter((r) => r.root);
-  roleList.value[1].options = roles.filter((r) => !r.root);
-};
+  const res = await roleOptionForUserApi({ oid: orgId.value })
+  const roles = res.data || []
+  roleList.value[0].options = roles.filter(r => r.root)
+  roleList.value[1].options = roles.filter(r => !r.root)
+}
 
-const isSelected = (id: number) => selectedUserIds.value.has(id);
+const isSelected = (id: number) => selectedUserIds.value.has(id)
 
 const toggleSelect = (user: any) => {
   if (selectedUserIds.value.has(user.id)) {
-    selectedUserIds.value.delete(user.id);
-    selectedUsers.value = selectedUsers.value.filter((item) => item.id !== user.id);
+    selectedUserIds.value.delete(user.id)
+    selectedUsers.value = selectedUsers.value.filter(item => item.id !== user.id)
   } else {
-    selectedUserIds.value.add(user.id);
-    if (!selectedUsers.value.some((item) => item.id === user.id)) {
-      selectedUsers.value.push(user);
+    selectedUserIds.value.add(user.id)
+    if (!selectedUsers.value.some(item => item.id === user.id)) {
+      selectedUsers.value.push(user)
     }
   }
-};
+}
 
 const handleSelectAll = (val: boolean) => {
   if (val) {
-    filteredCandidates.value.forEach((u) => {
-      selectedUserIds.value.add(u.id);
-      if (!selectedUsers.value.some((item) => item.id === u.id)) {
-        selectedUsers.value.push(u);
+    filteredCandidates.value.forEach(u => {
+      selectedUserIds.value.add(u.id)
+      if (!selectedUsers.value.some(item => item.id === u.id)) {
+        selectedUsers.value.push(u)
       }
-    });
-    return;
+    })
+    return
   }
-  const visibleIds = new Set(filteredCandidates.value.map((u) => u.id));
-  visibleIds.forEach((id) => selectedUserIds.value.delete(id));
-  selectedUsers.value = selectedUsers.value.filter(
-    (item) => !visibleIds.has(item.id),
-  );
-};
+  const visibleIds = new Set(filteredCandidates.value.map(u => u.id))
+  visibleIds.forEach(id => selectedUserIds.value.delete(id))
+  selectedUsers.value = selectedUsers.value.filter(item => !visibleIds.has(item.id))
+}
 
 const removeSelected = (user: any) => {
-  selectedUserIds.value.delete(user.id);
-  selectedUsers.value = selectedUsers.value.filter((item) => item.id !== user.id);
-};
+  selectedUserIds.value.delete(user.id)
+  selectedUsers.value = selectedUsers.value.filter(item => item.id !== user.id)
+}
 
 const clearSelected = () => {
-  selectedUserIds.value.clear();
-  selectedUsers.value = [];
-};
+  selectedUserIds.value.clear()
+  selectedUsers.value = []
+}
 
 const confirmAdd = async () => {
   /* if (!selectedRoleIds.value?.length) {
@@ -255,101 +256,227 @@ const confirmAdd = async () => {
   await sysOrgMemberAddApi({
     orgId: orgId.value,
     userIds: Array.from(selectedUserIds.value),
-    roleIds: selectedRoleIds.value,
-  });
-  ElMessage.success(t("sync_task.add_success"));
-  dialogVisible.value = false;
-  emit("saved");
-};
+    roleIds: selectedRoleIds.value
+  })
+  ElMessage.success(t('sync_task.add_success'))
+  dialogVisible.value = false
+  emit('saved')
+}
 
-defineExpose({ open });
+defineExpose({ open })
 </script>
 
 <style lang="less" scoped>
-.member-dialog {
+.member-dialog-wrap {
+  :deep(.member-dialog) {
+    height: 580px !important;
+    .ed-dialog__header {
+      display: none !important;
+    }
+    .ed-dialog__body {
+      height: 100% !important;
+    }
+  }
+}
+.member-dialog-container {
   display: flex;
-  gap: 16px;
-  height: 400px;
+  flex-direction: column;
+  height: 100%;
+}
+.member-dialog-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 24px;
+  span {
+    height: 24px;
+    line-height: 24px;
+    font-size: 16px;
+    font-weight: 500;
+    color: #1f2329;
+  }
+  .dialog-close {
+    width: 20px;
+    height: 20px;
+    color: #646a73;
+    padding: 3px;
+    cursor: pointer;
+  }
+}
+.member-dialog-main {
+  display: flex;
+  height: 428px;
+  margin: 24px 0;
+  border: 1px solid #dee0e3;
+  border-radius: 6px;
+  overflow: hidden;
 }
 .dialog-left,
 .dialog-right {
-  flex: 1;
   display: flex;
   flex-direction: column;
-  border: 1px solid #dee0e3;
-  border-radius: 4px;
-  overflow: hidden;
+  width: 50%;
+  height: 100%;
 }
-.dialog-section-title {
-  padding: 12px 16px 0;
-  font-weight: 500;
-  font-size: 14px;
+.dialog-left {
+  border-right: 1px solid #dee0e3;
 }
-.search-box {
-  padding: 8px 12px;
+.search-head {
+  height: 56px;
+  padding: 16px 16px 8px;
+  box-sizing: border-box;
 }
 .candidate-toolbar {
-  padding: 0 12px 8px;
+  display: flex;
+  align-items: center;
+  height: 38px;
+  padding-left: 16px;
+  cursor: pointer;
+  &:hover {
+    background-color: #1f23291a;
+  }
 }
 .candidate-list,
 .selected-list {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 0 12px 12px;
 }
 .candidate-item {
   display: flex;
   align-items: center;
-  padding: 0 12px;
-  height: 32px;
-  &:hover {
-    background: #1f23291a;
+  height: 44px;
+  padding-left: 16px;
+  :deep(.ed-checkbox) {
+    height: 100%;
+    margin-right: 0;
   }
-  .user-label {
+  :deep(.ed-checkbox__label) {
     display: flex;
     align-items: center;
-    gap: 6px;
-    font-size: 14px;
   }
+  &:hover {
+    background-color: #1f23291a;
+  }
+}
+.candidate-skeleton {
+  flex: 1;
+  padding: 0 16px;
+  overflow: hidden;
+  .candidate-skeleton-item {
+    display: flex;
+    align-items: center;
+    height: 44px;
+  }
+  .skeleton-avatar {
+    width: 28px;
+    height: 28px;
+    margin-right: 8px;
+    flex-shrink: 0;
+  }
+  .skeleton-text {
+    width: 55%;
+    height: 14px;
+  }
+}
+.empty-tip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  font-size: 14px;
+  color: #8f959e;
 }
 .selected-header {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 16px;
-  border-bottom: 1px solid #dee0e3;
-  font-size: 13px;
-  color: #646a73;
-  span {
+  height: 56px;
+  padding: 0 16px;
+  box-sizing: border-box;
+  font-size: 14px;
+  color: #1f2329;
+  > span:first-child {
     white-space: nowrap;
     flex-shrink: 0;
   }
-  .ed-button {
+  .clear-btn {
+    height: 26px;
+    line-height: 26px;
+    padding: 0 4px;
+    border-radius: 6px;
+    color: var(--ed-color-primary, #3370ff);
+    cursor: pointer;
+    white-space: nowrap;
     flex-shrink: 0;
+    &:hover {
+      background-color: var(--ed-color-primary-1a, #3370ff1a);
+    }
   }
 }
 .selected-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  height: 44px;
   padding: 0 12px 0 16px;
-  height: 34px;
   &:hover {
-    background: #1f23291a;
+    background-color: #1f23291a;
   }
-  .user-label {
-    display: flex;
+  .remove-hover-icon {
+    display: inline-flex;
     align-items: center;
-    gap: 6px;
-    font-size: 14px;
-  }
-  .remove-icon {
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    margin-left: 8px;
+    flex-shrink: 0;
+    border-radius: 50%;
     cursor: pointer;
-    color: #999;
+    font-size: 16px;
+    color: #8f959e;
     &:hover {
-      color: #f54a45;
+      background-color: #1f23291a;
     }
   }
+}
+.user-item-span {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  font-size: 14px;
+  .user-item-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    margin-right: 8px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background-color: var(--ed-color-primary, #3370ff);
+    color: #ffffff;
+    font-size: 16px;
+  }
+  .user-name {
+    color: #1f2329;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .user-account {
+    margin-left: 4px;
+    color: #8d9199;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+.member-dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  height: 32px;
 }
 </style>
 <style lang="less">
