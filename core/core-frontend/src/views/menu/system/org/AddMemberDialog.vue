@@ -395,9 +395,6 @@ defineExpose({ open })
   height: 38px;
   padding-left: 16px;
   cursor: pointer;
-  &:hover {
-    background-color: #1f23291a;
-  }
 }
 .candidate-list,
 .selected-list {
