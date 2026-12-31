@@ -31,6 +31,11 @@ ParenthesedExpressionList = "ParenthesedExpressionList"
 ParenthesedFromItem = "ParenthesedFromItem"
 ParenthesedSelect = "ParenthesedSelect"
 
+# Java 正则中的 Unicode 十进制数字类别。
+[type.dataset-sql-literals]
+extend-glob = ["DatasetSqlLiterals.java"]
+extend-ignore-re = ['\\\\p\{Nd\}']
+
 # 保留 StarRocks 上游目录名及已被索引引用的专题 ID。
 [type.starrocks-topic-index]
 extend-glob = ["mysql-text-topics.md", "ref-crytographic-functions.md", "starrocks.tsv"]
