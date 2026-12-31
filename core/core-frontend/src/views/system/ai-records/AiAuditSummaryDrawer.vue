@@ -851,7 +851,6 @@ onBeforeUnmount(() => {
     flex: none;
     height: auto;
     padding: 16px 24px;
-    border-top: 1px solid var(--ed-border-color-lighter);
   }
 }
 
