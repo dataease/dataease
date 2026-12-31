@@ -6,7 +6,10 @@ import org.apache.commons.dbcp2.BasicDataSource;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.SQLInvalidAuthorizationSpecException;
 import java.sql.Statement;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Supplier;
@@ -14,16 +17,33 @@ import java.util.function.Supplier;
 /** One optional read. No servlet state, application transactions, provider reconfiguration or model SQL. */
 final class DatasetSqlSampleReader {
     record Profile(String json, boolean cached) {}
+    enum Read {
+        COVERAGE(250), PROFILE(900), MATCH(350);
+
+        final int millis;
+        Read(int millis) { this.millis = millis; }
+    }
 
     private final DatasetSqlSample sample;
+    private final DatasetSqlSample grants;
+    private final Read read;
+    private final DatasetSqlLiterals literals;
     private final long stop;
     private volatile Statement current;
     private volatile boolean cancelled;
+    private volatile boolean denied;
 
-    DatasetSqlSampleReader(DatasetSqlSample sample, long stop) {
-        this.sample = sample;
+    DatasetSqlSampleReader(DatasetSqlSample grants, long stop, Read read, DatasetSqlLiterals literals, DatasetSqlSample projection) {
+        // Matches are delivered with the full profile. Check all its grants, but query only the eligible subset.
+        this.grants = grants;
+        this.sample = read == Read.MATCH ? Objects.requireNonNull(projection) : grants;
         this.stop = stop;
+        this.read = read;
+        this.literals = read == Read.MATCH ? Objects.requireNonNull(literals) : null;
     }
+
+    boolean denied() { return denied; }
+    boolean matching() { return read == Read.MATCH; }
 
     boolean expired() {
         return cancelled || Thread.currentThread().isInterrupted() || System.currentTimeMillis() >= stop;
@@ -57,7 +77,14 @@ final class DatasetSqlSampleReader {
         if (expired() || !(provider.captureEngineDataSource(expected) instanceof BasicDataSource pool)
                 || pool.isClosed() || pool.getNumIdle() < 1 || pool.getMaxTotal() - pool.getNumActive() < 2
                 || expired()) return null;
-        try (var connection = pool.getConnection()) {
+        Connection connection;
+        try {
+            connection = pool.getConnection();
+        } catch (SQLException failure) {
+            recordDenial(failure);
+            throw failure;
+        }
+        try (connection) {
             if (expired() || !connection.getAutoCommit() || !matchesProduct(connection)) return null;
             int networkTimeout = connection.getNetworkTimeout();
             boolean shorten = networkTimeout == 0 || networkTimeout > 1500;
@@ -65,6 +92,9 @@ final class DatasetSqlSampleReader {
                 if (shorten) connection.setNetworkTimeout(Runnable::run, 1500);
                 connection.setAutoCommit(false);
                 return query(connection, cached);
+            } catch (SQLException failure) {
+                recordDenial(failure);
+                throw failure;
             } finally {
                 finish();
                 try {
@@ -77,6 +107,22 @@ final class DatasetSqlSampleReader {
                     pool.invalidateConnection(connection);
                     throw failure;
                 }
+            }
+        }
+    }
+
+    // Detect denial before potentially slow cleanup. Never inspect a message or statement with bound values.
+    private void recordDenial(SQLException failure) {
+        int inspected = 0;
+        for (Throwable cause : failure) {
+            if (++inspected > 16) break;
+            if (!(cause instanceof SQLException jdbc)) continue;
+            String state = jdbc.getSQLState();
+            if (jdbc instanceof SQLInvalidAuthorizationSpecException || "42501".equals(state)
+                    || state != null && state.startsWith("28")
+                    || !sample.postgres() && Set.of(1044, 1045, 1142, 1143, 1370).contains(jdbc.getErrorCode())) {
+                denied = true;
+                break;
             }
         }
     }
@@ -97,36 +143,47 @@ final class DatasetSqlSampleReader {
             guard.setQueryTimeout(1);
             if (expired()) return null;
             if (sample.postgres()) {
-                guard.execute("SET TRANSACTION READ ONLY");
+                guard.addBatch("SET TRANSACTION READ ONLY");
+                guard.addBatch("SET LOCAL statement_timeout = 750");
+                guard.addBatch("SET LOCAL search_path = pg_catalog");
                 if (expired()) return null;
-                guard.execute("SET LOCAL statement_timeout = 750");
-                if (expired()) return null;
-                guard.execute("SET LOCAL search_path = pg_catalog");
+                int[] results = guard.executeBatch();
+                if (results.length != 3) return null;
+                for (int result : results) if (result < 0 && result != Statement.SUCCESS_NO_INFO) return null;
             } else {
                 guard.execute("START TRANSACTION READ ONLY");
             }
         }
-        if (expired()) return null;
-        try (var check = connection.prepareStatement(sample.checkSql())) {
-            current = check;
-            check.setQueryTimeout(1);
-            sample.bindCheck(check);
-            if (expired()) return null;
-            try (var result = check.executeQuery()) {
-                if (!result.next() || result.getInt(1) != sample.columns().size()) return null;
-            }
-        }
-        if (expired()) return null;
+        if (!authorized(connection)) return null;
         // A database grant or row policy can change independently of the DataEase resource revision.
-        String previous = cached.get();
+        String previous = literals == null ? cached.get() : null;
         if (previous != null) return new Profile(previous, true);
-        try (var aggregate = connection.prepareStatement(sample.aggregateSql())) {
+        if (read == Read.COVERAGE) return null;
+        String profile;
+        try (var aggregate = connection.prepareStatement(literals == null ? sample.aggregateSql() : literals.sql(sample))) {
             current = aggregate;
             aggregate.setQueryTimeout(1);
+            if (literals != null) literals.bind(sample, aggregate);
             if (expired()) return null;
             try (var result = aggregate.executeQuery()) {
-                String profile = !expired() && result.next() ? sample.summarize(result) : null;
-                return profile == null ? null : new Profile(profile, false);
+                if (expired() || !result.next()) return null;
+                profile = literals == null ? sample.summarize(result) : literals.signals(sample, result);
+            }
+        }
+        if (matching() && !authorized(connection)) return null;
+        return profile == null ? null : new Profile(profile, false);
+    }
+
+    private boolean authorized(Connection connection) throws SQLException {
+        if (expired()) return false;
+        try (var check = connection.prepareStatement(grants.checkSql())) {
+            current = check;
+            check.setQueryTimeout(1);
+            grants.bindCheck(check);
+            if (expired()) return false;
+            try (var result = check.executeQuery()) {
+                denied = !result.next() || result.getInt(1) != grants.columns().size();
+                return !denied && !expired();
             }
         }
     }

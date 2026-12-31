@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.TransactionException;
 
 import java.util.*;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -82,6 +83,11 @@ public class DatasetSqlSemanticTools {
     }
 
     public AiTool<AiDatasourceTools.Scope> namedFields() {
+        return namedFields((table, result) -> result);
+    }
+
+    /** Let dataset-sql check the same authorized table labels without exposing them in a named read. */
+    public AiTool<AiDatasourceTools.Scope> namedFields(BiFunction<TableEvidence, String, String> finish) {
         var definition = AiTool.readOnly("tools/dataset-sql.md", "get_named_table_fields", "table", "fields");
         return new AiTool<>(definition, (scope, args, active, deadline) -> {
             String table = args.get("table");
@@ -91,12 +97,13 @@ public class DatasetSqlSemanticTools {
             var physical = metadata.namedFields(scope, table, names);
             active.run();
             if (physical == null) return TABLE_NOT_FOUND;
-            var selected = inspect(scope, physical.table(), physical).fields();
+            var evidence = inspect(scope, physical.table(), physical);
+            var selected = evidence.fields();
             var found = selected.stream().map(FieldEvidence::name).collect(Collectors.toSet());
             String result = AiToolProtocol.result(Map.of("source", "CURRENT_READ", "table", physical.table(), "fields", selected,
                     "namespaceParts", scope.executionNamespace(), "absentFields", names.stream().filter(n -> !found.contains(n)).toList()));
             scope.recordChecked(physical, false, names);
-            return result;
+            return finish.apply(evidence, result);
         });
     }
 

@@ -47,7 +47,7 @@ public final class DatasetSqlStatisticsRegression {
 
     private static final class Metadata extends AiDatasourceTools {
         String engine = "pg", revision = "r1", columnName = "code";
-        boolean revoked, wide;
+        boolean revoked, wide, sensitive;
         int directories;
         Metadata() { super(null, null, null, null); }
         @Override public Datasource resolve(String id) { return new Datasource(id, "fixture", revision, engine); }
@@ -65,8 +65,10 @@ public final class DatasetSqlStatisticsRegression {
                     field.setName("c".repeat(510));
                     return field;
                 }).toList();
+                var code = column(columnName, "VARCHAR");
+                if (sensitive) code.setName("认证令牌");
                 return List.of(column("id", "pg".equals(engine) ? "INT8" : "BIGINT"), column("day_key", "DATE"),
-                        column(columnName, "VARCHAR"), column("price", "pg".equals(engine) ? "NUMERIC" : "DECIMAL"));
+                        code, column("price", "pg".equals(engine) ? "NUMERIC" : "DECIMAL"));
             });
         }
         private static TableField column(String name, String type) {
@@ -112,7 +114,8 @@ public final class DatasetSqlStatisticsRegression {
                 statement.execute("""
                         INSERT INTO biz.orders SELECT x, CASE WHEN x=5001 THEN DATE '2099-11-29'
                         WHEN x=1 THEN DATE '2024-01-17' ELSE DATE '2024-03-15' END,
-                        CASE WHEN x=1 THEN NULL ELSE 'private,token' END, x%2 FROM system_range(1,5001) AS seq(x)
+                        CASE WHEN x=1 THEN NULL WHEN x<=501 THEN '' WHEN x<1000 THEN 'A-17' ELSE 'Blue, 𠮷安' END,
+                        x%2 FROM system_range(1,5001) AS seq(x)
                         """);
             }
             var physical = new DataSourceManage(null) {
@@ -152,21 +155,37 @@ public final class DatasetSqlStatisticsRegression {
                 Supplier<ToolExecution> turn = () -> open.apply(false);
                 Function<ToolExecution, String> all = tools -> access.call(() -> tools.execute(ALL, TABLE, () -> {}, Long.MAX_VALUE));
                 var first = turn.get();
+                Function<String, String> search = name -> access.call(() -> turn.get().execute(name,
+                        Map.of("terms", "orders"), () -> {}, Long.MAX_VALUE));
+                String registered = "search_registered_tables", physicalSearch = "search_physical_tables";
+                String cold = search.apply(registered);
+                check(cold.contains("orders") && !cold.contains("tableCoverage") && pool.guard.isEmpty(), "sampled cold search");
                 check(metadata.directories == 0 && pool.reads == 0, "open queried physical metadata or statistics");
                 check(!all.apply(open.apply(true)).contains("sampleProfile") && pool.reads == 0, "cross-source read");
                 String result = all.apply(first);
                 var profile = JSON.readTree(result).path("sampleProfile");
                 check(profile.path("sampleRows").asText().startsWith("5000") && result.contains("2024-01至2024-03")
-                        && result.contains("有空值") && result.contains("竖线") && result.contains("零值较多")
-                        && result.contains("非空值未见重复") && !result.contains("private") && !result.contains("2099")
+                        && result.contains("空值<1%") && result.contains("空串10%") && result.contains("含逗号89%")
+                        && !result.contains("竖线") && result.contains("低基数") && result.contains("零值较多")
+                        && result.contains("非空值未见重复") && !result.contains("Blue") && !result.contains("2099")
                         && !result.contains("2024-01-17"), "missing bounded aggregate or exposed detail: " + profile);
                 check(pool.rollbacks == 1 && pool.restores == 1 && pool.getNumActive() == 0, "transaction not restored");
-                check(pool.sql.contains("FROM ONLY \"biz\".\"orders\" LIMIT 5000") && pool.guard.contains("SET TRANSACTION READ ONLY"),
+                check(pool.sql.contains("FROM ONLY \"biz\".\"orders\" LIMIT 5000") && pool.guard.equals(List.of(
+                                "SET TRANSACTION READ ONLY", "SET LOCAL statement_timeout = 750", "SET LOCAL search_path = pg_catalog")),
                         "expected guarded PG read");
                 check(!scene.visibleToolResult(ALL, result, Locale.ROOT).contains("sampleProfile"), "author projection leaked");
                 var history = DatasetSqlEvidence.historicalFields("orders", result, new HistoricalFields(List.of("code"), false, true, true));
                 check(history.get("fieldCount").equals(4) && !history.toString().contains("sampleProfile"), "history changed");
                 check(all.apply(turn.get()).equals(result) && pool.reads == 1, "identical authorized read should hit cache");
+                for (String name : List.of(registered, physicalSearch)) {
+                    int before = pool.rollbacks;
+                    String warm = search.apply(name);
+                    var coverage = JSON.readTree(warm).path("tableCoverage").path("orders");
+                    check(coverage.path("months").path("day_key").asText().equals("2024-01至2024-03")
+                            && coverage.has("sampleRows") && !coverage.has("columns") && pool.reads == 1
+                            && pool.rollbacks == before + 1 && !scene.visibleToolResult(name, warm, Locale.ROOT).contains("2024-01"),
+                            "search did not safely reuse bounded coverage");
+                }
                 var accepted = access.acceptUsage(access.capture());
                 var acceptedTurn = turn.get();
                 access.enabled = false;
@@ -209,8 +228,10 @@ public final class DatasetSqlStatisticsRegression {
                     physical.onSnapshot = () -> {};
                 }
                 pool.baseTable = false;
+                check(cold.equals(search.apply(registered)), "returned search coverage after database denial");
                 check(!all.apply(turn.get()).contains("sampleProfile") && pool.reads == 1, "cached profile bypassed database check");
                 pool.baseTable = true;
+                check(cold.equals(search.apply(registered)), "reinstated a revoked profile");
                 var named = access.call(() -> first.execute(NAMED, Map.of("table", "orders", "fields", "code,missing"),
                         () -> {}, Long.MAX_VALUE));
                 check(named.contains("sampleProfile") && named.contains("missing") && !named.contains("day_key")
@@ -222,12 +243,19 @@ public final class DatasetSqlStatisticsRegression {
                 check(outside.contains("table_outside_task") && pool.reads == 2, "unconfirmed table");
                 var shape = access.call(() -> first.execute("propose_sql", Map.of("sql", "SELECT * FROM unnest(array[1,2])"),
                         () -> {}, Long.MAX_VALUE));
-                check(shape.contains("unsupported_shape") && shape.contains("CTE") && shape.contains("FROM"), "shape repair guidance");
+                check(shape.contains("unsupported_shape") && shape.contains("CTE") && shape.contains("FROM")
+                        && shape.contains("表函数") && shape.contains("unnest"), "shape repair guidance");
+                var repaired = access.call(() -> first.execute("propose_sql", Map.of("sql",
+                        "WITH parts AS (SELECT id, unnest(string_to_array(code, ',')) AS item FROM biz.orders) SELECT id, item FROM parts"),
+                        () -> {}, Long.MAX_VALUE));
+                check(repaired.contains("PREVIEW_PASS"), "suggested CTE could not reach the controlled preview");
                 access.state = new Access.StateFixture(2L, 8L, null, "first");
+                check(cold.equals(search.apply(registered)), "ordinary user received cached coverage");
                 check(!all.apply(turn.get()).contains("sampleProfile") && pool.reads == 2, "ordinary datasource READ");
                 access.state = new Access.StateFixture(1L, 8L, 8L, "first");
                 check(!all.apply(turn.get()).contains("sampleProfile") && pool.reads == 2, "proxy read");
                 access.state = new Access.StateFixture(1L, null, null, "second");
+                check(cold.equals(search.apply(registered)), "search crossed deployment versions");
                 check(all.apply(turn.get()).contains("sampleProfile") && pool.reads == 3, "deployment cache collision");
                 metadata.revision = "r2";
                 check(all.apply(turn.get()).contains("sampleProfile") && pool.reads == 4, "revision cache collision");
@@ -268,6 +296,60 @@ public final class DatasetSqlStatisticsRegression {
                 }
                 pool.onRead = () -> {};
                 check(all.apply(turn.get()).contains("sampleProfile") && pool.reads == before + 2, "cached revoked result");
+                Function<String, ToolExecution> ask = text -> access.call(() -> scene.beginTurn(scene.resolve(
+                        new Open("dataset-sql", "11", "node", "", null, null, false)), text));
+                int baseline = pool.reads;
+                String question = "🧭查询“𠮷安”，编码为“A-17”，金额为1.0";
+                check(result.equals(all.apply(ask.apply(question))) && pool.reads == baseline, "default matching enabled");
+                ReflectionTestUtils.setField(scene, "literalMatch", true);
+                for (String text : List.of("", "２", "邮箱为“A-17”", "username is Blue", "Blue 123-456-7890", "Blue%",
+                        "用户名为“Blue”", "passcode is Blue", "回答 1，选项 2 · Blue", "Answer 1, option 2 · Blue"))
+                    check(result.equals(all.apply(ask.apply(text))) && pool.reads == baseline, "unsafe literal request");
+                metadata.sensitive = true;
+                check(!all.apply(ask.apply("Blue")).contains("literalSupport") && pool.reads == baseline,
+                        "sensitive physical column probed");
+                metadata.sensitive = false;
+                String matched = all.apply(ask.apply(question));
+                var support = JSON.readTree(matched).path("literalSupport");
+                check(support.path("code").size() == 2 && support.path("code").get(0).path("start").asInt() == 5
+                        && support.path("code").get(0).path("length").asInt() == 2
+                        && support.path("code").get(1).path("start").asInt() == 13
+                        && support.path("code").toString().contains("item") && support.path("price").toString().contains("equal")
+                        && !matched.contains("𠮷安") && !matched.contains("A-17") && !pool.sql.contains("A-17")
+                        && pool.sql.contains("?") && !pool.sql.contains("day_key") && pool.reads == baseline + 1,
+                        "missing or unsafe literal support: " + support);
+                check(!scene.visibleToolResult(ALL, matched, Locale.ROOT).contains("literalSupport")
+                        && !DatasetSqlEvidence.historicalFields("orders", matched, new HistoricalFields(List.of("code"), false, true, true))
+                        .toString().contains("literalSupport") && result.equals(all.apply(turn.get())),
+                        "question-specific support escaped the turn");
+                var onlyCode = access.call(() -> ask.apply("Blue 1.0").execute(NAMED,
+                        Map.of("table", "orders", "fields", "code"), () -> {}, Long.MAX_VALUE));
+                check(onlyCode.contains("literalSupport") && !pool.sql.contains("price") && !onlyCode.contains("Blue"),
+                        "matching widened named fields");
+                check(result.equals(all.apply(ask.apply("查询“Bl”"))) && result.equals(all.apply(ask.apply("查询“blue”"))),
+                        "matched a substring or another case");
+                int prior = pool.reads;
+                pool.matchFailure = new SQLException("private driver details");
+                check(result.equals(all.apply(ask.apply(question))) && pool.reads == prior + 1, "failed match changed P0 evidence");
+                pool.matchFailure = new SQLException("private driver details", "42501");
+                check(plain.equals(all.apply(ask.apply(question))) && cold.equals(search.apply(registered)),
+                        "database permission failure retained the profile");
+                pool.matchFailure = null;
+                all.apply(turn.get());
+                pool.onRead = () -> pool.revokedDate = true;
+                check(plain.equals(all.apply(ask.apply(question))), "matched after database grant changed");
+                pool.revokedDate = false;
+                pool.onRead = () -> {};
+                check(cold.equals(search.apply(registered)) && result.equals(all.apply(turn.get())), "reused revoked profile");
+                pool.onRead = () -> metadata.revoked = true;
+                try {
+                    all.apply(ask.apply(question));
+                    throw new AssertionError("match bypassed revocation");
+                } catch (SecurityException expected) {
+                    metadata.revoked = false;
+                    pool.onRead = () -> {};
+                }
+                check(cold.equals(search.apply(registered)), "retained cached match source after revocation");
                 var nearDeadline = access.call(() -> turn.get().execute(ALL, TABLE, () -> {}, System.currentTimeMillis() + 2000));
                 check(!nearDeadline.contains("sampleProfile"), "spent preview reserve");
                 metadata.revision = "r4";
@@ -282,7 +364,7 @@ public final class DatasetSqlStatisticsRegression {
                 }
                 ServletUtils.markEmbeddedRequest(request);
                 check(!all.apply(turn.get()).contains("sampleProfile"), "embedded read");
-                System.out.println("PASS dataset-sql bounded profiles, projection, isolation, read-only guard, revocation and cancellation");
+                System.out.println("PASS dataset-sql search coverage, bounded profiles, literal matches, isolation, revocation and cancellation");
             } finally {
                 stats.close();
                 RequestContextHolder.setRequestAttributes(previous);
@@ -294,7 +376,8 @@ public final class DatasetSqlStatisticsRegression {
         String product, sql;
         final List<String> guard = new ArrayList<>();
         int reads, rollbacks, restores;
-        boolean baseTable = true, failGuard, block;
+        boolean baseTable = true, failGuard, block, revokedDate;
+        SQLException matchFailure;
         Runnable onRead = () -> {};
         final CountDownLatch started = new CountDownLatch(1), cancelled = new CountDownLatch(1);
 
@@ -309,10 +392,18 @@ public final class DatasetSqlStatisticsRegression {
                     case "setAutoCommit" -> { if (Boolean.TRUE.equals(args[0])) restores++; }
                     case "createStatement" -> {
                         var stmt = raw.createStatement();
+                        var batch = new ArrayList<String>();
                         return proxy(Statement.class, stmt, (name, values) -> {
-                            if (!"execute".equals(name)) return null;
+                            if ("addBatch".equals(name)) return batch.add((String) values[0]);
+                            if (!"execute".equals(name) && !"executeBatch".equals(name)) return null;
                             check(stmt.getQueryTimeout() == 1 && !raw.getAutoCommit(), "unguarded transaction");
                             if (failGuard) throw new SQLException("read-only unavailable");
+                            if ("executeBatch".equals(name)) {
+                                check("PostgreSQL".equals(product) && batch.size() == 3, "unexpected guard batch");
+                                guard.addAll(batch);
+                                return new int[]{0, Statement.SUCCESS_NO_INFO, 0};
+                            }
+                            check(!"PostgreSQL".equals(product), "PG guard should execute as one batch");
                             guard.add((String) values[0]);
                             return false;
                         });
@@ -333,7 +424,8 @@ public final class DatasetSqlStatisticsRegression {
                                 var result = new org.h2.tools.SimpleResultSet();
                                 result.addColumn("n", Types.INTEGER, 10, 0);
                                 int fixed = query.contains("pg_catalog.pg_class") ? 2 : 4;
-                                result.addRow(baseTable ? (params.size() - fixed) / 2 : 0);
+                                int count = baseTable ? (params.size() - fixed) / 2 : 0;
+                                result.addRow(revokedDate && params.containsValue("day_key") ? count - 1 : count);
                                 return result;
                             });
                         }
@@ -345,6 +437,7 @@ public final class DatasetSqlStatisticsRegression {
                             check(stmt.getQueryTimeout() == 1 && !raw.getAutoCommit(), "missing query bound");
                             reads++;
                             onRead.run();
+                            if (matchFailure != null && query.contains("?")) throw matchFailure;
                             if (block) {
                                 started.countDown();
                                 Thread.interrupted();
