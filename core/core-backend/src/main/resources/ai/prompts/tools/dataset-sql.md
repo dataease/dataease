@@ -111,7 +111,7 @@ SQL Server 拒绝了派生表中的 ORDER BY。复用本轮 query 专题，尚�
 
 ## propose_sql.unsupported_shape
 
-当前执行模式无法确认这种结构的只读性或物理表范围。可以说明受限部分，或改用能核对的写法。
+当前执行模式无法确认这种结构的只读性或物理表范围。检查 FROM 和 JOIN，改用已核对的物理表、CTE 或子查询作为来源，避免直接把函数调用当表。PostgreSQL 拆分多值文本时，可在 CTE 的 SELECT 列中用 unnest(string_to_array(...)) 展开，再在外层处理。结构过深时简化嵌套，保留总体和全部指标。无法等价改写时说明限制。
 
 ## propose_sql.identifier
 
@@ -135,4 +135,4 @@ SQL Server 拒绝了派生表中的 ORDER BY。复用本轮 query 专题，尚�
 
 ## propose_sql.table_outside_task
 
-请核对物理表原名。可直接读取作者本轮点名、sqlBasis 引用、本轮检索返回的表，也可以按作者的续答读取 previousReadTables 中对应的表。仍缺少相关候选时，再在当前数据源用业务词或译名查找。
+请核对物理表原名。可直接读取作者本轮点名、sqlBasis 引用、registeredTables 列出或本轮检索返回的表，也可以按作者的续答读取 previousReadTables 中对应的表。仍缺少相关候选时，再在当前数据源用业务词或译名查找。

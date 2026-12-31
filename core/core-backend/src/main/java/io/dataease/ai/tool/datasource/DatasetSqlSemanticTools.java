@@ -5,7 +5,9 @@ import io.dataease.ai.tool.AiTool;
 import io.dataease.api.ai.conversation.AiConversationDtos.*;
 import io.dataease.api.ds.DatasourceSemanticApi.*;
 import io.dataease.datasource.manage.DatasourceSemanticManage;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.TransactionException;
 
 import java.util.*;
 import java.util.stream.Collectors;
@@ -15,6 +17,8 @@ import java.util.stream.Stream;
 @Component
 public class DatasetSqlSemanticTools {
     private static final int SEARCH_LIMIT = 6;
+    private static final int CATALOG_TABLES = 24;
+    private static final int CATALOG_CHARS = 4096;
     private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
     private static final String TABLE_NOT_FOUND = AiToolProtocol.result(Map.of(
             "status", "NO_MATCH", "code", "table_not_found", "nextTool", "search_physical_tables"));
@@ -24,6 +28,41 @@ public class DatasetSqlSemanticTools {
     public DatasetSqlSemanticTools(AiDatasourceTools metadata, DatasourceSemanticManage registry) {
         this.metadata = metadata;
         this.registry = registry;
+    }
+
+    public record Catalog(String prompt, Set<String> tables) {
+        public static final Catalog EMPTY = new Catalog("", Set.of());
+    }
+
+    /** Open-time hints only. The conversation manager reauthorizes the resolved context after this read. */
+    public Catalog catalog(AiDatasourceTools.Scope scope) {
+        metadata.authorize(scope);
+        var names = new HashSet<String>();
+        var catalog = JSON.createObjectNode();
+        var entries = catalog.putArray("registeredTables");
+        try {
+            var tables = registry.availableTables(Long.valueOf(scope.resourceId()), CATALOG_TABLES + 1);
+            if (tables.isEmpty() || tables.size() > CATALOG_TABLES) return Catalog.EMPTY;
+            for (var table : tables) {
+                String name = table.tableName();
+                if (name == null || name.isBlank() || !names.add(name)) return Catalog.EMPTY;
+                var entry = entries.addObject().put("table", name);
+                String description = table.description();
+                if (description == null || description.isBlank()) description = table.physicalLabel();
+                if (!name.equals(description)) hint(entry, "description", description);
+                hint(entry, "grain", table.grain());
+            }
+        } catch (DataAccessException | TransactionException unavailable) {
+            // Optional context only. Explicit searches still report their own failures.
+            return Catalog.EMPTY;
+        }
+        String prompt = catalog.toString();
+        return prompt.length() > CATALOG_CHARS ? Catalog.EMPTY : new Catalog(prompt, Set.copyOf(names));
+    }
+
+    private static void hint(com.fasterxml.jackson.databind.node.ObjectNode entry, String key, String value) {
+        if (value == null || value.isBlank()) return;
+        entry.put(key, value.codePointCount(0, value.length()) <= 96 ? value : value.substring(0, value.offsetByCodePoints(0, 95)) + "…");
     }
 
     public AiTool<AiDatasourceTools.Scope> fields() {

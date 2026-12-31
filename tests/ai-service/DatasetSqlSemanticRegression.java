@@ -7,12 +7,15 @@ import io.dataease.ai.dialect.AiQueryDialect;
 import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.ai.tool.datasource.DatasetSqlSemanticTools;
 import io.dataease.api.ds.DatasourceSemanticApi.*;
+import io.dataease.api.ai.conversation.AiConversationDtos.Open;
 import io.dataease.api.ai.conversation.AiConversationDtos.Tool;
+import io.dataease.datasource.dao.auto.repository.CoreDatasourceTableSemanticRepository.TableSummary;
 import io.dataease.datasource.manage.DatasourceSemanticManage;
 import io.dataease.datasource.provider.PhysicalTableCatalog;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 
 /** Real editor scene and tool protocol with a synthetic registry and a controlled live metadata boundary. */
 public final class DatasetSqlSemanticRegression {
@@ -49,6 +52,22 @@ public final class DatasetSqlSemanticRegression {
         var registry = registry();
         var scene = scene(source);
         var context = scene.resolve("11", "");
+        var small = scene.resolve(new Open("dataset-sql", "11", "node", "", null, null, false));
+        var catalog = json.readTree(small.instruction().lines().filter(line -> line.contains("\"registeredTables\""))
+                .findFirst().orElseThrow()).path("registeredTables");
+        if (!catalog.findValuesAsText("table").contains("orders") || catalog.toString().contains("old_orders")
+                || !catalog.toString().contains("销售订单") || catalog.toString().contains("actual_amt"))
+            throw new AssertionError("Expected available table hints without fields: " + catalog);
+        var direct = scene.beginTurn(small, "查询销售情况");
+        if (!direct.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE).contains("actual_amt")
+                || !direct.execute("get_table_fields", Map.of("table", "old_orders"), () -> {}, Long.MAX_VALUE).contains("table_outside_task"))
+            throw new AssertionError("Only the displayed registrations should enable direct field reads");
+        var large = scene.resolve(new Open("dataset-sql", "13", "node", "", null, null, false));
+        var fallback = scene.beginTurn(large, "查询销售情况");
+        if (large.instruction().contains("\"registeredTables\"")
+                || !fallback.execute("get_table_fields", Map.of("table", "orders"), () -> {}, Long.MAX_VALUE).contains("table_outside_task")
+                || !fallback.execute("search_registered_tables", Map.of("terms", "订单"), () -> {}, Long.MAX_VALUE).contains("orders"))
+            throw new AssertionError("An oversized directory must leave discovery to the search tools");
         var unavailable = json.readTree(scene.execute(context, "get_table_fields", Map.of("table", "old_orders")));
         if (unavailable.path("fields").isEmpty() || unavailable.hasNonNull("description")
                 || unavailable.path("fields").findValues("businessName").stream().anyMatch(value -> !value.isNull()))
@@ -135,11 +154,19 @@ public final class DatasetSqlSemanticRegression {
     }
 
     static DatasourceSemanticManage registry() {
-        return registry(() -> false);
+        return registry(() -> false, () -> false);
     }
 
-    static DatasourceSemanticManage registry(java.util.function.BooleanSupplier empty) {
+    static DatasourceSemanticManage registry(BooleanSupplier empty, BooleanSupplier catalogUnavailable) {
         return new DatasourceSemanticManage(null, null, null, null) {
+            @Override public List<TableSummary> availableTables(Long id, int limit) {
+                if (catalogUnavailable.getAsBoolean())
+                    throw new org.springframework.dao.DataAccessResourceFailureException("catalog unavailable");
+                if (id == 13L) return java.util.stream.IntStream.range(0, limit)
+                        .mapToObj(i -> new TableSummary(i == 0 ? "orders" : "table_" + i, "", "", "")).toList();
+                return list(id).tables().stream().filter(t -> t.active() && t.available()).limit(limit)
+                        .map(t -> new TableSummary(t.tableName(), t.description(), t.grain(), t.physicalLabel())).toList();
+            }
             @Override public Semantics list(Long id) {
                 if (empty.getAsBoolean()) return new Semantics(List.of());
                 if (id == 12L) {

@@ -515,6 +515,7 @@ public final class ToolConversationRegression {
             jakarta.persistence.EntityManager em, org.springframework.transaction.PlatformTransactionManager manager,
             org.springframework.jdbc.core.JdbcTemplate jdbc) throws Exception {
         DatasetSqlSemanticRegression.main(new String[0]);
+        io.dataease.ai.scene.sql.DatasetSqlStatisticsRegression.verify(DatasetSqlSemanticRegression::scene);
         DatasetSqlPhysicalRegression.main(new String[0]);
         DatasetSqlProviderRegression.main(new String[0]);
         Regression.initializeMessages();
@@ -1102,7 +1103,8 @@ public final class ToolConversationRegression {
             var previewEvidence = new io.dataease.ai.scene.sql.DatasetSqlPreviewEvidence(dialogueAccess, keys, metadata,
                     new AiQueryDialect(calculated.engine(), null));
             var previewMvc = DatasetSqlPreviewRegression.previewMvc(previewEvidence);
-            var registrations = DatasetSqlSemanticRegression.registry(() -> discoveryDatabase.get() != null);
+            var registrations = DatasetSqlSemanticRegression.registry(() -> discoveryDatabase.get() != null,
+                    () -> "dataset-channel".equals(mode.get()));
             var datasetSql = new io.dataease.ai.scene.sql.AiDatasetSqlScene(metadata, new AiQueryDialect(calculated.engine(), null), new io.dataease.ai.tool.datasource.DatasetSqlSemanticTools(metadata, registrations), DatasetSqlRelationRegression.registry(joinPaths), DatasetSqlPreviewRegression.assistantPreview()) {
                 @Override public Map<String, Object> historicalEvidence(Context context, HistoricalStep step, HistoricalFields fields) {
                     if ("sql-field-history".equals(mode.get())) fieldHistory.selectedSnapshots.incrementAndGet();
