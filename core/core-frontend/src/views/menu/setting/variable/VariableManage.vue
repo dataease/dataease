@@ -1034,11 +1034,11 @@ onBeforeUnmount(() => {
             display: inline-flex;
             justify-content: center;
             align-items: center;
-            color: rgb(51, 112, 255) !important;
+            color: var(--ed-color-primary, #3370ff) !important;
             font-size: 20px !important;
             &:hover,
             &:active {
-              background: #3370ff1a;
+              background: var(--ed-color-primary-1a, #3370ff1a);
             }
           }
         }
