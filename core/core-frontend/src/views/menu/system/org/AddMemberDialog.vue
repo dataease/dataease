@@ -444,8 +444,10 @@ defineExpose({ open })
 .user-item-span {
   display: flex;
   align-items: center;
+  height: 22px;
   min-width: 0;
   font-size: 14px;
+  line-height: 22px;
   .user-item-icon {
     display: inline-flex;
     align-items: center;
