@@ -501,12 +501,16 @@ defineExpose({ open })
     height: 24px;
     margin-left: 8px;
     flex-shrink: 0;
-    border-radius: 50%;
+    padding: 4px;
+    border-radius: 4px;
     cursor: pointer;
     font-size: 16px;
-    color: #8f959e;
+    color: #646a73;
     &:hover {
       background-color: #1f23291a;
+    }
+    &:active {
+      background-color: #1f232933;
     }
   }
 }
