@@ -395,6 +395,9 @@ defineExpose({ open })
   height: 38px;
   padding-left: 16px;
   cursor: pointer;
+  :deep(.ed-checkbox__original) {
+    cursor: pointer;
+  }
 }
 .candidate-list,
 .selected-list {
@@ -421,6 +424,9 @@ defineExpose({ open })
     align-items: center;
     flex: 1;
     min-width: 0;
+  }
+  :deep(.ed-checkbox__original) {
+    cursor: pointer;
   }
   &:hover {
     background-color: #1f23291a;
