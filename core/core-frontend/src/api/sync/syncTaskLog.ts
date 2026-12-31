@@ -45,6 +45,17 @@ export const getTaskEventLogListApi = (current: number, size: number, data: Task
   })
 }
 
+export const refreshTaskEventsApi = (data: {
+  taskId?: string
+  syncIds: string[]
+  fieldChangeIds: string[]
+}) => {
+  return request.post<Promise<{ data: TaskEventLog[] }>>({
+    url: '/sync/task/log/events/refresh',
+    data
+  })
+}
+
 export const getTaskFieldChangeLogApi = (logId: string) => {
   return request.get<Promise<{ data: TaskFieldChangeLog }>>({
     url: `/sync/task/log/changes/${logId}`

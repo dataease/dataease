@@ -15,6 +15,7 @@ import {
   clearEventLogs,
   getClearResult,
   getTaskEventLogListApi,
+  refreshTaskEventsApi,
   removeTaskEventLogApi
 } from '@/api/sync/syncTaskLog'
 import type { TaskEventLog, TaskLogClearResult, TaskLogType } from '@/api/sync/syncTaskLog'
@@ -68,20 +69,13 @@ const state = reactive({
   orders: [],
   multipleSelection: []
 })
-const timeInterval = reactive({
-  timeId: null
-})
-const startInterval = () => {
-  if (!timeInterval.timeId) {
-    timeInterval.timeId = window.setInterval(() => {
-      partDataUpdate()
-    }, 3000)
-  }
+let listVersion = 0
+let refreshTimer: number | undefined
+const stopRefresh = () => {
+  window.clearTimeout(refreshTimer)
+  refreshTimer = undefined
 }
-const stopInterval = () => {
-  timeInterval.timeId !== null && window.clearInterval(timeInterval.timeId)
-  timeInterval.timeId = null
-}
+
 const buildParam = () => {
   const param = {}
   if (state.conditions?.length) {
@@ -99,61 +93,78 @@ const buildParam = () => {
   }
   return param
 }
-const search = () => {
+const search = () => loadPage(false)
+const loadPage = async (automatic: boolean) => {
+  const version = ++listVersion
+  stopRefresh()
   tableLoading.value = true
-  getTaskEventLogListApi(
-    state.paginationConfig.currentPage,
-    state.paginationConfig.pageSize,
-    buildParam()
-  )
-    .then(res => {
-      tableLoading.value = false
-      state.taskLogList = res.data.records
-      if (state.taskLogList.some(isTaskEventLogActive)) {
-        startInterval()
+  try {
+    const { data } = await getTaskEventLogListApi(
+      state.paginationConfig.currentPage,
+      state.paginationConfig.pageSize,
+      buildParam()
+    )
+    if (version !== listVersion) return
+    const pagination = state.paginationConfig
+    pagination.total = data.total
+    // 删除或筛选后直接定位到有效末页，避免从深页逐页回退
+    const lastPage = Math.max(1, Math.ceil(data.total / pagination.pageSize))
+    if (pagination.currentPage > lastPage && !data.records.length) {
+      pagination.currentPage = lastPage
+      if (data.total) {
+        void loadPage(automatic)
+        return
       }
-      if (state.paginationConfig.currentPage > 1 && state.taskLogList.length === 0) {
-        state.paginationConfig.currentPage--
-        search()
-      }
-      state.paginationConfig.total = res.data.total
-      imgType.value = getEmptyImg()
-      emptyDesc.value = getEmptyDesc()
-    })
-    .catch(() => {
-      tableLoading.value = false
-    })
-}
-const partDataUpdate = () => {
-  const param = buildParam()
-  getTaskEventLogListApi(
-    state.paginationConfig.currentPage,
-    state.paginationConfig.pageSize,
-    param
-  ).then(res => {
-    let isRunning = false
-    const resDataMap = res.data.records.reduce((acc, cur) => {
-      acc[cur.id] = cur
-      return acc
-    }, {})
-    state.taskLogList.forEach(item => {
-      const resItem = resDataMap[item.id]
-      if (resItem) {
-        item.status = resItem.status
-        item.deletable = resItem.deletable
-        item.executorEndTime = resItem.executorEndTime
-        if (isTaskEventLogActive(resItem)) {
-          isRunning = true
-        }
-      }
-    })
-    if (isRunning) {
-      startInterval()
-    } else {
-      stopInterval()
     }
-  })
+    state.taskLogList = data.records
+    imgType.value = getEmptyImg()
+    emptyDesc.value = getEmptyDesc()
+    scheduleRefresh(version)
+  } catch {
+    // 仅自动补页失败时恢复刷新，手动翻页或卸载会取消旧请求的重试
+    if (automatic && version === listVersion) {
+      refreshTimer = window.setTimeout(() => loadPage(true), 3000)
+    }
+  } finally {
+    if (version === listVersion) tableLoading.value = false
+  }
 }
+
+const eventKey = (row: TaskEventLog) => `${row.taskType}:${row.id}`
+
+const scheduleRefresh = (version: number) => {
+  const active = state.taskLogList.filter(isTaskEventLogActive)
+  if (!active.length) return
+  refreshTimer = window.setTimeout(async () => {
+    try {
+      const { data } = await refreshTaskEventsApi({
+        taskId: currentJobId.value || undefined,
+        syncIds: active.filter(row => row.taskType === 'DATA_SYNC').map(row => row.id),
+        fieldChangeIds: active.filter(row => row.taskType === 'FIELD_CHANGE').map(row => row.id)
+      })
+      if (version !== listVersion) return
+      const updated = new Map(data.map(row => [eventKey(row), row]))
+      const filterStatus = state.conditions.some(
+        item => item.field === 'status' && item.value?.length
+      )
+      for (const row of active) {
+        const next = updated.get(eventKey(row))
+        // 记录被清理或状态筛选范围发生变化时，需要重新补齐当前页和总数
+        if (!next || (filterStatus && next.status !== row.status)) {
+          void loadPage(true)
+          return
+        }
+        row.status = next.status
+        row.deletable = next.deletable
+        row.executorEndTime = next.executorEndTime
+      }
+    } catch {
+      // 局部刷新失败不清空列表，下一轮继续查询
+    }
+    if (version === listVersion) scheduleRefresh(version)
+  }, 3000)
+}
+
 onMounted(() => {
   fillFilterText()
   search()
@@ -162,7 +173,8 @@ onMounted(() => {
 onUnmounted(() => {
   cleanupDisposed = true
   stopCleanupPolling()
-  stopInterval()
+  listVersion++
+  stopRefresh()
 })
 const pageChange = (index: any) => {
   if (typeof index !== 'number') {
