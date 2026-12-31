@@ -54,31 +54,31 @@ public class MixHandler extends YoyChartHandler {
         return result;
     }
 
+    protected static List<ChartViewFieldDTO> getBaseDimensions(AxisFormatResult formatResult) {
+        // 钻取字段排在分组字段之后，不能按轴的总长度反推主维度数量。
+        return (List<ChartViewFieldDTO>) formatResult.getContext().get("xAxisBase");
+    }
+
     @Override
     public Map<String, Object> buildNormalResult(ChartViewDTO view, AxisFormatResult formatResult, CustomFilterResult filterResult, List<String[]> data) {
         boolean isDrill = filterResult
                 .getFilterList()
                 .stream()
                 .anyMatch(ele -> ele.getFilterType() == 1);
-        if (StringUtils.equals((String) formatResult.getContext().get("isRight"), "isRight")) {
-            var xAxis = formatResult.getAxisMap().get(ChartAxis.xAxis);
-            var xAxisExt = formatResult.getAxisMap().get(ChartAxis.xAxisExt);
-            var yAxis = formatResult.getAxisMap().get(ChartAxis.yAxis);
-            // 钻取字段追加在子类别之后，主维度必须沿用原始轴，避免将钻取值作为右轴图例。
-            var xAxisBase = (List<ChartViewFieldDTO>) formatResult.getContext().get("xAxisBase");
-            return ChartDataBuild.transMixChartDataAntV(xAxisBase, xAxis, xAxisExt, yAxis, view, data, isDrill, true, false);
-        }
-
-        var xAxisBase = (List<ChartViewFieldDTO>) formatResult.getContext().get("xAxisBase");
+        boolean isRight = "isRight".equals(formatResult.getContext().get("isRight"));
+        var xAxisBase = getBaseDimensions(formatResult);
         var yAxis = formatResult.getAxisMap().get(ChartAxis.yAxis);
         var xAxis = formatResult.getAxisMap().get(ChartAxis.xAxis);
         var xAxisExt = formatResult.getAxisMap().get(ChartAxis.xAxisExt);
-        var result = ChartDataBuild.transMixChartDataAntV(xAxisBase, xAxis, xAxisExt, yAxis, view, data, isDrill, false, false);
-        return result;
+        return ChartDataBuild.transMixChartDataAntV(xAxisBase, xAxis, xAxisExt, yAxis, view, data, isDrill, isRight, false);
     }
 
     @Override
     public <T extends ChartCalcDataResult> T calcChartResult(ChartViewDTO view, AxisFormatResult formatResult, CustomFilterResult filterResult, Map<String, Object> sqlMap, SQLMeta sqlMeta, Provider provider) {
+        // 左右轴查询和图例共用过滤后的主维度，不带入左轴独有的分组、堆叠字段。
+        var xAxisBase = getBaseDimensions(formatResult);
+        xAxisBase.retainAll(getPermittedDimensions(formatResult));
+
         //计算左轴, 包含 xAxis, yAxis
         var dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
         List<String> dsList = new ArrayList<>();
@@ -130,8 +130,8 @@ public class MixHandler extends YoyChartHandler {
         rightFormatResult.setAxisMap(axisMap);
         rightFormatResult.setContext(formatResult.getContext());
 
-        // 计算右轴，包含 xAxis,xAxisExt,yAxisExt,需要去掉 group 和 stack
-        var xAxis = new ArrayList<>(view.getXAxis());
+        // 右轴在主维度副本上追加自己的分组和钻取字段。
+        var xAxis = new ArrayList<>(xAxisBase);
         var extBubble = new ArrayList<>(formatResult.getAxisMap().get(ChartAxis.extBubble));
         xAxis.addAll(extBubble);
         var drillAxis = (ArrayList<ChartViewFieldDTO>) formatResult.getContext().get("drillAxis");
