@@ -25,7 +25,8 @@ import FieldChangeLogDetails from './FieldChangeLogDetails.vue'
 import { isTaskEventLogActive, taskLogStatusKeys } from './logStatus'
 import ClearJobLogForm from './ClearJobLogForm.vue'
 import { useI18n } from '@/hooks/web/useI18n'
-import { getErrorMessage } from '@/config/axios/error'
+import { DataEaseError, getErrorMessage } from '@/config/axios/error'
+import { isCancel } from 'axios'
 import { propTypes } from '@/utils/propTypes'
 import { convertFilterText, FilterText } from '@/components/filter-text'
 
@@ -70,6 +71,9 @@ const state = reactive({
   multipleSelection: []
 })
 let listVersion = 0
+let listDisposed = false
+let loadedQueryKey: string | undefined
+let fullReloadRequired = false
 let refreshTimer: number | undefined
 const stopRefresh = () => {
   window.clearTimeout(refreshTimer)
@@ -93,17 +97,27 @@ const buildParam = () => {
   }
   return param
 }
+const isRetryableRefreshError = (error: unknown) => {
+  if (isCancel(error)) return false
+  if (!(error instanceof DataEaseError)) return true
+  const status = error.httpStatus
+  if (status === 401 || status === 403) return false
+  return (
+    status === undefined || status >= 500 || status === 408 || status === 429 || error.retryable
+  )
+}
 const search = () => loadPage(false)
 const loadPage = async (automatic: boolean) => {
+  if (listDisposed) return
+  if (automatic) fullReloadRequired = true
   const version = ++listVersion
   stopRefresh()
+  const { currentPage, pageSize } = state.paginationConfig
+  const param = buildParam()
+  const queryKey = JSON.stringify([currentPage, pageSize, param])
   tableLoading.value = true
   try {
-    const { data } = await getTaskEventLogListApi(
-      state.paginationConfig.currentPage,
-      state.paginationConfig.pageSize,
-      buildParam()
-    )
+    const { data } = await getTaskEventLogListApi(currentPage, pageSize, param)
     if (version !== listVersion) return
     const pagination = state.paginationConfig
     pagination.total = data.total
@@ -117,13 +131,25 @@ const loadPage = async (automatic: boolean) => {
       }
     }
     state.taskLogList = data.records
+    loadedQueryKey = queryKey
+    fullReloadRequired = false
     imgType.value = getEmptyImg()
     emptyDesc.value = getEmptyDesc()
     scheduleRefresh(version)
-  } catch {
-    // 仅自动补页失败时恢复刷新，手动翻页或卸载会取消旧请求的重试
-    if (automatic && version === listVersion) {
-      refreshTimer = window.setTimeout(() => loadPage(true), 3000)
+  } catch (error) {
+    // 不重试明确的鉴权拒绝或不可恢复的业务错误
+    if (version !== listVersion || !isRetryableRefreshError(error)) return
+    // 同一查询的手动刷新失败时恢复原列表的增量轮询；其他情况重新获取当前页
+    if (
+      !fullReloadRequired &&
+      queryKey === loadedQueryKey &&
+      state.taskLogList.some(isTaskEventLogActive)
+    ) {
+      scheduleRefresh(version)
+    } else {
+      refreshTimer = window.setTimeout(() => {
+        if (version === listVersion) void loadPage(true)
+      }, 3000)
     }
   } finally {
     if (version === listVersion) tableLoading.value = false
@@ -136,6 +162,7 @@ const scheduleRefresh = (version: number) => {
   const active = state.taskLogList.filter(isTaskEventLogActive)
   if (!active.length) return
   refreshTimer = window.setTimeout(async () => {
+    if (version !== listVersion) return
     try {
       const { data } = await refreshTaskEventsApi({
         taskId: currentJobId.value || undefined,
@@ -158,8 +185,9 @@ const scheduleRefresh = (version: number) => {
         row.deletable = next.deletable
         row.executorEndTime = next.executorEndTime
       }
-    } catch {
-      // 局部刷新失败不清空列表，下一轮继续查询
+    } catch (error) {
+      // 临时失败保留列表；取消、权限拒绝等明确失败不继续轮询
+      if (!isRetryableRefreshError(error)) return
     }
     if (version === listVersion) scheduleRefresh(version)
   }, 3000)
@@ -171,6 +199,7 @@ onMounted(() => {
   loadCleanupResult()
 })
 onUnmounted(() => {
+  listDisposed = true
   cleanupDisposed = true
   stopCleanupPolling()
   listVersion++
@@ -243,7 +272,7 @@ const delHandler = (row: TaskEventLog) => {
   }).then(() => {
     removeTaskEventLogApi(row.taskType, row.id).then(() => {
       ElMessage.success(t('sync_task.op_success'))
-      search()
+      void loadPage(true)
     })
   })
 }
@@ -299,7 +328,7 @@ const loadCleanupResult = async () => {
     const wasActive = cleanupActive.value
     cleanupResult.value = data
     cleanupReadError.value = ''
-    if (wasActive && !cleanupActive.value) search()
+    if (wasActive && !cleanupActive.value) void loadPage(true)
     if (cleanupActive.value) cleanupTimer = setTimeout(loadCleanupResult, 3000)
   } catch (error) {
     if (cleanupDisposed || generation !== cleanupGeneration) return
@@ -466,7 +495,9 @@ const drawerMainClose = () => {
             type="primary"
             >{{ t('sync_task.clear_log') }}</el-button
           >
-          <el-button secondary @click="showCleanupResult">{{ t('sync_task.cleanup_result') }}</el-button>
+          <el-button secondary @click="showCleanupResult">{{
+            t('sync_task.cleanup_result')
+          }}</el-button>
         </el-col>
         <el-col :span="12" class="right-filter">
           <el-input
@@ -649,7 +680,9 @@ const drawerMainClose = () => {
       <p v-else-if="!cleanupReadError">{{ t('sync_task.cleanup_no_result') }}</p>
     </div>
     <template #footer>
-      <el-button secondary @click="cleanupVisible = false">{{ t('sync_task.cleanup_close') }}</el-button>
+      <el-button secondary @click="cleanupVisible = false">{{
+        t('sync_task.cleanup_close')
+      }}</el-button>
     </template>
   </el-dialog>
   <log-details
