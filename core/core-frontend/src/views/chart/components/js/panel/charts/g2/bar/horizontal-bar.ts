@@ -144,6 +144,17 @@ export class HorizontalBar extends Bar {
         labelAttr.outsideGap > 0 && labelAttr.position === 'right'
           ? Math.min(24, labelAttr.outsideGap)
           : 0
+      // A compact, measured ranking uses a native ellipsis for long names.
+      // Reserve the category width before G2 allocates the outside values.
+      const category = gap && parseJson(chart.customStyle)?.yAxis?.axisLabel
+      const left =
+        category?.fitCategories === true &&
+        !Number(category.rotate) &&
+        Number.isInteger(category.lengthLimit) &&
+        category.lengthLimit >= 2 &&
+        category.lengthLimit <= 6
+          ? Math.ceil((category.lengthLimit + 1) * category.fontSize + 10)
+          : 0
       const newLabel = {
         ...children[0].labels[0],
         textAlign: 'start',
@@ -156,6 +167,7 @@ export class HorizontalBar extends Bar {
         // it back over the bar. Unset for existing charts.
         ...(gap &&
           newLabel.dx === gap && {
+            ...(left > 0 && { paddingLeft: Math.max(Number(tmpOptions.paddingLeft) || 0, left) }),
             paddingRight: Math.max(
               Number(tmpOptions.paddingRight) || 0,
               gap + Math.max(52, Math.min(136, outsideLabelWidth(tmpOptions, chart) + 6))

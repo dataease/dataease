@@ -2,6 +2,7 @@ package io.dataease.ai.scene.visualization;
 
 import io.dataease.ai.support.AiErrors;
 import io.dataease.chart.util.AuthoringDisplayUnit;
+import io.dataease.engine.constant.ExtFieldConstant;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
 
@@ -13,10 +14,11 @@ final class VisualizationPlanValidator {
     static final Set<String> LAYOUTS = Set.of("keep", "overview", "comparison", "trend");
     static final Set<String> THEMES = Set.of("keep", "business", "teal");
     static final Set<String> CREATION_THEMES = Set.of("keep", "business", "teal", "dark", "light");
-    private static final Set<String> TYPES = Set.of("indicator", "bar", "line", "pie", "table", "detail", "dual");
+    private static final Set<String> TYPES = Set.of("indicator", "bar", "line", "pie", "funnel", "table", "detail", "dual");
     private static final Set<String> DATES = Set.of("y", "y_Q", "y_M", "y_W", "y_M_d", "H_m_s", "y_M_d_H", "y_M_d_H_m", "y_M_d_H_m_s");
+    private static final Set<String> COUNTERS = Set.of("单", "件", "个", "笔", "条", "项", "张", "份", "套");
     private static final Set<String> AGGREGATIONS = Set.of("sum", "avg", "min", "max", "count", "count_distinct");
-    private static final Set<String> OPERATORS = Set.of("eq", "not_eq", "in", "not_in", "between", "period");
+    private static final Set<String> OPERATORS = Set.of("eq", "not_eq", "in", "not_in", "between", "period", "latest");
     static final Set<String> SORTS = Set.of("asc", "desc", "none");
 
     private final Map<String, Dataset> datasets = new LinkedHashMap<>();
@@ -73,7 +75,10 @@ final class VisualizationPlanValidator {
     Plan review(Plan proposed, boolean repairBindings, boolean initial) {
         check(proposed != null);
         var mode = initial && newChart() && opening.plan() == null ? ChartMode.GENERATED : ChartMode.STANDARD;
+        if (mode == ChartMode.GENERATED && "create".equals(opening.action()) && CreationBrief.placed(opening))
+            proposed = ReferenceMetricCards.expand(proposed, fields);
         var invalid = new ArrayList<String>();
+        boolean rawRate = false;
         var reviewed = new ArrayList<Chart>();
         var blocked = new HashSet<String>();
         var warnings = new ArrayList<>(strings(proposed.advice(), 64, 1000));
@@ -86,6 +91,8 @@ final class VisualizationPlanValidator {
             } catch (AiErrors.Failure invalidBinding) {
                 if (repairBindings && items(item.questions(), 12).isEmpty()) {
                     if (invalid.size() < 6) invalid.add(key + " " + bindingIssue(item));
+                    if (mode == ChartMode.GENERATED && "create".equals(opening.action()) && rawRateCard(item))
+                        rawRate = true;
                     continue;
                 }
                 String type = TYPES.contains(Objects.toString(item.type(), "")) ? item.type() : "table";
@@ -101,8 +108,11 @@ final class VisualizationPlanValidator {
         if (!invalid.isEmpty()) {
             throw new InvalidAnswer("图表绑定未通过校验，按 key 修正：" + String.join("；", invalid)
                     + "。保留其他已确定的图表、查询范围和作者指定的口径，修正后返回完整方案。"
-                    + "可选图表应使用可核实的字段，只有确实需要作者决定的业务定义才放入 questions。");
+                    + "可选图表应使用可核实的字段，只有确实需要作者决定的业务定义才放入 questions。"
+                    + (rawRate ? CreationFindings.RATE_TOTAL_ISSUE : ""),
+                    rawRate ? InvalidAnswer.Alternative.CALCULATED_FIELD : InvalidAnswer.Alternative.NONE);
         }
+        if (mode == ChartMode.GENERATED && !CreationBrief.placed(opening)) resolveCategoryOrder(reviewed);
         if ("create".equals(opening.action()) && reviewed.stream().allMatch(c -> c.slot() != null)) {
             reviewed.sort(Comparator.comparingInt(c -> c.slot().row()));
         }
@@ -113,25 +123,96 @@ final class VisualizationPlanValidator {
             if (kept.size() != targets.size()) {
                 warnings.add(io.dataease.i18n.Translator.get("i18n_ai_visualization_review_query", text(query.title(), 100)));
             }
-            queries.add(new Query(query.key(), query.title(), query.datasetId(), query.fieldId(), query.control(), kept, query.defaults(), query.row()));
+            String control = query.control();
+            // A date can only use the native range picker. For an empty new picker
+            // this changes no predicate. Never reinterpret preselected values.
+            if (initial && "create".equals(opening.action()) && opening.plan() == null
+                    && control != null && Set.of("single", "multiple", "text").contains(control)
+                    && items(query.defaults(), 100).isEmpty()
+                    && field(query.datasetId(), query.fieldId()).deType() == 1)
+                control = "date-range";
+            queries.add(new Query(query.key(), query.title(), query.datasetId(), query.fieldId(), control, kept, query.defaults(), query.row()));
         }
         return validate(new Plan(proposed.name(), proposed.layout(), proposed.theme(), reviewed,
                 queries, proposed.questions(), warnings, proposed.fontSize()), false);
+    }
+
+    // Native grouping gives a dimension order priority over a measure order.
+    // With both sorts a Top N could silently become the first N names. A set
+    // of parallel comparisons sharing a category order across sources
+    // (for example budget vs actual) instead keeps that common order.
+    private void resolveCategoryOrder(List<Chart> charts) {
+        var aligned = new HashMap<String, Set<String>>();
+        for (var chart : charts) {
+            if (chart.limit() != null || !categoryComparison(chart)) continue;
+            var group = chart.dimensions().getFirst();
+            String name = field(chart.datasetId(), group.fieldId()).name();
+            aligned.computeIfAbsent(group.sort() + "/" + name, key -> new HashSet<>()).add(chart.datasetId());
+        }
+        charts.replaceAll(chart -> {
+            if (!categoryComparison(chart)) return chart;
+            var group = chart.dimensions().getFirst();
+            var value = chart.metrics().getFirst();
+            if (value.sort() == null || "none".equals(value.sort())) return chart;
+            String name = field(chart.datasetId(), group.fieldId()).name();
+            boolean paired = chart.limit() == null && name != null && !name.isBlank()
+                    && aligned.getOrDefault(group.sort() + "/" + name, Set.of()).size() > 1;
+            return new Chart(chart.key(), chart.title(), chart.type(), chart.datasetId(),
+                    paired ? chart.dimensions() : List.of(new Dimension(group.fieldId(), null, "none")),
+                    paired ? List.of(new Metric(value.fieldId(), value.aggregation(), value.unit(), value.percentPoints(), null))
+                            : chart.metrics(), chart.filters(), chart.basis(), chart.questions(), chart.slot(), chart.limit());
+        });
+    }
+
+    private boolean categoryComparison(Chart chart) {
+        if (!chart.questions().isEmpty() || chart.dimensions().size() != 1 || chart.metrics().size() != 1)
+            return false;
+        if (chart.limit() == null && !Set.of("bar", "pie", "table").contains(chart.type())) return false;
+        var group = chart.dimensions().getFirst();
+        return group.sort() != null && !"none".equals(group.sort()) && group.dateStyle() == null
+                && field(chart.datasetId(), group.fieldId()).deType() != 1;
     }
 
     private static List<Metric> metricItems(Chart chart) {
         return items(chart.metrics(), "brief".equals(chart.type()) ? ScreenReportCompiler.MAX_FIELDS : 16);
     }
 
+    private boolean rawRateCard(Chart chart) {
+        if (!"indicator".equals(chart.type()) || metricItems(chart).size() != 1) return false;
+        var metric = metricItems(chart).getFirst();
+        var directory = fields.get(chart.datasetId());
+        var field = directory == null ? null : directory.get(metric.fieldId());
+        return field != null && !field.agg() && "none".equalsIgnoreCase(metric.aggregation())
+                && CreationAnalysisPlan.percentage(field, metric);
+    }
+
     private String bindingIssue(Chart chart) {
         if (!standardChart(chart.type()) && !"brief".equals(chart.type())) return "图型不在当前协议中，请核对 type";
         var directory = fields.get(chart.datasetId());
         if (directory == null) return "datasetId 不在当前目录";
+        if (Set.of("line", "bar", "dual", "pie", "funnel", "table").contains(chart.type()) && items(chart.dimensions(), 16).isEmpty())
+            return "该图需要真实的分组维度。无分组的多个汇总值各用一张 indicator，保留筛选条件和单位";
+        if (Set.of("line", "bar", "dual").contains(chart.type()) && items(chart.dimensions(), 16).size() > 2)
+            return "折线、柱形、双轴图最多支持两个维度。趋势用时间和一个系列，其余分类另做对比或使用汇总表。"
+                    + "需要逐阶段展示时，趋势保留时间和阶段，其他分类与阶段另做分组柱图，不能跨阶段求和";
+        if (Set.of("line", "bar").contains(chart.type()) && items(chart.dimensions(), 16).size() == 2
+                && metricItems(chart).size() != 1)
+            return "两个维度的折线或柱图只支持一个指标。多个指标按指标拆图，保留分组字段和筛选范围";
+        if ("indicator".equals(chart.type()) && (!items(chart.dimensions(), 16).isEmpty() || metricItems(chart).size() != 1))
+            return "一张 indicator 只能绑定一个指标且不带维度。多项数据拆成独立指标卡。screen 中已做成 card 的指标不再列入 charts";
+        if ("table".equals(chart.type()) && metricItems(chart).isEmpty())
+            return "汇总表 table 需要分组维度和汇总度量。逐行展示原值请用 detail，单期快照优先用独立指标卡";
         for (var dimension : items(chart.dimensions(), 16)) {
             var field = directory.get(dimension.fieldId());
             if (field == null || field.agg() || "-1".equals(field.id())) return "dimensions 需要同源的非聚合字段";
-            if (newChart() && !"detail".equals(chart.type()) && "q".equals(field.groupType()))
+            if (newChart() && !"detail".equals(chart.type()) && "q".equals(field.groupType())) {
+                if (directory.values().stream().noneMatch(f -> "d".equals(f.groupType())
+                        && f.deType() != 1 && f.deType() != 7 && !f.agg() && !f.parameterized()))
+                    return "此数据集没有可用于分类的维度。数量、面积等度量放在 metrics，不能分组。"
+                            + "快照概览请把各项拆成独立的 indicator（dimensions 为空，每张一个度量），保留相同的快照筛选和单位。"
+                            + "仅当确有多期且需要趋势时才以时间分组";
                 return "dimensions 中包含度量，请用维度字段分组，汇总项只放在 metrics 中。逐行原值使用 detail";
+            }
             if (dimension.dateStyle() != null && (field.deType() != 1 || !DATES.contains(dimension.dateStyle())))
                 return "dateStyle 只用于时间维度，按协议指定粒度";
         }
@@ -267,6 +348,9 @@ final class VisualizationPlanValidator {
             check(keys.add(key));
             var f = field(q.datasetId(), q.fieldId());
             String control = choice(q.control(), Set.of("single", "multiple", "text", "date-range"), null);
+            if (!application && f.deType() == 1 && !"date-range".equals(control))
+                throw new InvalidAnswer(key + " 绑定日期字段，control 只能为 date-range。未设置默认区间时 defaults 为 []，"
+                        + "明确区间写起止两个升序 ISO 日期。不要丢弃原有筛选限制。");
             check(!"-1".equals(f.id()) && !f.agg() && switch (f.deType()) {
                 case 0, 5 -> !"date-range".equals(control);
                 case 1 -> "date-range".equals(control);
@@ -285,6 +369,10 @@ final class VisualizationPlanValidator {
             // This contract has no cross-dataset mapping. Only explicit, compatible targets may be bound.
             for (var target : targets) {
                 var chart = charts.get(target);
+                if (!application && creating && (chart == null || !q.datasetId().equals(chart.datasetId())))
+                    throw new InvalidAnswer("queries[" + queries.size() + "].targets 有不存在或不同源的图表。"
+                            + "只用同源 charts.key 或有数据绑定的分区 key，不按序号猜测。"
+                            + "同源全联动使用字符串 \"all\"，局部联动保留指定范围。保留其他配置。");
                 check(chart != null && q.datasetId().equals(chart.datasetId()));
             }
             if (application) check(!targets.isEmpty());
@@ -346,8 +434,19 @@ final class VisualizationPlanValidator {
         if (application) check(!pending);
         var ds = Objects.toString(c.datasetId(), "");
         check(datasets.containsKey(ds) || pending && ds.isEmpty());
+        var columns = items(c.dimensions(), 16);
+        // A template table describes a visual slot, not a GROUP BY. If the
+        // planner supplies raw columns including a value and no aggregate,
+        // use the editor's row-level table. Do not change a dimension-only
+        // grouping, invent a count or reinterpret a receipt or chart edit.
+        if (mode == ChartMode.GENERATED && modelResponse && "create".equals(opening.action())
+                && !pending && "table".equals(type) && metricItems(c).isEmpty()
+                && columns.stream().allMatch(d -> d.dateStyle() == null)
+                && columns.stream().anyMatch(d -> "q".equals(field(ds, d.fieldId()).groupType()))) {
+            type = "detail";
+        }
         var dimensions = new ArrayList<Dimension>();
-        for (var d : items(c.dimensions(), 16)) {
+        for (var d : columns) {
             Field f = field(ds, d.fieldId());
             check(!"-1".equals(f.id()) && !f.agg());
             if (nativeType && "q".equals(f.groupType()) && metricItems(c).stream()
@@ -370,6 +469,9 @@ final class VisualizationPlanValidator {
             }
             String dateStyle = optional(d.dateStyle(), 32);
             if (dateStyle != null) check(f.deType() == 1 && DATES.contains(dateStyle));
+            // Use the native axis default when checking the scope of a generated time series.
+            else if (modelResponse && newChart() && !nativeType && f.deType() == 1
+                    && ("line".equals(type) || "dual".equals(type))) dateStyle = "y_M_d";
             dimensions.add(new Dimension(f.id(), dateStyle, creationSort(d.sort(), nativeType)));
         }
         // Connecting points in order of their values produces a fictitious trend. A time series
@@ -405,16 +507,37 @@ final class VisualizationPlanValidator {
             // the field's declared scale if the planner omitted the unit.
             // Rich-text cells already render that annotation separately.
             // Run once, before normalization turns an explicit "" into null.
-            if (mode == ChartMode.GENERATED && !"brief".equals(type) && m.unit() == null)
-                unit = AuthoringDisplayUnit.declaredUnit(f.name(), agg);
-            if (!AuthoringDisplayUnit.compatible(f.name(), unit, agg)) {
-                if (modelResponse) throw new InvalidAnswer("指标的字段单位与展示单位不兼容。保留原始单位，不能改币种或物理量。");
+            String annotated = AuthoringDisplayUnit.annotated(f.name(), f.description());
+            String declared = AuthoringDisplayUnit.declaredUnit(annotated, agg);
+            if (mode == ChartMode.GENERATED && !"brief".equals(type) && m.unit() == null) unit = declared;
+            if (mode == ChartMode.GENERATED && modelResponse && CreationBrief.initial(opening)) {
+                // Never substitute a counter guessed by the model for the one
+                // declared by the source. Leave conversions and quoted units
+                // to ordinary validation, including all magnitude prefixes.
+                if (declared != null && unit != null && !declared.equals(unit)
+                        && COUNTERS.contains(declared) && COUNTERS.contains(unit)
+                        && !Objects.toString(opening.purpose(), "").contains(unit)
+                        && !"brief".equals(type) && !CreationBrief.placed(opening)) unit = declared;
+                // A stored fractional rate has a documented scale. A calculated
+                // division alone (e.g. revenue per customer) does not. Respect
+                // explicit raw display ("") and never scale record counts.
+                if (m.unit() == null && declared == null && Boolean.FALSE.equals(f.percentPoints())
+                        && ExtFieldConstant.EXT_NORMAL.equals(f.extField()) && !f.agg()
+                        && !Set.of("count", "count_distinct").contains(agg)) unit = "%";
+            }
+            if (!AuthoringDisplayUnit.compatible(annotated, unit, agg)) {
+                if (modelResponse) throw new InvalidAnswer("图表 " + key + " 的第 " + (metrics.size() + 1)
+                        + " 个指标与展示单位不兼容。保留原始单位，不能改币种或物理量。"
+                        + (declared == null ? "" : "该字段已标注单位为「" + declared + "」。")
+                        + ("%".equals(unit) ? "原始数值的聚合不会因加 % 而变成比率，改单位和标题也不能实现跨期减法或除法。"
+                        + "若有 totalTrendView 和 comparisonView，请保留这两张分期图，删除用原值冒充变化额、增幅或贡献的卡和排行，"
+                        + "同步清理 sections、primary 和 marks。具体变化由系统复算并展示。" : ""));
                 check(false);
             }
             // Report shorthand has no unit slot. Only inherit a positive
             // scale proof. An arbitrary division is not necessarily a rate.
-            if (modelResponse && "brief".equals(type) && unit == null && Boolean.TRUE.equals(f.percentPoints())
-                    && !"count".equals(agg) && !"count_distinct".equals(agg)) unit = "%";
+            if (modelResponse && "brief".equals(type) && unit == null && !"count".equals(agg) && !"count_distinct".equals(agg)
+                    && (Boolean.TRUE.equals(f.percentPoints()) || AuthoringDisplayUnit.alreadyIn(annotated, "%", agg))) unit = "%";
             Boolean scale = m.percentPoints();
             if (modelResponse && !"%".equals(unit) && Boolean.FALSE.equals(scale)) scale = null;
             if (scale != null) check("%".equals(unit) && (f.percentPoints() == null || scale.equals(f.percentPoints())));
@@ -425,11 +548,20 @@ final class VisualizationPlanValidator {
         unique(metrics, m -> List.of(m.fieldId(), m.aggregation()));
         if (!pending && !nativeType) {
             int d = dimensions.size(), m = metrics.size();
+            // A count without a suffix still has a different scale from a monetary
+            // value or a rate. Resolve this before calculating the creation receipt.
+            // Never change an existing chart, a single-chart edit or a signed plan.
+            if (modelResponse && mode == ChartMode.GENERATED && "create".equals(opening.action())
+                    && ("bar".equals(type) || "line".equals(type)) && d == 1 && m >= 2
+                    && metrics.stream().anyMatch(metric -> needsSeparateAxes(metrics.getFirst(), metric))) {
+                if (m == 2) type = "dual";
+                else if (CreationBrief.placed(opening)) type = "table";
+            }
             check(switch (type) {
                 case "brief" -> d == 0 && m > 0
                         && metrics.stream().map(Metric::fieldId).distinct().count() == m;
                 case "indicator" -> d == 0 && m == 1;
-                case "pie" -> d == 1 && m == 1;
+                case "pie", "funnel" -> d == 1 && m == 1;
                 case "dual" -> d >= 1 && d <= 2 && m == 2;
                 case "table" -> d >= 1 && m >= 1;
                 case "detail" -> d >= 1 && m == 0;
@@ -443,6 +575,17 @@ final class VisualizationPlanValidator {
             check(!"-1".equals(bound.id()) && !bound.agg());
             String op = choice(f.operator(), OPERATORS, "in");
             var values = strings(f.values(), 100, 512);
+            if ("latest".equals(op)) {
+                check("create".equals(opening.action()) && bound.deType() == 1 && !bound.parameterized()
+                        && filters.stream().noneMatch(existing -> "latest".equals(existing.operator()))
+                        && f.latestCompleteYear() == null && values.size() <= 1);
+                if (values.isEmpty()) values = List.of("day");
+                String date = values.getFirst();
+                if (!"day".equals(date)) {
+                    check(!modelResponse && date.length() == 10);
+                    date(date);
+                }
+            }
             check(!values.isEmpty());
             if ("period".equals(op)) check(bound.deType() == 1 && f.periodGranularity() != null);
             if (Set.of("eq", "not_eq").contains(op)) check(values.size() == 1);
@@ -475,6 +618,15 @@ final class VisualizationPlanValidator {
         }
         return new Chart(key, title, type, ds, List.copyOf(dimensions), List.copyOf(metrics), List.copyOf(filters),
                 basis, questions, c.slot(), c.limit());
+    }
+
+    static boolean needsSeparateAxes(Metric first, Metric second) {
+        if (Objects.equals(first.unit(), second.unit())) return false;
+        if (first.unit() != null && second.unit() != null) return true;
+        var counts = Set.of("count", "count_distinct");
+        var plain = first.unit() == null ? first : second;
+        var labeled = first.unit() == null ? second : first;
+        return counts.contains(plain.aggregation()) && !counts.contains(labeled.aggregation());
     }
 
     Component target() {

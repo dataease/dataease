@@ -1,4 +1,4 @@
-import { syncStoredScale } from './authoringChartOptions'
+import { bindMissingSeriesLabels, syncStoredScale } from './authoringChartOptions'
 import { isArtworkReference } from './artworkReference'
 import { configureChartBinding } from './nativeInsertions'
 import { headerInk } from '@/custom-component/de-decoration/page-header/headerInk'
@@ -511,6 +511,7 @@ export function applyNativeFields(
   const calc = new Set<string>()
   const rebound = new Set<string>()
   const displayEdits = new Map<string, Set<string>>()
+  const labelEdits = new Set<string>()
   // Model changes can arrive in any key order. Apply dataset/type before new axes, then options.
   const ordered = changes.flatMap(change =>
     change.op === 'set'
@@ -624,6 +625,7 @@ export function applyNativeFields(
         return invalid()
       const chart = id && snapshot.canvasViewInfo[id]
       const view = change.scope === 'canvasViewInfo' && chart
+      if (view && id && (path === '/customAttr/label/show' || path === '/type')) labelEdits.add(id)
       if (
         view &&
         id &&
@@ -911,6 +913,10 @@ export function applyNativeFields(
     const view = snapshot.canvasViewInfo[id]
     if (view) for (const root of roots) syncMetricFormat(view, root)
   }
+  for (const id of new Set([...labelEdits, ...displayEdits.keys(), ...rebound])) {
+    const view = snapshot.canvasViewInfo[id]
+    if (view) bindMissingSeriesLabels(view)
+  }
   for (const id of rebound) {
     const view = snapshot.canvasViewInfo[id]
     if (!validAuthoringAxisCombination(view)) return invalid()
@@ -1015,13 +1021,14 @@ export function nativeDifferences(
         continue
       }
       if (path === richTextSelection && id) {
-        const summary = (items: Item[]) =>
+        const summary = (items: Item[], applied: boolean) =>
           richTextStyles(
             items.find(item => String(item.id) === id)?.propValue?.textValue || '',
-            change.values[path]
+            change.values[path],
+            applied
           )
-        const old = summary(oldItems)
-        summary(newItems).forEach((next, i) => {
+        const old = summary(oldItems, false)
+        summary(newItems, true).forEach((next, i) => {
           if (!isEqual(old[i]?.value, next.value))
             result.push({ id, path: next.path, from: old[i]?.value, to: next.value })
         })

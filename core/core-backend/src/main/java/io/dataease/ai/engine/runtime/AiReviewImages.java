@@ -41,8 +41,16 @@ final class AiReviewImages {
     record Scope(Long actor, Long organization, Long proxy, String deployment, ModelSnapshot model,
                  String resource, String canvasType, String draftRevision, boolean original) { }
     private record Grant(Scope scope, String execution) { }
-    private record Pending(Scope scope, String execution, Image image) { }
+    private record Pending(Scope scope, String execution, Image image, boolean reference) { }
     private record Capability(boolean verified, long expires) { }
+
+    enum Availability {
+        VERIFIED, UNCONFIRMED, PROBING;
+
+        static Availability of(boolean verified) {
+            return verified ? VERIFIED : UNCONFIRMED;
+        }
+    }
 
     private final Cache<ModelSnapshot, Capability> capabilities = CacheBuilder.newBuilder()
             .maximumSize(256).expireAfterWrite(6, TimeUnit.HOURS).build();
@@ -68,9 +76,9 @@ final class AiReviewImages {
     ReviewAccess negotiate(Scope scope, String execution, Supplier<AiRuntimeManage.Streaming> create, Probe probe, ObjectMapper json) {
         long started = System.currentTimeMillis();
         var call = new java.util.concurrent.atomic.AtomicReference<AiRuntimeManage.Streaming>();
-        boolean enabled;
+        Availability status;
         try {
-            enabled = supports(scope.model(), () -> {
+            status = availability(scope.model(), () -> {
                 try (var stream = create.get()) {
                     call.set(stream);
                     try {
@@ -87,12 +95,13 @@ final class AiReviewImages {
             });
         } catch (AiErrors.Failure failure) {
             if (ACCESS_FAILURES.contains(failure.safeCode())) throw failure;
-            enabled = false;
+            status = Availability.UNCONFIRMED;
         }
+        var enabled = status == Availability.VERIFIED;
         var attempt = call.get();
         var usage = attempt == null ? null : attempt.recovery().usage();
         boolean sent = usage != null && usage.modelRequests() != 0;
-        return new ReviewAccess(enabled ? "VERIFIED" : "UNCONFIRMED", enabled ? grant(scope, execution) : null,
+        return new ReviewAccess(status.name(), enabled ? grant(scope, execution) : null,
                 null, sent ? attempt.executionId() : null,
                 sent ? usage.finish(Math.max(0L, System.currentTimeMillis() - started)) : null,
                 enabled && scope.original());
@@ -127,18 +136,19 @@ final class AiReviewImages {
         }
     }
 
-    /** Concurrent requests do not queue behind a probe. A transient failure is not a permanent downgrade. */
-    boolean supports(ModelSnapshot model, Supplier<Boolean> probe) {
+    /** Give concurrent readers a chance to recheck the result without blocking a servlet
+     * thread, running another model call or sharing the first reader's grant. */
+    Availability availability(ModelSnapshot model, Supplier<Boolean> probe) {
         var known = capabilities.getIfPresent(model);
-        if (known != null && System.nanoTime() < known.expires()) return known.verified();
-        if (!testing.add(model)) return false;
+        if (known != null && System.nanoTime() < known.expires()) return Availability.of(known.verified());
+        if (!testing.add(model)) return Availability.PROBING;
         try {
             known = capabilities.getIfPresent(model);
-            if (known != null && System.nanoTime() < known.expires()) return known.verified();
+            if (known != null && System.nanoTime() < known.expires()) return Availability.of(known.verified());
             boolean verified = probe.get();
             capabilities.put(model, new Capability(verified, System.nanoTime()
                     + (verified ? TimeUnit.HOURS.toNanos(6) : TimeUnit.MINUTES.toNanos(30))));
-            return verified;
+            return Availability.of(verified);
         } catch (RuntimeException unavailable) {
             String code = AiErrors.code(unavailable);
             if ("provider_rejected".equals(code)) {
@@ -166,7 +176,8 @@ final class AiReviewImages {
         if (!grants.asMap().remove(thumbnail.ticket(), new Grant(scope, execution))) throw AiErrors.error("scope_changed");
         int w = thumbnail.width(), h = thumbnail.height();
         byte[] pixels = thumbnail.pixels();
-        if (thumbnail.original() != scope.original()) throw AiErrors.error("scope_changed");
+        if (thumbnail.original() != scope.original() || thumbnail.reference() && (!scope.original() || thumbnail.detail() != null))
+            throw AiErrors.error("scope_changed");
         int maxEdge = scope.original() ? 1280 : 384;
         int maxPixels = scope.original() ? 960_000 : 65_536;
         var raster = raster(w, h, pixels, maxEdge, maxPixels);
@@ -177,7 +188,7 @@ final class AiReviewImages {
             raster = Image.stack(raster, crop, 6, Color.DARK_GRAY);
         }
         String id = UUID.randomUUID().toString();
-        images.put(id, new Pending(scope, execution, new Image(raster, scope.original() ? Image.ORIGINAL : "masked-preview")));
+        images.put(id, new Pending(scope, execution, new Image(raster, scope.original() ? Image.ORIGINAL : "masked-preview"), thumbnail.reference()));
         return new ReviewAccess("READY", null, id, null, null);
     }
 
@@ -205,9 +216,24 @@ final class AiReviewImages {
         return Image.comparison(before.image(), after.image());
     }
 
+    Image againstReference(Scope scope, String targetId, String beforeId, String currentId) {
+        if (!scope.original()) throw AiErrors.error("scope_changed");
+        var target = consume(scope, targetId, true);
+        var current = consume(scope, currentId);
+        if (!target.execution().equals(current.execution())) throw AiErrors.error("scope_changed");
+        if (beforeId == null) return Image.comparison(target.image(), current.image());
+        var before = consume(scope, beforeId);
+        if (!target.execution().equals(before.execution())) throw AiErrors.error("scope_changed");
+        return Image.comparison(target.image(), Image.comparison(before.image(), current.image()), true);
+    }
+
     private Pending consume(Scope scope, String id) {
+        return consume(scope, id, false);
+    }
+
+    private Pending consume(Scope scope, String id, boolean reference) {
         var pending = images.getIfPresent(id);
-        if (pending == null || !scope.equals(pending.scope()) || !images.asMap().remove(id, pending))
+        if (pending == null || reference != pending.reference() || !scope.equals(pending.scope()) || !images.asMap().remove(id, pending))
             throw AiErrors.error("scope_changed");
         return pending;
     }
@@ -285,20 +311,25 @@ final class AiReviewImages {
         // Keep a single image part for gateways which only accept one image per turn.
         // Both images have bounded dimensions and come from the same authorized execution.
         private static Image comparison(Image before, Image after) {
-            if (!before.kind.equals(after.kind)) throw AiErrors.error("scope_changed");
+            return comparison(before, after, false);
+        }
+
+        private static Image comparison(Image before, Image after, boolean reference) {
+            if (reference ? !before.original() || !after.original() : !before.kind.equals(after.kind))
+                throw AiErrors.error("scope_changed");
             try {
                 // ImageIO.read(ImageInputStream) closes the stream after decoding. Supplying the
                 // memory-backed stream explicitly keeps screenshots out of the JVM's disk cache.
                 var a = ImageIO.read(new MemoryCacheImageInputStream(new ByteArrayInputStream(before.png)));
                 var b = ImageIO.read(new MemoryCacheImageInputStream(new ByteArrayInputStream(after.png)));
                 if (a == null || b == null) throw AiErrors.error("invalid");
-                return new Image(stack(a, b, 16, Color.GRAY), before.kind + "-pair");
+                return new Image(stack(a, b, 16, Color.GRAY), before.kind + (reference ? "-triple" : "-pair"));
             } catch (IOException unreadable) {
                 throw AiErrors.error("invalid");
             }
         }
 
-        boolean original() { return ORIGINAL.equals(kind) || (ORIGINAL + "-pair").equals(kind); }
+        boolean original() { return ORIGINAL.equals(kind) || (ORIGINAL + "-pair").equals(kind) || (ORIGINAL + "-triple").equals(kind); }
 
         byte[] attach(ObjectMapper json, byte[] request) throws IOException {
             var body = json.readTree(request);

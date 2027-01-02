@@ -10,6 +10,8 @@ import io.dataease.api.ai.conversation.AiVisualizationDtos.DatasetPage;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Field;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.FilterField;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Open;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.TemplateRequest;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.TemplateScene;
 import io.dataease.api.permissions.auth.api.InteractiveAuthApi;
 import io.dataease.api.permissions.auth.dto.BusiPerCheckDTO;
 import io.dataease.api.permissions.dataset.api.ColumnPermissionsApi;
@@ -61,6 +63,37 @@ public class VisualizationCatalog {
     private ObjectProvider<io.dataease.api.material.MaterialApi> materialSelector;
     @Resource
     private IllustrationArchive artwork;
+    @Resource
+    private ReferenceTemplates references;
+
+    @Resource
+    private ReferenceArtwork ornaments;
+
+    public List<String> ornaments(AiVisualizationDtos.OrnamentRequest request) {
+        return inEditor(request.canvasType(), request.resourceId(), () -> ornaments.render(request.ornaments()));
+    }
+
+    @Resource
+    private NativeTemplateReader templateReader;
+
+    public io.dataease.api.ai.conversation.AiVisualizationTemplate template(TemplateRequest request) {
+        return inEditor(request.canvasType(), request.resourceId(), () -> templateReader.read(request));
+    }
+
+    public TemplateScene reference(TemplateRequest request) {
+        return inEditor(request.canvasType(), request.resourceId(), () -> references.load(request));
+    }
+
+    private <T> T inEditor(String canvasType, String resourceId, java.util.function.Supplier<T> work) {
+        var actor = access.capture();
+        access.verify(actor, false);
+        if (io.dataease.permission.util.V3UserUtil.getLink() != null) throw AiErrors.error("forbidden");
+        var target = destination(canvasType, resourceId, false);
+        var scene = work.get();
+        access.verify(actor, false);
+        if (!target.equals(destination(canvasType, resourceId, false))) throw AiErrors.error("scope_changed");
+        return scene;
+    }
 
     String namedMaterial(String resourceId, String type, String name) {
         return NativeMaterialSelection.find(materialSelector.getIfAvailable(), resourceId, type, name);
@@ -107,10 +140,6 @@ public class VisualizationCatalog {
                                      AiVisualizationDtos.PageDesign previous) {
         return CreationDesignAgent.forPage(materialSelector == null ? null : materialSelector.getIfAvailable(),
                 resourceId, open.canvasType(), !CreationPlanRevision.inEditor(open), request, named, previous);
-    }
-
-    Map<String, Object> templateReference(String type, String name) {
-        return CreationTemplateReference.lookup(metadata, type, name);
     }
 
     @Resource

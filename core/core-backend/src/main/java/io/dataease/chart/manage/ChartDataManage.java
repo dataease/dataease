@@ -178,8 +178,11 @@ public class ChartDataManage {
         var xAxis = axes.getAxisMap().get(ChartAxis.xAxis);
         var yAxis = axes.getAxisMap().get(ChartAxis.yAxis);
 
-        // Resolve the annual period before request filters acquire SQL variables and other handler state.
-        var annual = ObjectUtils.isEmpty(xAxis) && ObjectUtils.isEmpty(yAxis) ? null
+        // Resolve time-bound metrics before request filters acquire SQL variables and other handler state.
+        boolean noAxes = ObjectUtils.isEmpty(xAxis) && ObjectUtils.isEmpty(yAxis);
+        var snapshot = noAxes ? null : DailySnapshot.resolve(view, dataset.allFields(), dataset.permittedFieldIds(),
+                dataset.desensitizationList().keySet(), chartViewQueryManage, this::calcData);
+        var annual = noAxes || snapshot != null ? null
                 : AnnualSnapshotResolver.resolve(view, dataset.allFields(), dataset.permittedFieldIds(),
                 dataset.desensitizationList().keySet(), chartViewQueryManage, this::calcData);
         List<SqlVariableDetails> sqlVariables = datasetGroupManage.getSqlParams(Collections.singletonList(view.getTableId()));
@@ -195,8 +198,10 @@ public class ChartDataManage {
         }
         // A metric linkage replaces ordinary chart filters. The selected report year
         // must still apply within that linked population or cards can mix periods.
-        if (annual != null && !linkageTrees.isEmpty()) linkageTrees.add(annual.filter());
-        FilterTreeObj customFilter = resolveCustomFilter(annual == null ? view.getCustomFilter() : annual.filter(), linkageTrees);
+        var scope = annual == null ? view.getCustomFilter() : annual.filter();
+        if (snapshot != null) scope = snapshot.conditions();
+        if ((annual != null || snapshot != null) && !linkageTrees.isEmpty()) linkageTrees.add(scope);
+        FilterTreeObj customFilter = resolveCustomFilter(scope, linkageTrees);
         chartFilterTreeService.searchFieldAndSet(customFilter);
         customFilter = chartFilterTreeService.charReplace(customFilter);
 
@@ -213,9 +218,10 @@ public class ChartDataManage {
         }
         ChartCalcDataResult result = handler.calcChartResult(view, axes, filterResult, source.sqlMap(), sqlMeta, source.provider());
         var chart = handler.buildChart(view, result, axes, filterResult);
-        if (annual != null && chart != null && chart.getData() != null) {
+        if ((annual != null || snapshot != null) && chart != null && chart.getData() != null) {
             var data = new HashMap<>(chart.getData());
-            data.put("resolvedReportYear", annual.year());
+            if (annual != null) data.put("resolvedReportYear", annual.year());
+            if (snapshot != null) data.put("resolvedSnapshotDate", snapshot.date());
             chart.setData(data);
         }
         return chart;

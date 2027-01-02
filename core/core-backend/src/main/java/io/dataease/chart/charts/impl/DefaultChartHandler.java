@@ -5,6 +5,7 @@ import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.chart.charts.ChartHandlerManager;
 import io.dataease.chart.constant.ChartConstants;
 import io.dataease.chart.manage.ChartDataManage;
+import io.dataease.chart.util.AuthoringCategoryOrder;
 import io.dataease.chart.utils.ChartDataBuild;import io.dataease.constant.SQLConstants;
 import io.dataease.dataset.manage.DatasetTableFieldManage;
 import io.dataease.engine.func.FunctionConstant;
@@ -149,6 +150,7 @@ public class DefaultChartHandler extends AbstractChartPlugin {
         List<String[]> data = (List<String[]>) provider.fetchResultField(datasourceRequest).get("data");
         //自定义排序
         data = ChartDataUtil.resultCustomSort(xAxis, yAxis, view.getSortPriority(), data);
+        data = AuthoringCategoryOrder.arrange(view, xAxis, yAxis, data);
         //快速计算
         var extStack = formatResult.getAxisMap().get(ChartAxis.extStack);
         var xAxisExt = formatResult.getAxisMap().get(ChartAxis.xAxisExt);

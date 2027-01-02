@@ -1202,6 +1202,7 @@ const loadingFlag = computed(() => {
 })
 
 const chartAreaShow = computed(() => {
+  if (element.value?.awaitingTemplateData && !view.value.tableId) return false
   if (view.value.tableId) {
     if (element.value['state'] === undefined || element.value['state'] === 'ready') {
       return true
@@ -1635,8 +1636,14 @@ const clearG2Tooltip = () => {
         :suffixId="suffixId"
       />
     </div>
+    <div
+      v-if="element?.awaitingTemplateData && !view.tableId && !allEmptyCheck"
+      class="canvas-content template-binding-hint"
+    >
+      {{ view.title }}
+    </div>
     <chart-empty-info
-      v-if="(!chartAreaShow || showEmpty) && !allEmptyCheck"
+      v-else-if="(!chartAreaShow || showEmpty) && !allEmptyCheck"
       :themes="canvasStyleData.dashboard.themeColor"
       :view-icon="view.type"
       @touchstart="clearG2Tooltip"
@@ -1657,6 +1664,18 @@ const clearG2Tooltip = () => {
 </template>
 
 <style lang="less" scoped>
+.template-binding-hint {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  font-size: 12px;
+  text-align: center;
+  color: #8493aa;
+}
+
 .chart-area {
   width: 100%;
   height: 100%;

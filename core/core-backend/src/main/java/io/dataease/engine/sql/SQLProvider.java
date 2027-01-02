@@ -23,6 +23,14 @@ import java.util.List;
  */
 public class SQLProvider {
 
+    // ST4 4.0.8 并发编译时可能生成重名的匿名子模板，导致投影、筛选或排序片段错位。
+    // 在类初始化期间完成一次编译。每层查询使用独立的 ST 实例，不共享任何参数。
+    private static final STGroup PREVIEW_TEMPLATES = new STGroupString(SqlTemplate.PREVIEW_SQL);
+
+    static {
+        PREVIEW_TEMPLATES.load();
+    }
+
     /**
      * @param sqlMeta sql作为table，首尾用'(',')'
      * @param isGroup 是否聚合
@@ -41,8 +49,7 @@ public class SQLProvider {
         SQLObj tableObj = sqlMeta.getTable();
         List<SQLObj> xOrders = sqlMeta.getXOrders();
 
-        STGroup stg = new STGroupString(SqlTemplate.PREVIEW_SQL);
-        ST st_sql = stg.getInstanceOf("previewSql");
+        ST st_sql = PREVIEW_TEMPLATES.getInstanceOf("previewSql");
         st_sql.add("isGroup", isGroup);
         st_sql.add("distinct", distinct);
         if (ObjectUtils.isNotEmpty(xFields)) st_sql.add("groups", xFields);
@@ -76,8 +83,7 @@ public class SQLProvider {
     }
 
     public static String createQuerySQL(SQLMeta sqlMeta, boolean isGroup, boolean needOrder, ChartViewDTO view) {
-        STGroup stg = new STGroupString(SqlTemplate.PREVIEW_SQL);
-        ST st_sql = stg.getInstanceOf("previewSql");
+        ST st_sql = PREVIEW_TEMPLATES.getInstanceOf("previewSql");
 
         st_sql.add("isGroup", isGroup);
 
@@ -103,7 +109,7 @@ public class SQLProvider {
         if (ObjectUtils.isNotEmpty(wheres)) st_sql.add("filters", wheres);
         String sql = st_sql.render();
 
-        ST st = stg.getInstanceOf("previewSql");
+        ST st = PREVIEW_TEMPLATES.getInstanceOf("previewSql");
         st_sql.add("isGroup", isGroup);
 
         SQLObj tableSQL = SQLObj.builder()
@@ -155,8 +161,7 @@ public class SQLProvider {
     }
 
     public static String createQuerySQLNoSort(SQLMeta sqlMeta, boolean isGroup, ChartViewDTO view) {
-        STGroup stg = new STGroupString(SqlTemplate.PREVIEW_SQL);
-        ST st_sql = stg.getInstanceOf("previewSql");
+        ST st_sql = PREVIEW_TEMPLATES.getInstanceOf("previewSql");
 
         st_sql.add("isGroup", isGroup);
 
@@ -180,7 +185,7 @@ public class SQLProvider {
         if (ObjectUtils.isNotEmpty(wheres)) st_sql.add("filters", wheres);
         String sql = st_sql.render();
 
-        ST st = stg.getInstanceOf("previewSql");
+        ST st = PREVIEW_TEMPLATES.getInstanceOf("previewSql");
         st_sql.add("isGroup", isGroup);
 
         SQLObj tableSQL = SQLObj.builder()

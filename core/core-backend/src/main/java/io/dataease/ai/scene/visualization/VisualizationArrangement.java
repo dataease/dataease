@@ -14,6 +14,7 @@ final class VisualizationArrangement {
     private static final List<String> PIXELS = List.of("left", "top", "width", "height");
     private static final Set<String> RULES = Set.of("top", "left", "right", "bottom", "fullWidth", "fullHeight", "preserve");
     private record Constraint(String rule, String id) { }
+    private final ScreenPanelLayout panels = new ScreenPanelLayout();
     private final Open open;
     private final boolean dashboard;
     private final List<String> keys;
@@ -107,9 +108,11 @@ final class VisualizationArrangement {
                 queryWidths.put(alias, width.doubleValue());
                 queryBreaks.put(alias, ScreenQueryBand.read(item.view().get("queryBreaks")));
             }
+            if (!dashboard && item.view() != null) panels.register(slot, item.view().get("reportRole"));
             slots.put(alias, slot);
             byId.put(id, slot);
         }
+        panels.connect(slots.values());
         check(byId.keySet().containsAll(moveOnly));
     }
 
@@ -155,6 +158,10 @@ final class VisualizationArrangement {
         data.put("physicalEdges", dashboard ? Map.of("top", 1, "left", 1, "right", open.dashboardGrid().columns())
                 : Map.of("top", 0, "left", 0, "right", open.nativeEdit().width(), "bottom", open.nativeEdit().height()));
         data.put("pendingLayout", previous != null);
+        if (previous == null) {
+            var footer = noteFooter(effective);
+            if (footer != null) data.put("noteFooter", changedPositions(footer));
+        }
         if (canFillRows(previous)) data.put("fillAnalysisRowsAllowed", true);
         if (batchLayoutAllowed()) {
             if (!dashboard) data.put("autoRowWidthsAllowed", true);
@@ -175,6 +182,7 @@ final class VisualizationArrangement {
             if (slot.kind() != null) row.put("kind", slot.kind());
             if (slot.type() != null) row.put("type", slot.type());
             row.put("movable", slot.movable());
+            panels.describe(slot, row);
             if (queryWidths.containsKey(slot.alias())) row.put("queryRowWidth", queryWidths.get(slot.alias()));
             if (queryHeights.containsKey(slot.alias())) row.put("queryMinHeight", queryHeights.get(slot.alias()));
             if (!dashboard && slot.decorative()) row.put("decoration", true);
@@ -216,7 +224,11 @@ final class VisualizationArrangement {
             if (!slot.movable() || !"UserView".equals(slot.kind()) || slot.type() == null
                     || Set.of("indicator", "gauge", "liquid", "rich-text", "picture-group").contains(slot.type())) continue;
             var bounds = layout.get(slot.alias());
-            if (bounds.width() < surface.chartWidth() || bounds.height() < surface.chartHeight()) return true;
+            // Existing inset plots can be slightly shorter than a full card.
+            // Do not reject a better insertion just because it keeps them intact.
+            double width = slot.addedInBatch() ? surface.chartWidth() : Math.min(surface.chartWidth(), slot.original().width());
+            double height = slot.addedInBatch() ? surface.chartHeight() : Math.min(surface.chartHeight(), slot.original().height());
+            if (bounds.width() < width || bounds.height() < height) return true;
         }
         return false;
     }
@@ -231,6 +243,71 @@ final class VisualizationArrangement {
     private Map<String, Rect> batchCandidate(Map<String, Rect> original) {
         if (!batchLayoutAllowed()) return null;
         return checkedBatchGeometry(original);
+    }
+
+    // Give a single new footer its own row. Keep the original columns,
+    // gutters, controls and header. Only rows with spare plot height may shrink.
+    private Map<String, Rect> noteFooter(Map<String, Rect> original) {
+        if (dashboard || open.route() == null || open.route().moveOnly() != null) return null;
+        var added = slots.values().stream().filter(Slot::addedInBatch).toList();
+        if (added.size() != 1 || !added.getFirst().movable() || !"rich-text".equals(added.getFirst().type())) return null;
+        var surface = screen();
+        var body = slots.values().stream().filter(s -> !s.addedInBatch() && (!s.decorative() || s.pageHeader()))
+                .sorted(Comparator.comparingDouble(s -> s.original().y())).toList();
+        if (body.isEmpty()) return null;
+        var edges = new TreeSet<Double>();
+        double left = surface.width(), right = 0, lockedBottom = 0;
+        for (var slot : body) {
+            Rect box = original.get(slot.alias());
+            edges.add(box.y());
+            edges.add(box.y() + box.height());
+            if (!slot.movable()) lockedBottom = Math.max(lockedBottom, box.y() + box.height());
+            left = Math.min(left, box.x());
+            right = Math.max(right, box.x() + box.width());
+        }
+        if (right - left < surface.width() * .65) return null;
+        int height = Math.max(44, surface.gap() * 3);
+        double remaining = Math.ceil(edges.last() + surface.gap() + height + surface.margin() - surface.height());
+        var placed = new LinkedHashMap<>(original);
+        // Sweep shared edges from the bottom. A large plot can span two
+        // neighbours. Every plot crossing a cut gives up the same height,
+        // preserving shared edges and keeping the query band and KPIs intact.
+        while (remaining > 0 && edges.size() > 1) {
+            double end = edges.pollLast();
+            double start = edges.last();
+            if (start < lockedBottom) break;
+            double cut = Math.min(remaining, end - start - surface.gap());
+            boolean occupied = false;
+            for (var slot : body) {
+                var r = placed.get(slot.alias());
+                if (r.y() >= end || r.y() + r.height() <= start) continue;
+                occupied = true;
+                if (!"UserView".equals(slot.kind()) || slot.type() == null
+                        || Set.of("indicator", "gauge", "liquid", "rich-text", "picture-group").contains(slot.type())) {
+                    cut = 0;
+                    break;
+                }
+                cut = Math.min(cut, r.height() - surface.chartHeight());
+            }
+            if (!occupied || cut < 1) continue;
+            cut = Math.floor(cut);
+            for (var slot : body) {
+                var r = placed.get(slot.alias());
+                if (r.y() >= end)
+                    placed.put(slot.alias(), new Rect(r.x(), r.y() - cut, r.width(), r.height()));
+                else if (r.y() + r.height() > start)
+                    placed.put(slot.alias(), new Rect(r.x(), r.y(), r.width(), r.height() - cut));
+            }
+            remaining -= cut;
+        }
+        if (remaining > 0) return null;
+        placed.put(added.getFirst().alias(), new Rect(left, surface.height() - surface.margin() - height, right - left, height));
+        try {
+            validate(placed);
+            return placed;
+        } catch (InvalidAnswer invalid) {
+            return null;
+        }
     }
 
     private boolean canFillRows(Plan previous) {
@@ -296,7 +373,8 @@ final class VisualizationArrangement {
     }
 
     private Map<String, Rect> checkedBatchGeometry(Map<String, Rect> original) {
-        var candidate = layoutEngine().batchCandidate(original, queryWidths, queryBreaks);
+        var candidate = dashboard ? null : panels.reserve(slots.values(), original, screen(), queryWidths, queryHeights, queryBreaks);
+        if (candidate == null) candidate = layoutEngine().batchCandidate(original, queryWidths, queryBreaks);
         if (candidate == null) return null;
         try {
             validate(candidate);
@@ -329,6 +407,13 @@ final class VisualizationArrangement {
             require(summary.isTextual() && !summary.asText().isBlank() && summary.asText().length() <= 1000,
                     "Summarize the verified preset candidate in the author's language.");
             return plan(name, candidate.positions(), List.of(summary.asText().strip()));
+        }
+        if ("noteFooter".equals(node.path("status").asText())) {
+            var footer = previous == null ? noteFooter(baseline(null)) : null;
+            require(footer != null && only(node, Set.of("status", "summary"))
+                            && VisualizationRepair.validSummary(node.path("summary")),
+                    "只有上下文提供 noteFooter 且作者要在底部新增单行说明时，才可以只返回 noteFooter 和摘要。");
+            return plan(name, footer, List.of());
         }
         if ("batchCandidate".equals(node.path("status").asText())) {
             var summary = node.path("summary");
@@ -420,10 +505,14 @@ final class VisualizationArrangement {
                 && originalProposal.equals(effective) && originalProposal.equals(checkedBatchGeometry(originalProposal));
         require(!unchanged || !constraints.isEmpty() || !placements.isEmpty() || automaticTask || confirmsCurrent
                         || slots.values().stream().noneMatch(Slot::movable),
-                "An unchanged layout needs checkable constraints. Encode requested physical edges or fullWidth/fullHeight; use preserve only for an explicit request to retain the current geometry.");
-        require(unchanged || adjusted || !changedIds.isEmpty() || !constraints.isEmpty() || layers.explicit()
+                "已满足相对布局时，unchanged 的 placements 必须原样列出已对齐目标的现有矩形，不能空数组。物理边缘或通栏要求必须使用对应 constraints。");
+        // An exact echo of the entire verified layer is also a valid
+        // unchanged receipt. A partial or empty proposal still needs proof.
+        boolean exactEcho = previous == null && !hasPendingContent() && !seen.isEmpty()
+                && seen.size() == slots.size() && effective.equals(originalProposal);
+        require(unchanged || exactEcho || adjusted || !changedIds.isEmpty() || !constraints.isEmpty() || layers.explicit()
                         || confirmsCurrent || !seen.isEmpty() && effective.equals(batchCandidate(originalProposal)),
-                "Propose must change geometry or express a checkable constraint.");
+                "propose 要给出变化项或真实边缘约束。现状已经满足时用 unchanged，在 placements 中原样给出已对齐组件的当前矩形。");
         try {
             validate(effective, previous == null ? null : originalProposal, layers);
         } catch (InvalidAnswer invalidGeometry) {
@@ -574,6 +663,9 @@ final class VisualizationArrangement {
             }
             return;
         }
+        if (!layers.explicit() && !panels.intact(rects, slots.values(), !hasPendingContent()))
+            throw new InvalidAnswer("重排时保留已有图文分区。insideFrame 指定原分区，内部图表或插图跟随外框移动，"
+                    + "不得脱离外框或侵入顶部标题区。有 batchCandidate 时可直接采用。");
         var checked = new ArrayList<Slot>();
         var collisions = new ArrayList<String>();
         for (var slot : slots.values()) {
@@ -598,6 +690,7 @@ final class VisualizationArrangement {
             for (var other : checked) {
                 if (slot.decorative() || other.decorative()
                         || layers.allows(slot.alias(), other.alias())) continue;
+                if (!layers.explicit() && panels.paired(slot, other)) continue;
                 var before = pending == null ? (slot.addedInBatch() ? null : slot.original()) : pending.get(slot.alias());
                 var otherBefore = pending == null ? (other.addedInBatch() ? null : other.original()) : pending.get(other.alias());
                 if (collisions.size() < 8 && !NativeScreenLayers.safe(before, otherBefore, r, rects.get(other.alias())))

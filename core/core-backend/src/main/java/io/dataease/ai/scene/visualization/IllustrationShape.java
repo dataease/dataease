@@ -21,7 +21,7 @@ record IllustrationShape(String color, String path, int opacity, double stroke, 
         return new IllustrationShape(color, path, opacity, stroke, region);
     }
 
-    private static final List<String> REGIONS = List.of("ground", "sky", "subject", "foreground");
+    static final List<String> REGIONS = List.of("ground", "sky", "subject", "foreground");
 
     // Named layers avoid repeating the region on dozens of individual paths.
     // Flatten before parsing so every layer is fitted to the same artboard.
@@ -78,7 +78,7 @@ record IllustrationShape(String color, String path, int opacity, double stroke, 
     }
 
     private static final String NUMBER = "-?[0-9]{1,3}(?:\\.[0-9]{1,2})?";
-    private static final Pattern TOKEN = Pattern.compile("[MLHVQCSTAZz]|" + NUMBER);
+    private static final Pattern TOKEN = Pattern.compile("[MLlHhVvQCSTAZz]|" + NUMBER);
     private static final Pattern POINT = Pattern.compile("M\\s*(" + NUMBER + ")[,\\s]+(" + NUMBER + ")");
 
     static List<IllustrationShape> read(JsonNode items) {
@@ -221,6 +221,7 @@ record IllustrationShape(String color, String path, int opacity, double stroke, 
         var out = new StringBuilder();
         int index = 0, count = 0, arity = 0, tokens = 0;
         char command = 0;
+        boolean relative = false;
         boolean draws = false;
         double x = 0, y = 0, originX = 0, originY = 0;
         double[] arc = null;
@@ -232,6 +233,7 @@ record IllustrationShape(String color, String path, int opacity, double stroke, 
             if (Character.isLetter(token.charAt(0))) {
                 if (arity != 0 && (count == 0 || count % arity != 0)) return null;
                 command = Character.toUpperCase(token.charAt(0));
+                relative = Character.isLowerCase(token.charAt(0));
                 if (command == 'Z') {
                     x = originX;
                     y = originY;
@@ -262,6 +264,10 @@ record IllustrationShape(String color, String path, int opacity, double stroke, 
                     continue;
                 }
                 boolean vertical = command == 'V' || (command != 'H' && count % 2 == 1);
+                // Compact sketches often use h/v/l for windows and stars.
+                // Resolve each segment in source coordinates before applying
+                // the same bounds, sky check and scaling as absolute paths.
+                if (relative) value = rounded(value + (vertical ? y : x));
                 int limit = vertical ? 100 : 200;
                 if (value < (board == null ? 0 : -limit / 2) || value > (board == null ? limit : limit * 2))
                     return null;

@@ -5,6 +5,16 @@ import AiChatComposer from './AiChatComposer.vue'
 import { authoringDatasets } from './authoringDatasets'
 import AiContextChip from './AiContextChip.vue'
 import AiPageStage from './AiPageStage.vue'
+import { registerMaterialPreviews } from '@/utils/resourceImages'
+import { composeReadouts } from './autonomousDesign'
+import { prepareSections } from './referenceComposition'
+import {
+  pinTemplate,
+  sameReference,
+  resolveReference,
+  type PageReference,
+  type ReferenceSelection
+} from './referenceSelection'
 import AiGenerationTrace from './AiGenerationTrace.vue'
 import AiCreationAnalysis from './AiCreationAnalysis.vue'
 import AiPageReceipt from './AiPageReceipt.vue'
@@ -37,12 +47,8 @@ import {
 } from './authoringProgress'
 import { canStyleReadings, mergeTaskChange, startTasks, type TaskRun } from './authoringTasks'
 import { reviewGeneratedPage } from './reviewGeneratedPage'
-import {
-  applyChartReadings,
-  readableAfter,
-  sameAnalysisBindings,
-  type ChartReading
-} from './creationReading'
+import { fitTemplateReadings } from './templateAppearance'
+import { applyChartReadings, sameAnalysisBindings, type ChartReading } from './creationReading'
 import type { CapturePreview } from './nativePreviewScene'
 import { usePageGeneration } from './usePageGeneration'
 import { DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK } from '@/views/chart/components/editor/util/dataVisualization'
@@ -58,6 +64,7 @@ import { normalizeCanvasStyle } from '@/utils/normalizeCanvasStyle'
 import { preserveReboundConfiguration } from './nativeRebinding'
 import { createReboundCopy } from './reboundCopy'
 import { rememberGridBeforeUndo, rememberVerifiedGrid } from '@/utils/dashboardGridPosition'
+import { authoringReadout } from './authoringReadout'
 import { dvMainStoreWithOut } from '@/store/modules/data-visualization/dvMain'
 import { snapshotStoreWithOut } from '@/store/modules/data-visualization/snapshot'
 import type { VisualizationDialogueTurn } from '@/api/aiVisualization'
@@ -224,7 +231,9 @@ const conversation = useVisualizationConversation(
     if (turn)
       recordProgress(
         turn.progress,
-        operation === 'layout' && turn.tasks?.active
+        operation === 'guide'
+          ? 'matchTemplate'
+          : operation === 'layout' && turn.tasks?.active
           ? turn.tasks.active
           : operation === 'check' && turn.ctx.action === 'create' && !turn.route?.review
           ? turn.progress.reviewStage ?? 'visualReview'
@@ -235,7 +244,7 @@ const conversation = useVisualizationConversation(
   },
   context => {
     // A full-page design iteration has its own render and comparison budget.
-    if (context.checkLayout?.render?.designer) return
+    if (context.checkLayout?.render?.designer || context.action === 'guide') return
     const tasks = requesting.value?.tasks
     if (!tasks) return
     if (tasks.remaining <= 0) throw Error(t('editor.task_limit'))
@@ -401,6 +410,7 @@ interface Submission {
   art: ReturnType<typeof artStyle.request>
 }
 interface Turn {
+  readout?: Awaited<ReturnType<typeof authoringReadout>>
   submitted?: Submission
   art?: ArtCard
   otherArt?: ArtCard
@@ -413,6 +423,9 @@ interface Turn {
   starter?: PageStarter
   displayPrompt?: string
   creative?: CreativeContext
+  reference?: PageReference
+  referenceChoice?: ReferenceSelection
+  templateTask?: AbortController
   sourceNames?: string[]
   selectedTitle?: string
   directPage?: boolean
@@ -572,8 +585,23 @@ const guidanceActive = computed(
     !busy.value &&
     !applying.value
 )
+// A failed or not-yet-applied page is still an empty canvas. Keep the
+// full reference picker available without restarting home recommendations.
+const referenceActive = computed(
+  () =>
+    guidanceActive.value ||
+    (props.visible &&
+      emptyRoot.value &&
+      !explicitAction.value &&
+      !busy.value &&
+      !applying.value &&
+      (latest.value?.ctx.action === 'create' ||
+        latest.value?.route?.action === 'create' ||
+        (latest.value?.ctx.action === 'route' && !!latest.value.error)))
+)
 const guidance = usePageGuidance({
   active: guidanceActive,
+  referenceActive,
   revision: computed(() => String(store.dvInfo.contentId ?? '') + '-' + revision.value),
   canvas: computed(() => props.canvasType),
   resource: computed(() => props.resourceId),
@@ -713,6 +741,10 @@ function recentDialogue(): DeliveredTurn[] {
   if (retryable?.queryFailed && matchesEditor(retryable)) keep.add(retryable)
   for (const turn of turns.value) {
     if (!keep.has(turn) || turn.applied || turn !== latest.value) releaseTaskSteps(turn)
+    if (!keep.has(turn) && turn !== latest.value) {
+      turn.referenceChoice = undefined
+      turn.reference = undefined
+    }
     if (turn.proof && !keep.has(turn)) {
       void conversation.release(turn.proof.sessionId)
       if (turn.originalChart && turn.originalChart.proof.sessionId !== turn.proof.sessionId)
@@ -1206,6 +1238,7 @@ function stop() {
   run++
   generation.cancel()
   const turn = requesting.value
+  turn?.templateTask?.abort()
   requesting.value = undefined
   adjustingChart.value = undefined
   conversation.stop()
@@ -1246,7 +1279,7 @@ watch([() => props.visible, revision, canvasId], () => {
 })
 
 async function previewGeneratedPage(turn: Turn, current: () => boolean) {
-  let base = turn.change
+  const base = turn.change
   const grid =
     turn.gridCell && turn.previewGrid
       ? { columns: turn.previewGrid.columns, cell: turn.gridCell }
@@ -1269,7 +1302,7 @@ async function previewGeneratedPage(turn: Turn, current: () => boolean) {
     const measured = await generation.render(page, turn.progress, stage)
     const boxes = measured?.boxes
     capture = measured?.capture
-    if (stage === 'query') readings = measured?.readings
+    readings = measured?.readings
     if (!current()) return
     if (!activePage() || turn.change !== page) throw Error(t('outdated'))
     if (!boxes && stage !== 'recheck') {
@@ -1279,30 +1312,42 @@ async function previewGeneratedPage(turn: Turn, current: () => boolean) {
     if (boxes) turn.batchRendered = page
     return boxes
   }
-  let boxes = await render(base, 'query')
+  const boxes = await render(base, 'query')
   if (!boxes || !current()) return
-  if (!turn.ctx.plan && canStyleReadings(turn.route)) {
-    const pinned = turn.plan?.charts.some(chart => chart.slot?.fixedRow || chart.slot?.anchor)
-    const styled = applyChartReadings(
-      base,
-      turn.analysis?.sources.length ? readings : [],
-      boxes,
-      pinned ? undefined : grid
+  const pinned =
+    turn.reference?.placed ||
+    turn.plan?.charts.some(chart => chart.slot?.fixedRow || chart.slot?.anchor)
+  const referenceCharts =
+    !!turn.reference?.placed &&
+    turn.reference.design.features.includes('charts') &&
+    !turn.plan?.fontSize
+  function styleReadings(page: Change, measured: AuthoringRenderBox[]) {
+    if (turn.reference?.native)
+      return fitTemplateReadings(page, turn.reference.native, readings || [])
+    if (turn.ctx.plan || !canStyleReadings(turn.route)) return
+    // The native frame measures tables and labels at the current size.
+    // An interrupted dataset exploration still permits sizing a complete table.
+    const hints = turn.analysis?.sources.length
+      ? readings
+      : referenceCharts
+      ? readings?.filter(hint => hint.table).map(({ id, table }) => ({ id, table }))
+      : readings?.filter(hint => hint.rankCount).map(({ id, rankCount }) => ({ id, rankCount }))
+    return applyChartReadings(
+      page,
+      hints,
+      measured,
+      pinned ? undefined : grid,
+      referenceCharts,
+      !turn.plan?.fontSize
     )
-    if (styled) {
-      const checked = await render(styled, 'recheck')
-      if (!current()) return
-      if (checked && readableAfter(boxes, checked, styled.canvasViewInfo)) {
-        base = styled
-        boxes = checked
-      } else {
-        boxes = await render(base, 'restore')
-        if (!boxes || !current()) return
-      }
-    }
   }
   advance(turn.progress, 'measure')
   turn.visualRepairs = await reviewGeneratedPage({
+    styleReadings,
+    allowReadingFit: canStyleReadings(turn.route),
+    get readings() {
+      return readings
+    },
     base,
     boxes,
     proof: turn.proof,
@@ -1314,6 +1359,7 @@ async function previewGeneratedPage(turn: Turn, current: () => boolean) {
       return generation.signal()
     },
     previous: turn.visualRepairs,
+    reference: turn.reference,
     context: turn.ctx,
     goal: turn.analysis?.goal,
     input: turn.input,
@@ -1328,19 +1374,30 @@ async function previewGeneratedPage(turn: Turn, current: () => boolean) {
       ? undefined
       : new Map(
           turn.plan?.charts.flatMap(chart =>
-            chart.slot?.anchor && !chart.slot.fixedRow
+            chart.slot?.anchor &&
+            !chart.slot.fixedRow &&
+            !turn.reference?.limits?.has(base.componentIds[chart.key])
               ? [[base.componentIds[chart.key], chart.slot.anchor] as const]
               : []
           )
         ),
     fixedLayoutIds: new Set(
       turn.plan?.charts
-        .filter(chart => chart.slot?.fixedRow || chart.slot?.anchor)
+        .filter(
+          chart =>
+            chart.slot?.fixedRow ||
+            (chart.slot?.anchor &&
+              (dashboard.value || !turn.reference?.limits?.has(base.componentIds[chart.key])))
+        )
         .map(chart => base.componentIds[chart.key])
     ),
     render
   })
   if (!current()) return
+  if (turn.progress.referenceGap) {
+    turn.directPage = false
+    update()
+  }
   if (!turn.directPage) return
   advance(turn.progress, 'verify')
   await apply(turn)
@@ -1479,6 +1536,55 @@ async function generatePage(turn: Turn, isCurrent: () => boolean, revisePage: bo
   turn.ctx = ctx
   turn.scope = t('editor.page')
   update()
+  if (turn.referenceChoice?.choice === 'off' && turn.route?.templateQuote) {
+    turn.referenceChoice = { ...turn.referenceChoice, choice: 'match' }
+  }
+  const sameDesign = sameReference(previous?.referenceChoice, turn.referenceChoice)
+  if (previous?.reference && sameDesign) {
+    // The immutable template can be shared, but bindings, illustration and
+    // application summary are properties of a single authoring turn.
+    const { native } = previous.reference
+    turn.reference = { ...previous.reference, native: native && { ...native } }
+    turn.referenceChoice = previous.referenceChoice
+  } else if (turn.referenceChoice) {
+    // Only the data plan and conversation carry over to a changed design.
+    if (previous?.reference && ctx.creative) {
+      delete ctx.creative.reference
+      if (!turn.creative?.style) delete ctx.creative.style
+    }
+    const task = new AbortController()
+    turn.templateTask = task
+    try {
+      turn.reference = await resolveReference(
+        ctx,
+        turn.referenceChoice,
+        turn.input,
+        turn.progress,
+        conversation,
+        task.signal
+      )
+    } finally {
+      turn.templateTask = undefined
+    }
+    if (!isCurrent()) return
+    // Retry must fetch the same authorised design. Do not re-run automatic
+    // matching or switch a failed explicit selection to free generation.
+    if (turn.reference?.template)
+      turn.referenceChoice = pinTemplate(turn.referenceChoice, turn.reference.template)
+    if (!turn.reference && turn.progress.referenceUnavailable)
+      throw Error(t('reference.templateUnavailable'))
+  }
+  if (turn.reference) {
+    const { design, profile, name, automatic } = turn.reference
+    ctx.creative = { ...ctx.creative, reference: design, style: profile }
+    turn.progress.templateName = name
+    turn.progress.templateAuto = automatic
+    if (design.source === 'file' || design.source === 'material')
+      turn.progress.imageReference = { source: design.source, mode: design.mode }
+    turn.progress.referenceFallback = turn.reference.fallback
+    if (!design.features.includes('colors') && ctx.illustration)
+      ctx.illustration = { ...ctx.illustration, referenceColors: undefined }
+  }
   advance(turn.progress, 'catalog')
   const { plan, proof, analysis } = await conversation.generate(ctx, turn.input)
   if (!isCurrent()) {
@@ -1499,20 +1605,66 @@ async function generatePage(turn: Turn, isCurrent: () => boolean, revisePage: bo
     turn.previewGrid = describeDashboardGrid([], {}, store.pcMatrixCount.x, true)
     turn.gridCell = dashboardCell(turn.canvasId)
   }
+  if (turn.reference) {
+    const task = new AbortController()
+    turn.templateTask = task
+    try {
+      await prepareSections(
+        turn.reference,
+        ctx,
+        plan,
+        conversation,
+        turn.progress,
+        task.signal,
+        turn.input,
+        turn.catalog
+      )
+    } finally {
+      turn.templateTask = undefined
+    }
+    if (!isCurrent()) return
+    advance(turn.progress, 'applyReference')
+  }
   turn.change = prepareEditorPage(
     plan,
     turn.catalog,
     props.canvasType,
     turn.version,
     { canvasId: turn.canvasId, dashboardGrid: turn.previewGrid, gridCell: turn.gridCell },
-    previous?.change?.componentIds
+    previous?.change?.componentIds,
+    turn.reference
   )
+  if (!turn.reference && !ctx.plan && !previous) {
+    const task = new AbortController()
+    turn.templateTask = task
+    try {
+      await composeReadouts(turn.change, plan, ctx, task.signal, turn.gridCell)
+    } finally {
+      turn.templateTask = undefined
+    }
+    if (!isCurrent()) return
+  }
+  if (turn.reference) {
+    const missing = turn.reference.design.mode === 'layout' && !turn.reference.placed?.size
+    turn.progress.referenceAdapted = !missing && turn.reference.adapted
+    turn.progress.referenceUnplaced = missing
+    turn.progress.templateSummary = turn.reference.native?.summary
+    if (missing) turn.progress.referenceFallback = false
+    if (
+      missing ||
+      turn.progress.referenceArtUnavailable ||
+      turn.progress.templateSummary?.updated ||
+      turn.progress.templateSummary?.omittedImages
+    )
+      turn.directPage = false
+  }
   if (!dashboard.value && !turn.version.savedResource) fitNewScreen(turn.change.canvasStyleData)
   // The content receipt predates the measured repairs. Re-test the last accepted
   // adjustments when only the name or theme changed, without editing that receipt.
   const last = previous?.plan
   if (
     last &&
+    (sameDesign || (!previous.reference && !turn.reference)) &&
     previous.visualRepairs &&
     (plan.name !== last.name || plan.theme !== last.theme) &&
     plan.layout === last.layout &&
@@ -1934,6 +2086,8 @@ async function generate(
     displayPrompt: replay
       ? replay.displayPrompt
       : refined?.after ?? (starter ? direction?.title : undefined),
+    referenceChoice:
+      replay?.referenceChoice ?? (emptyRoot.value ? guidance.selection() : undefined),
     creative: replay
       ? cloneDeep(replay.creative)
       : emptyRoot.value
@@ -1982,6 +2136,22 @@ async function generate(
       routeSession = resolved?.routeSession
       if (!resolved || !isCurrent()) return
       const { route, layer, targetLayer } = resolved
+      if (route.action === 'inspect') {
+        const ids = route.inspectionIds || []
+        if (!ids.length || ids.some(id => !layer.components.some(item => item.id === id)))
+          throw Error(t('outdated'))
+        const rows = await authoringReadout(turn.ctx, turn.version, ids, store.canvasViewDataInfo)
+        if (!isCurrent()) return
+        if (
+          !sameConfig(snapshot(), turn.version, turn.ctx) ||
+          turn.originCanvasId !== canvasId.value ||
+          turn.ctx.resourceId !== props.resourceId ||
+          turn.epoch !== revision.value
+        )
+          throw Error(t('outdated'))
+        turn.readout = rows
+        return
+      }
       // Resolve the model's authorized chart ref once. The editor selection is a
       // separate stale-state check and may refer to another chart.
       const { chartId, ...operation } = route
@@ -3738,6 +3908,12 @@ async function apply(turn: Turn, copy = false) {
     } else {
       if (turn.ctx.action === 'create' && !turn.route?.review && emptyRoot.value)
         generation.commit?.(next)
+      if (turn.ctx.action === 'create' && next.templateAssets) {
+        const { materialBundle, materialSourceTemplateId } = next.templateAssets
+        store.dvInfo.materialBundle = materialBundle
+        store.dvInfo.materialSourceTemplateId = materialSourceTemplateId
+        registerMaterialPreviews(materialBundle)
+      }
       store.setComponentData(next.componentData)
       store.setCanvasStyle(next.canvasStyleData)
       store.setCanvasViewInfo(next.canvasViewInfo)
@@ -3832,9 +4008,15 @@ async function apply(turn: Turn, copy = false) {
       appliedPages.set(committed, turn.proof.executionId)
     if (turn.ctx.illustration?.referenceColors && (turn.ctx.action === 'create' || turn.art))
       clearReference()
+    if (turn.ctx.action === 'create' && turn.reference) {
+      turn.reference.picture = undefined
+      turn.referenceChoice = undefined
+      guidance.selectReference('off')
+    }
     if (
       turn.ctx.action === 'create' &&
       turn.plan.illustration &&
+      !turn.reference?.placed &&
       (next.componentIds.__page_header || turn.plan.illustration.placement === 'canvas')
     ) {
       turn.art = illustrationCard(next, turn.canvasId, turn.plan.illustration)
@@ -4058,7 +4240,10 @@ function chartDiff(turn: Turn, id: string) {
             <AiGenerationTrace
               :progress="turn.progress"
               :failed="!!turn.error"
-              :waiting="!!pendingQuestions(turn.plan).length"
+              :waiting="
+                !!pendingQuestions(turn.plan).length ||
+                (!!turn.progress.referenceGap && !turn.applied)
+              "
               :stopped="turn.stopped"
               :sources="sourcesFor(turn)"
             />
@@ -4097,6 +4282,14 @@ function chartDiff(turn: Turn, id: string) {
               :current="currentPage(turn)"
               :has-analysis="!!turn.analysis?.sources.length"
             />
+            <div v-else-if="turn.readout && !turn.error" class="draft-result">
+              <p>{{ t(turn.readout.length ? 'editor.read_source' : 'editor.read_unavailable') }}</p>
+              <p v-for="(row, index) in turn.readout" :key="index">
+                <strong>{{ row.title }} {{ row.value }}</strong
+                ><br />
+                {{ row.basis }}
+              </p>
+            </div>
             <p v-else-if="turn === latest && previewChart && !turn.error">
               {{ t('chat.output') }}
             </p>
@@ -4860,7 +5053,10 @@ function chartDiff(turn: Turn, id: string) {
           <p v-if="layoutPreview.theme">
             {{ t('editor.arrange_theme_preview', { name: translate(layoutPreview.theme.name) }) }}
           </p>
-          <small>{{ t('editor.arrange_note') }}</small>
+          <small v-if="layoutPreview.moved.length || layoutPreview.theme">{{
+            t('editor.arrange_note')
+          }}</small>
+          <small v-else role="status">{{ t('editor.arrange_unchanged') }}</small>
         </template>
         <p v-else-if="preparedPage && !busy" role="status">{{ t('outdated') }}</p>
         <p v-if="pageError" class="error" role="alert">{{ pageError }}</p>
@@ -4869,10 +5065,10 @@ function chartDiff(turn: Turn, id: string) {
             {{ t(preparedPage ? 'editor.arrange_again' : 'editor.layout_preview') }}
           </button>
           <button
-            v-if="layoutPreview"
+            v-if="layoutPreview && (layoutPreview.moved.length || layoutPreview.theme)"
             type="button"
             class="btn primary"
-            :disabled="busy || applying || (!layoutPreview.moved.length && !layoutPreview.theme)"
+            :disabled="busy || applying"
             @click="applyPagePreview"
           >
             {{ t(layoutPreview.theme ? 'editor.arrange_apply_style' : 'editor.arrange_apply') }}
@@ -5040,7 +5236,7 @@ function chartDiff(turn: Turn, id: string) {
       @stop="stop"
     >
       <template #assist>
-        <div v-if="guidanceActive && preparingReference" class="refine">
+        <div v-if="referenceActive && preparingReference" class="refine">
           <AiThinkingIndicator :label="t('planning.reading')" />
           <button type="button" @click="guidance.removeReference()">
             {{ t('planning.cancel') }}
@@ -5076,7 +5272,8 @@ function chartDiff(turn: Turn, id: string) {
       <AiArtControls
         :key="artContext"
         :guide="guidance"
-        :blank="guidanceActive"
+        :blank="referenceActive"
+        :active-reference="busy ? latest?.referenceChoice : undefined"
         :model="artStyle"
         :dark="!dashboard"
         :disabled="busy || applying"

@@ -84,6 +84,8 @@ final class IllustrationDirection {
         for (var entry : entries) {
             String quote = entry.path("quote").asText("").strip();
             if (!matchesExcerpt(request, quote)) continue;
+            if (entry.path("replaceReferenceHeader").isBoolean() && entry.path("replaceReferenceHeader").booleanValue())
+                result.put("replaceReferenceHeader", "true");
             String field = entry.path("field").asText("");
             String value = entry.path("value").asText("");
             for (var key : List.of("block", "icon", "motion", "metrics")) {
@@ -128,7 +130,9 @@ final class IllustrationDirection {
 
     static JsonNode apply(JsonNode output, Map<String, String> required, Open open, boolean creating) {
         boolean headerless = "none".equals(required.get("pageHeader"));
-        boolean headerRequested = creating && required.containsKey("block") && !headerless;
+        boolean referenceTitle = creating && CreationBrief.placed(open)
+                && open.creative().reference().regions().stream().anyMatch(b -> "header".equals(b.role()));
+        boolean headerRequested = creating && (referenceTitle || required.containsKey("block")) && !headerless;
         if (!(output instanceof ObjectNode) && !headerRequested && !headerless) return output;
         ObjectNode design = output instanceof ObjectNode raw ? raw.deepCopy() : JsonNodeFactory.instance.objectNode();
         // A hero illustration is not permission to overwrite an independent page background.
@@ -163,12 +167,13 @@ final class IllustrationDirection {
         }
         var request = open.illustration();
         var preferred = request == null ? null : request.preference();
-        // Only quoted header instructions override a missing or headerless design.
-        // Keep the designer's other decisions. A native header needs no new model or material write.
+        // A visible reference heading is a layout position, even when the
+        // designer chose a plain theme. An author's explicit opt-out still wins.
         if (headerRequested && !CreationDesignAgent.headerPattern(design.path("pattern").textValue())) {
             String pattern = preferred == null ? null : preferred.pattern();
             design.put("pattern", CreationDesignAgent.headerPattern(pattern) ? pattern : "flow");
-            if (!design.hasNonNull("drawing") && !design.hasNonNull("material")) design.put("builtin", true);
+            if (!design.hasNonNull("drawing") && !design.hasNonNull("material") && !CreationBrief.primaryIllustration(open))
+                design.put("builtin", true);
         }
         if (creating && preferred != null) {
             inherit(design, "block", preferred.block());

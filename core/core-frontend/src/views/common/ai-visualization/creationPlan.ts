@@ -5,6 +5,7 @@ export const chartTypes: AuthoringChartType[] = [
   'bar',
   'line',
   'pie',
+  'funnel',
   'table',
   'detail',
   'dual'

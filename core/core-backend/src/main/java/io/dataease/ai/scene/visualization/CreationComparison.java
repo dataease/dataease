@@ -45,6 +45,12 @@ record CreationComparison(String from, String to, BigDecimal before, BigDecimal 
                     String last = formatter.format(LocalDate.parse(iso, formatter).minusWeeks(1)).substring(0, 8);
                     yield key.length() == 8 ? last : last.replace("-", "");
                 }
+                case "y_M_d_H" -> {
+                    if (key.length() != 13 || key.charAt(10) != ' ') yield null;
+                    var hour = LocalDateTime.parse(key.replace(' ', 'T') + ":00");
+                    var prior = yearly ? hour.minusYears(1) : hour.minusHours(1);
+                    yield prior.toString().substring(0, 13).replace('T', ' ');
+                }
                 case "y_M" -> YearMonth.parse(key).minusMonths(yearly ? 12 : 1).toString();
                 case "y_M_d" -> {
                     var day = LocalDate.parse(key);

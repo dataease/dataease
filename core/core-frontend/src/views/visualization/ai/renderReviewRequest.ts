@@ -15,6 +15,8 @@ import type {
 } from '@/views/common/ai-visualization/useVisualizationConversation'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
 import { describeComponents } from './editorAuthoring'
+import { reviewAccess, stageReference } from './designReference'
+import type { PageReference } from './referenceSelection'
 import { detailTarget } from './reportMeasurements'
 import { advance, type AuthoringProgress } from './authoringProgress'
 import type { ReviewGrid } from './renderComposition'
@@ -25,6 +27,11 @@ type Conversation = ReturnType<typeof useVisualizationConversation>
 
 export interface PageReview<T extends NativeCanvasSnapshot> {
   base: T
+  reference?: PageReference
+  allowReadingFit?: boolean
+  readings?: import('./creationReading').ChartReading[]
+  styleReadings?: (page: T, boxes: AuthoringRenderBox[]) => T | undefined
+  comparePlacement?: ReturnType<typeof import('./referenceReview').checkReference>
   boxes: AuthoringRenderBox[]
   context: VisualizationContext
   goal?: PageGoal
@@ -68,7 +75,7 @@ export async function prepareImage<T extends NativeCanvasSnapshot>(
   try {
     if (!saved) advance(progress, 'vision')
     progress.visionStatus = undefined
-    const access = await requestVisualizationReview(proof, controller.signal)
+    const access = await reviewAccess(proof, controller.signal)
     if (!live()) return
     if (access.executionId) {
       progress.usage.set(access.executionId, access.metering ?? null)
@@ -124,8 +131,36 @@ export async function askReviewer<T extends NativeCanvasSnapshot>(
   const { base, boxes, context, current, conversation, progress } = task
   const previewId = visual?.previewId
   if (!current() || (!visual && task.tasks && task.tasks.remaining <= 0)) return
-  const visualBoxes = visual?.boxes ?? boxes
-  const components = describeComponents(base.componentData, base.canvasViewInfo)
+  let referenceId: string | undefined
+  if (
+    visual &&
+    task.reference?.picture &&
+    task.proof &&
+    task.signal &&
+    progress.visionStatus === 'verified'
+  ) {
+    advance(progress, 'compareReference')
+    referenceId = await stageReference(task.proof, task.reference.picture, task.signal, true).catch(
+      () => undefined
+    )
+    if (!current()) return
+  }
+  // Imported templates can have many more than 66 layers. The complete
+  // screenshot and local measurement include all of them. The editable
+  // inventory, measurements and repair aliases must refer to the very same
+  // content components. Frozen artwork never needs a model edit.
+  const slots = task.reference?.native && task.reference.placed
+  const content = (item: { id: string }) => !slots || slots.has(item.id)
+  const visualBoxes = (visual?.boxes ?? boxes).filter(content)
+  const components = describeComponents(base.componentData.filter(content), base.canvasViewInfo)
+  let designer = visual?.designer
+  if (slots && designer)
+    designer = {
+      ...designer,
+      items: designer.items.filter(content),
+      affected: designer.affected?.filter(id => slots.has(id)),
+      differences: designer.differences?.filter(content)
+    }
   const ctx: VisualizationContext = {
     action: 'check',
     creative: task.goal || context.creative ? { ...context.creative, goal: task.goal } : undefined,
@@ -151,7 +186,7 @@ export async function askReviewer<T extends NativeCanvasSnapshot>(
                 ? { ...box, metrics: { ...box.metrics, detailView: 1 } }
                 : box
             )
-          : boxes.map(box => {
+          : visualBoxes.map(box => {
               const metrics = { ...box.metrics }
               // Only a presentation flag is needed. Do not disclose label counts in text mode.
               if (
@@ -168,8 +203,9 @@ export async function askReviewer<T extends NativeCanvasSnapshot>(
               return { ...box, metrics }
             }),
         options,
+        referenceId,
         previewId,
-        designer: visual?.designer
+        designer
       }
     }
   }
@@ -195,6 +231,8 @@ export async function askReviewer<T extends NativeCanvasSnapshot>(
     const checked = await conversation.verify(ctx, plan, proof)
     if (!current()) return
     if (!isEqual(checked, plan)) throw new Error(useI18n().t('ai_authoring.outdated'))
+    if (referenceId && plan.visualDecision && plan.visualDecision.choice !== 'revise')
+      progress.comparedReference = true
     if (visual && step && plan.visualDecision) {
       const { choice, focus, revision } = plan.visualDecision
       if (choice === 'revise') step.detail = revision?.reason

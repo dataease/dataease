@@ -1,6 +1,7 @@
 import type {
   AuthoringRenderBox as Box,
-  AuthoringRenderOption
+  AuthoringRenderOption,
+  DesignAnchor
 } from '@/api/visualization/authoringTypes'
 import { syncShapeItemStyle } from '@/utils/style'
 import { rememberVerifiedGrid } from '@/utils/dashboardGridPosition'
@@ -14,6 +15,16 @@ export interface ReviewGrid {
 }
 export interface Adjustment extends AuthoringRenderOption {
   apply: (page: NativeCanvasSnapshot) => void
+}
+
+// Automatic screen anchors constrain the horizontal region only. A centred
+// chart may grow with its row while an explicit fixed placement stays fixed.
+export function outsideAnchor(anchor: DesignAnchor, previous: number, center: number) {
+  return (
+    (anchor === 'left' && center > Math.max(0.5, previous)) ||
+    (anchor === 'right' && center < Math.min(0.5, previous)) ||
+    (anchor === 'center' && Math.abs(center - 0.5) > Math.max(0.18, Math.abs(previous - 0.5)))
+  )
 }
 
 function bounds(item: Tile, grid?: ReviewGrid) {
@@ -57,6 +68,178 @@ export function validComposition(
           intersects(c, other) === intersects(base.componentData[i], base.componentData[j])
       )
   })
+}
+
+const plots = new Set(['line', 'bar', 'bar-horizontal', 'area', 'pie', 'pie-donut'])
+
+// A tall, narrow ring cannot fit its leaders by shrinking the radius alone.
+// Share an edge only between side-by-side automatic plots. Keep both outer
+// edges, their gutter, every fixed position and every existing overlay intact.
+export function fitScreenPieWidth(
+  page: NativeCanvasSnapshot,
+  ring: Tile,
+  fixed: ReadonlySet<string>
+) {
+  const target = ring.style
+  // A percentage with two decimal places can still wrap at 300px.
+  // Reclaim only spare space in the same row, at most one small gutter
+  // and the width of a full label. Never move a fixed component.
+  const wanted = Math.min(72, Math.ceil(376 - target.width))
+  if (wanted <= 0 || fixed.has(ring.id) || target.rotate) return false
+  const free = (tile: Tile) => !page.componentData.some(c => c !== tile && intersects(c, tile))
+  if (!free(ring)) return false
+  for (const peer of page.componentData) {
+    const side = peer.style
+    const gain = Math.min(wanted, Math.floor(side.width - 280))
+    if (
+      peer === ring ||
+      fixed.has(peer.id) ||
+      peer.isLock ||
+      peer.freeze ||
+      side.rotate ||
+      target.top !== side.top ||
+      target.height !== side.height ||
+      gain <= 0 ||
+      !plots.has(page.canvasViewInfo[peer.id]?.type) ||
+      !free(peer)
+    )
+      continue
+    const left = side.left < target.left
+    const gap = left ? target.left - side.left - side.width : side.left - target.left - target.width
+    if (gap < 0 || gap > 36) continue
+    side.width -= gain
+    target.width += gain
+    if (left) target.left -= gain
+    else side.left += gain
+    return true
+  }
+  return false
+}
+
+// Transfer height inside complete rows or a single column of adjacent plots.
+// The outside edges and every gutter must remain unchanged. The caller will
+// render the whole trial and discard it if any neighbour becomes less legible.
+function fitBands(
+  page: NativeCanvasSnapshot,
+  bands: Tile[][],
+  requested: ReadonlyMap<string, number>,
+  column = false
+) {
+  if (bands.length < 2) return false
+  const changes = new Map<Tile[], number>()
+  const donors = new Map<Tile[], number>()
+  let available = 0
+  for (const row of bands) {
+    const first = row[0]
+    const needed = Math.max(...row.map(c => requested.get(c.id) ?? 0))
+    if (Number.isFinite(needed) && needed > 0) {
+      changes.set(row, Math.ceil(needed))
+      continue
+    }
+    const height = first.style.height
+    let spare = 0
+    if (row === bands[0] && row.length === 1 && first.innerType === 'DePageHeader') {
+      spare = height - 94
+    } else if (row.every(c => plots.has(page.canvasViewInfo[c.id]?.type))) {
+      const ring = ['pie', 'pie-donut'].includes(page.canvasViewInfo[first.id]?.type)
+      spare = Math.min(64, height - (column && ring ? 228 : 280))
+    }
+    if (spare > 0) {
+      donors.set(row, Math.floor(spare))
+      available += Math.floor(spare)
+    }
+  }
+  let demand = 0
+  for (const [row, size] of changes) {
+    const gain = Math.min(available, size)
+    changes.set(row, gain)
+    demand += gain
+    available -= gain
+  }
+  if (!demand) return false
+  for (const [row, spare] of donors) {
+    const amount = Math.min(spare, demand)
+    changes.set(row, -amount)
+    demand -= amount
+  }
+  let offset = 0
+  for (const row of bands) {
+    const gain = changes.get(row) ?? 0
+    for (const c of row) {
+      c.style.top += offset
+      c.style.height += gain
+    }
+    offset += gain
+  }
+  return true
+}
+
+export function fitScreenRows(
+  page: NativeCanvasSnapshot,
+  base: NativeCanvasSnapshot,
+  requested: ReadonlyMap<string, number>
+) {
+  if (!requested.size) return false
+  const rows = new Map<number, Tile[]>()
+  const tiles = page.componentData
+  for (const c of tiles) {
+    if (c.isLock || c.freeze || c.style.rotate) return false
+    const row = rows.get(c.style.top) || []
+    row.push(c)
+    rows.set(c.style.top, row)
+  }
+  const ordered = [...rows.entries()].sort(([a], [b]) => a - b)
+  const regular = ordered.every(
+    ([y, row], i) =>
+      row.every(c => c.style.height === row[0].style.height) &&
+      (!i || ordered[i - 1][0] + ordered[i - 1][1][0].style.height <= y)
+  )
+  if (regular)
+    return (
+      fitBands(
+        page,
+        ordered.map(([, row]) => row),
+        requested
+      ) && validComposition(page, base)
+    )
+
+  // A main visual spanning two or more rows leaves an independent stack
+  // beside it. Never split a group, inset, chart overlay or a matched grid.
+  const columns = new Map<string, Tile[]>()
+  for (const c of tiles) {
+    if (!plots.has(page.canvasViewInfo[c.id]?.type) || tiles.some(t => t !== c && intersects(t, c)))
+      continue
+    const key = c.style.left + '/' + c.style.width
+    const column = columns.get(key) || []
+    column.push(c)
+    columns.set(key, column)
+  }
+  let changed = false
+  for (const column of columns.values()) {
+    column.sort((a, b) => a.style.top - b.style.top)
+    if (
+      column.some(
+        (c, i) => i > 0 && c.style.top - column[i - 1].style.top - column[i - 1].style.height > 48
+      )
+    )
+      continue
+    if (
+      column.some(c =>
+        rows.get(c.style.top)?.some(t => t !== c && t.style.height === c.style.height)
+      )
+    )
+      continue
+    if (
+      fitBands(
+        page,
+        column.map(c => [c]),
+        requested,
+        true
+      )
+    )
+      changed = true
+  }
+  return changed && validComposition(page, base)
 }
 
 export function aspectCost(kind: string, box: Pick<Box, 'width' | 'height'>) {

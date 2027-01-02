@@ -66,8 +66,9 @@ final class IllustrationLibrary {
         return new Illustration(placement, target, scene, dark, false, List.of(asset), 1);
     }
 
-    DesignAsset store(IllustrationSpec drawing, Format format, boolean dark, String keyword) {
-        var recipe = new IllustrationArchive.Drawing(drawing.defaults(dark), format, dark, ThreadLocalRandom.current().nextLong());
+    DesignAsset store(IllustrationSpec drawing, Format format, boolean dark, String keyword, Double aspect) {
+        var recipe = new IllustrationArchive.Drawing(drawing.defaults(dark), format, dark,
+                ThreadLocalRandom.current().nextLong(), aspect);
         return archive.create(label(recipe, keyword), recipe);
     }
 

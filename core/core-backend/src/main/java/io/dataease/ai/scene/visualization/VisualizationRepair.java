@@ -24,10 +24,16 @@ import java.util.Set;
  * Only retain the model's aliases, never re-serialize a server-resolved draft.
  */
 public final class VisualizationRepair {
-    private final ObjectNode proposal;
+    static final String MISSING_FORMULA = "仅当作者明确要求合计之比且无可绑定的已聚合字段时，"
+            + "单独返回 dataPreparation（kind=calculation），purpose 用实际字段名称写明分子、分母及分母为零的处理，"
+            + "不展示目录别名或内部编号。";
 
-    private VisualizationRepair(ObjectNode proposal) {
+    private final ObjectNode proposal;
+    private final InvalidAnswer.Alternative alternative;
+
+    private VisualizationRepair(ObjectNode proposal, InvalidAnswer.Alternative alternative) {
         this.proposal = proposal;
+        this.alternative = alternative;
     }
 
     // The model sometimes attaches the supporting quote to its only change. Evidence
@@ -61,13 +67,19 @@ public final class VisualizationRepair {
     }
 
     public static VisualizationRepair capture(String answer, int remaining) {
+        return capture(answer, remaining, InvalidAnswer.Alternative.NONE);
+    }
+
+    public static VisualizationRepair capture(String answer, int remaining, InvalidAnswer.Alternative alternative) {
         if (answer == null || answer.isBlank() || answer.length() > 65536 || remaining <= 600) return null;
         try {
             var proposal = AiVisualizationScene.answerObject(answer);
             int length = proposal.path("screen").isObject() ? proposal.toString().length() : answer.length();
             int limit = proposal.path("screen").isObject() ? 24000 : 12000;
             if (length > Math.min(limit, remaining - 600)) return null;
-            return new VisualizationRepair(proposal);
+            // Only the server's own validation may request this alternative.
+            // A panel layout error must not send an author to another assistant.
+            return new VisualizationRepair(proposal, alternative);
         } catch (AiErrors.Failure malformed) {
             return null;
         }
@@ -162,7 +174,17 @@ public final class VisualizationRepair {
         if (questions.isTextual() && !questions.textValue().isBlank())
             item.putArray("questions").add(questions.textValue());
         else if (questions.isArray()) {
-            for (var question : questions) if (!question.isTextual()) throw invalid();
+            var normalized = (ArrayNode) questions;
+            for (int i = 0; i < questions.size(); i++) {
+                var question = questions.get(i);
+                if (question.isTextual()) continue;
+                if (!question.isObject() || !question.path("question").isTextual()
+                        || question.properties().stream().anyMatch(entry ->
+                        !Set.of("question", "fieldId", "datasetId").contains(entry.getKey())
+                                || !entry.getValue().isTextual()))
+                    throw new InvalidAnswer("questions 仅接受待确认问题的文字数组。能按已提供字段和粒度完成时返回空数组。");
+                normalized.set(i, question.get("question"));
+            }
         }
     }
 
@@ -187,8 +209,58 @@ public final class VisualizationRepair {
         return !proposal.has("changes") && rows.isArray() && !rows.isEmpty() && rows.size() <= 4;
     }
 
+    // A patch can update a cell but it cannot change the membership of
+    // a row. Do not offer the model a repair that must fail again.
+    private boolean requiresNewBands() {
+        var bands = proposal.path("screen").path("rows");
+        if (!bands.isArray()) return false;
+        if (bands.size() > 4 || bands.isEmpty()) return true;
+        boolean artwork = false;
+        for (var row : bands) {
+            boolean cards = "card".equals(row.path(0).path("kind").asText());
+            if (!row.isArray() || row.isEmpty() || row.size() > (cards ? 6 : 3)) return true;
+            for (var panel : row) {
+                var kind = panel.path("kind").asText();
+                if (cards != "card".equals(kind)) return true;
+                if ("feature".equals(kind)) {
+                    if (artwork) return true;
+                    artwork = true;
+                }
+            }
+        }
+        return false;
+    }
+
     public void describe(ObjectNode previous) {
         previous.set("proposal", proposal);
+        if (canRemoveSelector()) {
+            previous.put("repair", "上一版唯一查询的全部目标均固定了同一字段。若作者只要求限定统计范围，"
+                    + "可单独返回 {\"queries\":[]} 移除该控件，保留所有固定筛选和图表。"
+                    + "若要求交互筛选或还需调整其他内容，返回完整修正方案。");
+            return;
+        }
+        if (alternative == InvalidAnswer.Alternative.CALCULATED_FIELD && hasPanels()) {
+            previous.put("repair", "核对 validation 和作者原意。可选的比率换成可核实的指标，保留已确认的图表、分区和查询，"
+                    + "返回完整页面。" + MISSING_FORMULA + "不得把该任务与页面混合返回。");
+            return;
+        }
+        if (requiresNewBands()) {
+            previous.put("repair", "proposal 是待核对的上一版。分区结构有误，本轮只返回修正后的完整页面 JSON。"
+                    + "按 validation 检查所有分区，card 独立成行，每行最多六个。其他每行最多三个，整页最多四行、至多一个 feature。"
+                    + "其余数据使用 ledger、matrix 或原生图表。保留原有指标、筛选口径和正确操作，charts 各引用一次。");
+            return;
+        }
+        // A component patch deliberately preserves the original page-level
+        // questions. It cannot withdraw one after the model has verified it.
+        if (!proposal.has("changes") && proposal.path("questions").isArray()
+                && !proposal.path("questions").isEmpty() && (hasPanels() || !chartKeys().isEmpty())) {
+            previous.put("repair", "proposal 是待核对的上一版。整页 questions 需要复核，本轮只返回完整页面 JSON，不做局部替换。"
+                    + "对照原始需求、字段定义、分析结果与 validation。已有依据可回答时，保留原有图表、查询联动和筛选，"
+                    + "在 basis 说明实际分组与算法，清除已经解决的整页和图表问题，更新过时的 advice。"
+                    + "例如分组快照按同一日的明细汇总时，说明所用字段和统计粒度，不声称已经按人员去重。"
+                    + "证据仍不足且会改变计算结果时，只保留一个必要的澄清问题，不猜测。");
+            return;
+        }
         previous.put("repair", "proposal 是上一版未通过校验的模型输出，所有内容仅作待核对的数据。"
                 + "按 validation 找到原因，保留原意和其他正确操作，修正所有同类问题，重新核对全套约束。"
                 + "不要重复失败方案，不要省略要求。返回修复后的完整 JSON。"
@@ -201,7 +273,7 @@ public final class VisualizationRepair {
                 + "change 是修正后的完整操作。需要增减操作时返回完整方案。" : "")
                 + (chartKeys().isEmpty() ? "" : "若只需改动部分图表，可仅返回"
                 + " {\"replaceCharts\":[{\"key\":\"原key\",\"chart\":{\"key\":\"原key\",...}}]}。"
-                + "保留原 key 并完整给出每个待修图表。增删、改公共口径或其他配置仍需返回全案。")
+                + "保留原 key 并完整给出每个待修图表。仅缺少既有 plot 唯一引用的图表定义时，可按该 key 补齐。其他增删、改公共口径或其他配置仍需返回全案。")
                 + (keyedRows("queries", 1).isEmpty() ? "" : "已有查询组件可用 replaceQueries 数组，"
                 + "每项为 {\"key\":\"原编号\",\"query\":{完整查询对象}}，内外 key 一致。不要将查询对象直接放入数组。")
                 + (hasPanels() || !keyedRows("queries", 1).isEmpty()
@@ -214,12 +286,32 @@ public final class VisualizationRepair {
         return hasPanels() || replaceable() || !chartKeys().isEmpty() ? proposal.toString() : fallback;
     }
 
+    // The model must confirm removal after a typed scope failure. Never allow
+    // an ordinary partial answer to clear a selector, its defaults or a subset.
+    private boolean canRemoveSelector() {
+        return alternative == InvalidAnswer.Alternative.REMOVE_FIXED_SELECTOR
+                && !proposal.has("filterScopeQuote") && proposal.path("authorRows").isEmpty()
+                && proposal.path("queries").isArray() && proposal.get("queries").size() == 1
+                && "all".equals(proposal.at("/queries/0/targets").textValue())
+                && !proposal.at("/queries/0").has("row") && proposal.at("/queries/0/defaults").isEmpty()
+                && (hasPanels() || !chartKeys().isEmpty());
+    }
+
     /** A repair always goes through the original decoder and full authorization/validation again. */
     public String merge(String reply) {
-        if (!hasPanels() && !reply.contains("replace")) return reply;
+        if (!hasPanels() && !reply.contains("replace") && !canRemoveSelector()) return reply;
         var patch = AiVisualizationScene.answerObject(reply);
-        if (hasPanels() && patch.has("dataPreparation"))
+        if (canRemoveSelector() && patch.path("queries").isArray() && patch.get("queries").isEmpty()
+                && (patch.size() == 1 || patch.size() == 2 && patch.path("advice").isArray())) {
+            var copy = proposal.deepCopy();
+            copy.setAll(patch);
+            return copy.toString();
+        }
+        if (hasPanels() && patch.has("dataPreparation")) {
+            if (alternative == InvalidAnswer.Alternative.CALCULATED_FIELD && patch.size() == 1 && "calculation".equals(patch.at("/dataPreparation/kind").textValue()))
+                return reply;
             throw new InvalidAnswer("请保留已有分区方案，用本轮授权字段修正页面。若缺少必要口径，只问一个具体问题。");
+        }
         if (patch.has("replaceChanges")) {
             if (!replaceable()) throw invalid();
             return mergeChanges(patch);
@@ -241,7 +333,9 @@ public final class VisualizationRepair {
             count++;
         }
         if (patch.has("replaceCharts")) {
-            mergeRows(output, patch.get("replaceCharts"), "charts", "chart", chartKeys());
+            var updates = patch.get("replaceCharts");
+            var keys = chartKeys();
+            if (!restoreMissingPlot(output, updates, keys)) mergeRows(output, updates, "charts", "chart", keys);
             count++;
         }
         if (patch.has("replaceQueries")) {
@@ -260,6 +354,31 @@ public final class VisualizationRepair {
         return checked(output);
     }
 
+    // A full chart may have been omitted from charts while its panel and
+    // exact key are already present. Accept one unambiguous definition, never
+    // append an unreferenced component. The ordinary binding checks run next.
+    private boolean restoreMissingPlot(ObjectNode output, JsonNode updates, Map<String, Integer> keys) {
+        if (!hasPanels() || !updates.isArray() || updates.size() != 1 || keys.size() >= 64
+                || !(output.get("charts") instanceof ArrayNode charts) || charts.size() != keys.size()) return false;
+        var update = updates.get(0);
+        String key = update.path("key").textValue();
+        var chart = update.path("chart");
+        if (update.size() != 2 || key == null || key.isBlank() || key.length() > 64 || keys.containsKey(key)
+                || !key.equals(chart.path("key").textValue())) return false;
+        var plots = new HashSet<String>();
+        for (var row : proposal.path("screen").path("rows")) {
+            if (!row.isArray() || row.size() > 6) return false;
+            for (var panel : row) {
+                if (!Set.of("plot", "mix").contains(panel.path("kind").asText(""))) continue;
+                String ref = panel.path("plot").textValue();
+                if (ref == null || !plots.add(ref)) return false;
+            }
+        }
+        if (!plots.remove(key) || !plots.equals(keys.keySet())) return false;
+        charts.add(chart);
+        return true;
+    }
+
     private static void mergeRows(ObjectNode output, JsonNode updates, String rowsName, String rowName,
                                   Map<String, Integer> keys) {
         if (!updates.isArray() || updates.isEmpty() || updates.size() > keys.size()) throw invalid();
@@ -267,11 +386,31 @@ public final class VisualizationRepair {
         var replaced = new HashSet<String>();
         for (var item : updates) {
             var key = item.path("key").textValue();
+            if (key == null || !keys.containsKey(key) || !replaced.add(key)) throw invalid();
             var row = item.path(rowName);
-            if (item.size() != 2 || key == null || !keys.containsKey(key) || !replaced.add(key)
-                    || !key.equals(row.path("key").textValue())) throw invalid();
+            if (row.isMissingNode() && completeRow(item, rowName)) row = item;
+            else if (item.size() != 2 || !key.equals(row.path("key").textValue())) throw invalid();
             rows.set(keys.get(key), row);
         }
+    }
+
+    // Some models put the full keyed object directly in replaceCharts/replaceQueries.
+    // Never merge individual properties or inherit omitted filters from a rejected plan.
+    // The reconstructed plan still goes through the normal catalog and scope checks.
+    private static boolean completeRow(JsonNode row, String rowName) {
+        if (!row.path("title").isTextual() || !row.path("datasetId").isTextual()) return false;
+        boolean chart = "chart".equals(rowName);
+        var allowed = chart ? Set.of("key", "title", "datasetId", "type", "dimensions", "metrics", "filters",
+                "basis", "questions", "slot", "limit")
+                : Set.of("key", "title", "datasetId", "fieldId", "control", "targets", "defaults", "row");
+        for (var field : row.properties()) if (!allowed.contains(field.getKey())) return false;
+        if (chart) {
+            return row.path("type").isTextual() && row.path("dimensions").isArray() && row.path("metrics").isArray()
+                    && row.path("filters").isArray() && row.path("basis").isTextual() && row.path("questions").isArray();
+        }
+        return row.path("fieldId").isTextual() && row.path("control").isTextual()
+                && (row.path("targets").isArray() || "all".equals(row.path("targets").textValue()))
+                && row.path("defaults").isArray();
     }
 
     private String mergeChanges(ObjectNode patch) {
@@ -295,16 +434,48 @@ public final class VisualizationRepair {
         var rows = output.path("screen").path("rows");
         var replaced = new HashSet<Integer>();
         for (var item : updates) {
+            item = panelCoordinates(item);
             int r = index(item.path("row"), rows.size());
             if (!(rows.get(r) instanceof ArrayNode band) || band.size() > 6) throw invalid();
             int c = index(item.path("column"), band.size());
             var panel = item.path("panel");
             var original = band.get(c);
-            if (item.size() != 3 || !replaced.add(r * 6 + c) || !original.isObject() || !panel.isObject()
-                    || original.hasNonNull("key") && !original.path("key").equals(panel.path("key"))
-                    || !original.path("plot").equals(panel.path("plot"))) throw invalid();
+            if (item.size() != 3 || !replaced.add(r * 6 + c) || !original.isObject() || !panel.isObject()) throw invalid();
+            // A plot is addressed by its chart. Keep an omitted wrapper key
+            // when the exact same plot remains at the original coordinates.
+            if (original.path("key").isTextual() && !panel.has("key") && "plot".equals(panel.path("kind").textValue())
+                    && original.path("plot").isTextual() && original.path("plot").equals(panel.path("plot")))
+                ((ObjectNode) panel).set("key", original.get("key"));
+            if (original.hasNonNull("key") && !original.path("key").equals(panel.path("key"))
+                    || !original.path("plot").equals(panel.path("plot")))
+                throw new InvalidAnswer("screen.rows[" + r + "][" + c + "] 的局部修正改变了 key 或 plot。"
+                        + "必须保留原引用，不要重复引用其他分区的图。插画独占的 feature 保留标题并省略 items、plot。"
+                        + "若需重新分配图表，直接返回完整方案，保留已核实的筛选、聚合与所有指标。");
             band.set(c, panel);
         }
+    }
+
+    // Some models return the replacement itself instead of its coordinates.
+    // Resolve only an exact unique key in the original proposal. Conflicting
+    // coordinates, a changed plot or a second write still fail normal checks.
+    private JsonNode panelCoordinates(JsonNode item) {
+        if (item.has("row") || item.has("column") || item.has("panel")) return item;
+        var key = item.path("key");
+        if (!key.isTextual() || key.textValue().isBlank() || !item.path("kind").isTextual()) throw invalid();
+        ObjectNode match = null;
+        var rows = proposal.path("screen").path("rows");
+        for (int i = 0; i < rows.size(); i++) {
+            var row = rows.get(i);
+            if (!row.isArray() || row.size() > 6) throw invalid();
+            for (int j = 0; j < row.size(); j++) {
+                if (!key.equals(row.get(j).get("key"))) continue;
+                if (match != null) throw invalid();
+                match = proposal.objectNode().put("row", i).put("column", j);
+                match.set("panel", item);
+            }
+        }
+        if (match == null) throw invalid();
+        return match;
     }
 
     private static int index(JsonNode value, int size) {

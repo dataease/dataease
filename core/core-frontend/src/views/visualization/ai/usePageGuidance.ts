@@ -1,4 +1,4 @@
-import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import { useI18n } from '@/hooks/web/useI18n'
 import { useVisualizationConversation } from '@/views/common/ai-visualization/useVisualizationConversation'
 import type {
@@ -9,10 +9,17 @@ import type {
 } from '@/api/visualization/authoringTypes'
 import type { useArtPreference } from './artPreference'
 import { cleanStyle, useDesignCollection } from './designCollection'
-import { sampleReference, stageReference } from './designReference'
+import { analyseReference } from './referenceAnalysis'
+import {
+  allFeatures,
+  effectiveReferenceMode,
+  type ReferenceChoice,
+  type ReferenceSelection
+} from './referenceSelection'
 
 interface Options {
   active: Ref<boolean>
+  referenceActive: Ref<boolean>
   revision: Ref<string>
   canvas: Ref<AuthoringCanvasType>
   resource: Ref<string>
@@ -34,6 +41,9 @@ export function usePageGuidance(opts: Options) {
   const directions = ref<PageDirection[]>([])
   const pending = ref<Task>()
   const error = ref<Task>()
+  const choice = shallowRef<ReferenceChoice>('off')
+  const features = ref<ReferenceSelection['features']>([...allFeatures])
+  const treatment = ref<ReferenceSelection['mode']>('layout')
   const reference = ref<DesignProfile>()
   const mode = ref<'image' | 'palette'>()
   const revisionText = ref<{ before: string; after: string; supplement: string }>()
@@ -140,35 +150,44 @@ export function usePageGuidance(opts: Options) {
   function removeReference() {
     if (pending.value === 'reference') stop()
     art.reference.value = undefined
+    choice.value = 'off'
     mode.value = reference.value = undefined
   }
-  async function readImage(file: File) {
-    if (!active.value) return
+
+  function chooseTemplate(value: ReferenceChoice) {
+    removeReference()
+    library.follow()
+    choice.value = value
+  }
+
+  function selection(): ReferenceSelection {
+    const image = typeof choice.value === 'object' && 'picture' in choice.value
+    return {
+      choice: choice.value,
+      mode: image ? treatment.value : 'layout',
+      features: image ? [...features.value] : [...allFeatures]
+    }
+  }
+
+  async function readImage(file: Blob, source: 'file' | 'material' = 'file') {
+    if (!opts.referenceActive.value) return
     const signal = start('reference')
-    let picture: HTMLCanvasElement | undefined
     try {
-      const sample = await sampleReference(file, signal)
-      picture = sample.picture
+      const image = await analyseReference(
+        file,
+        { canvasType: canvas.value, resourceId: resource.value, draftRevision: revision.value },
+        service,
+        signal,
+        effectiveReferenceMode(selection())
+      )
       signal.throwIfAborted()
-      reference.value = { palette: sample.palette }
-      art.reference.value = sample.palette
-      mode.value = 'palette'
-      const palette = await ask('palette', { style: { palette: sample.palette } })
-      signal.throwIfAborted()
-      const previewId = await stageReference(palette.proof, picture, signal)
-      if (!previewId || signal.aborted) return
-      const reply = await ask('reference', { previewId, style: { palette: sample.palette } })
-      if (!signal.aborted && reply.plan.guidance?.style) {
-        const profile = cleanStyle(reply.plan.guidance.style)
-        if (!profile.palette?.length) profile.palette = sample.palette
-        art.reference.value = profile.palette
-        reference.value = profile
-        mode.value = 'image'
-      }
+      reference.value = image.profile
+      art.reference.value = image.profile.palette
+      choice.value = { source, ...image }
+      mode.value = image.recognized ? 'image' : 'palette'
     } catch {
-      if (!signal.aborted && !picture) error.value = 'reference'
+      if (!signal.aborted) error.value = 'reference'
     } finally {
-      if (picture) picture.width = picture.height = 0
       finish(signal)
     }
   }
@@ -177,6 +196,8 @@ export function usePageGuidance(opts: Options) {
     stop()
     removeReference()
     library.clearChoice()
+    treatment.value = 'layout'
+    features.value = [...allFeatures]
     revisionText.value = undefined
     directions.value = []
     skipped = []
@@ -190,6 +211,7 @@ export function usePageGuidance(opts: Options) {
     art.reference,
     colors => {
       if (!colors) {
+        if (typeof choice.value === 'object' && 'picture' in choice.value) choice.value = 'off'
         if (pending.value === 'reference') stop()
         mode.value = reference.value = undefined
       }
@@ -206,8 +228,18 @@ export function usePageGuidance(opts: Options) {
     { flush: 'sync' }
   )
   watch(
-    [active, revision, resource, canvas, selecting, () => JSON.stringify(datasets.value)],
+    [
+      active,
+      opts.referenceActive,
+      revision,
+      resource,
+      canvas,
+      selecting,
+      () => JSON.stringify(datasets.value)
+    ],
     () => {
+      // Changing the data selection cannot cancel an independent picture analysis.
+      if (opts.referenceActive.value && pending.value === 'reference') return
       stop()
       error.value = undefined
       directions.value = []
@@ -221,6 +253,12 @@ export function usePageGuidance(opts: Options) {
   onScopeDispose(stop)
   return {
     library,
+    canvas,
+    choice,
+    selectReference: chooseTemplate,
+    selection,
+    features,
+    treatment,
     directions,
     pending,
     error,

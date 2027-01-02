@@ -311,6 +311,24 @@ final class NativeVisualEdit {
         }
     }
 
+    ChartOrderReview orderReview(Plan page) {
+        if (!VisualizationChartRevision.applies(open) || open.plan() != null || !writable(open.targetId())) return null;
+        return ChartOrderReview.forEdit(page, components.get(open.targetId()), bindings.sources(), formatValues(open.targetId()));
+    }
+
+    Plan reviewedOrder(Plan page, JsonNode reading, String request) {
+        var edit = page.changes().getFirst();
+        var ordered = ChartOrderReview.orderedEdit(edit, reading, request);
+        if (edit == ordered) return page;
+        try {
+            var verified = validateChanges(List.of(ordered));
+            return verified.isEmpty() ? page : VisualizationChartRevision.plan(page, verified);
+        } catch (InvalidAnswer unsupported) {
+            // A plugin may expose only a restricted subset of the order options.
+            return page;
+        }
+    }
+
     private Map<String,Object> formatValues(String id) {
         var values = new LinkedHashMap<String,Object>();
         catalog.getOrDefault(new Target(VIEW, id), Map.of()).forEach((path, cell) -> values.put(path, cell.current()));
@@ -462,6 +480,18 @@ final class NativeVisualEdit {
                     throw new InvalidAnswer("/conditions[" + i + "] 的目标图表已将该字段设为固定统计范围。"
                             + "请核对作者要求的交互字段，移除把固定限制误当成查询项或默认值的行，保留真正要求的条件及作用范围。"
                             + "只在作者明确要求同时按该字段查询时继续保留。");
+            }
+        }
+        if (!quotedScope && open.plan() == null) {
+            var charts = components.values().stream().filter(suggestions::eligible).toList();
+            for (var change : changes) {
+                if (change.id() == null || change.values() == null
+                        || !(change.values().get(NativeChartBindings.CONDITIONS) instanceof List<?> rows)) continue;
+                var partial = NativeQueryReuse.retainedPartial(items.get(change.id()), rows, charts);
+                if (!partial.isEmpty())
+                    throw new InvalidAnswer("原栏中 index " + partial + " 仍只关联部分图表。请逐一核对作者本轮点名的查询字段，"
+                            + "若其中已有的字段也要求全页联动，用 {\"index\":原序号,\"targets\":\"all\"} 更新该行。"
+                            + "未要求扩大范围的旧条件继续只写 index，保留本轮新增的字段。");
             }
         }
         var hints = NativeQueryReuse.pageWideBeforeAdd(items, batchFilterTargets(suggestions));
@@ -970,6 +1000,8 @@ final class NativeVisualEdit {
         }
         if ("mobile".equals(specialist()) && "propose".equals(status)) {
             boolean root = items.values().stream().anyMatch(i -> i.values() != null && i.values().containsKey("/inMobile"));
+            response(!node.has("appendRows") || root && mobileEnabled(),
+                    "仅已启用独立手机布局的页面可追加行。首次编排时返回完整 rows 和 hidden。");
             var proposed = VisualizationPresentation.mobile(node, items, this::nativeId, this::writable, root);
             var changes = validateChanges(proposed, true);
             response(!changes.isEmpty(), "当前手机布局已一致，请返回 unchanged。");
@@ -1089,6 +1121,13 @@ final class NativeVisualEdit {
                         : n.size() == 5 && n.path("relativeTo").isTextual() && n.path("place").isTextual(),
                         "changes[" + index + "] " + (set ? "set 只接受 op、scope、目标 id 和 values 对象，页面级操作省略 id。"
                                 : "重排只接受 op、scope、目标 id、relativeTo 和 place。"));
+                if (set && VIEW.equals(n.path("scope").asText())) {
+                    var target = new Target(VIEW, nativeId(n.path("id").asText()));
+                    var item = items.get(target.id());
+                    if (item != null && catalog.containsKey(target))
+                        VisualizationPresentation.normalizeLabels((ObjectNode) n.get("values"), item.chartType(),
+                                catalog.get(target).keySet());
+                }
                 proposed.add(translate(JSON.treeToValue(n, NativeChange.class), false));
             }
             if (filterOptions != null && VisualizationTaskPlanner.requested(open, "appendFilters")) {

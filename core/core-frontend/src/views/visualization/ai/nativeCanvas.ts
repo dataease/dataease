@@ -55,6 +55,11 @@ import {
   sizeDashboardChart
 } from './creationAppearance'
 import { creationLayout } from './creationLayout'
+import type { PageReference } from './referenceSelection'
+import { styleReferenceQuery } from './referencePaint'
+import { composeTemplate } from './templateComposition'
+import { referenceLayout } from './referenceLayout'
+import { referenceHeader, finishReference } from './referenceAppearance'
 import { composeScreenReport } from './screenReport'
 import { pageHeaderKey } from './creationGeometry'
 import { removeNativeComponents } from './nativeRemoval'
@@ -83,6 +88,7 @@ const fail = (key: string, title?: string): never => {
 
 type NativeComponent = ReturnType<typeof findNewComponentFromList>
 export interface NativeCanvasSnapshot {
+  templateAssets?: import('@/api/visualization/authoringTypes').TemplateAssets
   removalTargets?: string[]
   savedResource?: boolean
   jumps?: NativeJumpState
@@ -103,6 +109,7 @@ export function isAuthoringDataChart(component?: NativeComponent | null, view?: 
 }
 
 interface MaterializeOptions {
+  reference?: PageReference
   componentIds?: Record<string, string>
   canvasStyleData?: NativeCanvasSnapshot['canvasStyleData']
   columns?: number
@@ -149,7 +156,8 @@ export function authoringNativeType(spec: AuthoringChart) {
       if (d && m) return 'table-normal'
       break
     case 'pie':
-      if (d === 1 && m === 1) return 'pie'
+    case 'funnel':
+      if (d === 1 && m === 1) return spec.type
       break
     case 'dual':
       if (d > 0 && d <= 2 && m === 2) return 'chart-mix-group'
@@ -170,15 +178,19 @@ function buildChart(
   id: string,
   style: NativeCanvasSnapshot['canvasStyleData'],
   previousType?: string,
-  mark?: PageMark
+  mark?: PageMark | 'bar-stack' | 'bar-stack-horizontal' | 'area-stack' | 'area',
+  nativeTemplate = false
 ) {
   const compatible = authoringNativeType(spec)
   // The chart grammar describes a family. Editing a unit or another
   // binding must retain the orientation and shape chosen for this page.
+  const stacked = mark === 'bar-stack' || mark === 'bar-stack-horizontal' || mark === 'area-stack'
   const type =
-    compatible === 'bar' &&
-    (mark === 'horizontal' || previousType === 'bar-horizontal') &&
-    spec.metrics.length === 1
+    stacked || mark === 'area'
+      ? mark
+      : compatible === 'bar' &&
+        (mark === 'horizontal' || previousType === 'bar-horizontal') &&
+        spec.metrics.length === 1
       ? 'bar-horizontal'
       : compatible === 'pie' && (mark === 'donut' || previousType === 'pie-donut')
       ? 'pie-donut'
@@ -210,12 +222,13 @@ function buildChart(
   const series =
     ['line', 'bar-group', 'chart-mix-group', 'chart-mix-dual-line'].includes(type) &&
     dims.length === 2
-  applyAuthoringLimit(view, spec.limit, spec.title)
+  applyAuthoringLimit(view, spec.limit, spec.title, !previousType && !nativeTemplate)
   Object.assign(view, {
     tableId: dataset.id,
     title: spec.title,
-    xAxis: series ? dims.slice(0, 1) : dims,
+    xAxis: series || stacked ? dims.slice(0, 1) : dims,
     xAxisExt: series ? dims.slice(1) : [],
+    ...(stacked ? { extStack: dims.slice(1) } : {}),
     extBubble: mix && series ? cloneDeep(dims.slice(1)) : [],
     yAxis: mix ? metrics.slice(0, 1) : metrics,
     yAxisExt: mix ? metrics.slice(1) : [],
@@ -540,7 +553,25 @@ export function materializePage(
   )
   canvasStyleData.dvType = target
   const design = plan.design?.version === 1 ? plan.design : undefined
-  const appearance = creationAppearance(target, plan.theme, design)
+  const { reference } = options
+  const colors = reference?.design.features.includes('colors')
+  const appearance = creationAppearance(
+    target,
+    (colors && reference.profile.theme) || plan.theme,
+    design
+  )
+  const columns = options.columns ?? 18 * canvasStyleData.dashboard.matrixBase
+  const cell = options.gridCell ?? {
+    width: canvasStyleData.width / columns,
+    height: canvasStyleData.height / (columns / 2)
+  }
+  const layout =
+    reference &&
+    !reference.native &&
+    referenceLayout(reference, plan, target, canvasStyleData.width, canvasStyleData.height, {
+      columns,
+      cell
+    })
   const base = appearance.dark
     ? DEFAULT_CANVAS_STYLE_DATA_SCREEN_DARK
     : DEFAULT_CANVAS_STYLE_DATA_LIGHT
@@ -565,10 +596,27 @@ export function materializePage(
       id(spec.key),
       canvasStyleData,
       undefined,
-      design?.marks[spec.key]
+      reference?.native ? undefined : layout?.marks.get(spec.key) ?? design?.marks[spec.key],
+      !!reference?.native
     )
-    if (spec.type !== 'brief') appearance.chart(view, spec, component.commonBackground)
-    if (plan.fontSize) styleChart(view, component, 'keep', plan.fontSize)
+    // Keep any requested measure ordering, top-N and template semantics.
+    // Carry only the ordering policy, never member values from the preview.
+    if (
+      !reference &&
+      !spec.limit &&
+      ['bar', 'line', 'bar-group'].includes(view.type) &&
+      spec.metrics.every(m => !m.sort)
+    ) {
+      const category = view.xAxisExt?.[0] ?? view.xAxis?.[0]
+      if (
+        category?.deType === 0 &&
+        (category.sort === 'asc' || (view.xAxisExt?.length && category.sort === 'none'))
+      )
+        Object.assign(category, { ordinalLabels: true })
+    }
+    if (!reference?.native && spec.type !== 'brief')
+      appearance.chart(view, spec, component.commonBackground, !!reference)
+    if (!reference?.native && plan.fontSize) styleChart(view, component, 'keep', plan.fontSize)
     componentData.push(component)
     canvasViewInfo[component.id] = view
   }
@@ -579,28 +627,67 @@ export function materializePage(
     c.propValue = plan.queries.map(q => buildCondition(q, plan, catalog, componentIds))
     const view = createQueryView(c, canvasStyleData.component.filterStyle, c.name)
     appearance.query(view.customStyle.component)
+    if (reference?.paint)
+      styleReferenceQuery(reference.paint, view.customStyle.component, c.commonBackground)
     componentData.unshift(c)
     canvasViewInfo[c.id] = view as unknown as ChartObj
   }
-  if (target === 'dataV' && design?.report) {
-    return composeScreenReport(
+  if (reference?.native)
+    return composeTemplate(
+      { canvasStyleData, componentData, canvasViewInfo, componentIds },
       plan,
-      design.report,
-      { componentData, canvasStyleData, canvasViewInfo, componentIds },
+      reference,
       id,
-      appearance.dark
+      columns,
+      cell
+    )
+  const finish = <T extends NativeCanvasSnapshot & { componentIds: Record<string, string> }>(
+    page: T
+  ): T =>
+    layout && reference ? finishReference(page, plan, reference, layout, id, appearance.dark) : page
+  if (target === 'dataV' && design?.report) {
+    return finish(
+      composeScreenReport(
+        plan,
+        design.report,
+        { componentData, canvasStyleData, canvasViewInfo, componentIds },
+        id,
+        appearance.dark,
+        layout,
+        reference
+      )
     )
   }
-  const positions = creationLayout(
-    plan,
-    target,
-    canvasStyleData.width,
-    canvasStyleData.height,
-    options.columns ?? 18 * canvasStyleData.dashboard.matrixBase,
-    options.gridCell
-  )
+  const positions =
+    layout?.positions ??
+    creationLayout(
+      plan,
+      target,
+      canvasStyleData.width,
+      canvasStyleData.height,
+      options.columns ?? 18 * canvasStyleData.dashboard.matrixBase,
+      options.gridCell,
+      !reference
+    )
   if (!positions) fail('layout_limit')
-  if (positions.some(position => position.key === pageHeaderKey)) {
+  const heading = positions.find(position => position.key === pageHeaderKey)
+  const section = layout?.parts.get(pageHeaderKey)
+  if (heading && section && reference) {
+    componentData.unshift(
+      referenceHeader(
+        plan.name,
+        id(pageHeaderKey),
+        { componentData, canvasStyleData, canvasViewInfo, componentIds },
+        section.part,
+        heading,
+        reference,
+        appearance.dark,
+        layout?.primary || layout?.sections?.some(section => section.group.frame.radial)
+          ? undefined
+          : plan.design?.asset
+      )
+    )
+  } else if (heading) {
     const header = findNewComponentFromList('DeDecoration', 'DePageHeader', {
       value: canvasStyleData.dashboard.themeColor
     })
@@ -622,36 +709,94 @@ export function materializePage(
       layer.corner
     )
   }
-  const ordered = positions.map(({ key, left, top, width, height, hero, ...grid }) => {
-    const c = byId.get(componentIds[key])!
-    Object.assign(c.style, { left, top, width, height })
-    Object.assign(c, grid)
-    if (!plan.fontSize && c.component === 'UserView') {
-      const view = canvasViewInfo[c.id]
-      if (target === 'dashboard' && options.gridCell && options.columns && grid.sizeY) {
-        sizeDashboardChart(view, width, height, canvasStyleData.scale, grid.sizeY, options.columns)
-        if (view.type === 'indicator') {
-          const lead =
-            plan.design?.effects?.block === 'panorama' &&
-            grid.y === 1 &&
-            positions.some(p => p.key === pageHeaderKey && p.height === height)
-          c.commonBackground.innerPadding = {
-            mode: 'per_edge',
-            top: lead ? Math.min(60, Math.round(height * 0.16)) : 6,
-            bottom: lead ? Math.min(40, Math.round(height * 0.1)) : 2,
-            left: 12,
-            right: 12
-          }
+  // On a summary made entirely of tall metrics, move short titles closer
+  // to their values. Cap the inset for the same page at smaller widths.
+  const metricSummary =
+    target === 'dashboard' &&
+    !reference &&
+    plan.charts.length > 1 &&
+    plan.charts.every(chart => chart.type === 'indicator' && chart.title?.length <= 8)
+  const ordered = positions.map(
+    ({ key, left, top, width, height, hero, compact, queryInput, ...grid }) => {
+      const c = byId.get(componentIds[key])!
+      Object.assign(c.style, { left, top, width, height })
+      Object.assign(c, grid)
+      const tight = compact && !reference
+      if (queryInput && c.component === 'VQuery') {
+        const query = canvasViewInfo[c.id] as unknown as ReturnType<typeof createQueryView>
+        query.customStyle.component.queryConditionWidth = queryInput
+      }
+      if (tight && c.component === 'VQuery') {
+        c.commonBackground.innerPadding = {
+          mode: 'per_edge',
+          top: 3,
+          bottom: 3,
+          left: 12,
+          right: 12
         }
       }
-      if (hero) appearance.headlineMetric(view, c.commonBackground, height, width)
-      else if (target === 'dataV' && view.type === 'indicator')
-        appearance.sizeScreenIndicator(view, c.commonBackground, height)
-      else if (target === 'dataV' && width < 320) appearance.narrowChart(view, width)
+      if (!plan.fontSize && c.component === 'UserView') {
+        const view = canvasViewInfo[c.id]
+        if (target === 'dashboard' && options.gridCell && options.columns && grid.sizeY) {
+          sizeDashboardChart(
+            view,
+            width,
+            height,
+            canvasStyleData.scale,
+            grid.sizeY,
+            options.columns
+          )
+          if (view.type === 'indicator') {
+            const lead =
+              plan.design?.effects?.block === 'panorama' &&
+              grid.y === 1 &&
+              positions.some(p => p.key === pageHeaderKey && p.height === height)
+            // Keep 108px for the number, title and gaps on a 960×540 viewport.
+            const shortHeight = (grid.sizeY * 540) / (options.columns / 2)
+            const tall = metricSummary && !lead && shortHeight >= 144 && width >= 224
+            const inset = tall ? Math.min(32, Math.round((shortHeight - 108) / 2)) : 0
+            if (tall && view.customStyle.text?.show)
+              view.customStyle.text.fontSize = Math.max(view.customStyle.text.fontSize || 0, 24)
+            c.commonBackground.innerPadding = {
+              mode: 'per_edge',
+              top: lead ? Math.min(60, Math.round(height * 0.16)) : inset || 6,
+              bottom: lead ? Math.min(40, Math.round(height * 0.1)) : Math.round(inset / 2) || 2,
+              left: 12,
+              right: 12
+            }
+          }
+        }
+        if (hero) appearance.headlineMetric(view, c.commonBackground, height, width)
+        else if (target === 'dataV' && view.type === 'indicator') {
+          appearance.sizeScreenIndicator(view, c.commonBackground, height)
+          if (tight && height < 100) {
+            appearance.narrowChart(view, width)
+            c.commonBackground.innerPadding = { mode: 'uniform', top: 5 }
+          }
+        } else if (
+          (tight && (height <= 220 || width <= 320)) ||
+          // A regular-size screen can still have a shallow plot after
+          // several bands or a wrapped query. Keep space for the data.
+          (target === 'dataV' &&
+            !reference &&
+            height <= 210 &&
+            ['line', 'bar-horizontal', 'bar', 'bar-group'].includes(view.type))
+        ) {
+          appearance.narrowChart(view, width, true)
+          if (c.commonBackground.innerPadding?.mode === 'uniform')
+            c.commonBackground.innerPadding = {
+              mode: 'per_edge',
+              top: 3,
+              bottom: 3,
+              left: 6,
+              right: 6
+            }
+        } else if (target === 'dataV' && width < 320) appearance.narrowChart(view, width)
+      }
+      return c
     }
-    return c
-  })
-  return { componentData: ordered, canvasStyleData, canvasViewInfo, componentIds }
+  )
+  return finish({ componentData: ordered, canvasStyleData, canvasViewInfo, componentIds })
 }
 
 // Assemble once, keeping the editor's resolution and the component identities of a pending page.
@@ -662,14 +807,16 @@ export function prepareEditorPage(
   target: AuthoringCanvasType,
   current: NativeCanvasSnapshot,
   options: Pick<EditorChangeTarget, 'canvasId' | 'dashboardGrid' | 'gridCell'>,
-  componentIds?: Record<string, string>
+  componentIds?: Record<string, string>,
+  reference?: PageReference
 ): ReturnType<typeof prepareEditorChange> {
   if (options.canvasId !== 'canvas-main' || current.componentData.length) return fail('outdated')
   const page = materializePage(plan, catalog, target, {
     canvasStyleData: current.canvasStyleData,
     columns: options.dashboardGrid?.columns,
     gridCell: options.gridCell,
-    componentIds
+    componentIds,
+    reference
   })
   if (target === 'dashboard') {
     const { dashboardGrid, gridCell } = options
@@ -906,6 +1053,54 @@ interface InsertionLayout {
   reserved: Rect[]
   removed: NativeComponent[]
   affected: Set<string>
+}
+
+// The compact single-chart preview and a native addComponent can both
+// append the only plot in a new row. Fill that row without moving peers.
+function fillNewPlotRow(component: NativeComponent, fixed: NativeComponent[], columns: number) {
+  if (
+    component.component === 'UserView' &&
+    component.x === 1 &&
+    fixed.some(c => c.innerType === 'DePageHeader' && c.sizeX === columns) &&
+    fixed.every(c => c.y + c.sizeY <= component.y) &&
+    [
+      'bar',
+      'bar-horizontal',
+      'bar-group',
+      'bar-stack',
+      'line',
+      'area',
+      'table-info',
+      'table-normal'
+    ].includes(component.innerType)
+  )
+    component.sizeX = columns
+}
+
+// A single automatic filter on a generated dashboard belongs next to the
+// summary, not below a scrolling stack of plots. Existing controls, pinned
+// positions and locked siblings keep their current insertion policy.
+function dashboardFilterPrefix(layer: NativeComponent[], columns: number, intent: InsertionLayout) {
+  if (
+    intent.removed.length ||
+    intent.reserved.length ||
+    intent.pinned.size ||
+    layer.some(c => !nativeEditable(c) || c.category === 'hidden' || c.component === 'VQuery')
+  )
+    return
+  const header = layer.find(
+    c => c.innerType === 'DePageHeader' && c.y === 1 && c.x === 1 && c.sizeX === columns
+  )
+  if (!header) return
+  const first = header.y + header.sizeY
+  const cards = layer.filter(c => c.y === first && c.innerType === 'indicator')
+  if (
+    cards.length &&
+    (cards.some(c => c.sizeY !== cards[0].sizeY) ||
+      cards.reduce((sum, c) => sum + c.sizeX, 0) !== columns)
+  )
+    return
+  return new Set([header, ...cards].map(c => String(c.id)))
 }
 
 // Reserve the first row; only push down neighbours intersecting the new rectangle
@@ -1525,7 +1720,19 @@ export function prepareEditorChange(
                 })
             }
           }
-          const placement = change.values['/placement']
+          let placement = change.values['/placement']
+          if (
+            change.op === 'addQuery' &&
+            plan.changes.length === 1 &&
+            insertionGrid &&
+            (placement === 'auto' || placement === undefined)
+          ) {
+            const prefix = dashboardFilterPrefix(layer, insertionGrid.columns, layout)
+            if (prefix) {
+              layout.placed = prefix
+              placement = 'top'
+            }
+          }
           positionAddedComponent(
             component,
             layer,
@@ -1537,6 +1744,17 @@ export function prepareEditorChange(
             options.illustrationRatio,
             bounded
           )
+          if (
+            insertionGrid &&
+            plan.changes.length === 1 &&
+            change.op === 'addComponent' &&
+            (placement === undefined || placement === 'auto')
+          ) {
+            const width = component.sizeX
+            fillNewPlotRow(component, layer, insertionGrid.columns)
+            if (component.sizeX !== width)
+              syncShapeItemStyle(component, insertionGrid.cell.width, insertionGrid.cell.height)
+          }
           if (placement === 'top' || component.innerType === 'DePageHeader')
             layout.placed.add(String(component.id))
           if (typeof placement === 'object') layout.pinned.add(String(component.id))
@@ -1723,6 +1941,7 @@ export function prepareEditorChange(
       const layer = [...fixed, component]
       const columns =
         options.dashboardGrid?.columns ?? 18 * (Number(rootStyle.dashboard?.matrixBase) || 4)
+      fillNewPlotRow(component, fixed, columns)
       if (!validDashboardGrid(layer, columns)) return fail('invalid_layout')
       if (options.gridCell)
         syncShapeItemStyle(component, options.gridCell.width, options.gridCell.height)

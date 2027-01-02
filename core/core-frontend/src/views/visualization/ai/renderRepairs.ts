@@ -7,12 +7,14 @@ import type {
   DesignFeedback
 } from '@/api/visualization/authoringTypes'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
+import type { PageReference } from './referenceSelection'
+import { protectReferenceReading } from './referenceReview'
 import { dashboardNumberLimit, dashboardReading, numberRatio } from './creationGeometry'
 import { headerInk } from '@/custom-component/de-decoration/page-header/headerInk'
 import { isArtworkReference } from './artworkReference'
 import { framedArtwork } from './creationAppearance'
-import { donutFloor, fitOuterPercentages } from './creationReading'
-import { contrastRepair } from './renderContrast'
+import { donutFloor, fitOuterPercentages, fittedNumberSize, timeTickAngle } from './creationReading'
+import { contrastRepair, seriesContrast } from './renderContrast'
 import {
   aspectCost,
   compositionOptions,
@@ -68,13 +70,10 @@ function textOptions(
   }
   if (numberPx && numberWidth && view?.customAttr?.indicator?.fontSize) {
     const font = view.customAttr.indicator.fontSize
-    if (m.numberOverflow && numberPx > 16) {
-      const ratio = Math.max(
-        16 / numberPx,
-        1 - (m.numberOverflow + 4) / Math.min(numberWidth, m.numberHeight || numberWidth)
-      )
+    const fitted = fittedNumberSize(m, font)
+    if (fitted !== undefined) {
       add('fitNumber', v => {
-        v.customAttr.indicator.fontSize = Math.floor(font * ratio)
+        v.customAttr.indicator.fontSize = fitted
       })
     } else if (!m.numberOverflow && numberPx < box.height * (numberRatio - 0.015)) {
       const ratio = Math.min(
@@ -196,15 +195,19 @@ export function prepareRenderRepairs<T extends NativeCanvasSnapshot>(
   grid?: ReviewGrid,
   fixedFont = false,
   fixedLayoutIds?: ReadonlySet<string>,
-  withImage = false
+  withImage = false,
+  reference?: PageReference
 ) {
   const measured = collect(page, boxes)
   if (!measured) return
   const sizing = readingSize(page, grid)
-  const { options, pinned } = compositionOptions(page, measured, grid, fixedLayoutIds)
+  const { options, pinned } = reference?.native
+    ? { options: [] as Adjustment[], pinned: new Set<string>() }
+    : compositionOptions(page, measured, grid, fixedLayoutIds)
   const grouped = new Map<Action, { id: string; change: Change }[]>()
   for (const c of page.componentData) {
     const id = String(c.id)
+    if (reference?.underlays?.has(id) || (reference?.native && !reference.placed.has(id))) continue
     // An intentionally layered screen may still need font and contrast repairs.
     // Geometry trials continue to exclude overlapping components.
     if (c.isLock || c.freeze || (pinned.has(id) && (grid || measured.get(id)?.metrics.empty)))
@@ -230,7 +233,30 @@ export function prepareRenderRepairs<T extends NativeCanvasSnapshot>(
       }
       continue
     }
-    artworkOptions(c, box, dark, fixedFont, add)
+    // A deliberate gradient on a template KPI is part of the design. Prefer
+    // changing its ink over putting a veil on just one of several peer cards.
+    // Keep the safety treatment available for genuinely illegible text.
+    const layers = reference?.paint?.layers
+    const image =
+      view?.type === 'indicator' && c.commonBackground?.backgroundImageEnable
+        ? c.commonBackground.outerImage
+        : undefined
+    const alternative = image && layers?.protected?.[layers.sections.indexOf(image)]
+    if (alternative) {
+      if (m.artContrast && m.artContrast < 450)
+        add('protectText', (_, tile) => {
+          tile.commonBackground.outerImage = alternative
+        })
+    } else if (
+      !image ||
+      !(
+        layers?.card === image ||
+        layers?.protected?.includes(image) ||
+        (m.artContrast >= 300 && reference?.scene.parts.some(p => p.artwork === image))
+      )
+    ) {
+      artworkOptions(c, box, dark, fixedFont, add)
+    }
     if (!view) continue
     if (c.component === 'VQuery' && c.commonBackground?.innerPadding?.mode === 'uniform') {
       const padding = c.commonBackground.innerPadding.top
@@ -283,14 +309,15 @@ export function prepareRenderRepairs<T extends NativeCanvasSnapshot>(
       const limit = grid && c.sizeY ? dashboardNumberLimit(c.sizeY, grid.columns) : undefined
       textOptions(box, view, sizing, add, limit)
     }
-    if (
-      m.tickCollisions &&
-      view.customStyle?.xAxis?.axisLabel?.show &&
-      !view.customStyle.xAxis.axisLabel.rotate
-    )
-      add('rotateTicks', v => {
-        v.customStyle.xAxis.axisLabel.rotate = 35
-      })
+    if (m.tickCollisions && view.customStyle?.xAxis?.axisLabel?.show) {
+      const angle =
+        timeTickAngle(view, m.plotHeight) ??
+        (!view.customStyle.xAxis.axisLabel.rotate ? 35 : undefined)
+      if (angle !== undefined)
+        add('rotateTicks', v => {
+          v.customStyle.xAxis.axisLabel.rotate = angle
+        })
+    }
     const legend = view.customStyle?.legend
     if (
       legend?.show &&
@@ -336,6 +363,7 @@ export function prepareRenderRepairs<T extends NativeCanvasSnapshot>(
       if (!ids.length || selected.length !== ids.length || new Set(ids).size !== ids.length) return
       const draft = cloneDeep(page)
       for (const opt of selected) opt.apply(draft)
+      protectReferenceReading(draft, reference)
       if (!validComposition(draft, page, grid)) return
       return {
         draft,
@@ -390,17 +418,34 @@ export function designRegression(
   const sizing = readingSize(page, grid)
   for (const [id, box] of previous) {
     const a = box.metrics
-    const b = next.get(id)!.metrics
+    const proposed = next.get(id)!
+    const b = proposed.metrics
     const affected = [id]
+    // Do not turn a readable Cartesian plot into a tall sliver just
+    // to align more plots in the same row of a generated dashboard.
+    if (
+      grid &&
+      ['bar', 'bar-group', 'line'].includes(page.canvasViewInfo[id]?.type) &&
+      box.width >= box.height &&
+      proposed.width < box.width * 0.8 &&
+      proposed.height > 1.28 * proposed.width
+    )
+      return { feedback: 'readability', affected }
     if ((b.pointOverlap || 0) > (a.pointOverlap || 0)) return { feedback: 'points', affected }
     if (
       (b.rankSkipped || 0) > (a.rankSkipped || 0) ||
+      (b.rankUnscaled || 0) > (a.rankUnscaled || 0) ||
+      (b.missingCategories || 0) > (a.missingCategories || 0) ||
       (b.visibleLabels || 0) < (a.visibleLabels || 0) ||
       (b.brokenLabels || 0) > (a.brokenLabels || 0) ||
       (b.tickCollisions || 0) > (a.tickCollisions || 0) ||
       (b.labelCollisions || 0) > (a.labelCollisions || 0)
     )
       return { feedback: 'labels', affected }
+    const original = seriesContrast(page, id)
+    const trial = seriesContrast(draft, id)
+    if (original != null && trial != null && trial + 0.05 < Math.min(original, 3))
+      return { feedback: 'contrast', affected }
     for (const key of ['numberContrast', 'titleContrast', 'artContrast'] as const) {
       const first = a[key]
       if (first && (b[key] || 0) < Math.min(first, 450) - 5)

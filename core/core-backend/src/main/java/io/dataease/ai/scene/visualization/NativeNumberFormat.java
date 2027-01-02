@@ -2,6 +2,7 @@ package io.dataease.ai.scene.visualization;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
+import io.dataease.chart.util.AuthoringDisplayUnit;
 
 import java.util.Currency;
 import java.util.Map;
@@ -32,7 +33,7 @@ record NativeNumberFormat(int divisor, String language, String suffix, Integer d
         String suffix = data.path("suffix").textValue();
         String magnitude = scales(lang).get(unit);
         if (magnitude == null || suffix.length() > 64 || suffix.chars().anyMatch(Character::isISOControl)
-                || unit != 1 && suffix.stripLeading().startsWith(magnitude)) throw invalid();
+                || unit != 1 && repeatedScale(suffix.stripLeading(), magnitude)) throw invalid();
         return new NativeNumberFormat(unit, lang, suffix, precision == null ? null : precision.intValue());
     }
 
@@ -55,8 +56,15 @@ record NativeNumberFormat(int divisor, String language, String suffix, Integer d
     static boolean plainUnit(String suffix) {
         return !suffix.isBlank() && suffix.equals(suffix.strip()) && suffix.length() <= 32
                 && !suffix.contains("%") && !suffix.contains("％") && suffix.chars().noneMatch(Character::isISOControl)
-                && CHINESE.values().stream().noneMatch(scale -> !scale.isEmpty() && suffix.startsWith(scale))
-                && ENGLISH.values().stream().noneMatch(scale -> !scale.isEmpty() && suffix.startsWith(scale));
+                && !AuthoringDisplayUnit.hasMagnitude(suffix);
+    }
+
+    // 千米、千瓦时 and MB are units in their own right. Only strip a redundant
+    // scale when the suffix actually starts with a magnitude, e.g. 万 + 万元.
+    private static boolean repeatedScale(String suffix, String magnitude) {
+        if (!suffix.startsWith(magnitude)) return false;
+        return AuthoringDisplayUnit.hasMagnitude(suffix)
+                || currencyCode(suffix.substring(magnitude.length()).stripLeading());
     }
 
     // The renderer supplies the magnitude. Native set operations can change the divisor
@@ -65,12 +73,9 @@ record NativeNumberFormat(int divisor, String language, String suffix, Integer d
         if (unit == null || suffix.isEmpty()) return suffix;
         String magnitude = scales(language == null ? "ch" : language).get(divisor(unit));
         String trimmed = suffix.strip();
-        if (magnitude == null || magnitude.isEmpty() || !trimmed.startsWith(magnitude)) return suffix;
+        if (magnitude == null || magnitude.isEmpty() || !repeatedScale(trimmed, magnitude)) return suffix;
         String base = trimmed.substring(magnitude.length()).stripLeading();
-        // KUSD contains a currency code, while the M in MB belongs to the unit itself.
-        if ("en".equals(language) && !base.isEmpty() && Character.isLetter(base.charAt(0)))
-            return currencyCode(base) ? base : suffix;
-        if (base.startsWith(magnitude)) throw invalid();
+        if (repeatedScale(base, magnitude)) throw invalid();
         return base;
     }
 

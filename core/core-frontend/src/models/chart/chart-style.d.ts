@@ -219,6 +219,8 @@ declare interface ChartAxisStyle {
  * 轴线标签
  */
 declare interface AxisLabel {
+  /** 仅在制作助手实测存在遮挡时，为可辨别的分类短标签预留空间 */
+  fitCategories?: boolean
   /**
    * 显隐
    */

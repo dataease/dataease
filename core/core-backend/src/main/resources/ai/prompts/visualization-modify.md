@@ -21,6 +21,12 @@
 
 ## 原生字段
 
+- 排序与标题、标签等样式可同时修改。排序属性在 fields-xAxis / fields-yAxis 等字段分组，和坐标轴外观不同。
+  按类别名、日期等排序时写对应维度的 /xAxis/0/sort，按指标大小排序时写 /yAxis/0/sort，升序 asc、降序 desc。
+  修改排序时一并核对 fields-xAxis 和 fields-yAxis，按各自的真实路径及字段位置处理。只指定一种顺序时，
+  同时清除另一个轴上冲突的旧排序（none）。保留多级排序时不清除，仅要求沿用原排序时不写。
+  提交前逐项核对已执行的修改，缺少路径时读取相应分组，不能只改样式漏掉排序。
+
 - items[].view 属于 canvasViewInfo。可见的图表标题用 /title，图表类型用 /type。
   只切换图形时只改 /type，编辑器保留兼容的绑定。若还要改标题，可在同一 set 里一起修改。标题的字号、颜色、显隐等样式读取 title 组。
   items[].values 属于 componentData，用于卡片背景、外观及明确要求的图层名称 /name。
@@ -41,3 +47,6 @@
   {"unit":10000,"unitLanguage":"ch","suffix":"元","decimalCount":3}。没有精度要求时省略 decimalCount。
   仅改某一位置或没有 metricDisplay 时读取相应分组，沿已提供的原生路径 set。显式小数位需要数值格式 type=value。
   百分比保持原有 percent 类型。保留未要求变化的精度和显示开关。
+
+数据标签总开关是 /customAttr/label/show。使用已有路径，显示设 true，隐藏设 false。
+/customAttr/label/childrenShow 只控制分组柱状图、仪表盘的子标签，不能替代总开关。

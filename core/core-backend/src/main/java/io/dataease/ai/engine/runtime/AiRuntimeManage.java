@@ -331,7 +331,11 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             if (mode == ReviewMode.DISABLED || "guide".equals(open.action()) && mode != ReviewMode.ORIGINAL)
                 return AiVisualizationDtos.ReviewAccess.textOnly();
             var owner = reviewScope(ctx, expected, resource, open, mode);
-            if (thumbnail != null) return reviewImages.stage(owner, execution, thumbnail);
+            if (thumbnail != null) {
+                if (thumbnail.reference() && (!"create".equals(open.action()) || open.creative() == null
+                        || open.creative().reference() == null)) throw AiErrors.error("scope_changed");
+                return reviewImages.stage(owner, execution, thumbnail);
+            }
             return reviewImages.negotiate(owner, execution, () -> {
                 var attempt = stream(ctx, prompt, 1);
                 attempt.recovery().usage().stage("vision");
@@ -400,7 +404,7 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         private Runnable verify;
         private final Runnable delivery;
         private AiTransport.Stream stream;
-        private boolean exploring, grouping, planRetried, sectionsReviewed, dataReviewed, reviewCorrected, delegated, closed;
+        private boolean exploring, grouping, reportScopeReviewed, planRetried, sectionsReviewed, dataReviewed, reviewCorrected, delegated, closed;
         private int drawingAttempts;
         private final ModelSnapshot model;
         private final AiRecovery recovery;
@@ -432,11 +436,13 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         }
 
         /** Optional field pairing shares the original authorization, admission ticket, audit and turn budget. */
-        public synchronized void groupMeasures(Prompt input, long deadline, Runnable progress,
+        public synchronized void groupMeasures(Prompt input, long deadline, boolean scopeReview, Runnable progress,
                                                java.util.function.Consumer<String> delta, Runnable completed,
                                                java.util.function.Consumer<Throwable> failed) {
-            if (closed || !exploring || grouping || connection == null) throw AiErrors.error("cancelled");
-            grouping = true;
+            if (closed || !exploring || connection == null || reportScopeReviewed || (!scopeReview && grouping))
+                throw AiErrors.error("cancelled");
+            if (scopeReview) reportScopeReviewed = true;
+            else grouping = true;
             startDelegate(input, deadline, progress, delta, completed, failed, BRIEF_CHARS);
         }
 
@@ -492,8 +498,13 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
             if (!"check".equals(open.action()) || mode == ReviewMode.DISABLED) throw AiErrors.error("scope_changed");
             var render = open.checkLayout().render();
             String before = render.designer() == null ? null : render.designer().beforeId();
-            var image = before == null ? reviewImages.take(scope, render.previewId())
-                    : reviewImages.compare(scope, before, render.previewId());
+            AiReviewImages.Image image;
+            if (render.referenceId() != null) {
+                image = reviewImages.againstReference(scope, render.referenceId(), before, render.previewId());
+            } else {
+                image = before == null ? reviewImages.take(scope, render.previewId())
+                        : reviewImages.compare(scope, before, render.previewId());
+            }
             // Both capture modes use the same execution and idle limits as text.
             start(image, context.deadline(), progress, delta, completed, failure -> {
                 // An oversized answer does not invalidate a verified model's vision capability.
@@ -560,8 +571,11 @@ public class AiRuntimeManage implements AiContextFactory, AiModelProvider {
         public synchronized void illustrate(Prompt input, long deadline, Runnable progress, java.util.function.Consumer<String> delta,
                                             Runnable completed, java.util.function.Consumer<Throwable> failed) {
             // A standalone picture has one slot; a page can have a header and a backdrop.
-            if (drawingAttempts >= (delegated ? 10 : 5) || !"development-assistant".equals(context.feature()))
+            if (closed || context.background() || context.snapshot() == null || !"development-assistant".equals(context.feature()))
                 throw AiErrors.error("cancelled");
+            // Optional artwork can exhaust its own review budget. Keep the
+            // verified draft and page instead of reporting a user cancellation.
+            if (drawingAttempts >= (delegated ? 10 : 5)) throw AiErrors.error("step_limit");
             drawingAttempts++;
             startDelegate(input, deadline, progress, delta, completed, failed, DRAWING_CHARS);
         }

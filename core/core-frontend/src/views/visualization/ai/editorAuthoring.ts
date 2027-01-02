@@ -2,6 +2,7 @@ import { nativeComponentType, nativeEditable } from './nativeEdit'
 import { CHART_TYPE_CONFIGS } from '@/views/chart/components/editor/util/chart'
 import { authoringAxisNames } from './authoringChartAxes'
 import { nativeRemovalMetadata } from './nativeRemoval'
+import { reportRole } from './reportDesign'
 import { isEqual } from 'lodash-es'
 import type {
   AuthoringAction,
@@ -86,9 +87,12 @@ export function describeArrangement(
               '/style/width': item.style.width,
               '/style/height': item.style.height
             },
-        view: canvas.canvasViewInfo[item.id]?.xAxis?.some(field => field.deType === 1)
-          ? { timeDimension: true }
-          : {}
+        view: {
+          ...(canvas.canvasViewInfo[item.id]?.xAxis?.some(field => field.deType === 1) && {
+            timeDimension: true
+          }),
+          ...(!grid && { reportRole: reportRole(item) })
+        }
       }))
     }
   }
@@ -156,6 +160,7 @@ export function selectedPlan(view: ChartObj, name: string): AuthoringPlan | unde
     'bar-group': 'bar',
     line: 'line',
     pie: 'pie',
+    funnel: 'funnel',
     'table-normal': 'table',
     'table-info': 'detail',
     'chart-mix-group': 'dual',

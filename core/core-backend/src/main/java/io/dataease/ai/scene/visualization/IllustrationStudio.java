@@ -1,6 +1,7 @@
 package io.dataease.ai.scene.visualization;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.ai.support.AiErrors;
@@ -21,6 +22,7 @@ import java.util.Set;
 public final class IllustrationStudio {
     private static final String INSTRUCTION = AiPromptResources.section("illustration-agent.md", "整页绘制")
             + "\n" + IllustrationAgent.DRAWING + "\n" + AiPromptResources.section("illustration-agent.md", "自绘主体");
+    private static final String COMPACT = AiPromptResources.section("illustration-agent.md", "精简重绘");
     private static final String ORGANIZE = AiPromptResources.section("illustration-agent.md", "轮廓分层");
     private static final String CRITIQUE = AiPromptResources.section("illustration-agent.md", "画稿复核")
             + "\n" + IllustrationAgent.DRAWING + "\n" + AiPromptResources.section("illustration-agent.md", "自绘主体");
@@ -61,6 +63,7 @@ public final class IllustrationStudio {
                 && sketch.path("shapes").isEmpty() && sketch.path("landmarks").isEmpty()
                 && sketch.path("features").isEmpty()) return studio;
         var first = sketch.deepCopy();
+        if ("custom".equals(first.path("scene").textValue())) repairSwatch(first);
         try {
             studio.organizing = validateDrawing(first, proposal.path("dark").asBoolean("dark".equals(open.theme())))
                     .flattened();
@@ -90,6 +93,16 @@ public final class IllustrationStudio {
             if (spec.landmarks().isEmpty()) throw invalid;
             drawing.remove(Set.of("layers", "shapes"));
         }
+        // Landmark scenes already supply the sky, ground and reflections.
+        // The critic can return a complete 200 x 100 freehand scene on top
+        // of the retained landmarks. Its ground then covers the skyline
+        // with an opaque rectangle. Keep only the independent silhouettes.
+        if (!spec.landmarks().isEmpty() && Set.of("city", "harbor").contains(spec.scene())
+                && drawing.get("layers") instanceof ObjectNode layers && !layers.path("ground").isEmpty()) {
+            layers.putArray("ground");
+            spec = IllustrationSpec.read(drawing, null, dark);
+            IllustrationSpec.validateLayers(drawing, spec);
+        }
         return spec;
     }
 
@@ -114,11 +127,14 @@ public final class IllustrationStudio {
         if (artist == null || !(style instanceof ObjectNode options) || page.design() == null) return page;
         var look = page.design();
         var drawing = options.path("drawing");
+        // A central subject is its own layer. The layout planner can omit
+        // drawing details and leave them to the existing illustration agent.
+        boolean subject = !previous && CreationBrief.primaryIllustration(open);
         boolean create = !named && !"plain".equals(look.pattern()) && look.intensity() > 0
                 && !options.path("builtin").asBoolean() && !"none".equals(options.path("material").asText())
                 && (!previous || IllustrationAgent.regenerate(options) || options.path("replaceArt").asBoolean())
                 && !"commons".equals(drawing.path("source").asText())
-                && (drawing.isObject() || panorama(look));
+                && (drawing.isObject() || panorama(look) || subject);
         if (create) slots.add("drawing");
         var backdrop = options.path("backdrop");
         if (backdrop.isObject() && (!previous || options.path("replaceBackdrop").asBoolean()
@@ -145,7 +161,7 @@ public final class IllustrationStudio {
 
     /** A failed critique cannot discard the validated draft. Never consume partial output. */
     public Recovery recovery(String code, boolean corrected) {
-        boolean oversized = "response_limit".equals(code);
+        boolean oversized = VisualizationOrchestrator.responseLimited(code);
         if (!corrected && !reviewing() && (oversized || "response_invalid".equals(code))) {
             return Recovery.REDRAW;
         }
@@ -153,9 +169,10 @@ public final class IllustrationStudio {
         return VisualizationOrchestrator.canUseNativeLayout(code) ? Recovery.DELIVER : Recovery.FAIL;
     }
 
-    public String instruction() {
+    public String instruction(String correction) {
         if (organizing) return ORGANIZE;
-        return reviewing() ? CRITIQUE : INSTRUCTION;
+        if (reviewing()) return CRITIQUE;
+        return correction == null ? INSTRUCTION : COMPACT;
     }
 
     public String input(String correction) {
@@ -165,14 +182,20 @@ public final class IllustrationStudio {
         if (page != null) {
             var look = page.design();
             params.put("title", page.name());
+            boolean primary = CreationBrief.primaryIllustration(open) && !"backdrop".equals(slot);
             params.put("placement", "backdrop".equals(slot) ? "canvas"
-                    : look.report() != null ? "picture" : panorama(look) ? "panorama" : "banner");
+                    : look.report() != null || primary ? "picture" : panorama(look) ? "panorama" : "banner");
+            if (primary) params.put("composition", String.format(java.util.Locale.ROOT,
+                    "大屏独立主视觉，宽高比约 %.2f。主体居中、构图铺满画面，勿为页头文字留白。不要画数字、文字或图表。"
+                            + "城市天际线使用 city 和 landmarks，楼体和光线采用本页配色。",
+                    CreationBrief.subjectAspect(open, page)));
             if (look.report() != null)
                 params.put("composition", "在指标下方的独立宽幅插画，宽高比约 2.6。画面左右贯通，主体轮廓高低错落。"
-                        + "不画数据、文字或卡片。根据具体主体而非标题判断场景。天际线、楼群或滨水都市须用 city 和 landmarks，"
-                        + "由渲染器生成楼体、窗灯和倒影，即使描述要求矢量画、特定地标、颜色与位置，也不能改为 custom 或手绘层。");
+                        + "不画数据、文字或卡片。根据实际主体复核 brief.scene。城市全景使用 city 和 landmarks 生成天际线。"
+                        + "校园、厂区等具有特征的设施，即使由多栋建筑组成，也要用 custom 自绘建筑和周围环境，不能用高楼替代。");
             params.put("theme", page.theme());
             params.put("pattern", look.pattern());
+            params.put("palettePattern", look.paletteKey());
             if (look.accent() != null) params.put("accent", look.accent());
             params.put("brief", design.path(slot));
         } else {
@@ -227,10 +250,22 @@ public final class IllustrationStudio {
             next();
             return;
         }
-        var drawing = reply.has("drawing") ? reply.path("drawing") : reply;
-        if (!(drawing instanceof ObjectNode output) || !output.hasNonNull("scene"))
+        var drawing = reviewing() && reply.has("replaceLayers") ? replaceLayers(reply)
+                : reply.has("drawing") ? reply.path("drawing") : reply;
+        if (!(drawing instanceof ObjectNode output))
             throw new InvalidAnswer("请返回完整的 drawing 对象，含 scene 和主体轮廓。");
         var brief = reviewing() ? draft : design.path(slots.getFirst());
+        // A compact redraw may supply only layers. Inherit a known custom
+        // brief, never infer a different scene from the supplied geometry.
+        var scene = output.path("scene");
+        boolean missingScene = !output.hasNonNull("scene")
+                || scene.isTextual() && !IllustrationSpec.SCENES.contains(scene.textValue());
+        if (missingScene && "custom".equals(brief.path("scene").textValue())
+                && output.at("/layers/subject").isArray() && !output.at("/layers/subject").isEmpty()) {
+            output.put("scene", "custom");
+        }
+        if (!output.hasNonNull("scene"))
+            throw new InvalidAnswer("请保留原画稿的 scene 和主体轮廓。");
         var result = brief instanceof ObjectNode object ? object.deepCopy() : output.objectNode();
         if (page == null && !result.path("scene").equals(output.path("scene")))
             throw new InvalidAnswer("绘制时保留 subject.scene，按要求画出主体。");
@@ -243,6 +278,9 @@ public final class IllustrationStudio {
         // library item, a network source, a chart, an action or a different placement.
         for (var key : Set.of("scene", "keyword", "description", "ink", "light", "paper", "focus", "density",
                 "features", "landmarks", "shapes", "layers")) {
+            // A critique can fix the illustration but must not rewrite the
+            // author's brief to describe whatever happened to be drawn.
+            if (reviewing() && ("description".equals(key) || "keyword".equals(key))) continue;
             if (output.hasNonNull(key)) result.set(key, output.get(key));
         }
         String theme = page == null ? open.theme() : page.theme();
@@ -255,8 +293,16 @@ public final class IllustrationStudio {
             result.put("scene", "city");
         if (!reviewing() && page != null && page.design().report() != null
                 && "city".equals(brief.path("scene").textValue())
+                && !"custom".equals(result.path("scene").textValue())
                 && (!"city".equals(result.path("scene").textValue()) || result.path("landmarks").isEmpty()))
             throw new InvalidAnswer("天际线请用 city 和 landmarks，核对具体建筑的轮廓、位置与灯光色。不要用图层代替地标。");
+        // A decorative skyline is not a fallback for an authored subject.
+        // Ask for a proper drawing before a mismatched draft can be retained
+        // if its subsequent critique times out.
+        if (!reviewing() && page != null && "custom".equals(brief.path("scene").textValue())
+                && !"custom".equals(result.path("scene").textValue()))
+            throw new InvalidAnswer("brief 指定了自绘主体。请保留 scene=custom，按 description 的物体绘制完整 layers，不能换成预设城市或抽象图案。");
+        if (!reviewing() && "custom".equals(result.path("scene").textValue())) repairSwatch(result);
         var recipe = validateDrawing(result, night);
         if (page == null && !reviewing() && recipe.landmarks().isEmpty() && recipe.shapes().isEmpty()
                 && recipe.features().isEmpty())
@@ -279,7 +325,9 @@ public final class IllustrationStudio {
                         .noneMatch(s -> !"subject".equals(s.layer())))
                     throw new InvalidAnswer("请保留已验证的图层。");
             }
-            if (draft.equals(result)) {
+            // Compare the parsed drawing. Optional empty arrays, repeated
+            // defaults and equivalent numeric spellings do not warrant a retry.
+            if (recipe.equals(earlier)) {
                 next();
                 return;
             }
@@ -289,6 +337,47 @@ public final class IllustrationStudio {
         drawingError = null;
         draft = result;
         if (revisions >= 2) next();
+    }
+
+    // A single mistyped seven-digit hex value must not cost a whole
+    // illustration. Use a verified colour from its own palette. Do not
+    // truncate a colour, discard shapes or relax the geometry validation.
+    private static void repairSwatch(ObjectNode drawing) {
+        var layers = drawing.path("layers");
+        if (!layers.isObject() || layers.size() > 4) return;
+        String accent = IllustrationSpec.color(drawing.path("light"), IllustrationSpec.color(drawing.path("ink"), null));
+        if (accent == null) return;
+        ArrayNode typo = null;
+        for (var layer : layers) {
+            if (!layer.isArray() || layer.size() > IllustrationShape.MAX_SHAPES) return;
+            for (var entry : layer) {
+                if (!(entry instanceof ArrayNode row) || !row.path(0).asText("").matches("#[0-9a-fA-F]{7}")) continue;
+                if (typo != null) return;
+                typo = row;
+            }
+        }
+        if (typo != null) typo.set(0, typo.textNode(accent));
+    }
+
+    private ObjectNode replaceLayers(ObjectNode reply) {
+        // Some providers echo the input drawing alongside a correction.
+        // Accept the patch only when there is a single unambiguous layer set.
+        if (!(draft.get("layers") instanceof ObjectNode original)
+                || reply.has("drawing") && !original.equals(reply.path("drawing").get("layers"))
+                || !(reply.get("replaceLayers") instanceof ObjectNode patch) || patch.isEmpty())
+            throw new InvalidAnswer("局部校正只提交 replaceLayers 和要替换的完整图层。其他情况请返回完整 drawing。");
+        var layers = original.deepCopy();
+        for (var entry : patch.properties()) {
+            if (!IllustrationShape.REGIONS.contains(entry.getKey()) || !entry.getValue().isArray())
+                throw new InvalidAnswer("每层必须是图元数组，只可修改 ground、sky、subject 和 foreground。");
+            layers.set(entry.getKey(), entry.getValue());
+        }
+        // Pass the merged drawing through the same shape and preservation
+        // checks as a full redraw before changing the current candidate.
+        var drawing = draft.objectNode();
+        drawing.set("scene", draft.path("scene"));
+        drawing.set("layers", layers);
+        return drawing;
     }
 
     public void next() {

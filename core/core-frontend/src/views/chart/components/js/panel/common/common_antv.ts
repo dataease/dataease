@@ -3391,7 +3391,7 @@ export function configAxisLengthLimit(
 
   chartObj?.on(`axis-label-item:${ChartEvent.POINTER_MOVE}`, event => {
     const showText = event.target?.attributes?.text
-    if (!showText?.endsWith('...')) {
+    if (typeof showText !== 'string' || (!showText.endsWith('...') && !showText.includes('…'))) {
       hideTooltip()
       return
     }
@@ -3411,15 +3411,16 @@ export function configAxisLengthLimit(
   })
 }
 
+// Retain the unabridged value on the rendered tick for the native hover tooltip.
+export function axisLabelWithOrigin(text: string, originValue: string) {
+  const style = { text, originValue }
+  return new Text({ style })
+}
+
 export function formatAxisLabelWithLengthLimit(value: unknown, lengthLimit?: number) {
   const label = value === null || value === undefined ? '' : `${value}`
   if (lengthLimit && label.length > lengthLimit) {
-    return new Text({
-      style: {
-        text: label.substring(0, lengthLimit) + '...',
-        originValue: label
-      }
-    })
+    return axisLabelWithOrigin(label.substring(0, lengthLimit) + '...', label)
   }
   return label
 }

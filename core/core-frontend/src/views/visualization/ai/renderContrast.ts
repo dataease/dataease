@@ -48,6 +48,30 @@ export function measuredContrast(label: HTMLElement, wrapper: HTMLElement) {
 type Ink = 'titleContrast' | 'numberContrast'
 type Item = NativeCanvasSnapshot['componentData'][number]
 
+// Single-series fills only. For a gradient this is the opaque endpoint,
+// not a claim that its translucent end has the same contrast.
+export function seriesContrast(page: NativeCanvasSnapshot, id: string) {
+  const view = page.canvasViewInfo[id]
+  const style = view?.customAttr?.basicStyle
+  if (
+    !['bar', 'bar-horizontal', 'line'].includes(view?.type) ||
+    view.yAxis?.length !== 1 ||
+    view.yAxisExt?.length ||
+    view.xAxisExt?.length ||
+    view.extStack?.length ||
+    view.extBubble?.length ||
+    view.senior?.threshold?.enable ||
+    style?.alpha !== 100 ||
+    style.seriesColor?.length ||
+    !style.colors?.[0]
+  )
+    return
+  const item = page.componentData.find(c => String(c.id) === id)
+  const fill = item?.commonBackground
+  if (!fill?.backgroundColorSelect || fill.backgroundImageEnable || !fill.backgroundColor) return
+  return colorContrast(style.colors[0], fill.backgroundColor)
+}
+
 function ink(view: ChartObj, key: Ink) {
   return key === 'titleContrast' ? view?.customStyle?.text : view?.customAttr?.indicator
 }

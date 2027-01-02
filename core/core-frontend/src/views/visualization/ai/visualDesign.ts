@@ -11,6 +11,7 @@ import type {
   NativeEditChange,
   NativeEditContext
 } from '@/api/visualization/authoringTypes'
+import { movableGroups, moveGroups } from './referenceGroups'
 import { reportDesign } from './reportDesign'
 import { fields, type Field } from './visualDesignFields'
 import chartViewManager from '@/views/chart/components/js/panel'
@@ -18,7 +19,9 @@ import { syncShapeItemStyle } from '@/utils/style'
 import { rememberVerifiedGrid } from '@/utils/dashboardGridPosition'
 import { nativeEditable, nativeEditContext, applyNativeFields } from './nativeEdit'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
-import { validComposition, type ReviewGrid } from './renderComposition'
+import type { PageReference } from './referenceSelection'
+import { referenceFill, followReference, protectReferenceReading } from './referenceReview'
+import { outsideAnchor, validComposition, type ReviewGrid } from './renderComposition'
 import { tableBandHeight } from './creationGeometry'
 import { donutFloor } from './creationReading'
 import { prepareRenderRepairs, readingSize } from './renderRepairs'
@@ -56,7 +59,8 @@ function present(
   context: NativeEditContext,
   fixedFont: boolean,
   item?: NativeItem,
-  chart?: ChartObj
+  chart?: ChartObj,
+  preserveFill = false
 ): DesignStyle {
   const controls =
     chart && item?.kind === 'UserView'
@@ -92,7 +96,8 @@ function present(
     }
     if (key === 'padding' && values['/commonBackground/innerPadding/mode'] !== 'uniform') continue
     if (key === 'corner' && values['/commonBackground/borderRadius/mode'] !== 'uniform') continue
-    if (key === 'surface' && !values['/commonBackground/backgroundColorSelect']) continue
+    if (key === 'surface' && (preserveFill || !values['/commonBackground/backgroundColorSelect']))
+      continue
     if (key === 'headingInk' && item?.chartType !== 'DePageHeader') continue
     const group = path.slice(0, path.lastIndexOf('/'))
     if (!path.endsWith('/show') && values[group + '/show'] === false) continue
@@ -193,7 +198,8 @@ function geometry(
   draft: NativeCanvasSnapshot,
   request: DesignReview,
   grid?: ReviewGrid,
-  regrouped?: ReadonlySet<string>
+  regrouped?: ReadonlySet<string>,
+  reference?: PageReference
 ): DesignRejection | undefined {
   const source = request.items
   const current = draft.componentData.map(c => rect(c, grid))
@@ -219,11 +225,7 @@ function geometry(
     if (anchor) {
       const center = (x + w / 2) / request.width
       const previous = (original[0] + original[2] / 2) / request.width
-      const misplaced =
-        (anchor === 'left' && center > Math.max(0.5, previous)) ||
-        (anchor === 'right' && center < Math.min(0.5, previous)) ||
-        (anchor === 'center' && Math.abs(center - 0.5) > Math.max(0.18, Math.abs(previous - 0.5)))
-      if (misplaced) return { feedback: 'fixed', affected: [id] }
+      if (outsideAnchor(anchor, previous, center)) return { feedback: 'fixed', affected: [id] }
     }
     const tile = draft.componentData[i]
     const chart = tile.component === 'UserView' && tile.innerType !== 'indicator'
@@ -235,7 +237,7 @@ function geometry(
       return { feedback: 'small', affected: [id] }
     // Table scrollbars are not DOM clipping. Shrinking a short table can
     // hide half of its records even when the reduced screenshot looks tidy.
-    if (chart && ['table-info', 'table-normal'].includes(tile.innerType)) {
+    if (chart && ['table-info', 'table-normal', 'table-pivot'].includes(tile.innerType)) {
       const floor = grid ? tableBandHeight(grid.columns, scale.height) : 240
       const compact = before.canvasViewInfo[id]?.customAttr?.tableCell?.tableItemHeight < 36
       if (h < (compact ? original[3] : Math.min(original[3], Math.ceil(floor / scale.height))))
@@ -251,7 +253,16 @@ function geometry(
       w * scale.width > 3.5 * h * scale.height
     )
       return { feedback: 'gap', affected: [id] }
-    const hit = current.findIndex((other, j) => i !== j && linked(box, other))
+    const hit = current.findIndex(
+      (other, j) =>
+        i !== j &&
+        !reference?.assemblies?.get(id)?.includes(source[j].id) &&
+        !(
+          (reference?.limits?.has(id) || reference?.assemblies?.has(id)) &&
+          reference.underlays?.has(source[j].id)
+        ) &&
+        linked(box, other)
+    )
     if (hit !== -1) return { feedback: 'overlap', affected: [id, source[hit].id] }
     delta += w * h - original[2] * original[3]
   }
@@ -363,7 +374,8 @@ export function designSpace<T extends NativeCanvasSnapshot>(
   fixedFont: boolean,
   fixedLayoutIds?: ReadonlySet<string>,
   feedback?: DesignRejection,
-  anchors?: ReadonlyMap<string, DesignAnchor>
+  anchors?: ReadonlyMap<string, DesignAnchor>,
+  reference?: PageReference
 ) {
   const tiles = page.componentData
   const measured = new Map(boxes.map(box => [box.id, box]))
@@ -379,14 +391,53 @@ export function designSpace<T extends NativeCanvasSnapshot>(
     true
   )
   const groups = !grid ? reportDesign(tiles, fixedFont, fixedLayoutIds) : undefined
-  const repairs = prepareRenderRepairs(page, boxes, grid, fixedFont, fixedLayoutIds, true)
+  const assemblies = movableGroups(reference, tiles, fixedLayoutIds)
+  const repairs = prepareRenderRepairs(
+    page,
+    boxes,
+    grid,
+    fixedFont,
+    fixedLayoutIds,
+    true,
+    reference
+  )
+  // Template proportions, artwork and palette are author choices. Allow
+  // type/legend fitting but never repaint a selected design during review.
+  const lockedTemplate = !!reference?.native
+  const readable = (style: DesignStyle) =>
+    lockedTemplate
+      ? Object.fromEntries(
+          Object.entries(style).filter(([key]) =>
+            [
+              'titleSize',
+              'numberSize',
+              'unitSize',
+              'labelSize',
+              'legendSize',
+              'legendFlow',
+              'legendX',
+              'legendY',
+              'xSize',
+              'xRotation',
+              'ySize',
+              'yRotation',
+              'padding',
+              'pieRadius',
+              'donutHole'
+            ].includes(key)
+          )
+        )
+      : style
   const request: DesignReview = {
     round,
     width,
     height,
-    canvas: present(context, fixedFont),
+    canvas: lockedTemplate ? {} : present(context, fixedFont),
     items: context.items.map((item, i) => {
       const c = tiles[i]
+      const members = assemblies.get(item.id)
+      if (reference?.underlays?.has(item.id))
+        return { id: item.id, rect: rects[i], fixed: !members, members, style: {} }
       const empty = measured.get(item.id)?.metrics.empty
       // A report's frame, corners and internal spacing live inside its rich text.
       // A second padding on the native wrapper would misalign the visible panel
@@ -396,24 +447,41 @@ export function designSpace<T extends NativeCanvasSnapshot>(
         typeof content === 'string' &&
         content.startsWith('<div class="dr-') &&
         content.includes(' de-report')
-      const anchor = anchors?.get(item.id)
+      const section = reference?.limits?.has(item.id)
+      const anchor = section ? undefined : anchors?.get(item.id)
       const fixed =
-        frame ||
-        !nativeEditable(c) ||
-        !!empty ||
-        !!c.style.rotate ||
-        (!anchor && !!fixedLayoutIds?.has(item.id)) ||
-        rects.some((other, j) => i !== j && linked(rects[i], other))
+        !members &&
+        (lockedTemplate ||
+          frame ||
+          !nativeEditable(c) ||
+          !!empty ||
+          !!c.style.rotate ||
+          (!anchor && !!fixedLayoutIds?.has(item.id)) ||
+          rects.some(
+            (other, j) =>
+              i !== j &&
+              !(section && reference?.underlays?.has(tiles[j].id)) &&
+              linked(rects[i], other)
+          ))
       return {
+        members,
         id: item.id,
         rect: rects[i],
         fixed,
-        anchor: fixed ? undefined : anchor,
+        anchor: fixed || members ? undefined : anchor,
         style:
           frame && !empty
             ? groups?.styles.get(item.id) || {}
             : nativeEditable(c) && !empty && !frame
-            ? present(context, fixedFont, item, page.canvasViewInfo[item.id])
+            ? readable(
+                present(
+                  context,
+                  fixedFont,
+                  item,
+                  page.canvasViewInfo[item.id],
+                  !!referenceFill(reference, c, page.canvasViewInfo[item.id]?.type)
+                )
+              )
             : {}
       }
     }),
@@ -428,6 +496,7 @@ export function designSpace<T extends NativeCanvasSnapshot>(
     const seen = new Set<string>()
     const moved = new Set<Tile>()
     const reportEdits = new Map<string, DesignStyle>()
+    const groupRects = new Map<string, DesignRect>()
     for (const edit of decision.edits) {
       const i = request.items.findIndex(c => c.id === edit.id)
       if (i < 0 || seen.has(edit.id)) return { feedback: 'invalid' }
@@ -436,9 +505,19 @@ export function designSpace<T extends NativeCanvasSnapshot>(
       const target = draft.componentData[i]
       const box = measured.get(item.id)
       if (!box) return { feedback: 'unmeasured', affected: [item.id] }
+      if (edit.rect && item.members) {
+        if (
+          item.fixed ||
+          actions.some(
+            o => o.after && o.targets.some(t => t === item.id || item.members!.includes(t))
+          )
+        )
+          return { feedback: 'fixed', affected: [item.id] }
+        groupRects.set(item.id, edit.rect)
+      }
       if (groups?.styles.has(item.id)) {
         if (
-          edit.rect ||
+          (edit.rect && !item.members) ||
           Object.entries(edit.style).some(
             ([key, value]) =>
               !Object.hasOwn(item.style, key) ||
@@ -447,14 +526,14 @@ export function designSpace<T extends NativeCanvasSnapshot>(
           )
         )
           return { feedback: 'invalid', affected: [item.id] }
-        reportEdits.set(item.id, edit.style)
+        if (Object.keys(edit.style).length) reportEdits.set(item.id, edit.style)
         continue
       }
       const patch = legible(edit.style, item.style, box, sizing)
       edits.push(...changes(item.style, patch, item.id))
       if (!matchHeader(context.items[i], item.style, patch, edits))
         return { feedback: 'contrast', affected: [item.id] }
-      if (!edit.rect) continue
+      if (!edit.rect || item.members) continue
       if (
         item.fixed ||
         edit.rect.length !== 4 ||
@@ -470,9 +549,27 @@ export function designSpace<T extends NativeCanvasSnapshot>(
     const regrouped = reportEdits.size ? groups?.apply(draft.componentData, reportEdits) : undefined
     if (reportEdits.size && !regrouped)
       return { feedback: 'bounds', affected: [...reportEdits.keys()] }
+    if (
+      groupRects.size &&
+      (regrouped?.size || !moveGroups(reference, assemblies, page, draft, groupRects, moved))
+    )
+      return { feedback: 'bounds', affected: [...groupRects.keys()] }
     const layout = moved.size > 0 || !!regrouped?.size
     if (grid && layout) closeGridSeams(draft.componentData, moved, grid)
-    const issue = geometry(page, draft, request, grid, regrouped)
+    const layers = layout && !grid ? followReference(reference, page, draft) : undefined
+    // Group members already passed their owner bounds. The intersection
+    // graph still checks every child against all unrelated native elements.
+    if (layers)
+      for (const key of groupRects.keys())
+        for (const member of assemblies.get(key)!) layers.add(member)
+    const issue = geometry(
+      page,
+      draft,
+      request,
+      grid,
+      layers?.size ? new Set([...(regrouped || []), ...layers]) : regrouped,
+      reference
+    )
     if (issue) return issue
     if (grid && layout)
       rememberVerifiedGrid(draft.canvasStyleData, 'canvas-main', draft.componentData)
@@ -482,6 +579,7 @@ export function designSpace<T extends NativeCanvasSnapshot>(
       })
       if (result.calc.size || result.resized.size) return { feedback: 'invalid' }
     }
+    protectReferenceReading(draft, reference)
     if (isEqual(page, draft)) return { feedback: 'repeat' }
     return { draft, actions, layout, style: !!edits.length || !!reportEdits.size }
   }

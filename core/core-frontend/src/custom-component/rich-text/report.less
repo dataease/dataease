@@ -28,7 +28,35 @@
     --dr-edge: #caddf0;
     --dr-raised: rgb(56 154 217 / 6%);
     --dr-panel: linear-gradient(124deg, #fff, #f8fbff);
-    color: #017895 !important;
+    &:not(.dr-toned) {
+      color: #017895 !important;
+    }
+  }
+
+  // Only newly generated reports with their own palette use tinted surfaces.
+  // Native field tokens keep working when the document is saved or copied.
+  &.dr-toned {
+    --dr-panel: linear-gradient(128deg, rgb(255 255 255 / 4%), transparent 62%, rgb(0 0 0 / 5%));
+    --dr-light: color-mix(in srgb, currentcolor 13%, transparent);
+    --dr-raised: color-mix(in srgb, currentcolor 6%, transparent);
+    --dr-edge: color-mix(in srgb, currentcolor 22%, transparent);
+    --dr-ink: #fcfcfc;
+    --dr-secondary: #e1e1e1;
+    --dr-muted: #c4c1be;
+    --dr-faint: #bab6b1;
+
+    &.dr-light {
+      --dr-ink: #262421;
+      --dr-secondary: #4a4846;
+      --dr-muted: #635f59;
+      --dr-faint: #6e6862;
+      --dr-panel: linear-gradient(128deg, transparent 75%, rgb(0 0 0 / 2%));
+    }
+
+    .dr-badge {
+      background-image: linear-gradient(145deg, rgb(255 255 255 / 14%), transparent 70%);
+      box-shadow: none;
+    }
   }
 
   &,
@@ -313,6 +341,29 @@
     }
   }
 
+  // The reference sign and focal illustration are independent, editable
+  // native layers. Only the AI report attached to those layers opts in.
+  &.dr-head.dr-centered {
+    justify-content: center;
+    text-align: center;
+  }
+
+  &.dr-card.dr-focal {
+    justify-content: center;
+    align-items: center;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    gap: 0.24em;
+    text-shadow: 0 1px 6px var(--dr-base);
+
+    &::before,
+    &::after,
+    .dr-code {
+      display: none;
+    }
+  }
+
   .dr-key {
     justify-content: space-between;
   }
@@ -492,6 +543,44 @@
     }
     .dr-supplement {
       max-width: 40%;
+    }
+  }
+
+  &.dr-spacious {
+    .dr-entries {
+      gap: 0.85em;
+      padding-block: 0.28em;
+    }
+    .dr-entry {
+      flex-direction: column;
+      justify-content: center;
+      gap: 0.64em;
+      padding: 0.86em 1em;
+      background: linear-gradient(128deg, var(--dr-raised), transparent);
+      border: 1px solid var(--dr-edge);
+      border-radius: 0.7em;
+      .dr-label {
+        width: auto;
+        text-align: center;
+        padding: 0;
+        font-size: 1.13em;
+      }
+      .dr-metric {
+        font-size: 2.4em;
+      }
+      &:only-child .dr-metric {
+        font-size: 3em;
+      }
+    }
+    .dr-tile {
+      padding-inline: 1.05em;
+      gap: 0.42em;
+      .dr-label {
+        font-size: 1em;
+      }
+      .dr-metric {
+        font-size: 2.04em;
+      }
     }
   }
 

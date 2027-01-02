@@ -9,6 +9,7 @@ import io.dataease.api.ai.conversation.AiVisualizationDtos.Plan;
 
 import java.lang.reflect.RecordComponent;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -56,6 +57,25 @@ final class CreationPlanRevision {
         VisualizationPlanValidator.check(open.components() != null && open.components().isEmpty()
                 && open.targetId() == null && open.nativeEdit() == null && open.dashboardGrid() == null
                 && open.addableComponents() == null && open.route() == null);
+    }
+
+    // Some proposals spell out the two native axes as zero-based indexes.
+    // Only the exact left/right pair has an unambiguous native equivalent.
+    static void generatedAxes(ObjectNode content, Open open) {
+        if (!CreationBrief.initial(open) || CreationBrief.placed(open)) return;
+        for (var chart : content.path("charts")) {
+            if (!(chart instanceof ObjectNode item)
+                    || !Set.of("line", "bar", "dual").contains(item.path("type").asText(""))
+                    || !item.path("dimensions").isArray() || item.path("dimensions").size() != 1) continue;
+            var metrics = item.path("metrics");
+            if (!metrics.isArray() || metrics.size() != 2 || !(metrics.get(0) instanceof ObjectNode left)
+                    || !(metrics.get(1) instanceof ObjectNode right)
+                    || !right.path("yAxis").isInt() || right.get("yAxis").intValue() != 1
+                    || left.has("yAxis") && (!left.get("yAxis").isInt() || left.get("yAxis").intValue() != 0)) continue;
+            item.put("type", "dual");
+            left.remove("yAxis");
+            right.remove("yAxis");
+        }
     }
 
     /** Keep the native choice by chart key. Field validation uses the corresponding base chart. */
@@ -168,7 +188,8 @@ final class CreationPlanRevision {
         // Empty extensions occasionally accompany a complete content plan. Do not spend
         // another model turn regenerating it. Keep all nested and populated fields strict.
         answer.remove(answer.properties().stream().filter(e -> !PLAN_FIELDS.contains(e.getKey()))
-                .filter(e -> e.getValue().isNull() || e.getValue().isContainerNode() && e.getValue().isEmpty())
+                .filter(e -> e.getValue().isNull() || e.getValue().isContainerNode() && e.getValue().isEmpty()
+                        || e.getValue().isTextual() && e.getValue().textValue().isBlank())
                 .map(Map.Entry::getKey).toList());
         var content = mapper.treeToValue(answer, Plan.class);
         return reflow || prior == null ? content : CreationLayoutAgent.reusePositions(surface, content, prior);
@@ -190,13 +211,19 @@ final class CreationPlanRevision {
     }
 
     // Compare model references before decoding aliases, never field display names or database IDs.
-    static void normalizeBindings(ObjectNode answer, Map<String, String> aliases) {
+    static Set<String> normalizeBindings(ObjectNode answer, Map<String, String> aliases) {
         for (var chart : answer.path("charts")) {
             if (!(chart instanceof ObjectNode node)) continue;
+            // Ignore a duplicate spelling only when it repeats the exact same
+            // authorized dataset alias. Conflicting sources remain invalid.
             String dataset = chart.path("datasetId").textValue();
+            if (dataset != null && dataset.equals(chart.path("dataset_id").textValue())
+                    && aliases.containsKey(dataset)) node.remove("dataset_id");
             for (String axis : List.of("dimensions", "metrics", "filters")) {
                 for (var binding : chart.path(axis)) {
-                    if (binding instanceof ObjectNode field) normalizeFieldAlias(field, dataset, aliases);
+                    if (!(binding instanceof ObjectNode field)) continue;
+                    normalizeFieldAlias(field, dataset, aliases);
+                    if ("metrics".equals(axis) && field.has("recordCount")) normalizeCount(field, dataset, aliases);
                 }
             }
             if (chart.get("sort") instanceof ObjectNode sort) normalizeFieldAlias(sort, dataset, aliases);
@@ -207,8 +234,23 @@ final class CreationPlanRevision {
                     throw new InvalidAnswer("图表 limit 需要填写整数。");
             }
         }
+        var allTargets = new HashSet<String>();
+        // $query addresses the entire query bar in layout instructions. If a
+        // model copies it to individual controls, assign unused local keys
+        // before resolving targets. Never rewrite chart keys or authorRows.
+        var used = new HashSet<String>();
+        for (String list : List.of("charts", "queries"))
+            for (var item : answer.path(list)) used.add(item.path("key").asText("").strip());
+        int index = 0;
         for (var query : answer.path("queries")) {
             if (!(query instanceof ObjectNode field)) continue;
+            if ("$query".equals(field.path("key").textValue())) {
+                String key;
+                do {
+                    key = "query_" + ++index;
+                } while (!used.add(key));
+                field.put("key", key);
+            }
             String dataset = query.path("datasetId").textValue();
             normalizeFieldAlias(field, dataset, aliases);
             // Only the explicit all shorthand may expand. Never widen a list, guess a
@@ -216,6 +258,7 @@ final class CreationPlanRevision {
             if (!"all".equals(query.path("targets").textValue())) continue;
             if (dataset == null || !aliases.containsKey(dataset))
                 throw new InvalidAnswer("查询条件需指定当前已授权的数据集别名。");
+            if (query.path("key").isTextual()) allTargets.add(query.get("key").textValue().strip());
             var targets = field.putArray("targets");
             for (var chart : answer.path("charts")) {
                 if (dataset.equals(chart.path("datasetId").textValue()) && chart.path("key").isTextual())
@@ -223,10 +266,32 @@ final class CreationPlanRevision {
             }
             if (targets.isEmpty()) throw new InvalidAnswer("查询条件没有同源图表，请核对数据集和图表来源。");
         }
+        return allTargets;
     }
 
     // A model may put a JSON closing delimiter inside a quoted alias. Only repair
     // an exact field token from this dataset in the current authorized directory.
+    // The field directory uses recordCount as a descriptive flag. Some
+    // providers copy the flag in place of the corresponding field token.
+    // Resolve only a unique authorised row counter on this very dataset.
+    private static void normalizeCount(ObjectNode metric, String dataset, Map<String, String> aliases) {
+        String token = null;
+        if (dataset != null && !dataset.contains("F") && aliases.containsKey(dataset)) {
+            for (var item : aliases.entrySet()) {
+                if (!item.getKey().startsWith(dataset + "F") || !"-1".equals(item.getValue())) continue;
+                if (token != null) throw new InvalidAnswer("当前来源行数口径不唯一，请核对目录中用于行数统计的 fieldId。");
+                token = item.getKey();
+            }
+        }
+        if (token == null || !metric.path("recordCount").isBoolean() || !metric.path("recordCount").booleanValue()
+                || !"count".equals(metric.path("aggregation").textValue())
+                || metric.hasNonNull("fieldId") && !token.equals(metric.path("fieldId").textValue()))
+            throw new InvalidAnswer("recordCount 是字段目录标记。行数用同源系统行数字段的 fieldId 和 count，"
+                    + "业务对象数用对应标识的 fieldId 和 count_distinct，指标中不要添加 recordCount。");
+        metric.put("fieldId", token);
+        metric.remove("recordCount");
+    }
+
     private static void normalizeFieldAlias(ObjectNode field, String dataset, Map<String, String> aliases) {
         String raw = field.path("fieldId").textValue();
         if (raw == null || dataset == null || !aliases.containsKey(dataset)) return;

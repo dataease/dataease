@@ -88,7 +88,11 @@ public class IllustrationArchive {
         return asset;
     }
 
-    record Drawing(IllustrationSpec spec, IllustrationSvg.Format format, boolean dark, long seed) {
+    record Drawing(IllustrationSpec spec, IllustrationSvg.Format format, boolean dark, long seed, Double aspect) {
+        Drawing(IllustrationSpec spec, IllustrationSvg.Format format, boolean dark, long seed) {
+            this(spec, format, dark, seed, null);
+        }
+
         CanvasImageSource.Brief brief(String label) {
             int width = switch (format) {
                 case PANORAMA, SCENE, BANNER -> 1920;
@@ -96,7 +100,7 @@ public class IllustrationArchive {
             };
             int height = switch (format) {
                 case PANORAMA, BACKGROUND, PANEL -> 480;
-                case PICTURE -> spec.painted() ? 640 : 480;
+                case PICTURE -> aspect != null ? (int) Math.round(width / aspect) : spec.painted() ? 640 : 480;
                 case SCENE -> 1080;
                 case BANNER -> 160;
             };
@@ -112,12 +116,12 @@ public class IllustrationArchive {
         }
 
         byte[] render() {
-            return IllustrationSvg.draw(spec, format, dark, seed);
+            return IllustrationSvg.draw(spec, format, dark, seed, aspect);
         }
 
         Drawing redraw(String region, IllustrationSpec patch) {
             var changed = spec.redraw(region, patch);
-            return changed == null ? null : new Drawing(changed, format, dark, seed);
+            return changed == null ? null : new Drawing(changed, format, dark, seed, aspect);
         }
     }
 

@@ -5,7 +5,8 @@ import { CanceledError } from 'axios'
 import { getData, type ChartQueryResult } from '@/api/chart'
 import type { QueryRequest } from '@/config/axios/queryScope'
 import type { Chart as G2Chart } from '@antv/g2'
-import { chartReadings } from './creationReading'
+import { categoryPoints, chartReadings } from './creationReading'
+import { readingWidths } from './templateAppearance'
 import { measurePreview } from './measurePreview'
 import { chartDataLoaderKey, chartRenderedKey } from '@/hooks/web/useChartDataLoader'
 import { provideQueryScope } from '@/hooks/web/useQueryScope'
@@ -107,8 +108,27 @@ function notifyReady() {
   if (scene.value?.waitForChartData && root) {
     // A successful HTTP response precedes the native chart's render callback. Observe the
     // same completion marker used for reports, including charts with an empty result.
-    if (root.querySelector('.canvas-content.error-info')) return notifyFailure()
-    if (root.querySelector('.report-load:not(.report-load-finish)')) {
+    // An intentionally unbound native position displays ChartEmptyInfo.
+    // It cannot mask a failure of another chart with an actual query.
+    const pendingTemplateSlot = (el: Element) => {
+      if (!scene.value?.nativeTemplate) return false
+      const views = scene.value.canvas.canvasViewInfo
+      const rootId = el.closest('[data-component-id]')?.getAttribute('data-component-id')
+      // GroupPreview nests wrappers below the outer preview wrapper.
+      const childId = el.closest('[id^="component"]')?.id.slice('component'.length)
+      const view = views[childId] || views[rootId]
+      return (
+        !!view &&
+        !view.tableId &&
+        !view.xAxis?.length &&
+        !view.yAxis?.length &&
+        view.type !== 'rich-text'
+      )
+    }
+    const pending = (selector: string) =>
+      Array.from(root.querySelectorAll(selector)).some(el => !pendingTemplateSlot(el))
+    if (pending('.canvas-content.error-info')) return notifyFailure()
+    if (pending('.report-load:not(.report-load-finish)')) {
       if (!rendering) {
         rendering = new MutationObserver(notifyReady)
         rendering.observe(root, { subtree: true, attributes: true, attributeFilter: ['class'] })
@@ -120,17 +140,37 @@ function notifyReady() {
   wrappersReady = false
   const requested = requestId
   if (root && scene.value?.reviewKey != null) {
-    void measurePreview(root, plots, scene.value.canvas)
+    const rowCount = (id: string) => {
+      const view = scene.value?.canvas.canvasViewInfo[id]
+      const points = categoryPoints(view, samples.get(id)?.result)
+      if (!Array.isArray(points)) return
+      if (scene.value?.nativeTemplate)
+        return view?.type === 'bar-horizontal' ? points.length : undefined
+      if (
+        !view ||
+        !['bar', 'bar-group', 'chart-mix-group', 'bar-horizontal'].includes(view.type) ||
+        (view.type === 'bar-horizontal' && (view.xAxis?.[0]?.deType !== 0 || points.length > 12)) ||
+        points.length > 128
+      )
+        return
+      const names = points.map(point => point?.field)
+      if (names.every(name => typeof name === 'string' && name.length > 0))
+        return new Set(names).size
+    }
+    void measurePreview(root, plots, scene.value.canvas, rowCount)
       .catch(() => [])
       .then(boxes => {
         if (requestId !== requested || renderFailed || !root.isConnected) return
         for (const box of boxes) {
           // Native S2 tables populate tableRow even when the plot series is empty.
           const result = samples.get(box.id)?.result
-          const type = scene.value?.canvas.canvasViewInfo[box.id]?.type
+          const view = scene.value?.canvas.canvasViewInfo[box.id]
+          const type = view?.type
           const rows =
             type?.startsWith('table-') || type === 'rich-text'
               ? result?.data?.tableRow
+              : type === 'bar' || type === 'bar-horizontal'
+              ? categoryPoints(view, result)
               : result?.data?.data
           if (Array.isArray(rows) && !rows.length) box.metrics.empty = 1
         }
@@ -144,6 +184,14 @@ function notifyReady() {
                 scene.value.type === 'dataV'
               )
             : undefined
+        if (scene.value?.nativeTemplate && readings) {
+          for (const [id, sample] of samples) {
+            const view = scene.value.canvas.canvasViewInfo[id]
+            const row = sample.result.data?.tableRow?.[0]
+            if (view?.type === 'rich-text' && row)
+              readings.push({ id, templateWidths: readingWidths(view, row) })
+          }
+        }
         window.parent.postMessage(
           { type: previewRendered, requestId, boxes, readings },
           location.origin
@@ -329,13 +377,22 @@ async function receive(event: MessageEvent) {
     // Only the visible layer renders. Hidden charts and other tabs never start
     // a query here. Existing charts can also reuse the editor's filtered rows.
     if (next.waitForChartData) {
-      for (const item of items.value) {
+      const visible = (item: (typeof items.value)[number]) => {
+        if (item.isShow === false || item.category === 'hidden') return
+        if (next.nativeTemplate && item.component === 'Group') item.propValue.forEach(visible)
+        if (next.nativeTemplate && item.component === 'DeTabs') {
+          const tab =
+            item.propValue.find(t => t.name === item.editableTabsValue) ?? item.propValue[0]
+          tab?.componentData.forEach(visible)
+        }
         if (
+          (!next.nativeTemplate || next.canvas.canvasViewInfo[item.id]?.tableId) &&
           isAuthoringDataChart(item, next.canvas.canvasViewInfo[item.id]) &&
           !Object.hasOwn(next.cachedData ?? {}, item.id)
         )
           awaitingData.add(String(item.id))
       }
+      items.value.forEach(visible)
     }
     if (requested === undefined) return
     await nextTick()

@@ -160,6 +160,16 @@ final class VisualizationPageCheck {
             boolean editableTitle = Boolean.TRUE.equals(components.get(alias).titleEditable());
             boolean titleReview = "visibleTitle".equals(basis) || "title".equals(basis);
             String suggestedTitle = null;
+            // The peer style check owns font differences. A model-first review
+            // sometimes labels them as a title rewrite without offering any new
+            // wording. Discard that row and its summary, not valid layout fixes.
+            if (modelFirst && "visibleTitle".equals(basis) && editableTitle
+                    && (row.path("suggestedTitle").asText("").isBlank()
+                    || row.path("suggestedTitle").asText("").strip().equals(
+                    Objects.toString(components.get(alias).title(), "").strip()))) {
+                summaryGrounded = false;
+                continue;
+            }
             if (row.has("suggestedTitle") || editableTitle && "visibleTitle".equals(basis)) {
                 require(editableTitle && titleReview, "只有可编辑图表标题的建议可以提供 suggestedTitle。");
                 suggestedTitle = prose(row, "suggestedTitle", 100);

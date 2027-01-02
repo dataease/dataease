@@ -24,7 +24,8 @@ record NativeMetricDisplay(String id, String fieldName, String fieldId, String s
         if (source == null) return null;
         var measure = source.fields().stream().filter(f -> f.id().equals(main.getFirst().fieldId())
                 && (f.deType() == 2 || f.deType() == 3) && f.percentPoints() == null).findFirst().orElse(null);
-        return measure == null ? null : new NativeMetricDisplay(chart.id(), measure.name(), measure.id(), suffix, divisor);
+        return measure == null ? null : new NativeMetricDisplay(chart.id(),
+                AuthoringDisplayUnit.annotated(measure.name(), measure.description()), measure.id(), suffix, divisor);
     }
 
     Map<String, Object> description() {

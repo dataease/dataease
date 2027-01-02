@@ -196,7 +196,23 @@ public final class AiVisualizationDtos {
                         @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 20) String specialist,
                         @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 100) String chartId,
                         @JsonInclude(JsonInclude.Include.NON_NULL) @Valid TaskPlan taskPlan,
-                        @JsonInclude(JsonInclude.Include.NON_NULL) Boolean appendOnly) {
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Boolean appendOnly,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 256) String templateQuote,
+                        @JsonInclude(JsonInclude.Include.NON_EMPTY) @Size(max = 16) List<String> inspectionIds) {
+        public Route(String action, String layer, String delivery, String layerName, String placementIntent,
+                     Boolean rearrange, Boolean review, List<String> moveOnly, String specialist, String chartId,
+                     TaskPlan taskPlan, Boolean appendOnly, String templateQuote) {
+            this(action, layer, delivery, layerName, placementIntent, rearrange, review, moveOnly, specialist, chartId,
+                    taskPlan, appendOnly, templateQuote, null);
+        }
+
+        public Route(String action, String layer, String delivery, String layerName, String placementIntent,
+                     Boolean rearrange, Boolean review, List<String> moveOnly, String specialist, String chartId,
+                     TaskPlan taskPlan, Boolean appendOnly) {
+            this(action, layer, delivery, layerName, placementIntent, rearrange, review, moveOnly, specialist, chartId,
+                    taskPlan, appendOnly, null);
+        }
+
         public Route(String action, String layer, String delivery, String layerName, String placementIntent,
                      Boolean rearrange, Boolean review, List<String> moveOnly, String specialist, String chartId,
                      TaskPlan taskPlan) {
@@ -274,7 +290,12 @@ public final class AiVisualizationDtos {
     }
     /** Coordinates are zero-based dashboard cells or design pixels. Style keys come from the native presentation catalog. */
     public record DesignItem(String id, List<Integer> rect, boolean fixed, Map<String, Object> style,
-                             @JsonInclude(JsonInclude.Include.NON_NULL) String anchor) { }
+                             @JsonInclude(JsonInclude.Include.NON_NULL) String anchor,
+                             @JsonInclude(JsonInclude.Include.NON_NULL) List<String> members) {
+        public DesignItem(String id, List<Integer> rect, boolean fixed, Map<String, Object> style, String anchor) {
+            this(id, rect, fixed, style, anchor, null);
+        }
+    }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record DesignReview(int round, int width, int height, List<DesignItem> items, Map<String, Object> canvas,
@@ -301,7 +322,11 @@ public final class AiVisualizationDtos {
 
     public record RenderReview(List<RenderBox> boxes, List<RenderOption> options,
                                @JsonInclude(JsonInclude.Include.NON_NULL) String previewId,
-                               @JsonInclude(JsonInclude.Include.NON_NULL) DesignReview designer) {
+                               @JsonInclude(JsonInclude.Include.NON_NULL) DesignReview designer,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) String referenceId) {
+        public RenderReview(List<RenderBox> boxes, List<RenderOption> options, String previewId, DesignReview designer) {
+            this(boxes, options, previewId, designer, null);
+        }
         public RenderReview(List<RenderBox> boxes, List<RenderOption> options, String previewId) {
             this(boxes, options, previewId, null);
         }
@@ -320,7 +345,11 @@ public final class AiVisualizationDtos {
                                   @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
                                   @NotNull @Size(max = 1920000) byte[] pixels,
                                   @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean original,
-                                  @Valid @JsonInclude(JsonInclude.Include.NON_NULL) ReviewDetail detail) {
+                                  @Valid @JsonInclude(JsonInclude.Include.NON_NULL) ReviewDetail detail,
+                                  @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean reference) {
+        public ReviewThumbnail(String ticket, int width, int height, byte[] pixels, boolean original, ReviewDetail detail) {
+            this(ticket, width, height, pixels, original, detail, false);
+        }
         public ReviewThumbnail(String ticket, int width, int height, byte[] pixels, boolean original) {
             this(ticket, width, height, pixels, original, null);
         }
@@ -474,6 +503,34 @@ public final class AiVisualizationDtos {
         }
     }
 
+    public record TemplateRequest(@NotBlank @Size(max = 12) String canvasType, @NotBlank @Size(max = 100) String resourceId,
+                                  @NotBlank @Size(max = 8) String source, @NotBlank @Size(max = 96) String id,
+                                  boolean artwork) { }
+
+    /** Positions are thousandths of the design surface. No sample titles, field identifiers or expressions. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record ReferenceBox(String role, String type, int x, int y, int w, int h, String color, Integer size) { }
+
+    /** Preview bytes never enter a persisted plan or template import. */
+    public record TemplateScene(String preview) {
+        @Override public String toString() { return "TemplateScene[omitted]"; }
+    }
+
+    /** No URLs, paths, XML, user text or arbitrary drawing commands. */
+    public record Ornament(@NotBlank @Size(max = 16) String layer, @NotBlank @Size(max = 16) String motif,
+                           int aspect, @NotNull @Size(min = 3, max = 3) List<@NotBlank @Size(max = 7) String> colors) { }
+
+    public record OrnamentRequest(@NotBlank @Size(max = 12) String canvasType, @NotBlank @Size(max = 100) String resourceId,
+                                  @NotNull @Size(min = 1, max = 28) List<@NotNull @Valid Ornament> ornaments) { }
+
+    public record ReferenceDesign(String source, String mode, @Size(max = 4) List<String> features,
+                                  @Valid @Size(max = 40) List<ReferenceBox> regions,
+                                  @JsonInclude(JsonInclude.Include.NON_NULL) Boolean nativeLayout) {
+        public ReferenceDesign(String source, String mode, List<String> features, List<ReferenceBox> regions) {
+            this(source, mode, features, regions, null);
+        }
+    }
+
     /** Reusable visual structure only. No image, sample, reference text or field binding. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record DesignProfile(String theme, String density, String focus, String heading, String surface,
@@ -485,9 +542,30 @@ public final class AiVisualizationDtos {
                            String designCase, String artwork) { }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
+    /** Presentation-only aliases for components that already passed the data checks. */
+    public record SectionBrief(@NotNull @Size(min = 1, max = 40) List<@NotBlank @Size(max = 240) String> regions,
+                               @NotNull @Size(min = 1, max = 40) List<@NotBlank @Size(max = 164) String> charts) { }
+
+    public record Section(String title, List<Integer> charts) { }
+
+    /** Spatial preference over verified aliases. The caller checks the quotation against the current turn. */
+    public record RegionAnchor(int chart, int region, String quote) { }
+
     public record CreativeContext(String designCase, @Valid DesignProfile style, String topic, String emphasis,
                                   String supplement, List<String> excluded, String previewId, @Valid PageGoal goal,
-                                  Boolean automatic, @Valid @Size(max = 5) List<FilterField> recommendedFields) {
+                                  Boolean automatic, @Valid @Size(max = 5) List<FilterField> recommendedFields,
+                                  @Valid ReferenceDesign reference, @Size(max = 160) List<String> templates,
+                                  @JsonInclude(JsonInclude.Include.NON_NULL) @Valid SectionBrief grouping) {
+        public CreativeContext(String designCase, DesignProfile style, String topic, String emphasis, String supplement,
+                               List<String> excluded, String previewId, PageGoal goal, Boolean automatic, List<FilterField> recommendedFields,
+                               ReferenceDesign reference, List<String> templates) {
+            this(designCase, style, topic, emphasis, supplement, excluded, previewId, goal, automatic, recommendedFields,
+                    reference, templates, null);
+        }
+        public CreativeContext(String designCase, DesignProfile style, String topic, String emphasis, String supplement,
+                               List<String> excluded, String previewId, PageGoal goal, Boolean automatic, List<FilterField> recommendedFields) {
+            this(designCase, style, topic, emphasis, supplement, excluded, previewId, goal, automatic, recommendedFields, null, null);
+        }
         public CreativeContext(String designCase, DesignProfile style, String topic, String emphasis, String supplement,
                                List<String> excluded, String previewId, PageGoal goal, Boolean automatic) {
             this(designCase, style, topic, emphasis, supplement, excluded, previewId, goal, automatic, null);
@@ -498,7 +576,23 @@ public final class AiVisualizationDtos {
                                 @JsonInclude(JsonInclude.Include.NON_EMPTY) List<FilterField> recommendedFields) { }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record PageGuidance(List<PageDirection> directions, String expansion, DesignProfile style) { }
+    public record PageGuidance(List<PageDirection> directions, String expansion, DesignProfile style,
+                               List<ReferenceBox> regions, List<Integer> choices, List<Section> sections,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) List<RegionAnchor> anchors,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) List<String> captions) {
+        public PageGuidance(List<PageDirection> directions, String expansion, DesignProfile style,
+                            List<ReferenceBox> regions, List<Integer> choices, List<Section> sections) {
+            this(directions, expansion, style, regions, choices, sections, null, null);
+        }
+
+        public PageGuidance(List<PageDirection> directions, String expansion, DesignProfile style,
+                            List<ReferenceBox> regions, List<Integer> choices) {
+            this(directions, expansion, style, regions, choices, null);
+        }
+        public PageGuidance(List<PageDirection> directions, String expansion, DesignProfile style) {
+            this(directions, expansion, style, null, null);
+        }
+    }
 
     public record Plan(String name, String layout, String theme, List<Chart> charts, List<Query> queries,
                        List<String> questions, List<String> advice, Integer fontSize,

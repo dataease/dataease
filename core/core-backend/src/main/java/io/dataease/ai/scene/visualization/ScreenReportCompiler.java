@@ -29,10 +29,13 @@ final class ScreenReportCompiler {
     private final Map<String, String> marks = new LinkedHashMap<>();
     private final String purpose;
     private final boolean automatic;
+    private final boolean compactPlots;
     private JsonNode feature;
 
-    private ScreenReportCompiler(ObjectNode spec, ArrayNode charts, Map<String, String> aliases, Open open) {
+    private ScreenReportCompiler(ObjectNode spec, ArrayNode charts, Map<String, String> aliases, Open open,
+                                 boolean compactPlots) {
         this.spec = spec;
+        this.compactPlots = compactPlots;
         this.charts = charts;
         this.aliases = aliases;
         this.purpose = Objects.toString(open.purpose(), "");
@@ -63,7 +66,8 @@ final class ScreenReportCompiler {
         }
         var screen = page.path("screen");
         if (!screen.path("rows").isArray()) return text;
-        boolean changed = false;
+        boolean changed = wrapCardValues(screen);
+        if (screen.get("rows") instanceof ArrayNode rows) changed |= separateCards(rows);
         String scene = hints.scene();
         // Keep a verified all-measures request through partial and full rewrites.
         if (!hints.allMeasures().isEmpty()) {
@@ -72,10 +76,18 @@ final class ScreenReportCompiler {
             hints.allMeasures().forEach(requirements::put);
             changed = true;
         }
+        // Preserve an explicitly planned freehand subject across rewrites.
+        // A fallback skyline cannot represent a particular building or object.
+        if ("custom".equals(scene) && !screen.path("art").asText("").isBlank()
+                && Set.of("", "city", "geometry").contains(screen.path("scene").asText(""))) {
+            ((ObjectNode) screen).put("scene", scene);
+            changed = true;
+        }
         // A specific landscape selected during planning is more informative
         // than a generic custom renderer. Never override a different subject.
         if (scene != null && Set.of("city", "harbor", "landscape", "energy").contains(scene)
-                && Set.of("", "custom", "geometry").contains(screen.path("scene").asText(""))) {
+                && Set.of("", "custom", "geometry").contains(screen.path("scene").asText(""))
+                && !("custom".equals(screen.path("scene").asText()) && !screen.path("art").asText("").isBlank())) {
             ((ObjectNode) screen).put("scene", scene);
             changed = true;
         }
@@ -95,10 +107,18 @@ final class ScreenReportCompiler {
                 changed = true;
             }
         }
-        if (findings != null && !hints.allMeasures().isEmpty() && page.path("queries").isEmpty())
-            completeCoverage((ObjectNode) screen, hints, findings);
-        if (page.path("queries").isEmpty() && !page.hasNonNull("repeatQuote") && !screen.hasNonNull("repeatQuote"))
+        changed |= ChartPageBindings.completeSnapshotScope(page, findings);
+        changed |= ChartPageBindings.completeReportScope(page, findings);
+        changed |= CreationYear.completeSelector(page, findings);
+        changed |= ScreenMetricAllocation.separateReadings(page, findings);
+        if (page.path("queries").isEmpty() && !page.hasNonNull("repeatQuote") && !screen.hasNonNull("repeatQuote")) {
+            boolean fill = !hints.allMeasures().isEmpty() && page.path("authorRows").isEmpty()
+                    && screen.path("filters").isEmpty() && page.path("questions").isEmpty();
+            if (fill && findings != null) completeCoverage((ObjectNode) screen, hints, findings);
             changed |= ScreenMetricAllocation.keepHeadlinePairs(screen, singleRowSources, hints.groups());
+            changed |= ScreenMetricAllocation.alignInheritedMetrics(screen, findings);
+            if (fill) changed |= ScreenMetricAllocation.shareFeature(screen, singleRowSources, hints.allMeasures().keySet());
+        }
         return changed ? AiVisualizationScene.json(page) : text;
     }
 
@@ -164,7 +184,7 @@ final class ScreenReportCompiler {
             var coverage = coverage(screen, source);
             if (coverage == null) continue;
             missing.removeAll(coverage.bound);
-            if (missing.isEmpty() || missing.size() > MAX_FIELDS) continue;
+            if (missing.isEmpty() || missing.size() > 3 * MAX_FIELDS) continue;
             for (var group : hints.groups()) {
                 if (group.change() == null || !missing.contains(group.change())) continue;
                 var eligible = coverage.slices.stream()
@@ -177,7 +197,7 @@ final class ScreenReportCompiler {
             }
             var band = coverage.band;
             var matrix = coverage.matrix;
-            if (missing.isEmpty() || band == null) continue;
+            if (missing.isEmpty()) continue;
             var additions = screen.arrayNode();
             for (var group : hints.groups()) {
                 if (!missing.contains(group.value())) continue;
@@ -187,8 +207,16 @@ final class ScreenReportCompiler {
                 if (missing.remove(group.detail())) cell.put("detail", group.detail());
             }
             missing.forEach(additions::add);
-            extendHeadline(screen, source, additions, names);
-            if (additions.size() > capacity("matrix")) continue;
+            if (band != null) {
+                extendHeadline(screen, source, additions, names);
+                if (additions.size() > capacity("matrix")
+                        && additions.size() <= capacity("matrix") + capacity("feature"))
+                    ScreenMetricAllocation.shareFeatureCells(screen, source, additions);
+            }
+            if (band == null || additions.size() > capacity("matrix")) {
+                appendMeasureRow(screen, source, additions);
+                continue;
+            }
             // Avoid a single tiny tile next to an overcrowded matrix. Move
             // intact source-qualified cells only, never change their aggregation.
             var original = (ArrayNode) matrix.get("items");
@@ -202,8 +230,7 @@ final class ScreenReportCompiler {
                 original.addAll(additions);
                 continue;
             }
-            var panel = band.addObject().put("kind", "matrix").put("aggregation", "max")
-                    .put("datasetId", source).put("title", Translator.get("i18n_ai_visualization_other_measures"));
+            var panel = newMatrix(band, source);
             // A four-column supplement must not get less width than an adjacent
             // three-column matrix. Keep the author's existing panel weights intact.
             int columns = (additions.size() + 1) / 2;
@@ -214,18 +241,46 @@ final class ScreenReportCompiler {
         }
     }
 
+    static ObjectNode newMatrix(ArrayNode band, String source) {
+        return band.addObject().put("kind", "matrix").put("aggregation", "max")
+                .put("datasetId", source).put("title", Translator.get("i18n_ai_visualization_other_measures"));
+    }
+
+    // Use a free row only if the entire remainder fits. Each entry keeps its
+    // companions and the confirmed single-row aggregation. The section review
+    // can then regroup and name the new panels without copying the field IDs.
+    private static void appendMeasureRow(ObjectNode screen, String source, ArrayNode values) {
+        int size = values.size();
+        int columns = Math.ceilDiv(size, capacity("matrix"));
+        if (columns > 3 || size < 4 || !(screen.path("rows") instanceof ArrayNode rows) || rows.size() >= 4) return;
+        var row = rows.addArray();
+        for (int col = 0; col < columns; col++) {
+            var panel = newMatrix(row, source);
+            if (columns > 1) panel.put("title", panel.path("title").asText() + " " + (col + 1));
+            var items = panel.putArray("items");
+            for (int index = col * size / columns; index < (col + 1) * size / columns; index++) {
+                items.add(values.get(index));
+            }
+        }
+    }
+
+    static boolean canExtendHeadline(JsonNode screen, ArrayNode cards, String source, int needed) {
+        if (needed <= 0 || cards.size() < 3 || cards.size() + needed > 6) return false;
+        for (var card : cards) {
+            if (!"card".equals(card.path("kind").asText()) || !card.path("filters").isEmpty()
+                    || !source.equals(card.path("datasetId").asText(screen.path("datasetId").asText()))
+                    || !"max".equals(card.path("aggregation").asText(screen.path("aggregation").asText()))) return false;
+        }
+        return true;
+    }
+
     // A matrix has eight visual cells, not eight fields. Keep analyst-approved
     // totals and changes paired, and use free headline slots before asking for
     // a new composition. Never promote a rate or a raw unmatched column.
     private static void extendHeadline(ObjectNode screen, String source, ArrayNode additions, Map<String, String> names) {
         int needed = additions.size() - capacity("matrix");
-        if (needed <= 0 || !(screen.path("rows").path(0) instanceof ArrayNode cards)
-                || cards.size() < 3 || cards.size() + needed > 6) return;
-        for (var card : cards) {
-            if (!"card".equals(card.path("kind").asText()) || !card.path("filters").isEmpty()
-                    || !source.equals(card.path("datasetId").asText(screen.path("datasetId").asText()))
-                    || !"max".equals(card.path("aggregation").asText(screen.path("aggregation").asText()))) return;
-        }
+        if (!(screen.path("rows").path(0) instanceof ArrayNode cards)
+                || !canExtendHeadline(screen, cards, source, needed)) return;
         var extra = new ArrayList<JsonNode>();
         for (var item : additions) {
             String title = names.get(item.path("v").asText());
@@ -266,17 +321,250 @@ final class ScreenReportCompiler {
                 && !page.hasNonNull("templateName") && !page.hasNonNull("materialName")
                 && !page.hasNonNull("cardMaterials") && !page.hasNonNull("pageSpec") && page.path("authorRows").isEmpty(),
                 "当前画布条件不适合 screen，请使用常规 charts 和布局步骤。");
+        // Accept only an exact echo of the report's own palette. Conflicting
+        // settings and all other unknown properties still need a correction.
+        if (screen.path("palette").isTextual() && screen.get("palette").equals(page.get("palette")))
+            page.remove("palette");
         if (data.isMissingNode()) data = page.putArray("charts");
         require(data.isArray() && data.size() <= 12, "charts 仅提供分区引用的原生图表。");
-        var compiler = new ScreenReportCompiler((ObjectNode) screen, (ArrayNode) data, aliases, open);
-        compiler.read();
-        if (page.path("queries").isEmpty() && !VisualizationIntentRouter.quoted(page.path("repeatQuote"), compiler.purpose)
-                && !VisualizationIntentRouter.quoted(screen.path("repeatQuote"), compiler.purpose))
-            ScreenMetricAllocation.compact(compiler.rows, compiler.charts);
+        wrapCardValues(screen);
+        boolean automatic = CreationBrief.initial(open) && !CreationBrief.placed(open) && !page.hasNonNull("filterScopeQuote");
+        boolean compact = !VisualizationIntentRouter.quoted(page.path("repeatQuote"), open.purpose())
+                && !VisualizationIntentRouter.quoted(screen.path("repeatQuote"), open.purpose());
+        if (automatic && compact) {
+            ScreenMetricAllocation.mergeHeadlineCopies(screen, (ArrayNode) data, page.path("queries"));
+            repairRepeatedPlot(screen.path("rows"), data);
+        }
+        var compiler = new ScreenReportCompiler((ObjectNode) screen, (ArrayNode) data, aliases, open,
+                automatic && compact && page.path("queries").isEmpty());
+        int nativeCount = data.size();
+        compiler.read(automatic);
+        if (open.plan() == null && !page.has("filterScopeQuote"))
+            compiler.bindNewPanels(page.path("queries"), nativeCount);
+        if (compact) {
+            ScreenMetricAllocation.compact(compiler.rows, compiler.charts, page.path("queries"));
+            if (automatic && page.path("queries").isEmpty())
+                ScreenMetricAllocation.packFacts(compiler.rows, compiler.charts);
+        }
         return compiler;
     }
 
-    private void read() {
+    // A request targeting every native chart of a source is made before
+    // the compiler creates the queryable rich-text views. Keep them in
+    // sync. Never extend a subset, unknown key, default or quoted scope.
+    private void bindNewPanels(JsonNode queries, int nativeCount) {
+        for (var query : queries) {
+            if (!(query.path("targets") instanceof ArrayNode targets) || targets.isEmpty()
+                    || !query.path("defaults").isEmpty() || !query.path("datasetId").isTextual()) continue;
+            var original = new LinkedHashSet<String>();
+            var generated = new ArrayList<String>();
+            for (int i = 0; i < charts.size(); i++) {
+                var chart = charts.get(i);
+                if (!query.get("datasetId").equals(chart.path("datasetId"))) continue;
+                String key = chart.path("key").asText();
+                if (i < nativeCount) original.add(key);
+                else if (chart.path("filters").isEmpty()) generated.add(key);
+            }
+            if (original.size() != targets.size()) continue;
+            for (var target : targets) original.remove(target.textValue());
+            if (original.isEmpty()) generated.forEach(targets::add);
+        }
+    }
+
+    // An illustration panel has no plot slot. If its native chart is
+    // otherwise unplaced, keep both in the same band as separate panels.
+    // Leave conflicts for explicit validation, without dropping any data.
+    private static void separateArtwork(JsonNode bands, Map<String, JsonNode> graphs) {
+        var references = new HashMap<String, Integer>();
+        for (var row : bands) for (var item : row) {
+            if (item.path("plot").isTextual()) references.merge(item.path("plot").textValue(), 1, Integer::sum);
+        }
+        for (var row : bands) {
+            if (!(row instanceof ArrayNode panels) || panels.size() > 2) continue;
+            for (int i = 0; i < panels.size(); i++) {
+                if (!(panels.get(i) instanceof ObjectNode item) || !"feature".equals(item.path("kind").asText())) continue;
+                String key = item.path("plot").asText();
+                if (!graphs.containsKey(key) || !Integer.valueOf(1).equals(references.get(key))) continue;
+                item.remove("plot");
+                var plot = panels.addObject().put("kind", "plot").put("plot", key);
+                if (item.path("weight").isIntegralNumber()) {
+                    int weight = item.path("weight").intValue();
+                    if (weight >= 6 && weight <= 12) {
+                        item.put("weight", weight / 2);
+                        plot.put("weight", weight - weight / 2);
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    // Rebalance an overflowing run of ordinary plots in reading order.
+    // Preserve section boundaries around cards, illustrations and rich text.
+    // Unknown layouts and over-capacity plans still go to the normal validator.
+    static void wrapPlots(ArrayNode bands) {
+        for (int from = 0; from < bands.size();) {
+            int to = from;
+            var plots = new ArrayList<JsonNode>();
+            boolean overflow = false;
+            while (to < bands.size() && bands.get(to) instanceof ArrayNode row && !row.isEmpty()
+                    && row.size() <= 12 && row.valueStream().allMatch(v -> "plot".equals(v.path("kind").asText()))) {
+                overflow |= row.size() > 3;
+                row.forEach(plots::add);
+                to++;
+            }
+            if (overflow) {
+                int count = Math.max(to - from, (plots.size() + 2) / 3);
+                if (bands.size() + count - (to - from) <= 4) {
+                    int next = 0;
+                    for (int i = 0; i < count; i++) {
+                        int length = Math.ceilDiv(plots.size() - next, count - i);
+                        var row = bands.arrayNode();
+                        for (int j = 0; j < length; j++) {
+                            var item = plots.get(next++).deepCopy();
+                            if (item instanceof ObjectNode panel) panel.put("weight", 12 / length);
+                            row.add(item);
+                        }
+                        if (from + i < to) bands.set(from + i, row);
+                        else bands.insert(from + i, row);
+                    }
+                    to = from + count;
+                }
+            }
+            from = Math.max(from + 1, to);
+        }
+    }
+
+    // In an automatic report, the model may copy one plot reference to the
+    // next slot even though it supplied every native chart. Only use declaration
+    // order if there is a single mismatch and the misplaced key occurs twice.
+    // A ranked plot, a mix or a separately bound value needs an explicit repair.
+    private static void repairRepeatedPlot(JsonNode rows, JsonNode data) {
+        if (!rows.isArray() || rows.size() > 4 || data.size() < 2) return;
+        if (rows.valueStream().anyMatch(row -> !row.isArray() || row.size() > 6)) return;
+        var plots = new ArrayList<ObjectNode>();
+        for (var row : rows) for (var panel : row) {
+            if (!"plot".equals(panel.path("kind").textValue())) {
+                if (panel.hasNonNull("plot") || panel.hasNonNull("chartKeys")) return;
+                continue;
+            }
+            if (!(panel instanceof ObjectNode node) || !panel.path("plot").isTextual()
+                    || panel.hasNonNull("rank") || !panel.path("items").isEmpty()
+                    || panel.hasNonNull("filters") || panel.hasNonNull("datasetId")) return;
+            plots.add(node);
+        }
+        if (plots.size() != data.size()) return;
+        var keys = new LinkedHashSet<String>();
+        int misplaced = -1;
+        for (int index = 0; index < plots.size(); index++) {
+            String key = data.get(index).path("key").asText("");
+            if (key.isBlank() || !keys.add(key)) return;
+            if (!key.equals(plots.get(index).path("plot").textValue())) {
+                if (misplaced >= 0) return;
+                misplaced = index;
+            }
+        }
+        if (misplaced < 0) return;
+        var slot = plots.get(misplaced);
+        String repeated = slot.get("plot").textValue();
+        if (!keys.contains(repeated)) return;
+        // Slot captions may describe the wrong series. Keep the original
+        // chart titles and every chart's own filters and query targets.
+        for (var panel : plots) {
+            if (repeated.equals(panel.get("plot").textValue())) panel.remove(List.of("title", "tag", "note"));
+        }
+        slot.put("plot", data.get(misplaced).get("key").textValue());
+    }
+
+    // Recover layout omissions only after the authoring agent has supplied
+    // complete, distinct native charts. Never move scalar bindings or change
+    // their scope. The normal chart validator still checks every reference.
+    static void placePlots(ArrayNode bands, Set<String> keys) {
+        if (keys.isEmpty() || keys.size() > 12) return;
+        var missing = new LinkedHashSet<>(keys);
+        ArrayNode lastPlots = null;
+        var replacements = new LinkedHashMap<Integer, ArrayNode>();
+        for (int i = 0; i < bands.size(); i++) {
+            if (!(bands.get(i) instanceof ArrayNode row) || row.isEmpty()) return;
+            var expanded = row.arrayNode();
+            for (var panel : row) {
+                var links = panel.path("chartKeys");
+                String kind = panel.path("kind").asText();
+                if (!links.isMissingNode()) {
+                    // Some proposals express an adjacent comparison as an
+                    // empty matrix of chart keys. It contains no scalar cells.
+                    if (!Set.of("matrix", "ledger").contains(kind) || !links.isArray() || links.isEmpty()
+                            || !panel.path("items").isEmpty() || panel.hasNonNull("extra") || panel.hasNonNull("plot")
+                            || panel.hasNonNull("filters") || panel.hasNonNull("datasetId")) return;
+                    for (var link : links) {
+                        if (!link.isTextual() || !missing.remove(link.textValue())) return;
+                        expanded.addObject().put("kind", "plot").put("plot", link.textValue());
+                    }
+                    replacements.put(i, expanded);
+                } else {
+                    if (Set.of("mix", "plot").contains(kind)) {
+                        if (!missing.remove(panel.path("plot").textValue())) return;
+                    } else if (panel.hasNonNull("plot")) return;
+                    expanded.add(panel);
+                }
+            }
+            if (expanded.valueStream().allMatch(p -> "plot".equals(p.path("kind").asText())))
+                lastPlots = replacements.getOrDefault(i, row);
+            else if (replacements.containsKey(i)) return;
+        }
+        replacements.forEach((index, row) -> bands.set(index, row));
+        if (missing.isEmpty()) return;
+        // A mixed band (illustration, ring, or ledger next to a chart)
+        // cannot be wrapped like a plot-only band. Keep it intact.
+        if (lastPlots == null) {
+            if (bands.size() >= 4 || missing.size() > 3 || missing.size() < 2) return;
+            lastPlots = bands.addArray();
+        }
+        // wrapPlots balances overflow in reading order, keeping the original
+        // header, metric cards, feature and chart bindings intact.
+        for (var key : missing) lastPlots.addObject().put("kind", "plot").put("plot", key);
+    }
+
+    // A card and a chart have different minimum heights. Split mixed
+    // bands without changing a binding or its order within each group.
+    // Do this before publishing the panel addresses for partial repairs.
+    static boolean separateCards(ArrayNode bands) {
+        if (bands.size() >= 4) return false;
+        var result = bands.arrayNode();
+        for (var band : bands) {
+            if (!(band instanceof ArrayNode row) || row.isEmpty() || row.size() > 9) return false;
+            var cards = row.arrayNode();
+            var panels = row.arrayNode();
+            for (var panel : row) {
+                if (!KINDS.contains(panel.path("kind").asText(""))) return false;
+                ("card".equals(panel.path("kind").asText()) ? cards : panels).add(panel);
+            }
+            if (cards.isEmpty() || panels.isEmpty()) result.add(row);
+            else if (cards.size() <= 6 && panels.size() <= 3) result.add(cards).add(panels);
+            else return false;
+        }
+        if (result.size() == bands.size() || result.size() > 4) return false;
+        bands.removeAll().addAll(result);
+        return true;
+    }
+
+    // An automatic page has one underlying illustration. Additional
+    // metric groups can keep their own slots and bindings as live ledgers.
+    // Leave conflicting art briefs and unbound slots for a full replan.
+    private static void shareArtwork(ArrayNode bands) {
+        boolean seen = false;
+        for (var row : bands) for (var panel : row) {
+            if (!(panel instanceof ObjectNode item) || !"feature".equals(item.path("kind").asText())) continue;
+            if (!seen) {
+                seen = true;
+            } else if (item.path("items").isArray() && !item.path("items").isEmpty() && !item.hasNonNull("art")
+                    && !item.hasNonNull("scene") && !item.hasNonNull("plot")) {
+                item.put("kind", "ledger");
+            }
+        }
+    }
+
+    private void read(boolean automaticLayout) {
         var bands = spec.path("rows");
         require(bands.isArray() && !bands.isEmpty() && bands.size() <= 4, "screen.rows 使用二维数组，优先三行内排完。多主题用并排分区。");
         var graphs = new LinkedHashMap<String, JsonNode>();
@@ -284,29 +572,58 @@ final class ScreenReportCompiler {
             String key = chart.path("key").asText("");
             require(!key.isEmpty() && graphs.put(key, chart) == null, "原生图表 key 必须唯一。");
         }
+        separateArtwork(bands, graphs);
+        if (bands instanceof ArrayNode layout) {
+            if (automaticLayout) {
+                separateCards(layout);
+                shareArtwork(layout);
+                placePlots(layout, graphs.keySet());
+            }
+            wrapPlots(layout);
+        }
         for (var band : bands) {
             require(!band.has("charts"), "screen.rows 不接受 charts 列表。普通图表页只返回完整的顶层 charts 和 queries，"
                     + "去掉 screen，保留已有数据绑定和筛选。确需独立的富文本数据分区时，使用二维数组与 plot 引用，不重复嵌套 charts。");
             boolean cards = "card".equals(band.path(0).path("kind").asText());
             require(band.isArray() && !band.isEmpty() && band.size() <= (cards ? 6 : 3),
-                    "仅修正分区结构，保留已确定的字段、计算、筛选与业务口径。不要为样式、原值或展示顺序新增问题。"
+                    "screen.rows 第 " + (rows.size() + 1) + " 行分区结构不合法。调整行结构并返回完整方案，不用 replacePanels。"
+                            + "保留已确定的字段、计算、筛选与业务口径。card 必须单独成行。"
                             + "卡片最多六个同排，其余每行最多三个分区。多余的分区另起一行。"
                             + "若使用 mix 且作者要在环图下方放小卡和说明，应直接作为 mix 第四至第七项，不再独立成区。");
             var panels = new ArrayList<ScreenPanel>();
             for (var item : band) {
+                // An empty table with only an existing plot reference is the
+                // same native graph. Do not discard independent data bindings.
+                if (!cards && item instanceof ObjectNode wrapper && wrapper.hasNonNull("plot")
+                        && Set.of("ledger", "matrix").contains(wrapper.path("kind").asText(""))
+                        && wrapper.properties().stream().allMatch(p ->
+                                Set.of("kind", "plot", "title", "key", "weight", "tag", "note", "rank").contains(p.getKey())))
+                    wrapper.put("kind", "plot");
+                if (feature != null && "feature".equals(item.path("kind").asText())) {
+                    throw new InvalidAnswer("screen.rows[" + rows.size() + "][" + panels.size() + "] 重复设置主插画。"
+                            + "整页只保留一个 feature。有独立数据的其他分区改为 ledger 或 matrix，无数据的重复插画移除。"
+                            + "保留图表、筛选与指标口径，核对所有图表各引用一次。返回完整修正方案，不用 replacePanels。");
+                }
                 String plot = claimPlot(item, graphs, panels.size());
                 try {
                     panels.add(readPanel(item, cards, graphs, plot));
                 } catch (InvalidAnswer invalid) {
+                    String hint = "feature".equals(item.path("kind").asText())
+                            ? "若这里只需要插画，保留原 key 和 title，移除 items 和 filters，不要引用其他分区的图表。" : "";
                     throw new InvalidAnswer("screen.rows[" + rows.size() + "][" + panels.size() + "] "
-                            + invalid.getMessage() + " 局部修正时用 replacePanels，row=" + rows.size()
+                            + invalid.getMessage() + hint + " 局部修正时用 replacePanels，row=" + rows.size()
                             + "，column=" + panels.size() + "。panel 需包含修正后的完整分区。");
                 }
             }
             rows.add(List.copyOf(panels));
         }
         if (plots.size() < graphs.size()) completePlot(graphs);
-        require(plots.equals(graphs.keySet()), "所有 charts 须在 screen.rows 的 plot 或 mix 各引用一次。");
+        if (!plots.equals(graphs.keySet())) {
+            var missing = new LinkedHashSet<>(graphs.keySet());
+            missing.removeAll(plots);
+            throw new InvalidAnswer("所有 charts 须在 screen.rows 的 plot 或 mix 各引用一次。缺少 "
+                    + String.join("、", missing) + "。直接返回完整修正方案，不用 replacePanels。");
+        }
     }
 
     // A complete chart binding can lack its placement. Fill a unique free slot at the
@@ -337,8 +654,13 @@ final class ScreenReportCompiler {
         boolean linked = "mix".equals(kind) || "plot".equals(kind);
         boolean available = plot != null && graphs.containsKey(plot) && !plots.contains(plot);
         if (linked ? !available : plot != null) {
+            if (linked && plot != null && plots.contains(plot))
+                throw new InvalidAnswer("screen.rows[" + rows.size() + "][" + column + "] 重复引用已经放置的图表。"
+                        + "图表定义已存在，不要使用 replaceCharts。保留各图的字段、筛选、聚合与标题，"
+                        + "让每张图仅出现在一个对应的分区，直接返回完整方案。");
             throw new InvalidAnswer("screen.rows[" + rows.size() + "][" + column + "] 的原生图表引用缺失、重复或不允许。"
-                    + "请直接返回完整修正方案，不用 replacePanels。逐一核对 charts 与 screen.rows。"
+                    + "逐一核对 charts 与 screen.rows。仅有一处已有引用缺少图表定义时，按原 key 用 replaceCharts 补齐。"
+                    + "其他情况直接返回完整修正方案，不用 replacePanels。"
                     + "每个原生图表 key 只能在一个 plot 或 mix 分区中引用一次，其余分区不带 plot。"
                     + "需要另一张图时，用目录中已选来源的实际字段创建独立图表并绑定新 key。保留其他分区、数据口径和筛选。");
         }
@@ -346,11 +668,20 @@ final class ScreenReportCompiler {
         return plot;
     }
 
+    // With no sidebar bindings a mix describes the existing ring alone. The
+    // optional defaults apply only to sidebar cells, never to the native plot.
+    private static boolean noSidebar(JsonNode panel) {
+        var items = panel.path("items");
+        if (panel.hasNonNull("items") && !(items.isArray() && items.isEmpty())) return false;
+        return panel.properties().stream().allMatch(p -> p.getValue().isNull()
+                || Set.of("kind", "plot", "key", "title", "tag", "note", "weight",
+                        "datasetId", "aggregation", "items").contains(p.getKey()));
+    }
+
     private ScreenPanel readPanel(JsonNode item, boolean cards, Map<String, JsonNode> graphs, String plot) {
         String kind = item.path("kind").asText("");
         require(KINDS.contains(kind) && cards == "card".equals(kind), "card 独立成行，其余分区选 mix、feature、ledger、matrix、plot。");
         if ("feature".equals(kind)) {
-            require(feature == null, "一页只设置一个插画主视觉。");
             feature = item;
             // Validate both possible locations here so a malformed art brief can be
             // corrected by the content step instead of failing at illustration time.
@@ -359,6 +690,7 @@ final class ScreenReportCompiler {
         }
         if (plot != null) {
             String type = graphs.get(plot).path("type").asText();
+            if ("mix".equals(kind) && Set.of("pie", "pie-donut").contains(type) && noSidebar(item)) kind = "plot";
             if ("plot".equals(kind)) {
                 String title = text(item, "title", 64);
                 if (title != null) ((ObjectNode) graphs.get(plot)).put("title", title);
@@ -381,7 +713,8 @@ final class ScreenReportCompiler {
         String artTitle = null;
         if (artOnly) {
             artTitle = text(item, "title", 64);
-            require(artTitle != null && !item.hasNonNull("filters") && !item.hasNonNull("rank"),
+            boolean noFilters = !item.hasNonNull("filters") || item.path("filters").isArray() && item.path("filters").isEmpty();
+            require(artTitle != null && noFilters && !item.hasNonNull("rank"),
                     "独立插画需要标题，不能包含筛选或排名。需要查数时在 items 绑定指标。");
             // This reserved key never enters a query or collides with a chart key.
             key = "__report_artwork";
@@ -421,8 +754,13 @@ final class ScreenReportCompiler {
         String accent = text(rank, "accent", 7);
         require(accent == null || accent.matches("#[0-9a-fA-F]{6}"), "rank.accent 使用六位十六进制颜色。");
         var measure = (ObjectNode) graph.path("metrics").get(0);
+        var category = graph.path("dimensions").path(0);
+        // A ranking with the same descending hint on both fields is a
+        // measure ranking. A different or dimension-only order is ambiguous.
+        if (category instanceof ObjectNode axis && "desc".equals(measure.path("sort").textValue())
+                && "desc".equals(axis.path("sort").textValue())) axis.remove("sort");
         require("desc".equals(measure.path("sort").asText("desc"))
-                        && "none".equals(graph.path("dimensions").path(0).path("sort").asText("none")),
+                        && "none".equals(category.path("sort").asText("none")),
                 "rank 按度量降序，不能同时指定其他排序。");
         measure.put("sort", "desc");
         return new ScreenRank(top.intValue(), accent);
@@ -461,14 +799,32 @@ final class ScreenReportCompiler {
         return owners;
     }
 
+    // F<n> is local to the rich-text panel, including its own filters.
+    // Expand only aliases from this dataset. Normal binding and operator
+    // validation still apply and the shared screen defaults stay untouched.
+    private void bindFilters(ObjectNode chart, JsonNode panel, String source) {
+        JsonNode filters = panel.get("filters");
+        if ((filters == null || filters.isNull()) && source.equals(spec.path("datasetId").textValue()))
+            filters = spec.get("filters");
+        if (filters == null || filters.isNull()) return;
+        JsonNode copy = filters.deepCopy();
+        for (var raw : copy) {
+            if (!(raw instanceof ObjectNode filter) || !filter.path("fieldId").isTextual()) continue;
+            String field = filter.get("fieldId").textValue();
+            String resolved = alias(source, field);
+            if (!resolved.equals(field) && aliases.containsKey(resolved)) filter.put("fieldId", resolved);
+        }
+        chart.set("filters", copy);
+    }
+
     private List<ScreenValue> bind(JsonNode panel, String kind, String key) {
         String source = panel.path("datasetId").asText(spec.path("datasetId").asText(""));
         require(source.matches("D[0-9]+") && aliases.containsKey(source), "分区的 datasetId 必须是本轮目录中的来源别名。");
         String title = text(panel, "title", 64);
         String agg = panel.path("aggregation").asText(spec.path("aggregation").asText(""));
-        require(title != null && !agg.isBlank(), "富文本分区需给出 title 及 aggregation。");
+        require(title != null, "富文本分区需给出 title。");
         var chart = charts.addObject().put("datasetId", source).put("key", key).put("title", title).put("type", "brief");
-        if (panel.hasNonNull("filters")) chart.set("filters", panel.get("filters"));
+        bindFilters(chart, panel, source);
         chart.putArray("dimensions");
         var metrics = chart.putArray("metrics");
         var items = panel.path("items");
@@ -500,9 +856,14 @@ final class ScreenReportCompiler {
             }
             String field = text(cell, "v", 32);
             require(field != null, "items 每项用 v 提供字段别名，不能直接返回数值。");
+            // A row of mixed measures may specify every aggregation locally.
+            // Never fill in a missing operation from a neighbouring measure.
+            require(!cell.path("aggregation").asText(agg).isBlank(),
+                    "每个指标需指定 aggregation，也可在分区或整屏指定默认汇总方式。");
             cells.add(cell);
         }
         if ("card".equals(kind) && cells.size() == 2) combineCardFormat(cells, source, agg);
+        if ("mix".equals(kind)) joinSliceChanges(cells, source, agg);
         var details = detailOwners(cells, source, agg, kind);
         for (var cell : cells) {
             var aggregation = cell.path("aggregation").asText(agg);
@@ -550,6 +911,27 @@ final class ScreenReportCompiler {
         return List.copyOf(values);
     }
 
+    // A legend may include [share, null, amount] and repeat [amount, change]
+    // as a tile. Keep the change with that same amount in the ordered slice.
+    // The normal duplicate check removes the now redundant tile. A differing
+    // aggregation, custom format, competing change or unit still needs review.
+    private static void joinSliceChanges(List<JsonNode> cells, String source, String agg) {
+        for (int i = 3; i < cells.size(); i++) {
+            var tile = cells.get(i);
+            if (!tile.path("delta").isTextual() || tile.hasNonNull("detail")
+                    || tile.hasNonNull("unit") || tile.hasNonNull("percentPoints") || tile.hasNonNull("digits")) continue;
+            var amount = alias(source, tile.path("v").asText());
+            for (int j = 0; j < 3; j++) {
+                var slice = cells.get(j);
+                if (!(slice instanceof ObjectNode original) || slice.hasNonNull("delta") || !slice.path("detail").isTextual()
+                        || !amount.equals(alias(source, slice.get("detail").textValue()))
+                        || !slice.path("aggregation").asText(agg).equals(tile.path("aggregation").asText(agg))) continue;
+                cells.set(j, original.deepCopy().set("delta", tile.get("delta")));
+                break;
+            }
+        }
+    }
+
     // A single-value card sometimes arrives as a binding tuple followed
     // by its format object. Never combine two business bindings. Conflicts
     // still go through the usual duplicate check and proposal correction.
@@ -585,6 +967,22 @@ final class ScreenReportCompiler {
     private static final List<String> VALUE_KEYS = List.of("v", "delta", "detail", "label", "code", "digits");
 
     // Compact cells and explicit bindings follow exactly the same validation and authorization path.
+    // Cards allow exactly one value. A tuple with null placeholders and
+    // a caption is unambiguous even if its enclosing array was omitted.
+    // Never reinterpret a list of bare field aliases as value + change.
+    private static boolean wrapCardValues(JsonNode screen) {
+        boolean wrapped = false;
+        for (var row : screen.path("rows")) for (var item : row) {
+            if (!(item instanceof ObjectNode card) || !"card".equals(card.path("kind").textValue())
+                    || !(card.get("items") instanceof ArrayNode values) || values.size() < 3
+                    || values.size() > VALUE_KEYS.size() || !values.get(0).isTextual()
+                    || !values.get(1).isNull() && !values.get(2).isNull()) continue;
+            card.putArray("items").add(values);
+            wrapped = true;
+        }
+        return wrapped;
+    }
+
     static JsonNode expandValue(JsonNode value, JsonNode panel) {
         if (value.isObject()) return value;
         var cell = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode();
@@ -592,16 +990,18 @@ final class ScreenReportCompiler {
         require(value.isArray() && !value.isEmpty() && value.size() <= VALUE_KEYS.size(),
                 "指标简写为 [主值,变化,补充,短标签,代码,小数位数]，缺项用 null。");
         // A precise metric object may occupy the first slot of a tuple.
-        // Accept its separate caption, code or precision when unambiguous.
-        // A second binding or conflicting caption still requires correction.
+        // An explicit field alias in a positional companion slot is still
+        // subject to the usual source, unit, duplicate and role checks. Never
+        // override an inner binding or interpret arbitrary captions as fields.
         if (value.get(0) instanceof ObjectNode metric) {
             var expanded = metric.deepCopy();
             for (int i = 1; i < value.size(); i++) {
                 var entry = value.get(i);
                 if (entry.isNull()) continue;
                 var key = VALUE_KEYS.get(i);
-                require(i >= 3 && (!metric.hasNonNull(key) || metric.path(key).equals(entry)),
-                        "指标对象外只允许不冲突的短标签、代码和小数位数。变化量和补充字段均须写在对象内。");
+                boolean companion = entry.isTextual() && entry.textValue().matches("(?:D[0-9]+)?F[0-9]+");
+                require((i >= 3 || companion) && (!metric.hasNonNull(key) || metric.path(key).equals(entry)),
+                        "指标对象与简写的字段、短标签、代码和小数位数不能冲突。变化量和补充项使用字段别名。");
                 expanded.set(key, entry);
             }
             return expanded;
@@ -638,7 +1038,9 @@ final class ScreenReportCompiler {
         String alias = alias(source, field);
         require(alias.startsWith(source + "F") && aliases.containsKey(alias),
                 "分区内的 v、delta、detail 只能是同一数据集中的真实度量别名。");
-        require(used.putIfAbsent(alias, agg) == null, "同一分区的度量只绑定一次，请核对 " + alias + "。");
+        require(used.putIfAbsent(alias, agg) == null, "同一富文本分区不能重复绑定 " + alias
+                + "。不同统计方式请拆成同一行的独立 card，保留各自的 aggregation、标题、单位、筛选及查询目标。"
+                + "需要增加分区时返回完整方案。");
         require(metrics.size() < MAX_FIELDS, "单个富文本分区最多绑定 " + MAX_FIELDS + " 个字段。");
         int index = metrics.size();
         metrics.addObject().put("fieldId", alias).put("aggregation", agg);
@@ -656,20 +1058,45 @@ final class ScreenReportCompiler {
             require(chart != null && ("plot".equals(panel.kind()) || "brief".equals(chart.type())),
                     "请保留每个分区的原始绑定。");
         }
+        // Do not ask the model to invent another population or predicate
+        // just to fill a repeated plot. Only unpinned standalone plots can
+        // be omitted; a mix also carries independently bound values.
+        var visible = List.copyOf(rows);
+        var excluded = new HashSet<String>();
+        if (compactPlots && plan.queries().isEmpty() && plan.charts().stream().noneMatch(c -> c.slot() != null)) {
+            excluded.addAll(ScreenMetricAllocation.repeatedTotals(rows, byKey, datasets));
+            var standalone = new HashSet<String>();
+            for (var row : rows) for (var panel : row) {
+                if ("plot".equals(panel.kind())) standalone.add(panel.key());
+            }
+            CreationValueReview.redundant(plan).forEach((key, retained) -> {
+                if (standalone.contains(key) && standalone.contains(retained)) excluded.add(key);
+            });
+            if (!excluded.isEmpty()) {
+                visible = rows.stream().map(row -> row.stream().filter(p -> !excluded.contains(p.key())).toList())
+                        .filter(row -> !row.isEmpty()).toList();
+                plan = plan.withCharts(plan.charts().stream().filter(c -> !excluded.contains(c.key())).toList());
+            }
+        }
         var report = new ScreenReport(text(spec, "badge", 3), text(spec, "kicker", 72),
-                period(plan, datasets), quoted("source", 64), List.copyOf(rows));
+                period(plan, datasets), quoted("source", 64), visible);
         String accent = text(spec, "accent", 7);
         if (accent != null && !accent.matches("#[a-fA-F0-9]{6}")) accent = null;
         String scene = feature == null ? "" : spec.path("scene").asText(feature.path("scene").asText(""));
         String pattern = Set.of("city", "landscape", "geometry", "flow").contains(scene) ? scene : "geometry";
         var display = new LinkedHashMap<>(marks);
+        display.keySet().removeAll(excluded);
         if (automatic) {
             for (var chart : plan.charts()) {
                 if (categoryRanking(chart, datasets)) display.putIfAbsent(chart.key(), "horizontal");
             }
         }
-        return plan.withDesign(new PageDesign(1, pattern, "balanced", 75, accent, null, Map.copyOf(display),
-                null, null, Map.of(), feature != null ? new PageEffects("panorama", null, null, null, null) : null, report));
+        // Earlier aliases describe the requested graph, before all native
+        // bindings are known. Use the same compatibility check as application
+        // so that an unsupported variant cannot invalidate a complete receipt.
+        return CreationDesignAgent.inherit(plan, new PageDesign(1, pattern, "balanced", 75, accent, null, Map.copyOf(display),
+                null, CreationDesignAgent.palette(spec), Map.of(),
+                feature != null ? new PageEffects("panorama", null, null, null, null) : null, report));
     }
 
     // Native vertical bars skip category labels under pressure. Let automatic

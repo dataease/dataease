@@ -27,6 +27,7 @@ const basicTypes = new Map<string, AuthoringChartType>([
   ['bar-group', 'bar'],
   ['line', 'line'],
   ['pie', 'pie'],
+  ['funnel', 'funnel'],
   ['indicator', 'indicator'],
   ['table-normal', 'table'],
   ['table-info', 'detail'],

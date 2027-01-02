@@ -153,6 +153,75 @@ const status = computed(() => {
         {{ t('chat.imageFinding.' + finding.issue, { title: finding.title }) }}
       </div>
     </div>
+    <div
+      v-if="
+        !failed &&
+        !stopped &&
+        (progress.templateName ||
+          progress.imageReference ||
+          progress.referenceUnavailable ||
+          progress.referenceUnplaced ||
+          progress.comparedReference ||
+          progress.checkedGeometry)
+      "
+      class="trace-result"
+      data-design-result
+    >
+      <div v-if="progress.templateName">
+        {{
+          t(progress.templateAuto ? 'reference.autoSelected' : 'reference.chosen', {
+            name: progress.templateName
+          })
+        }}
+      </div>
+      <div v-if="progress.templateSummary" data-template-binding>
+        {{ t('reference.binding', progress.templateSummary) }}
+        <div v-if="progress.templateSummary.omittedImages">
+          {{ t('reference.omittedImages', { count: progress.templateSummary.omittedImages }) }}
+        </div>
+        <div v-if="progress.templateSummary.pending">
+          {{ t('reference.pendingSlots', progress.templateSummary) }}
+        </div>
+        <div v-if="progress.templateSummary.repeated">
+          {{ t('reference.repeated', progress.templateSummary) }}
+        </div>
+      </div>
+      <div v-if="progress.imageReference">
+        {{ t('reference.' + progress.imageReference.source) }} ·
+        {{ t('reference.modes.' + progress.imageReference.mode) }}
+      </div>
+      <div v-if="progress.referenceUnavailable">{{ t('reference.templateUnavailable') }}</div>
+      <div v-if="progress.referenceUnplaced">{{ t('reference.unplaced') }}</div>
+      <div v-if="progress.referenceArtUnavailable">{{ t('reference.artUnavailable') }}</div>
+      <div v-if="progress.calibratedReference">{{ t('reference.calibrated') }}</div>
+      <div v-for="(repair, index) in progress.spaceRepairs" :key="index">
+        {{
+          t('reference.reflowed', {
+            area: t('reference.space.' + repair.side),
+            count: repair.count
+          })
+        }}
+        <span v-if="repair.space">
+          {{
+            t('reference.spaceChange', {
+              length: t('reference.span.' + repair.space.axis),
+              before: repair.space.before,
+              after: repair.space.after
+            })
+          }}
+        </span>
+      </div>
+      <div v-if="progress.referenceRestored && !progress.spaceRepairs?.length">
+        {{ t('reference.restored') }}
+      </div>
+      <div v-if="progress.referenceGap && waiting">
+        {{ t('reference.openSpace', { area: t('reference.space.' + progress.referenceGap) }) }}
+      </div>
+      <div v-if="progress.referenceFallback">{{ t('reference.fallback') }}</div>
+      <div v-if="progress.referenceAdapted">{{ t('reference.adapted') }}</div>
+      <div v-if="progress.comparedReference">{{ t('reference.compare') }}</div>
+      <div v-else-if="progress.checkedGeometry">{{ t('reference.geometry') }}</div>
+    </div>
     <div v-if="progress.empty && !failed && !stopped" class="trace-result">
       {{ t('chat.emptyCharts', { count: progress.empty }) }}
     </div>

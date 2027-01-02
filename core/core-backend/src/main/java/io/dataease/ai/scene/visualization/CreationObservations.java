@@ -1,6 +1,7 @@
 package io.dataease.ai.scene.visualization;
 
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
+import io.dataease.chart.util.AnnualSnapshot;
 
 import java.math.BigDecimal;
 import java.util.*;
@@ -24,10 +25,28 @@ final class CreationObservations {
     final Map<String, Map<String, BigDecimal>> compositions = new HashMap<>();
     final Map<String, Leader> leaders = new LinkedHashMap<>();
     final Map<String, Leader> overall = new LinkedHashMap<>();
+    // Internal only. No labels or example values are exposed in the model hints.
+    final Map<String, Set<String>> completeMembers = new HashMap<>();
+    final Map<String, Set<String>> citedMembers = new LinkedHashMap<>();
+
+    // Only echo literals already present in this request. Do not publish
+    // numbered labels, other members of the domain or their values.
+    void citeMembers(String request) {
+        if (request == null || !Collections.disjoint(limitations, Set.of("changed", "unavailable", "budget"))) return;
+        completeMembers.forEach((field, labels) -> {
+            var cited = new TreeSet<String>();
+            CreationFindings.numberedLabels(labels).forEach((name, original) -> {
+                if (name.length() >= 2 && request.contains(name) && !request.contains(original))
+                    cited.add(name);
+            });
+            if (!cited.isEmpty()) citedMembers.put(field, cited);
+        });
+    }
     CreationYear year;
     Long rows;
     String first, last;
     int buckets;
+    String finerGrain;
     CreationComparison comparison;
     boolean confirmed;
     // Local to this observed source, filter scope and turn. Never persisted as a preference.
@@ -176,12 +195,18 @@ final class CreationObservations {
     }
 
     boolean unsupportedRateTotal(Metric metric, boolean grouped) {
-        if (rows == null || rows <= 1 || !Set.of("avg", "sum").contains(metric.aggregation())
-                || !plan.tokens().containsKey(metric.fieldId()) || !plan.percentage(metric)) return false;
+        if (rows == null || rows <= 1 || !plan.tokens().containsKey(metric.fieldId())
+                || plan.field(metric.fieldId()).agg() || !plan.percentage(metric)) return false;
+        // A scalar extreme of row percentages is not an overall ratio.
+        // A grouped maximum may simply be the one raw value in that group.
+        boolean extreme = Set.of("max", "min").contains(metric.aggregation());
+        if (extreme) return !grouped && !reviewedRateTotals.contains(metric);
+        if (!Set.of("avg", "sum").contains(metric.aggregation())) return false;
         if (grouped) return true;
-        if (reviewedRateTotals.contains(metric)) return false;
-        return !plan.requiredMetrics().contains(metric.fieldId()) || plan.metrics().stream()
-                .noneMatch(m -> m.fieldId().equals(metric.fieldId()) && m.aggregation().equals(metric.aggregation()));
+        // An author naming the metric makes it required, not additive.
+        // A probe may average individual rates for exploration. Only a
+        // review of this exact binding can authorize that statistic on a card.
+        return !reviewedRateTotals.contains(metric);
     }
 
     boolean hasDuplicates(String id) {
@@ -226,7 +251,7 @@ final class CreationObservations {
         for (var point : points) {
             String period = period(point.get(date), plan.time().dateStyle());
             BigDecimal value = decimal(point.get(plan.primary().fieldId()));
-            if (period.length() > 10 || previous(period, plan.time().dateStyle(), false) == null
+            if (period.length() > 13 || previous(period, plan.time().dateStyle(), false) == null
                     || value == null || series.put(period, value) != null) {
                 limitations.add("incomplete");
                 return;
@@ -237,6 +262,9 @@ final class CreationObservations {
             last = series.lastKey();
             buckets = series.size();
         }
+        if (buckets > 0 && buckets <= 2 && !plan.requiredTime() && plan.periods().isEmpty()
+                && rows != null && rows > buckets)
+            finerGrain = finerSeries(reader, date);
         if ("none".equals(plan.comparison())) return;
         if (plan.additive() && (values.get(plan.primary().fieldId()) == null
                 || series.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add)
@@ -247,6 +275,33 @@ final class CreationObservations {
         comparison = select(plan, series);
         if (comparison == null) limitations.add("noPair");
         else if (comparison.before().signum() <= 0) limitations.add("base");
+    }
+
+    // A short interval can cross a calendar boundary. Two incomplete months
+    // made from three days are a misleading trend. Keep explicit grains and
+    // genuine long two-period comparisons intact. Only propose a finer grain
+    // after an authorized grouped probe with the same measure and filters.
+    private String finerSeries(CreationQueries.Reader reader, String date) throws Exception {
+        String type = Objects.toString(plan.field(date).type(), "").toUpperCase(Locale.ROOT);
+        String grain = switch (plan.time().dateStyle()) {
+            case "y_M_d" -> type.startsWith("DATETIME") || type.startsWith("TIMESTAMP") ? "y_M_d_H" : null;
+            case "y", "y_Q" -> "y_M";
+            case "y_M", "y_W" -> "y_M_d";
+            default -> null;
+        };
+        if (grain == null) return null;
+        int cap = buckets == 1 ? 2 : 7;
+        var sample = reader.aggregate(List.of(new Dimension(date, grain)), List.of(plan.primary()), cap);
+        if (buckets == 2 && sample.size() > cap) return null;
+        var valid = sample.stream().filter(row -> decimal(row.get(plan.primary().fieldId())) != null)
+                .map(row -> period(row.get(date), grain)).filter(key -> previous(key, grain, false) != null)
+                .distinct().sorted().toList();
+        if (valid.size() <= buckets) return null;
+        if (buckets == 2) {
+            for (int i = 1; i < valid.size(); i++)
+                if (!valid.get(i - 1).equals(previous(valid.get(i), grain, false))) return null;
+        }
+        return grain;
     }
 
     /** Describe a complete categorical distribution. It is never used to explain a period change. */
@@ -270,6 +325,7 @@ final class CreationObservations {
         }
         if (members.size() == 3 && members.values().stream().noneMatch(v -> v.signum() < 0))
             compositions.put(id, Map.copyOf(members));
+        completeMembers.put(id, Set.copyOf(members.keySet()));
         leaders.put(id, leader(members, total));
     }
 
@@ -310,8 +366,11 @@ final class CreationObservations {
                 && byPeriod.entrySet().stream().allMatch(e -> matches(e.getValue(), series.get(e.getKey())))) {
             var totals = new TreeMap<String, BigDecimal>();
             byPeriod.values().forEach(group -> group.forEach((member, n) -> totals.merge(member, n, BigDecimal::add)));
-            if (totals.size() > 1 && Objects.equals(distinct.get(id), (long) totals.size()))
+            if (totals.size() > 1 && totals.size() <= MAX_MEMBERS
+                    && Objects.equals(distinct.get(id), (long) totals.size())) {
+                completeMembers.put(id, Set.copyOf(totals.keySet()));
                 overall.put(id, leader(totals, values.get(plan.primary().fieldId())));
+            }
         }
         return changes.get();
     }
@@ -333,16 +392,58 @@ final class CreationObservations {
         return comparisonGroup() != null;
     }
 
-    boolean singleRow() {
+    // Only adjacent, independently verified periods can be represented by
+    // one inclusive filter. Do not expose dates or filter values in hints.
+    boolean verifiedInterval() {
+        var time = plan.time();
+        return requestedSplit() && comparison != null && plan.periods().size() == 2 && time != null
+                && Set.of("y", "y_M", "y_M_d").contains(time.dateStyle())
+                && comparison.from().equals(plan.periods().getFirst()) && comparison.to().equals(plan.periods().getLast())
+                && comparison.from().equals(CreationComparison.previous(comparison.to(), time.dateStyle(), false));
+    }
+
+    boolean singleRowInScope() {
         return Long.valueOf(1).equals(rows) && plan.filters().isEmpty() && plan.periods().isEmpty();
+    }
+
+    // resolve() profiles a dynamic annual source through the selected year's
+    // predicate. That one verified edition says nothing about the row count
+    // available to a history chart, which queries the unfiltered source.
+    boolean singleRow() {
+        return singleRowInScope() && (year == null || !year.dynamic());
     }
 
     // Shape and binding hints only. Keep amounts, member names and filter values out of all model calls.
     Map<String, Object> hints() {
         var hints = new LinkedHashMap<String, Object>();
         hints.put("dataset", plan.alias());
+        var stages = plan.stages();
+        if (stages != null) hints.put(stages.wide() ? "stageColumns" : "stages", stages.aliases(plan.tokens()));
+        if (!citedMembers.isEmpty()) {
+            var citations = new LinkedHashMap<String, Set<String>>();
+            citedMembers.forEach((field, literals) -> citations.put(plan.tokens().get(field), literals));
+            hints.put("citedMembers", citations);
+        }
+        if (!plan.requestedGroups().isEmpty())
+            hints.put("requestedGroups", plan.requestedGroups().stream().map(plan.tokens()::get).toList());
+        if (!plan.series().isEmpty())
+            hints.put("timeSeries", plan.series().stream().map(pair ->
+                    List.of(plan.tokens().get(pair.group()), plan.tokens().get(pair.metric().fieldId()))).toList());
         if (rows != null) hints.put("empty", rows == 0);
         if (singleRow()) hints.put("singleRow", true);
+        if (rows != null && rows > 0 && limitations.isEmpty() && plan.filters().size() == 1) {
+            var f = plan.filters().getFirst();
+            var token = plan.tokens().get(f.fieldId());
+            // One row in a daily slice says nothing about the size of
+            // the history. Keep its scope explicit through content planning.
+            if (token != null && "latest".equals(f.operator()) && rows == 1 && year == null
+                    && plan.periods().isEmpty() && !values.isEmpty())
+                hints.put("singleLatestDayField", token);
+            if (token != null && Set.of("eq", "in").contains(f.operator()) && f.values().size() == 1
+                    && AnnualSnapshot.valid(f.values().getFirst())
+                    && CreationYear.yearColumn(plan.field(f.fieldId())))
+                hints.put("fixedYear", Map.of("fieldId", token, "operator", f.operator()));
+        }
         if (year != null) hints.put("annualScope", Map.of("field", plan.tokens().get(year.field()),
                 "mode", year.mode(), "filterSeries", plan.annual().filterSeries()));
         var metrics = plan.metrics().stream().filter(m -> values.containsKey(m.fieldId()))
@@ -358,6 +459,8 @@ final class CreationObservations {
                     n < 2 ? "constant" : n <= 6 ? "few" : n <= MAX_MEMBERS ? "several" : "many");
         }
         if (!groups.isEmpty()) hints.put("groups", groups);
+        var repeated = plan.candidateGroups().stream().filter(this::hasDuplicates).map(plan.tokens()::get).toList();
+        if (!repeated.isEmpty()) hints.put("repeatedGroups", repeated);
         var unique = plan.groups().stream().filter(this::singleRowPerGroup).map(plan.tokens()::get).toList();
         if (!unique.isEmpty()) hints.put("singleRowPerGroup", unique);
         var missingKeys = missing.entrySet().stream().filter(e -> e.getValue() > 0)
@@ -365,10 +468,13 @@ final class CreationObservations {
         if (!missingKeys.isEmpty()) hints.put("hasNulls", missingKeys);
         if (buckets > 0) {
             hints.put("time", List.of(plan.tokens().get(plan.time().fieldId()), plan.time().dateStyle(), buckets));
+            if (plan.requiredTime()) hints.put("requiredTime", true);
+            if (finerGrain != null) hints.put("finerGrain", finerGrain);
             if (comparison != null) {
                 hints.put("comparable", true);
                 if (plan.periods().isEmpty() && plan.filters().stream().noneMatch(f -> f.fieldId().equals(plan.time().fieldId())))
                     hints.put("observedPair", true);
+                else if (verifiedInterval()) hints.put("specifiedPair", true);
             }
         }
         if (!contributors.isEmpty()) hints.put("verifiedSplits", contributors.keySet().stream().map(plan.tokens()::get).toList());

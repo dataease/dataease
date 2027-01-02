@@ -79,11 +79,48 @@ function preserveQueryRings(doc: Document, clone: HTMLElement) {
   }
 }
 
+// Browsers resolve color-mix() on the generated rich text to color(srgb …).
+// html2canvas cannot parse this even on a single border and aborts the whole
+// capture. Resolve the computed paint of each element (including gradient
+// stops) in the clone. Keep the live styles and their inherited colors intact.
+function preserveReportColors(doc: Document, clone: HTMLElement) {
+  const view = doc.defaultView
+  if (!view) return
+  const paints = [
+    'color',
+    'background-color',
+    'background-image',
+    'border-top-color',
+    'border-bottom-color',
+    'border-left-color',
+    'border-right-color'
+  ]
+  const mix = /color\(srgb ([^()]+)\)/g
+  const toRGBA = (token: string, channels: string) => {
+    const [rgb, opacity = '1'] = channels.split(/\s*\/\s*/)
+    const values = rgb.trim().split(/\s+/).map(Number)
+    if (values.length !== 3 || !values.every(Number.isFinite) || !Number.isFinite(Number(opacity)))
+      return token
+    return 'rgba(' + values.map(c => Math.round(c * 255)).join(',') + ',' + opacity + ')'
+  }
+  const changes: [HTMLElement, string, string][] = []
+  for (const el of Array.from(clone.querySelectorAll<HTMLElement>('.dr-toned, .dr-toned *'))) {
+    const style = view.getComputedStyle(el)
+    for (const property of paints) {
+      const value = style.getPropertyValue(property)
+      if (value.includes('color(srgb ') && !value.includes('url('))
+        changes.push([el, property, value.replace(mix, toRGBA)])
+    }
+  }
+  for (const [el, property, value] of changes) el.style.setProperty(property, value, 'important')
+}
+
 // html2canvas serializes SVG roots with their computed CSS. A positioned SVG
 // would then apply its offset twice, once on the page and once inside the image.
 // Keep layout on the replacement element and paint its contents at the origin.
 function preserveArtwork(doc: Document, clone: HTMLElement) {
   preserveQueryRings(doc, clone)
+  preserveReportColors(doc, clone)
   for (const svg of Array.from(clone.querySelectorAll('svg'))) {
     if (svg.ownerSVGElement || svg.style.position === 'static') continue
     const image = doc.createElement('img')

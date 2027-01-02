@@ -86,6 +86,10 @@ public final class VisualizationOrchestrator {
         return OPTIONAL_FAILURES.contains(code) || RESPONSE_LIMITS.contains(code);
     }
 
+    static boolean responseLimited(String code) {
+        return code != null && RESPONSE_LIMITS.contains(code);
+    }
+
     public static boolean canUseNativeLayout(String code) {
         return code != null && (optionalFailure(code) || LAYOUT_LIMITS.contains(code));
     }
@@ -102,6 +106,11 @@ public final class VisualizationOrchestrator {
 
     public String completeBindings(String reply) {
         return analysis == null ? reply : analysis.completeReport(reply);
+    }
+
+    public String completeBindings(String reply, Context context, boolean retry) {
+        var bound = completeBindings(reply);
+        return retry && analysis != null ? analysis.recoverContent(bound, context) : bound;
     }
 
     public ScreenSectionReview sectionReview(String content, String question) {
@@ -158,13 +167,17 @@ public final class VisualizationOrchestrator {
 
     // The caller has already decoded and authorized the entire proposal, including a patch.
     // A transport retry is not a new proposal. A repaired proposal must still answer the question.
-    public Result refine(AiVisualizationScene scene, Context context, Result result, String content) {
-        return proposals > 0 ? scene.compactRevision(context, result, content) : result;
+    public Result refine(AiVisualizationScene scene, Context context, Result result, String content, boolean correction) {
+        // A malformed page or rejected binding consumes a correction before
+        // validate() counts a proposal. Compact equivalent automatic views on
+        // that retry too. All data, source and author checks still run below.
+        return scene.compactRevision(context, result, content, proposals == 0 && !correction, analysis);
     }
 
-    public AiVisualizationScene.BindingCheck validate(AiVisualizationScene scene, Context context, Result result, String content) {
-        scene.checkProposal(context, result, content, ++proposals, analysis);
-        if (analysis != null) analysis.beforeDataReview(result.visualization(), proposals == 1);
+    public AiVisualizationScene.BindingCheck validate(AiVisualizationScene scene, Context context, Result result,
+                                                       String content, boolean reviewPresentation) {
+        scene.checkProposal(context, result, content, ++proposals, analysis, reviewPresentation);
+        if (analysis != null) analysis.beforeDataReview(context, result.visualization(), proposals == 1);
         return scene.checkBindings(context, result.visualization(), content, analysis);
     }
 
@@ -172,16 +185,24 @@ public final class VisualizationOrchestrator {
                      Result result, boolean reviewed) {
         if (result.visualization() != null && result.visualization().guidance() != null) return new Ready(result);
         if (!reviewed) {
-            if (proposals == 1) {
+            // A rejected first proposal may have been rewritten as a
+            // native chart to keep the source filters. It has not yet had
+            // its axes checked. A reviewed reply never re-enters this block.
+            if (proposals == 1 || result.visualization() != null && result.visualization().changes() != null) {
                 var intent = VisualizationIntentReview.prepare(question, result, AiVisualizationScene.routingEmptyCanvas(context));
+                if (intent == null) intent = AiVisualizationScene.checkChartIntent(context, question, result);
                 if (intent != null) return new Review(intent, true);
             }
             // A structurally invalid draft never reached the data reviewer.
-            var audit = scene.dataReview(context, question, result, analysis, !requestedDataReview);
+            // The checked query can return stronger evidence than planning saw.
+            // Reuse it before the reviewer sees the final list of chart keys.
+            var prepared = analysis == null ? result : scene.compactRevision(context, result, content, true, analysis);
+            var audit = scene.dataReview(context, question, prepared, analysis, !requestedDataReview, content);
             if (audit != null) {
                 requestedDataReview = true;
                 return new Review(audit, false);
             }
+            result = prepared;
         }
         var design = scene.creationLayout(context, question, content, result, analysis);
         return design == null ? new Ready(result) : new Layout(design);
@@ -189,7 +210,7 @@ public final class VisualizationOrchestrator {
 
     public Result deliver(Result result, String question, Locale locale) {
         if (analysis == null || result.visualization() == null) return result;
-        analysis.review(result.visualization());
+        analysis.review(result.visualization(), question);
         return analysis.deliver(result, question, locale);
     }
 }

@@ -202,7 +202,14 @@ final class IllustrationAgent {
             return message(name, !library.online() ? "offline" : "no_photo");
         }
         try {
-            var proposal = propose(placement, id, format, dark, drawing, scene);
+            Double aspect = null;
+            if (button && "replace".equals(placement) && previous != null && previous.choice() > 0
+                    && previous.choice() <= previous.illustration().choices().size()) {
+                var asset = previous.illustration().choices().get(previous.choice() - 1);
+                var recipe = CanvasArtwork.generated(asset) ? library.original(asset) : null;
+                if (recipe != null) aspect = recipe.aspect();
+            }
+            var proposal = propose(placement, id, format, dark, drawing, scene, aspect);
             if (proposal != null) return offer(name, proposal);
             return message(name, "failed");
         } catch (RuntimeException failure) {
@@ -306,8 +313,10 @@ final class IllustrationAgent {
         if ("none".equals(design.path("material").asText()) && !fresh && !drawing.isObject()) return plan;
         try {
             var format = style.report() != null ? Format.PANEL
+                    : CreationBrief.primaryIllustration(open) ? Format.PICTURE
                     : style.effects() != null && "panorama".equals(style.effects().block()) ? Format.PANORAMA : Format.BANNER;
-            var proposal = propose("background", null, format, dark, drawing, style.pattern());
+            var proposal = propose("background", null, format, dark, drawing, style.pattern(),
+                    format == Format.PICTURE ? CreationBrief.subjectAspect(open, plan) : null);
             if (proposal == null) return plan;
             var updated = new PageDesign(style.version(), style.pattern(), style.composition(), style.intensity(),
                     style.accent(), style.caption(), style.marks(), proposal.choices().getFirst(), style.palettePattern(), style.cardImages(), style.effects(), style.report());
@@ -319,15 +328,31 @@ final class IllustrationAgent {
         }
     }
 
+    private IllustrationSpec onCanvas(IllustrationSpec art, Double aspect) {
+        if (aspect == null || art.painted() || open == null || open.creative() == null
+                || !Set.of("city", "harbor").contains(art.scene())) return art;
+        var style = open.creative().style();
+        if (style == null || style.palette() == null || style.palette().isEmpty()) return art;
+        String paper = style.palette().getFirst();
+        if (paper == null || !paper.matches("#[0-9a-fA-F]{6}")) return art;
+        return new IllustrationSpec(art.scene(), art.ink(), art.light(), art.focus(), art.density(), art.features(),
+                art.shapes(), art.mirror(), paper, art.landmarks(), art.description());
+    }
+
     private Illustration propose(String placement, String target, Format format, boolean dark, JsonNode drawing,
                                  String fallback) {
+        return propose(placement, target, format, dark, drawing, fallback, null);
+    }
+
+    private Illustration propose(String placement, String target, Format format, boolean dark, JsonNode drawing,
+                                 String fallback, Double aspect) {
         var spec = IllustrationSpec.read(drawing, fallback, dark);
         if (spec == null) return null;
         IllustrationSpec.validateLayers(drawing, spec);
         if (wantsOnline(drawing)) return reviewed(placement, target, spec.scene(), dark, drawing, format);
         var keyword = drawing.path("keyword").asText(Translator.get("i18n_ai_art_" + spec.scene()));
         var choices = new ArrayList<DesignAsset>();
-        choices.add(library.store(spec, format, dark, keyword));
+        choices.add(library.store(onCanvas(spec, aspect), format, dark, keyword, aspect));
         // Offer an extra choice only for an actual second drawing. Never mirror
         // an identifiable landmark or substitute an unrelated library image.
         var variant = drawing.path("alternate");
@@ -336,7 +361,7 @@ final class IllustrationAgent {
             if (alternative != null && alternative.scene().equals(spec.scene()) && !alternative.equals(spec)) {
                 try {
                     IllustrationSpec.validateLayers(variant, alternative);
-                    choices.add(library.store(alternative, format, dark, keyword));
+                    choices.add(library.store(onCanvas(alternative, aspect), format, dark, keyword, aspect));
                 } catch (RuntimeException failure) {
                     LOG.warn("Keeping only the primary drawing ({})", failure.getClass().getSimpleName());
                 }

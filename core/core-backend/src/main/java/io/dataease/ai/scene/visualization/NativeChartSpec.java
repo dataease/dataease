@@ -1,6 +1,7 @@
 package io.dataease.ai.scene.visualization;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
@@ -33,6 +34,49 @@ final class NativeChartSpec {
         reply.putArray("queries");
     }
 
+    // A follow-up can echo the editor shape for a portable chart. Canonicalize
+    // only equivalent bindings. Do not drop filterSource, extra axes, placement
+    // or any unknown property to make an invalid addition appear valid.
+    static void portableAddition(ObjectNode reply, NativeComponentAdditions additions) {
+        var changes = reply.path("changes");
+        if (reply.has("charts") || reply.has("op") || !reply.path("queries").isEmpty()
+                || !changes.isArray() || changes.size() != 1) return;
+        var change = changes.get(0);
+        var values = change.path("values");
+        String type = values.path("/innerType").asText("");
+        if (values instanceof ObjectNode props && values.path("/name").isTextual()
+                && values.path("/name").equals(values.get("/title")) && additions.dataChart(type))
+            props.remove("/title");
+        if (!NativeComponentAdditions.OP.equals(change.path("op").asText())
+                || !"componentData".equals(change.path("scope").asText()) || change.size() != 3
+                || !"UserView".equals(values.path("/component").asText()) || values.size() != 4
+                || !values.path("/name").isTextual() || !additions.dataChart(type)
+                || !VisualizationPlanValidator.standardChart(type)) return;
+        var binding = values.path("/bindings");
+        var allowed = Set.of("datasetId", "axes", "dimensions", "metrics", "filters", "limit");
+        if (!binding.isObject() || binding.properties().stream().anyMatch(p -> !allowed.contains(p.getKey())))
+            return;
+        var axes = binding.path("axes");
+        if (!axes.isObject() || axes.size() != 2
+                || !sameAxis(axes.path("/xAxis"), binding.path("dimensions"))
+                || !sameAxis(axes.path("/yAxis"), binding.path("metrics"))) return;
+        reply.remove("changes");
+        var title = values.get("/name").textValue();
+        if (!reply.has("name")) reply.put("name", title);
+        if (!reply.has("theme")) reply.put("theme", "keep");
+        if (!reply.has("layout")) reply.put("layout", "keep");
+        if (!reply.has("queries")) reply.putArray("queries");
+        var chart = reply.putArray("charts").addObject().put("key", "plot").put("title", title).put("type", type);
+        binding.properties().forEach(p -> {
+            if (!"axes".equals(p.getKey())) chart.set(p.getKey(), p.getValue());
+        });
+    }
+
+    private static boolean sameAxis(JsonNode ids, JsonNode fields) {
+        return ids.isArray() && ids.size() == 1 && ids.get(0).isTextual() && fields.isArray()
+                && fields.size() == 1 && ids.get(0).equals(fields.get(0).get("fieldId"));
+    }
+
     // A chart with additional required axes cannot be represented by one
     // dimension and one measure. Allow only one bound native chart, never a
     // second edit, a query, a free-form URL or an explicit placement.
@@ -42,6 +86,15 @@ final class NativeChartSpec {
         var change = changes.get(0);
         var values = change.path("values");
         String type = values.path("/innerType").textValue();
+        // The native toolbar lists rich text under UserView as well. A router
+        // selecting a single view may still deliver one plain, unbound text block.
+        if ("rich-text".equals(type) && additions.hasChart(type)) {
+            var textKeys = Set.of("/component", "/innerType", "/text", "/fontSize", "/fontColor", "/fontWeight", "/name");
+            return NativeComponentAdditions.OP.equals(change.path("op").textValue())
+                    && "componentData".equals(change.path("scope").textValue()) && change.size() == 3
+                    && "UserView".equals(values.path("/component").textValue()) && values.path("/text").isTextual()
+                    && values.properties().stream().allMatch(entry -> textKeys.contains(entry.getKey()));
+        }
         boolean scoped = type != null && additions.hasFilterSources() && additions.dataChart(type)
                 && values.path("/bindings").path("filterSource").isTextual();
         if (!NativeComponentAdditions.OP.equals(change.path("op").textValue())

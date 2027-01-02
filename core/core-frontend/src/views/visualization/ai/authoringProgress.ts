@@ -3,7 +3,8 @@ import type { VisualizationRecovery } from '@/views/common/ai-visualization/visu
 import type {
   DesignFeedback,
   AuthoringImageFinding,
-  AuthoringRenderOption
+  AuthoringRenderOption,
+  ReferenceMode
 } from '@/api/visualization/authoringTypes'
 import type { AiAnswerMetering, AiConversationEvents } from '@/api/aiConversation'
 import type { VisualizationContext } from '@/views/common/ai-visualization/useVisualizationConversation'
@@ -35,6 +36,13 @@ type Stage =
   | ModelAction
   | SpecialistAction
   | (typeof delegateStages)[keyof typeof delegateStages]
+  | 'matchTemplate'
+  | 'readTemplate'
+  | 'organizeReference'
+  | 'applyReference'
+  | 'reflowReference'
+  | 'compareReference'
+  | 'tryComposition'
   | 'catalog'
   | 'build'
   | 'query'
@@ -54,6 +62,25 @@ type Stage =
 
 export interface AuthoringProgress {
   started: number
+  templateName?: string
+  templateSummary?: import('./templateDesign').TemplateComposition['summary']
+  templateAuto?: boolean
+  imageReference?: { source: 'file' | 'material'; mode: ReferenceMode }
+  referenceFallback?: boolean
+  referenceAdapted?: boolean
+  checkedGeometry?: boolean
+  referenceUnavailable?: boolean
+  referenceUnplaced?: boolean
+  referenceArtUnavailable?: boolean
+  referenceRestored?: boolean
+  calibratedReference?: boolean
+  referenceGap?: import('./referenceCoverage').EmptySide
+  spaceRepairs?: {
+    side: import('./referenceCoverage').EmptySide
+    count: number
+    space?: { axis: 'x' | 'y'; before: number; after: number }
+  }[]
+  comparedReference?: boolean
   ended?: number
   steps: {
     stage: Stage
@@ -122,7 +149,7 @@ export function resumeProgress(progress: AuthoringProgress) {
 // Count each execution once. The runtime already meters its delegates in that execution.
 export function recordProgress(
   progress: AuthoringProgress,
-  action: ModelAction | SpecialistAction | ReviewStage,
+  action: ModelAction | SpecialistAction | ReviewStage | 'matchTemplate',
   page?: AiConversationEvents,
   recovery?: VisualizationRecovery
 ) {

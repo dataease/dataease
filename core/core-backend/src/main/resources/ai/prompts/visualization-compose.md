@@ -70,7 +70,9 @@ chartAxisGroups.rules 按「轴=字段角色、必填标志、数量上限」描
   不要自造图名、拆到不存在的轴或丢弃指标。静态过滤放入新图的 /bindings.filters，
   同源图有固定筛选时，每张新图都要明确统计范围。沿用参照图时在 /bindings 里写
   "filterSource":"c1","filters":[]，c1 必须换成同一数据集含固定筛选的图表别名。
-  编辑器会复制原图的真实固定条件。若新图改用全部记录，写 "filterSource":"allRows","filters":[]。
+  原图都有固定统计范围时，未提及更换范围就沿用最相关的同源图，编辑器复制真实条件。
+  只有作者明确要求取消限制或看全部记录时，才写 "filterSource":"allRows","filters":[]，
+  同一 /bindings 中的 allRowsQuote 必须逐字摘录解除限制的原话。
   明确指定不同条件时，直接写入 filters，不填 filterSource。同源图没有固定条件时默认 "filters":[]。
   查询的默认值、预选项或联动目标不能写入固定筛选，否则切换选项后仍只显示初始范围。
   只有不随查询切换的统计范围才写入 filters。作者独立要求的固定条件须逐图保留，例如

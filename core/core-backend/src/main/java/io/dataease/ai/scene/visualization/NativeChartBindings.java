@@ -393,7 +393,9 @@ final class NativeChartBindings {
         if (targets.isEmpty() && !hasFutureTarget || !controls.contains(condition.get("displayType"))) throw invalid();
         for (Object field : targets.values()) {
             int targetType = fieldTypes.get(field);
-            if (!compatible(type, targetType)) throw invalid();
+            if (!compatible(type, targetType)) throw new InvalidAnswer("查询条件与目标字段的类型不兼容。"
+                    + "同一数据集用条件的 fieldId 关联各目标图表，不要改成图上的度量或时间字段。"
+                    + "跨数据集按业务含义选择类型相容的字段，保留原有目标范围与默认值。");
         }
     }
 
