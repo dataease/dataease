@@ -87,29 +87,34 @@ function inheritedStyle(node: Text, property: string) {
   return null
 }
 
-export function richTextStyles(html: string, edits: unknown) {
+export function richTextStyles(html: string, edits: unknown, applied = false) {
   if (!Array.isArray(edits)) return []
   const runs = textRuns(parseRichTextHtml(html).content)
   return edits.flatMap(selection => {
-    const match = locate(runs, selection.text, selection.occurrence)
-    if (!match) return []
+    const replacement = typeof selection.replacement === 'string'
+    const text = applied && replacement ? selection.replacement : selection.text
+    const match = locate(runs, text, applied && replacement ? undefined : selection.occurrence)
+    const changes = replacement ? [{ path: selection.text, value: text }] : []
+    if (!match) return changes
     let pos = 0
     const nodes = match.run.nodes.filter(node => {
       const from = pos
       pos += node.length
-      return from < match.start + selection.text.length && pos > match.start
+      return from < match.start + text.length && pos > match.start
     })
-    return Object.keys(selection.styles).map(key => {
-      const styles = [...new Set(nodes.map(node => inheritedStyle(node, properties[key])))]
-      return {
-        path:
-          selection.text +
-          (selection.occurrence == null ? '' : ' [' + selection.occurrence + ']') +
-          ' · ' +
-          key,
-        value: styles.length === 1 ? styles[0] : styles
-      }
-    })
+    return changes.concat(
+      Object.keys(selection.styles || {}).map(key => {
+        const styles = [...new Set(nodes.map(node => inheritedStyle(node, properties[key])))]
+        return {
+          path:
+            selection.text +
+            (selection.occurrence == null ? '' : ' [' + selection.occurrence + ']') +
+            ' · ' +
+            key,
+          value: styles.length === 1 ? styles[0] : styles
+        }
+      })
+    )
   })
 }
 
@@ -117,17 +122,32 @@ export function applyRichTextSelection(html: string, value: unknown, invalid: ()
   if (!Array.isArray(value) || !value.length || value.length > 32) return invalid()
   const template = parseRichTextHtml(html)
   for (const selection of value) {
+    const replace = selection?.replacement
+    if (
+      replace !== undefined &&
+      (value.length !== 1 ||
+        typeof replace !== 'string' ||
+        !replace.trim() ||
+        replace.length > 2048 ||
+        Array.from(replace as string).some(char => {
+          const n = char.charCodeAt(0)
+          return n < 32 || (n >= 127 && n <= 159)
+        }))
+    )
+      return invalid()
+    const specified =
+      replace !== undefined && selection.styles === undefined ? {} : selection?.styles
     if (
       !selection ||
       typeof selection.text !== 'string' ||
       !selection.text.trim() ||
-      !selection.styles ||
-      typeof selection.styles !== 'object' ||
-      Array.isArray(selection.styles)
+      !specified ||
+      typeof specified !== 'object' ||
+      Array.isArray(specified)
     )
       return invalid()
-    const styles = Object.entries(selection.styles)
-    if (!styles.length) return invalid()
+    const styles = Object.entries(specified)
+    if (!styles.length && replace === undefined) return invalid()
     const match = locate(textRuns(template.content), selection.text, selection.occurrence)
     if (!match) return invalid()
     const { run, start } = match
@@ -163,8 +183,9 @@ export function applyRichTextSelection(html: string, value: unknown, invalid: ()
         block.style.setProperty(property, css)
       } else inline.push([property, css])
     }
-    if (!inline.length) continue
+    if (!inline.length && replace === undefined) continue
     let offset = 0
+    let inserted = false
     for (const node of run.nodes) {
       const end = offset + node.length
       const from = Math.max(start - offset, 0)
@@ -173,6 +194,16 @@ export function applyRichTextSelection(html: string, value: unknown, invalid: ()
       if (from >= to) continue
       const marked = from ? node.splitText(from) : node
       if (to - from < marked.length) marked.splitText(to - from)
+      if (replace !== undefined) {
+        // Keep the first fragment's parent formatting. Never parse replacement text as markup.
+        if (inserted) {
+          marked.remove()
+          continue
+        }
+        marked.data = replace
+        inserted = true
+        if (!inline.length) continue
+      }
       const span = document.createElement('span')
       for (const [property, css] of inline) span.style.setProperty(property, css)
       marked.replaceWith(span)

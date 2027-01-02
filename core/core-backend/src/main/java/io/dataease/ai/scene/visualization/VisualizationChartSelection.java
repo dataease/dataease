@@ -12,7 +12,7 @@ import static io.dataease.ai.scene.visualization.VisualizationPlanValidator.item
 /** Accept only user-picked chart type and source bindings. All other edits come from the delivered receipt. */
 final class VisualizationChartSelection {
     private static final ObjectMapper JSON = new ObjectMapper().setSerializationInclusion(JsonInclude.Include.NON_NULL);
-    private static final Map<String, String> STANDARD = Map.of("bar","bar", "bar-group","bar", "line","line", "pie","pie",
+    private static final Map<String, String> STANDARD = Map.of("bar","bar", "bar-group","bar", "line","line", "pie","pie", "funnel","funnel",
             "table-normal","table", "table-info","detail", "indicator","indicator", "chart-mix-group","dual", "chart-mix-dual-line","dual");
 
     private VisualizationChartSelection() { }

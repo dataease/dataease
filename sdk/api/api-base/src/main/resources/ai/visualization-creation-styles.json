@@ -3,9 +3,54 @@
     "landscape": { "light": "jade", "dark": "pine" },
     "city": { "light": "business", "dark": "harbor" },
     "flow": { "light": "iris", "dark": "nightfall" },
-    "geometry": { "light": "business", "dark": "dark" }
+    "geometry": { "light": "business", "dark": "dark" },
+    "festival": { "light": "peach", "dark": "vermilion" },
+    "amber": { "light": "paper", "dark": "gilt" },
+    "graphite": { "light": "stone", "dark": "carbon" }
   },
   "palettes": {
+    "peach": {
+      "page": "#F9EEE7", "primarySurface": "#FFF6EF", "surface": "#FFFFFC",
+      "ink": "#501D1D", "secondary": "#794635", "grid": "#ECD5C8",
+      "piePosition": "outer", "pieLabelColor": "#501D1D", "metric": "#A71C1D", "button": "#AC251F", "buttonText": "#FFFFFF",
+      "colors": ["#B62522", "#DF8931", "#7E343F", "#E65F3B", "#457774", "#A8793C", "#8C526B", "#CE957C", "#A04725"],
+      "subColors": ["#D4922E", "#B94239", "#587D7D", "#813F49", "#DC6B33", "#535D70", "#AC5F64", "#8C7144"]
+    },
+    "vermilion": {
+      "page": "#450A0E", "primarySurface": "#85201C", "surface": "#641317",
+      "ink": "#FFF7E6", "secondary": "#F4CDA0", "grid": "#9F4336",
+      "piePosition": "inner", "pieLabelColor": "#450A0E", "metric": "#FFE695", "button": "#FFD37D", "buttonText": "#450A0E",
+      "colors": ["#FFCB68", "#FF7954", "#FFF0B9", "#F69187", "#F39A34", "#FFBE96", "#B3E4CC", "#FFAD3D", "#E88160"],
+      "subColors": ["#FF8565", "#F8DC94", "#9CDED4", "#FFBA49", "#F9B896", "#F27B84", "#FFE295", "#E49F4A"]
+    },
+    "paper": {
+      "page": "#F5EFE4", "primarySurface": "#FCF6E9", "surface": "#FFFDF8",
+      "ink": "#3E2C21", "secondary": "#806047", "grid": "#E8DCC7",
+      "piePosition": "outer", "pieLabelColor": "#3E2C21", "metric": "#945113", "button": "#966026", "buttonText": "#FFFFFF",
+      "colors": ["#B56A28", "#3A786D", "#D79D3C", "#815151", "#6283A0", "#CB7250", "#817854", "#755E8C", "#A88958"],
+      "subColors": ["#38786C", "#D47943", "#A88D53", "#856087", "#617F8B", "#9E6457", "#CC8A2C", "#597253"]
+    },
+    "gilt": {
+      "page": "#100F10", "primarySurface": "#30271F", "surface": "#201E1C",
+      "ink": "#FFF9ED", "secondary": "#DFCBA9", "grid": "#544536",
+      "piePosition": "inner", "pieLabelColor": "#100F10", "metric": "#FFE0A2", "button": "#F4C578", "buttonText": "#100F10",
+      "colors": ["#EFC16E", "#7AD3BD", "#F58F65", "#A4BCEE", "#E7D5A9", "#B8A6FF", "#E39D7D", "#58B5CE", "#FFD799"],
+      "subColors": ["#7AD3BD", "#F0A560", "#8FB5D4", "#D3AC77", "#F19367", "#A79FDF", "#60C3CA", "#EFD78A"]
+    },
+    "stone": {
+      "page": "#F2F2F1", "primarySurface": "#FFF5EB", "surface": "#FFFFFF",
+      "ink": "#23272D", "secondary": "#525F70", "grid": "#DADCDD",
+      "piePosition": "outer", "pieLabelColor": "#23272D", "metric": "#AA480D", "button": "#B0490C", "buttonText": "#FFFFFF",
+      "colors": ["#E16B1E", "#475C72", "#2F9092", "#E9A634", "#D46450", "#758997", "#8B78B4", "#2576A5", "#8F7268"],
+      "subColors": ["#526C84", "#D56C25", "#21867A", "#647FA6", "#B9556F", "#B89342", "#348BA3", "#8B6BB6"]
+    },
+    "carbon": {
+      "page": "#101216", "primarySurface": "#282D34", "surface": "#1C2026",
+      "ink": "#F3F5F7", "secondary": "#BCC6D3", "grid": "#383F49",
+      "piePosition": "inner", "pieLabelColor": "#101216", "metric": "#FFAA5B", "button": "#FF9851", "buttonText": "#101216",
+      "colors": ["#FF9038", "#83BFFA", "#53D6C0", "#FFC14C", "#EF7972", "#9C9BEE", "#76AEBD", "#F5B487", "#C8D95D"],
+      "subColors": ["#6AC2F7", "#FFBE55", "#80D8B5", "#FF9463", "#988DDB", "#8BD4D8", "#D5E181", "#F58085"]
+    },
     "jade": {
       "page": "#EAF2EF", "primarySurface": "#F6FCFA", "surface": "#FFFFFF",
       "ink": "#113E3B", "secondary": "#4C6A67", "grid": "#DDEBE7",

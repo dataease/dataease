@@ -29,6 +29,13 @@ export function reportRoot(item: Item) {
     return root
 }
 
+// The layout specialist only needs the frame role. Keep panel HTML,
+// bound values and artwork in the editor.
+export function reportRole(item: Item) {
+  const root = reportRoot(item)
+  return root && kinds.find(kind => has(root, kind))
+}
+
 function ink(root: HTMLElement) {
   const rgb = root.style.color.match(/\d+/g)
   return rgb?.length === 3

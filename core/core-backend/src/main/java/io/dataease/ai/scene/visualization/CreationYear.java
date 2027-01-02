@@ -144,17 +144,20 @@ record CreationYear(String field, String value, String mode, List<String> requir
 
     // One analyzer item can describe both the year used by the cards and a
     // series over that exact same field. Keep the two populations separate.
-    // Do not rewrite predicates, inherited scopes, drill-downs or comparisons.
+    // A comparison hint for the series is not a predicate on its cards.
+    // Keep it on the series only. Never remove periods or filters.
     static List<JsonNode> probes(JsonNode source) {
         var annual = source.path("annual");
         var year = annual.path("field");
-        if (!(source instanceof ObjectNode node) || !annualMode(annual) || !year.isTextual()
-                || !annualScope(source, year.textValue())) return List.of(source);
+        if (!(source instanceof ObjectNode node) || !annualMode(annual) || !year.isTextual()) return List.of(source);
         boolean series = !emptyArray(source, "groups");
+        var scalar = node.deepCopy();
+        if (series && Set.of("previous", "yearAgo").contains(node.path("compare").asText("")))
+            scalar.put("compare", "none");
+        if (!annualScope(scalar, year.textValue())) return List.of(source);
         if (!series && emptyArray(source, "time")) return List.of(source);
         // The regular source validator still checks each field, its type, the
         // permitted aggregation, and the evidence for a followQuery request.
-        var scalar = node.deepCopy();
         scalar.remove(List.of("time", "groups"));
         if (!series) return List.of(scalar);
         var timeline = node.deepCopy();
@@ -169,6 +172,30 @@ record CreationYear(String field, String value, String mode, List<String> requir
 
     private static boolean annualMode(JsonNode node) {
         return node.isObject() && Set.of("latestComplete", "followQuery", "snapshot").contains(node.path("mode").asText(""));
+    }
+
+    // Some planners put additional numeric columns in groups on a current-year
+    // card request. Such columns cannot be dimensions. Verify the annual grain
+    // through the existing row/count probe, without turning them into metrics.
+    static boolean misplacedMeasures(JsonNode source, Map<String, Field> fields) {
+        var annual = source.path("annual");
+        if (!(source instanceof ObjectNode node) || !Set.of("latestComplete", "followQuery")
+                .contains(annual.path("mode").asText(""))) return false;
+        var groups = source.path("groups");
+        var token = annual.path("field").asText("");
+        var year = fields.get(token);
+        if (year == null || !yearColumn(year) || !groups.isArray() || groups.isEmpty() || groups.size() > 2
+                || !emptyArray(source, "time") || !emptyArray(source, "groupQuotes")
+                || source.has("timeQuote") || source.has("stages") || source.has("stageColumns")) return false;
+        for (var key : groups) {
+            var field = fields.get(key.asText(""));
+            if (!key.isTextual() || field == null || field.id().equals(year.id()) || "-1".equals(field.id())
+                    || field.agg() || field.parameterized() || !"q".equals(field.groupType())
+                    || !Set.of(2, 3).contains(field.deType())) return false;
+        }
+        var scalar = node.deepCopy();
+        scalar.remove("groups");
+        return annualScope(scalar, token);
     }
 
     // Preserve the declared scope separately from the optional probes. A rejected
@@ -208,8 +235,8 @@ record CreationYear(String field, String value, String mode, List<String> requir
         return years.size() == 1 ? new Request(years.getFirst().id(), "auto", false) : null;
     }
 
-    private static boolean yearColumn(Field field) {
-        return possible(field) && Set.of("统计年份", "统计年度", "統計年份", "統計年度", "年度", "年份", "year", "report_year")
+    static boolean yearColumn(Field field) {
+        return possible(field) && Set.of("统计年", "統計年", "统计年份", "统计年度", "統計年份", "統計年度", "年度", "年份", "year", "report_year")
                 .contains(field.name().strip().toLowerCase(Locale.ROOT));
     }
 
@@ -248,6 +275,11 @@ record CreationYear(String field, String value, String mode, List<String> requir
                 && q.targets().contains(chart.key()));
     }
 
+    static boolean singlePeriod(Plan page, Chart chart, CreationObservations obs) {
+        return verified(obs) && obs.plan.dataset().id().equals(chart.datasetId())
+                && obs.year.eligible(page, chart);
+    }
+
     private static boolean verified(CreationObservations obs) {
         return obs.year != null && Long.valueOf(1).equals(obs.rows)
                 && Collections.disjoint(obs.limitations, Set.of("budget", "unavailable", "changed"));
@@ -262,6 +294,26 @@ record CreationYear(String field, String value, String mode, List<String> requir
                 throw new InvalidAnswer("最新完整年度未核实。不能拼接各年的最大值，也不能改成固定年份。"
                         + "请用同一张按年份分组的表格展示各项原值，保留趋势并说明未确认最新完整年度。");
         });
+    }
+
+    // A single observed row is conclusive only for a verified, unfiltered
+    // source. Never infer this from a sample, a selected period, a failed
+    // probe or the current edition of a dynamic series.
+    static Plan omitEmptyChoice(Plan plan, CreationFindings findings, JsonNode evidence) {
+        if (plan.queries().isEmpty() || evidence.has("filterScopeQuote")
+                || !evidence.path("authorRows").isEmpty()) return plan;
+        var kept = new ArrayList<Query>();
+        for (var query : plan.queries()) {
+            var facts = findings.observations().stream()
+                    .filter(obs -> query.datasetId().equals(obs.plan.dataset().id())).toList();
+            if (query.row() == null && "single".equals(query.control()) && query.defaults().isEmpty()
+                    && !facts.isEmpty() && facts.stream().allMatch(obs -> obs.singleRow()
+                    && obs.limitations.isEmpty() && CreationFindings.verified(obs)
+                    && obs.plan.dataset().fields().stream().anyMatch(field ->
+                            query.fieldId().equals(field.id()) && yearColumn(field)))) continue;
+            kept.add(query);
+        }
+        return kept.size() == plan.queries().size() ? plan : plan.withContent(plan.charts(), List.copyOf(kept));
     }
 
     // A single-select with no default will otherwise combine each column's
@@ -317,6 +369,60 @@ record CreationYear(String field, String value, String mode, List<String> requir
         }
     }
 
+    // A report can refer to the future card bindings by positional identifiers
+    // that do not exist until compilation. Recover only an unambiguous selector
+    // covering the entire annual snapshot. The historical plots are excluded
+    // from the final linkage by preservedSeries, not by guessing card indices.
+    static boolean completeSelector(ObjectNode page, CreationFindings findings) {
+        var screen = page.path("screen");
+        if (findings == null || findings.annualRequests().size() != 1 || !screen.isObject()
+                || page.has("filterScopeQuote") || page.has("fixedFilterQuote") || page.has("reuseContent")
+                || !page.path("authorRows").isEmpty() || !screen.path("filters").isEmpty()
+                || !page.path("queries").isArray() || page.get("queries").size() != 1
+                || !(page.at("/queries/0") instanceof ObjectNode selector)
+                || !"single".equals(selector.path("control").textValue()) || selector.has("row")
+                || !selector.path("defaults").isArray() || !selector.get("defaults").isEmpty()
+                || !selector.path("targets").isArray()) return false;
+        var request = findings.annualRequests().entrySet().iterator().next();
+        var scope = request.getValue();
+        String source = selector.path("datasetId").textValue();
+        String field = selector.path("fieldId").textValue();
+        if (source == null || field == null || !source.equals(screen.path("datasetId").textValue())
+                || !"latestComplete".equals(scope.mode()) || scope.filterSeries()
+                || findings.observations().stream().noneMatch(obs -> verified(obs) && obs.year.dynamic()
+                && request.getKey().equals(obs.plan.dataset().id()) && scope.equals(obs.plan.annual())
+                && source.equals(obs.plan.alias()) && field.equals(obs.plan.tokens().get(scope.field())))) return false;
+        var targets = new HashSet<String>();
+        for (var token : selector.path("targets"))
+            if (!token.isTextual() || token.textValue().isBlank() || !targets.add(token.textValue())) return false;
+        var plots = page.path("charts");
+        if (!plots.isArray() || plots.isEmpty()) return false;
+        for (var chart : plots) {
+            if (!source.equals(chart.path("datasetId").textValue()) || !chart.path("filters").isEmpty()
+                    || !historical(chart.path("type").asText("")) || chart.path("dimensions").size() != 1
+                    || !field.equals(chart.at("/dimensions/0/fieldId").textValue())
+                    || !targets.remove(chart.path("key").textValue())) return false;
+        }
+        int dataPanels = 0;
+        boolean namedPanel = false;
+        int count = targets.size();
+        for (var row : screen.path("rows")) for (var panel : row) {
+            if (panel.path("items").isEmpty()) continue;
+            if (!source.equals(panel.path("datasetId").asText(source)) || !panel.path("filters").isEmpty()
+                    || panel.hasNonNull("rank") || panel.hasNonNull("plot")) return false;
+            dataPanels++;
+            namedPanel |= targets.remove(panel.path("key").textValue());
+        }
+        if (!namedPanel || count < dataPanels || targets.isEmpty()) return false;
+        for (String token : targets) if (!token.matches("c[1-9][0-9]?")) return false;
+        selector.put("targets", "all");
+        return true;
+    }
+
+    private static boolean historical(String type) {
+        return Set.of("line", "area", "area-stack", "bar", "bar-group", "bar-stack", "dual", "chart-mix-group").contains(type);
+    }
+
     // A card selector on the same field as a historical series would collapse it to a single point.
     // Only narrow the generated linkage of a verified selector. Preserve explicit page-wide filtering,
     // presets, detail views, independent queries and all fixed conditions on the charts.
@@ -336,8 +442,7 @@ record CreationYear(String field, String value, String mode, List<String> requir
         for (var chart : page.charts()) {
             if (!query.datasetId().equals(chart.datasetId())) continue;
             if (query.targets().contains(chart.key()) && year.eligible(page, chart)) selectsCards = true;
-            if (Set.of("line", "area", "area-stack", "bar", "bar-group", "bar-stack", "dual", "chart-mix-group")
-                    .contains(chart.type()) && chart.dimensions().stream().anyMatch(d -> scope.field().equals(d.fieldId())))
+            if (historical(chart.type()) && chart.dimensions().stream().anyMatch(d -> scope.field().equals(d.fieldId())))
                 series.add(chart.key());
         }
         return selectsCards ? series : Set.of();

@@ -1,8 +1,10 @@
 package io.dataease.ai.scene.visualization;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
+import io.dataease.ai.support.AiErrors;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
 import io.dataease.i18n.Translator;
 
@@ -16,18 +18,68 @@ record VisualizationSourceRequirements(List<Map<String, Set<String>>> requiremen
         this(requirements, question, Map.of());
     }
 
+    // A correction can remove an exploratory chart but repeat every column
+    // of its catalog entry as mandatory. Reconcile only a complete page-level
+    // echo from a uniquely selected source. Individual chart requirements,
+    // named fields, dimensions, and every planned measure remain binding.
+    static String trimCatalogEcho(String text, Open open, CreationFindings findings) {
+        if (open.datasetIds() == null || open.datasetIds().isEmpty() || findings.observations().isEmpty()) return text;
+        ObjectNode page;
+        try {
+            page = AiVisualizationScene.answerObject(text);
+        } catch (AiErrors.Failure malformed) {
+            return text;
+        }
+        var requirements = page.path("sourceRequirements");
+        if (!requirements.isArray() || requirements.isEmpty() || requirements.size() > 32) return text;
+        var bindings = new HashSet<>(page.findValuesAsText("fieldId"));
+        boolean changed = false;
+        for (var entry : requirements) {
+            if (!(entry.path("fieldNames") instanceof ArrayNode names)
+                    || names.size() < 3 || names.size() > 64) continue;
+            String name = entry.path("datasetName").textValue();
+            var candidates = findings.observations().stream()
+                    .filter(o -> o.plan.dataset().name().equals(name)).toList();
+            if (candidates.size() != 1 || !CreationFindings.verified(candidates.getFirst())) continue;
+            var scope = candidates.getFirst().plan;
+            var dataset = scope.dataset();
+            if (!open.datasetIds().contains(dataset.id())) continue;
+            var fields = dataset.fields().stream().filter(f -> !"-1".equals(f.id())).toList();
+            var echoed = new HashSet<String>();
+            names.forEach(n -> echoed.add(n.textValue()));
+            if (echoed.size() != names.size() || fields.size() != names.size()
+                    || fields.stream().map(Field::name).distinct().count() != fields.size()
+                    || !fields.stream().allMatch(f -> echoed.contains(f.name()))) continue;
+            for (var field : fields) {
+                if (!"q".equals(field.groupType()) || mentioned(open, field.name())
+                        || !scope.tokens().containsKey(field.id()) || bindings.contains(scope.tokens().get(field.id()))
+                        || scope.requiredMetrics().contains(field.id())
+                        || scope.metrics().stream().anyMatch(m -> m.fieldId().equals(field.id()))) continue;
+                for (int i = 0; i < names.size(); i++) {
+                    if (field.name().equals(names.path(i).textValue())) {
+                        names.remove(i);
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+        }
+        return changed ? AiVisualizationScene.json(page) : text;
+    }
+
     // Some providers repeat the named source inside each chart. Keep that stronger
     // scope: a different chart using the named field cannot satisfy this one.
-    static VisualizationSourceRequirements extract(ObjectNode answer, List<Dataset> datasets, boolean creating) {
-        var page = read(answer.remove("sourceRequirements"), datasets);
-        if (!creating || page.question() != null || !answer.path("charts").isArray()) return page;
+    static VisualizationSourceRequirements extract(ObjectNode answer, List<Dataset> datasets, Open opening) {
+        var initial = CreationBrief.initial(opening) ? opening : null;
+        var page = read(answer.remove("sourceRequirements"), datasets, initial);
+        if (!"create".equals(opening.action()) || page.question() != null || !answer.path("charts").isArray()) return page;
         var charts = new LinkedHashMap<String, VisualizationSourceRequirements>();
         int count = page.requirements().size();
         for (var node : answer.path("charts")) {
             if (!(node instanceof ObjectNode chart) || !chart.has("sourceRequirements")) continue;
             String key = chart.path("key").textValue();
             if (key == null || key.isBlank() || charts.containsKey(key)) throw invalid();
-            var local = read(chart.remove("sourceRequirements"), datasets);
+            var local = read(chart.remove("sourceRequirements"), datasets, initial);
             if (local.question() != null) return local;
             count += local.requirements().size();
             if (count > 32) throw new InvalidAnswer("数据来源要求合计最多 32 条，共用的要求仅在页面顶层写一次。");
@@ -36,7 +88,7 @@ record VisualizationSourceRequirements(List<Map<String, Set<String>>> requiremen
         return charts.isEmpty() ? page : new VisualizationSourceRequirements(page.requirements(), null, Map.copyOf(charts));
     }
 
-    static VisualizationSourceRequirements read(JsonNode node, List<Dataset> datasets) {
+    private static VisualizationSourceRequirements read(JsonNode node, List<Dataset> datasets, Open initial) {
         if (node == null) return new VisualizationSourceRequirements(List.of(), null);
         if (!node.isArray() || node.size() > 32) throw invalid();
         var requirements = new ArrayList<Map<String, Set<String>>>();
@@ -58,7 +110,17 @@ record VisualizationSourceRequirements(List<Map<String, Set<String>>> requiremen
                 }
             }
             var candidates = datasets.stream().filter(ds -> source == null || source.equalsIgnoreCase(ds.name())).toList();
-            if (source != null && candidates.isEmpty()) return missing("dataset", source);
+            if (source != null && candidates.isEmpty()) {
+                if (initial == null || mentioned(initial, source)) return missing("dataset", source);
+                // An abbreviated caption invented by the model is not an author requirement.
+                // There must still be exactly one selected, authorized ID and every field
+                // must match that same source below. Never search for a substitute dataset.
+                if (datasets.size() != 1 || !List.of(datasets.getFirst().id()).equals(initial.datasetIds())
+                        || names.isEmpty() || !datasets.getFirst().name().endsWith(source))
+                    throw new InvalidAnswer("sourceRequirements.datasetName 并非作者点名的原文，且目录中无该全名。"
+                            + "仅按作者实际点名的来源填写，保留已选来源的别名绑定。不要用简称或自拟标题拼出数据集名。");
+                candidates = datasets;
+            }
             var allowed = new LinkedHashMap<String, Set<String>>();
             for (var ds : candidates) {
                 var ids = new LinkedHashSet<String>();
@@ -70,14 +132,24 @@ record VisualizationSourceRequirements(List<Map<String, Set<String>>> requiremen
                 if (ids.size() == names.size()) allowed.put(ds.id(), ids);
             }
             if (allowed.isEmpty()) {
-                String absent = names.stream().filter(name -> candidates.stream().flatMap(ds -> ds.fields().stream())
+                var columns = candidates.stream().flatMap(ds -> ds.fields().stream()).toList();
+                String absent = names.stream().filter(name -> columns.stream()
                         .noneMatch(f -> name.equalsIgnoreCase(f.name()))).findFirst().orElse(null);
-                if (absent != null) return missing("field", absent);
+                if (absent != null) {
+                    if (initial != null && !mentioned(initial, absent))
+                        throw new InvalidAnswer("sourceRequirements.fieldNames 中包含不在目录、也不是作者原话的名称。"
+                                + "只保留作者点名的字段原文，标题、聚合结果和换算后的单位不能作为字段名。");
+                    return missing("field", absent);
+                }
                 return new VisualizationSourceRequirements(List.of(), Translator.get("i18n_ai_visualization_source_ambiguous", String.join(" / ", names)));
             }
             requirements.add(allowed);
         }
         return new VisualizationSourceRequirements(requirements, null);
+    }
+
+    private static boolean mentioned(Open initial, String label) {
+        return Objects.toString(initial.purpose(), "").toLowerCase(Locale.ROOT).contains(label.toLowerCase(Locale.ROOT));
     }
 
     private static String label(JsonNode value) {

@@ -117,7 +117,7 @@
       "path": "/richTextSelection",
       "kind": "richTextSelection",
       "group": "content",
-      "description": "原文选区格式。当前值为可选文字片段的摘要；提交 [{text,occurrence?,styles}]。text 是原文，重复时 occurrence 从 1 起。styles 支持 color、backgroundColor、fontSize(px数值)、fontFamily、fontWeight、fontStyle、letterSpacing(px数值)、verticalAlign、textDecoration；textAlign、lineHeight(倍数) 应用于选区所在段落。",
+      "description": "原文选区文字与格式。当前值为可选文字片段的摘要。提交 [{text,occurrence?,replacement?,styles?}]。text 是原文，重复时 occurrence 从 1 起。换文字时只提交一个选区，replacement 填新纯文本，保留原样式。仅传需要修改的属性。styles 支持 color、backgroundColor、fontSize(px数值)、fontFamily、fontWeight、fontStyle、letterSpacing(px数值)、verticalAlign、textDecoration；textAlign、lineHeight(倍数) 应用于选区所在段落。",
       "componentTypes": ["UserView"],
       "chartTypes": ["rich-text"]
     },
@@ -126,7 +126,7 @@
       "path": "/propValue/textValue",
       "kind": "string",
       "group": "content",
-      "description": "整篇替换富文本，支持原生安全 HTML。对原文局部样式调整使用 /richTextSelection 保留其他内容。",
+      "description": "整篇替换富文本，支持原生安全 HTML。修改文字或局部样式使用 /richTextSelection 保留其他内容和样式。",
       "componentTypes": ["UserView"],
       "chartTypes": ["rich-text"]
     },

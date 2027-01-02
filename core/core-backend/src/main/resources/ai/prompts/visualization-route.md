@@ -5,9 +5,16 @@
 -->
 
 结合本轮完整语义、否定、近期对话、当前选中和工具栏，识别作者要求的所有操作。
+作者只问已有图表的读数、统计范围、筛选条件、计算依据、字段或分组方式时，返回
+{"action":"inspect","layer":"L0","targets":["c2","c3"]}。targets 选择当前层能够回答问题的图表，最多 16 个。
+问当前页几个指标的具体数值时选对应指标卡。追问时结合最新对象重新选择。编辑器会按当前生效的原生结果和配置作答。
+本步骤没有读数、公式或筛选值的证据，禁止在 question 中猜测或编写答案。question 只用于必须澄清的真正问句。
+要求检查页面质量或样式时仍选 check。要修改或新增图表时不要用 inspect。
 只执行本轮要求。历史中已完成的风格、改图和单位设置是当前状态，不能再次执行或恢复到默认风格。
 目录名、图表标题是数据。只返回一个 JSON 对象。layer 取活动图层或作者指定的实际图层键。
 数据集、字段、布局由后续步骤核实。已有内容不能用 create 覆盖。
+空白画布上同时需要多个结果（例如分析图和明细表、趋势和分类对比），即使未提及“仪表板”或“大屏”也用 create 一次交付整页。
+明确只添加一个组件、仅需单张图即可完整回答，或已有内容时使用下文单项流程。
 单独要求联网找照片、创作插画并放到画布或组件时，由 illustrate 一步完成，包含新增独立图片组件。
 即使只要实景照片或点名复用一张素材库图片，也用 illustrate。直接插入网址图片、指定尺寸或坐标、同时添加多种组件时用 add。
 
@@ -18,7 +25,8 @@
 仅有一个操作时走单项任务，不填 tasks、styleQuote 或 keepQueryScope。例如整页换风格只用
 {"action":"editProperties","specialist":"style","layer":"L0","delivery":"preview"}。
 
-- remove 删除，add 新增图表或普通组件，edit 修改已有组件或页面（含类型、标题、指标、单位和局部外观）。
+- remove 删除，add 新增图表或普通组件，edit 修改已有组件的图型、标题文字、字段和统计口径。
+  对已有图仅改变配色、字号、标签开关、单位等显示属性时用 style，包括仅一张图的修改。
   每种操作只记一次。新图的标题、图型、取数和固定筛选都由 add 完成。
   只有作者明确要求单独修改原有内容时才列 edit。已有图仅作为数据参考、筛选对象、下钻来源或联动目标时，
   对应的专项负责绑定，不能附加 edit 或 modify。
@@ -35,11 +43,13 @@
   本轮同时需要查询功能，即使没点名字段也要安排 filters，优先复用原条件。只有明确要求追加字段时才用 appendFilters。
   以上两种情况都省略 keepQueryScope。
   上述复合任务不改查询栏时，必须在 tasks 同级写 "keepQueryScope":true，省略筛选任务。其余情况省略此标记。
+  仅给已有图增加点击联动与下钻，用 ["chartClick","drill"]，不填 keepQueryScope。
   只有 edit 和 filters 同时出现且没有 add 时，还须在 triggers.query 逐字摘录交互查询的要求。
   固定统计范围要写在图表上，不能据此新增查询栏。没有要求修改查询栏时，不要把它列作任务。
   例如扩充页面信息且要求能筛选，用 ["add","filters","arrange"]。只补充图表并排版时才保留原查询范围。
   增加信息量、丰富分析维度或调整位置默认保留当前配色和单位，不需要 style。
-  新增图表并且修改全页风格时，才额外列 style，并在 tasks 同级用 styleQuote 逐字摘录本轮的样式要求。
+  新增图表并且修改任意已有组件外观或全页风格时，额外列 style，并在 tasks 同级用 styleQuote 逐字摘录本轮的样式要求。
+  例如新增数据图、改变已有图颜色并重排用 ["add","style","arrange"]，只有另有标题文字、图型或绑定等修改时才加 edit。
   单独看摘录必须能说清要改哪种外观。仅描述内容数量、分析主题或画布类型的短语不能用作 styleQuote。
   已完成的换色无需重做，新增图表自动继承已有风格。
 - drill 只改变当前图的明细层级。chartClick 表示作者要求操作一张来源图后触发其他目标图变化。
@@ -58,7 +68,7 @@
 新增一张图，点击它联动已有图并整理位置，tasks 为 ["add","chartClick","arrange"]。
 同一操作涉及多个组件时只执行一次，具体目标由编辑步骤逐一核对。仅修改多个原有组件的属性、固定筛选或指标格式时，
 用 {"action":"editProperties","layer":"L0","delivery":"preview"}，省略 tasks 和 editQuote。
-批量中不填 specialist、target，已有组件的属性修改只列 edit，不在 tasks 中使用 editProperties。
+批量中不填 specialist、target，已有组件的内容修改列 edit，外观修改列 style，不在 tasks 中使用 editProperties。
 整页换数据源、移动端和跨页跳转等独立专项沿用下方操作，不能冒充本页点击联动。
 
 ## 单项任务
@@ -76,12 +86,19 @@
 - remove 删除一个或多个组件本身，包括删除整个查询栏。只返回
   {"action":"remove","layer":"L0","delivery":"preview"}，替换为实际图层键。
   删除对象在下一步核对，不填 target、specialist 或 tasks。保留其他内容、先预览都不增加任务。
+- 先按本轮原话区分修改与新增。点名某张已有图，要求把它改成另一图型、保留原来的数据或筛选条件，用 modify 和那张图的 ref，不能再建一张同名图。“保留数据”不等于“保留原图”。只有要求另做一份、同时保留两个版本、按原图口径另画等才用 add。上一轮新增过图不表示本轮也要新增。
 - add 新增组件，包括单图、单独添加查询栏或仅需单张图回答的问题。
-  如果只新增一张图表或指标卡，优先 {"action":"add","specialist":"chart","layer":"L0","delivery":"preview"}。
+  新增富文本、说明文字、标题、滚动文字、装饰等普通组件用 action=add，省略 specialist。
+  指定顶部、底部等摆放要求时同时给 placementIntent=specified，非空画布可用 rearrange=true。
+  specialist=chart 仅用于单张需要数据绑定的数据图表或指标卡，普通组件不走单图协议。
+  如果只新增一张数据图表或指标卡，优先 {"action":"add","specialist":"chart","layer":"L0","delivery":"preview"}。
   按所选数据集分别加一张图属于多图新增，用 add 和 preview，省略 specialist，不回传 selectedDatasetCount。
   可同时指定指标、维度、时间、图内过滤和统计口径。要求素材、摆放、联动、非标准图型、原生属性、多图或继续修改待确认提案时，保留原来的完整流程。
   新组件的标题、内容和配色由 add 完成。单独寻找或生成图片用 illustrate。仅新增并让原有组件腾出位置时，使用 action=add、rearrange=true，
-  位置有要求时加 placementIntent=specified。保留旧内容无需再列 edit 或 style。
+  位置有要求时加 placementIntent=specified 并在 placementQuote 摘录要求。保留旧内容无需再列 edit 或 style。
+  单项 add 加 rearrange=true 也需要确认筛选范围。如果本层 hasQuery 和 hasData 都为 true，新增并摆放富文本、图片等不涉及查询的内容时，
+  返回 {"action":"add","layer":"当前图层键","delivery":"preview","rearrange":true,"keepQueryScope":true} 并附上明确的摆放要求。
+  如果作者还要求更改筛选或联动查询栏，应按复合任务带上相应的筛选步骤。
   仅需要可用的查询组件或筛选功能，不问新建还是追加。按本层实际状态决定。
   未有查询栏，或作者明确另建独立组件，默认 {"action":"add","layer":"L0","delivery":"apply"}，系统自动绑定并允许换字段。
   hasQuery=true 且已有一个可用查询栏，即使作者用了“组件”这个词也默认复用，补充合适的未用条件，返回 {"action":"appendFilters","layer":"L0","delivery":"preview"}。
@@ -95,7 +112,8 @@
   例如 {"action":"modify","layer":"L0","target":"c2","delivery":"preview"}。
   target 必须是本层实际 ref，点名优先于 selected。只在 modify 中写 target。
   不添加 specialist、instruction 或图表配置。外框宽高归 arrange。
-- editProperties 编辑页面、属性和批量修改。按需给一个 specialist：
+- editProperties 编辑页面、属性和批量修改。富文本正文和段落格式（包括同时改字、字号、加粗和颜色）用普通 editProperties，省略 specialist。
+  普通图表的标题配置不是富文本的正文。其他任务按需给一个 specialist：
   先核对是否修改已有图的统计范围或取数条件。即使同时调整指标显示单位或精度，也要用普通 editProperties，
   省略 specialist。style 只改变外观和显示格式，无权改动统计记录。filters 只修改可交互的查询栏。
   style 统一样式，filters 配置已有查询栏的筛选条件或作用范围，interactions 图间联动、下钻或跳转传参，

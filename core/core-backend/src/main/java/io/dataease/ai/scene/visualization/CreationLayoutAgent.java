@@ -270,10 +270,20 @@ final class CreationLayoutAgent {
     // Geometry can be rejected while the independently validated artwork is usable.
     // Never inspect partial replies, duplicate properties or trailing content.
     static JsonNode designOf(String completeReply) {
+        return attribute(completeReply, "design");
+    }
+
+    static JsonNode fallbackHints(JsonNode hints, String completeReply) {
+        // Duplicate/missing slots invalidate the proposed geometry, not the
+        // independent review of the author's quoted placement requirements.
+        return regionalHints(hints, attribute(completeReply, "regionQuotes"));
+    }
+
+    private static JsonNode attribute(String completeReply, String field) {
         if (completeReply == null || completeReply.isBlank()) return null;
         try {
             JsonNode layout = JSON.readTree(completeReply);
-            return layout == null ? null : layout.get("design");
+            return layout == null ? null : layout.get(field);
         } catch (JsonProcessingException invalid) {
             return null;
         }
@@ -285,6 +295,27 @@ final class CreationLayoutAgent {
 
     static Plan merge(CreationSurface surface, Plan original, String answer, JsonNode authorRows, String userText,
                       Plan prior, BiFunction<Plan, JsonNode, Plan> designer) {
+        return merge(surface, original, answer, authorRows, userText, prior, designer, false);
+    }
+
+    // A region of the reference can span several rows. Let the independent
+    // layout review retract a guessed physical row only on the same verbatim
+    // evidence. Never discard a width, a whole type or an explicit query row.
+    static JsonNode regionalHints(JsonNode hints, JsonNode quotes) {
+        if (hints == null || hints.isEmpty() || quotes == null || !quotes.isArray() || quotes.size() > 65) return hints;
+        var relative = new HashSet<String>();
+        for (var quote : quotes) if (quote.isTextual()) relative.add(quote.textValue());
+        var result = JSON.createArrayNode();
+        for (var hint : hints) {
+            if (hint.has("expandedType") || hint.path("fullWidth").asBoolean() || hint.path("equalWidth").asBoolean()
+                    || "$query".equals(hint.path("key").textValue()) || !relative.contains(hint.path("quote").textValue()))
+                result.add(hint);
+        }
+        return result;
+    }
+
+    static Plan merge(CreationSurface surface, Plan original, String answer, JsonNode authorRows, String userText,
+                      Plan prior, BiFunction<Plan, JsonNode, Plan> designer, boolean reference) {
         boolean dashboard = surface.dashboard();
         String canvasType = dashboard ? "dashboard" : "dataV";
         require(eligible(original), "仅能编排已确认绑定的创建方案。");
@@ -293,6 +324,9 @@ final class CreationLayoutAgent {
             layout = answer == null ? null : VisualizationRepair.readPlan(JSON, answer);
         } catch (JsonProcessingException invalid) {
             throw new InvalidAnswer("只返回一个合法的布局 JSON 对象。");
+        }
+        if (reference && layout instanceof ObjectNode object) {
+            authorRows = regionalHints(authorRows, object.remove("regionQuotes"));
         }
         var design = designer != null && layout instanceof ObjectNode object ? object.remove("design") : null;
         require(layout != null && layout.isObject() && layout.path("slots").isArray()
@@ -303,7 +337,12 @@ final class CreationLayoutAgent {
         require(slots.size() == original.charts().size(), "每张图表须恰好出现一次。");
         var queries = original.queries() == null ? List.<Query>of() : original.queries();
         Integer queryRow = queries.isEmpty() ? null : integer(layout.path("queryRow"), 0, 65);
-        require(queryRow != null || !layout.hasNonNull("queryRow"), "没有查询条件时请省略 queryRow。");
+        // Some providers emit 0 for an absent filter bar. It does not
+        // occupy a row. Keep validating every chart, quote and overlay.
+        var supplied = layout.path("queryRow");
+        require(queryRow != null || supplied.isMissingNode() || supplied.isNull()
+                        || supplied.isIntegralNumber() && supplied.canConvertToInt() && supplied.intValue() == 0,
+                "没有查询条件时请省略 queryRow。");
 
         var remaining = new HashMap<String, Chart>();
         original.charts().forEach(c -> remaining.put(c.key(), c));

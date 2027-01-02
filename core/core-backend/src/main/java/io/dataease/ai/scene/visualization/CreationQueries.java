@@ -5,6 +5,7 @@ import io.dataease.ai.support.AiErrors;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
 import io.dataease.api.ai.runtime.AiPromptFingerprint;
 import io.dataease.chart.manage.ChartDataManage;
+import io.dataease.chart.manage.DailySnapshot;
 import io.dataease.chart.util.NativeAggregate;
 import io.dataease.chart.manage.ChartViewQueryManage;
 import io.dataease.dataset.manage.DatasetGroupManage;
@@ -44,6 +45,21 @@ final class CreationQueries {
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw AiErrors.error("permission_unconfirmed");
         }
+    }
+
+    String lastDay(Dataset dataset, Filter selected, List<Filter> filters) throws Exception {
+        long id = VisualizationCatalog.id(dataset.id());
+        var parameters = datasets.getSqlParams(List.of(id));
+        if (parameters != null && !parameters.isEmpty()) throw AiErrors.error("invalid");
+        var visible = dataset.fields().stream().filter(f -> selected.fieldId().equals(f.id()) && f.deType() == 1
+                && !f.agg() && !f.parameterized()).findFirst().orElseThrow(() -> AiErrors.error("scope_changed"));
+        var candidates = columns.listByDQ(id, null, null).values().stream().flatMap(Collection::stream);
+        var field = candidates.filter(f -> visible.id().equals(String.valueOf(f.getId()))
+                        && !Boolean.TRUE.equals(f.getDesensitized())
+                        && Objects.equals(visible.dataeaseName(), f.getDataeaseName()))
+                .findFirst().orElseThrow(() -> AiErrors.error("scope_changed"));
+        var local = filters.stream().filter(filter -> !"latest".equals(filter.operator())).toList();
+        return DailySnapshot.readDay(NativeAggregate.view(id, conditions(local), 1), field, columns, charts::calcData);
     }
 
     interface Reader {
@@ -125,6 +141,11 @@ final class CreationQueries {
                 case "between" -> {
                     items.add(item(filter, "ge", values.getFirst()));
                     items.add(item(filter, "le", values.getLast()));
+                }
+                case "latest" -> {
+                    var day = item(filter, "eq", values.getFirst());
+                    DailySnapshot.mark(day);
+                    items.add(day);
                 }
                 case "eq", "not_eq" -> items.add(item(filter, filter.operator(), values.getFirst()));
                 default -> throw AiErrors.error("invalid");

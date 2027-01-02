@@ -27,7 +27,9 @@ export interface AuthoringTaskPlan {
   maxExecutions: number
 }
 export interface AuthoringRoute {
-  action: AuthoringAction | 'arrange' | 'illustrate'
+  templateQuote?: string
+  action: AuthoringAction | 'arrange' | 'illustrate' | 'inspect'
+  inspectionIds?: string[]
   layer: string
   layerName?: string
   chartId?: string
@@ -65,6 +67,7 @@ export type AuthoringChartType =
   | 'bar'
   | 'line'
   | 'pie'
+  | 'funnel'
   | 'table'
   | 'detail'
   | 'dual'
@@ -143,7 +146,7 @@ export interface AuthoringChart {
   metrics: AuthoringMetric[]
   filters?: {
     fieldId: string
-    operator?: 'eq' | 'not_eq' | 'in' | 'not_in' | 'between' | 'period'
+    operator?: 'eq' | 'not_eq' | 'in' | 'not_in' | 'between' | 'period' | 'latest'
     latestCompleteYear?: string[]
     values: string[]
   }[]
@@ -248,7 +251,11 @@ export interface NativeInsertionValues {
   '/innerType'?: string
   '/name'?: string
   '/text'?: string
+  '/fontSize'?: number
+  '/fontColor'?: string
+  '/fontWeight'?: 'bold' | 'normal'
   '/url'?: string
+  '/tabs'?: string[]
   '/images'?: { name: string; url: string }[]
   '/carousel'?: boolean
   '/interval'?: number
@@ -348,6 +355,8 @@ export type RenderMetric =
   | 'reportOverflow'
   | 'reportCollisions'
   | 'rankSkipped'
+  | 'rankUnscaled'
+  | 'missingCategories'
   | 'fitLabel'
   | 'fitValue'
   | 'detailView'
@@ -449,6 +458,7 @@ export interface DesignReview {
     fixed: boolean
     style: DesignStyle
     anchor?: DesignAnchor
+    members?: string[]
   }[]
   canvas: DesignStyle
   beforeId?: string
@@ -473,6 +483,7 @@ export interface AuthoringCheckLayout {
     boxes: AuthoringRenderBox[]
     options: AuthoringRenderOption[]
     previewId?: string
+    referenceId?: string
     designer?: DesignReview
   }
   modelFirst?: boolean
@@ -623,7 +634,7 @@ export interface PageDesign {
   effects?: PageEffects
   version: 1
   pattern: PagePattern | 'plain'
-  palettePattern?: PagePattern | 'plain'
+  palettePattern?: PagePattern | 'plain' | 'festival' | 'amber' | 'graphite'
   composition: 'feature' | 'compare' | 'balanced'
   intensity: number
   accent?: string
@@ -684,13 +695,197 @@ export interface PageDirection {
   fields: string[]
 }
 
+export type ReferenceSource = 'market' | 'manage' | 'file' | 'material'
+export type ReferenceMode = 'layout' | 'style' | 'palette'
+export type ReferenceFeature = 'layout' | 'charts' | 'art' | 'colors'
+export type ReferenceRole =
+  | 'header'
+  | 'metric'
+  | 'plot'
+  | 'trend'
+  | 'share'
+  | 'rank'
+  | 'table'
+  | 'map'
+  | 'feature'
+  | 'query'
+
+export interface ReferenceBox {
+  role: ReferenceRole
+  type?: string
+  x: number
+  y: number
+  w: number
+  h: number
+  color?: string
+  size?: number
+}
+
+export interface ReferenceDesign {
+  nativeLayout?: boolean
+  source: ReferenceSource
+  mode: ReferenceMode
+  features: ReferenceFeature[]
+  regions: ReferenceBox[]
+}
+
+export interface ReferenceAppearance {
+  colors?: string[]
+  subColors?: string[]
+  centerValue?: boolean
+  panel?: {
+    backgroundColorSelect?: boolean
+    backgroundColor?: string
+    innerImage?: string
+    innerImageColor?: string
+    innerPadding?: number
+    borderRadius?: number
+  }
+  edge?: Record<string, unknown>
+  center?: boolean
+  title?: {
+    color?: string
+    fontSize?: number
+    hPosition?: string
+    show?: boolean
+    isBolder?: boolean
+  }
+  indicator?: Record<string, unknown>
+  indicatorName?: Record<string, unknown>
+  tableHeader?: Record<string, unknown>
+  tableCell?: Record<string, unknown>
+  legend?: Record<string, unknown>
+  basic?: Record<string, unknown>
+  label?: Record<string, unknown>
+  tooltip?: Record<string, unknown>
+  xAxis?: Record<string, unknown>
+  yAxis?: Record<string, unknown>
+  yAxisExt?: Record<string, unknown>
+}
+
+export interface ReferencePart {
+  box: Omit<ReferenceBox, 'role'> & { role: ReferenceRole | 'picture' | 'label' }
+  appearance: ReferenceAppearance
+  artwork?: string
+  // Measured in the editor only. Never included in the model request or saved page.
+  inset?: Pick<ReferenceBox, 'x' | 'y' | 'w' | 'h'>
+  trim?: 'headline' | 'strip'
+}
+
+export interface Ornament {
+  layer:
+    | 'paper'
+    | 'mast'
+    | 'frame'
+    | 'feature'
+    | 'ribbon'
+    | 'tab'
+    | 'card'
+    | 'badge'
+    | 'rule'
+    | 'orbit'
+    | 'orbit-0'
+    | 'orbit-1'
+    | 'orbit-2'
+    | 'orbit-3'
+    | 'medallion'
+    | 'sphere'
+    | 'stage'
+    | 'wing'
+    | 'wing-right'
+    | 'readout'
+    | 'console'
+    | 'waves'
+    | 'ratio'
+    | 'stack'
+    | 'volume'
+    | 'skyline'
+    | 'kpi-amount'
+    | 'kpi-orders'
+    | 'kpi-rate'
+    | 'kpi-people'
+    | 'kpi-stock'
+    | 'kpi-target'
+    | 'kpi-time'
+    | 'kpi-pulse'
+  motif: 'filigree' | 'circuit' | 'soft' | 'minimal'
+  aspect: number
+  colors: [string, string, string]
+}
+
+export interface TemplatePlot {
+  axisCounts?: Record<string, number>
+  fieldStyles?: Record<
+    string,
+    Array<{
+      deType?: number
+      groupType?: string
+      dateStyle?: string
+      summary?: string
+      sort?: string
+      chartType?: string
+    }>
+  >
+  type: string
+  dimensions: number
+  measures: number
+  attributes: string
+  style: string
+}
+
+export interface TemplateAssets {
+  materialBundle?: import('@/api/material').MaterialBundle
+  materialSourceTemplateId?: string
+}
+
+// Design only. Never include the template package in conversation context or the apply proof.
+export interface AuthoringTemplate extends TemplateAssets {
+  omittedImages?: number
+  version?: number
+  type: AuthoringCanvasType
+  canvasStyleData: string
+  componentData: string
+  plots: Record<string, TemplatePlot>
+}
+
+export interface TemplateScene {
+  canvas: {
+    theme?: 'light' | 'dark'
+    fill?: string
+    background?: string
+    colors?: string[]
+    gap?: number
+  }
+  parts: ReferencePart[]
+  preview?: string
+}
+
+export interface ReferenceSection {
+  title: string
+  charts: number[]
+}
+
+export interface RegionAnchor {
+  chart: number
+  region: number
+  quote: string
+}
+
 export interface PageGuidance {
+  anchors?: RegionAnchor[]
+  captions?: string[]
+  sections?: ReferenceSection[]
+  choices?: number[]
+  regions?: ReferenceBox[]
   directions?: PageDirection[]
   expansion?: string
   style?: DesignProfile
 }
 
 export interface CreativeContext {
+  templates?: string[]
+  grouping?: { regions: string[]; charts: string[] }
+  reference?: ReferenceDesign
   recommendedFields?: AuthoringFilterField[]
   designCase?: DesignCase
   style?: DesignProfile

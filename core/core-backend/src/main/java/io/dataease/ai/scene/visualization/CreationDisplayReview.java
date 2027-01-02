@@ -31,18 +31,38 @@ final class CreationDisplayReview {
             var updated = new HashSet<Integer>();
             for (var fix : fixes) {
                 if (!fix.isArray() || fix.size() != 3 || !fix.get(0).isInt() || !fix.get(1).isTextual()
-                        || !VisualizationIntentRouter.quoted(fix.get(2), request)) throw invalid();
+                        || !fix.get(2).isTextual()) throw invalid();
                 int position = fix.get(0).intValue() - 1;
                 if (position < 0 || position >= metrics.size() || !updated.add(position)) throw invalid();
                 var metric = metrics.get(position);
                 var field = source.fields().stream().filter(f -> f.id().equals(metric.fieldId()))
                         .findFirst().orElseThrow(CreationDisplayReview::invalid);
                 var unit = fix.get(1).textValue().strip().replace('％', '%');
+                String annotated = AuthoringDisplayUnit.annotated(field.name(), field.description());
+                var quote = fix.get(2);
+                // Confirmations are idempotent. A reviewer sometimes repeats the
+                // source unit with an empty citation. Accept it only as a no-op,
+                // never as permission to write a unit or override a conversion.
+                boolean blank = quote.textValue().isBlank();
+                if (!blank && !VisualizationIntentRouter.quoted(quote, request)) throw invalid();
+                if (!unit.isBlank() && unit.equals(metric.unit())) continue;
+                boolean original = metric.unit() == null || metric.unit().isEmpty();
+                if (blank) {
+                    if (original && unit.equals(AuthoringDisplayUnit.declaredUnit(annotated, metric.aggregation())))
+                        continue;
+                    throw invalid();
+                }
+                // A computed ratio can have a verified fractional scale, but a
+                // division alone (e.g. price per order) is not a percentage.
+                // Require a semantic review and the author's exact metric name.
+                boolean rate = "%".equals(unit) && Boolean.FALSE.equals(field.percentPoints())
+                        && field.agg() && original
+                        && quote.textValue().strip().equals(field.name())
+                        && !Set.of("count", "count_distinct").contains(metric.aggregation());
                 if (unit.isBlank() || unit.length() > 32 || !unit.matches("[\\p{L}%/²³]+")
-                        || !fix.get(2).asText().replace('％', '%').contains(unit)
-                        || !AuthoringDisplayUnit.compatible(field.name(), unit, metric.aggregation())) throw invalid();
-                if (unit.equals(metric.unit())) continue;
-                var stored = AuthoringDisplayUnit.annotation(field.name(), metric.aggregation());
+                        || !rate && !quote.asText().replace('％', '%').contains(unit)
+                        || !AuthoringDisplayUnit.compatible(annotated, unit, metric.aggregation())) throw invalid();
+                var stored = AuthoringDisplayUnit.annotation(annotated, metric.aggregation());
                 if ("%".equals(unit) && !"%".equals(stored) && field.percentPoints() == null
                         && metric.percentPoints() == null) throw invalid();
                 if (!"%".equals(unit) && "%".equals(metric.unit())) throw invalid();

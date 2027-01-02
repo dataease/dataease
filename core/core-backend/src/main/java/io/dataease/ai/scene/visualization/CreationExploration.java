@@ -2,7 +2,13 @@ package io.dataease.ai.scene.visualization;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.dataease.ai.support.AiErrors;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.Chart;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.Dataset;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.Filter;
+import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.Dimension;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Metric;
+import io.dataease.api.ai.conversation.AiVisualizationDtos.Plan;
 import io.dataease.ai.support.AiPromptResources;
 import io.dataease.exception.DEException;
 import io.dataease.exception.ErrorCategory;
@@ -53,6 +59,7 @@ final class CreationExploration {
                 tuple.add(field.path("name").asText());
                 tuple.add(field.path("type").asInt());
                 tuple.add(field.path("role").asText());
+                if (field.path("timeOfDay").asBoolean()) tuple.add("timeOfDay");
                 if (field.path("aggregated").asBoolean()) tuple.add("aggregated");
                 if (field.path("recordCount").asBoolean()) tuple.add("recordCount");
                 if (field.has("confirmedMeaning")) tuple.add(field.path("confirmedMeaning").asText());
@@ -137,6 +144,88 @@ final class CreationExploration {
             });
             return new CreationFindings(List.copyOf(current.values()), budget.count,
                     previous.elapsedMillis() + budget.elapsed(), previous.expected(), previous.selected(), previous.annualRequests());
+        } finally {
+            permits.release();
+        }
+    }
+
+    // Keep a real ISO day in the native filter editor. The saved marker
+    // resolves again within the viewer's own row policy and query controls.
+    Plan confirmDays(Plan page, List<Dataset> datasets, Map<String, String> policies, long deadline, Runnable active) {
+        record Scope(String source, List<Filter> filters) { }
+        var known = new HashMap<Scope, String>();
+        var charts = new ArrayList<Chart>();
+        for (var chart : page.charts()) {
+            var selected = chart.filters().stream().filter(f -> "latest".equals(f.operator())).findFirst();
+            if (selected.isEmpty()) {
+                charts.add(chart);
+                continue;
+            }
+            var key = new Scope(chart.datasetId(), chart.filters());
+            var day = known.get(key);
+            if (day == null) {
+                active.run();
+                if (known.size() >= QUERY_LIMIT || System.currentTimeMillis() >= deadline)
+                    throw AiErrors.error("timeout");
+                var source = datasets.stream().filter(d -> chart.datasetId().equals(d.id())).findFirst()
+                        .orElseThrow(() -> AiErrors.error("scope_changed"));
+                var rowPolicy = queries.rowPolicy(source.id());
+                var prior = policies.putIfAbsent(source.id(), rowPolicy);
+                if (prior != null && !prior.equals(rowPolicy)) throw AiErrors.error("scope_changed");
+                try {
+                    day = queries.lastDay(source, selected.get(), chart.filters());
+                } catch (AiErrors.Failure invalid) {
+                    throw invalid;
+                } catch (Exception failure) {
+                    if (failure instanceof DEException denied && ErrorResponses.category(denied) == ErrorCategory.FORBIDDEN)
+                        throw AiErrors.error("forbidden");
+                    if (failure instanceof InterruptedException || Thread.currentThread().isInterrupted()) {
+                        Thread.currentThread().interrupt();
+                        throw AiErrors.error("cancelled");
+                    }
+                    LOG.warn("Snapshot date unavailable for the selected source, failure={}", failure.getClass().getSimpleName());
+                    throw new InvalidAnswer("当前筛选内无法核实快照日期。核对日期字段和条件，不能跨快照求和或自拟日期。");
+                }
+                known.put(key, day);
+            }
+            var bound = new Filter(selected.get().fieldId(), "latest", List.of(day));
+            var scoped = chart.filters().stream().map(f -> f == selected.get() ? bound : f).toList();
+            charts.add(new Chart(chart.key(), chart.title(), chart.type(), chart.datasetId(), chart.dimensions(),
+                    chart.metrics(), scoped, chart.basis(), chart.questions(), chart.slot(), chart.limit()));
+        }
+        if (known.isEmpty()) return page;
+        verify(policies);
+        return page.withCharts(charts);
+    }
+
+    Plan confirmYears(Plan page, List<Dataset> datasets, Map<String, String> aliases, Map<String, String> policies,
+                      long deadline, Runnable active) {
+        var requests = CreationYearBinding.requested(page, datasets);
+        if (requests.isEmpty()) return page;
+        var budget = new Budget(active, Math.min(deadline - 4000, System.currentTimeMillis() + 5500));
+        if (!budget.available() || !permits.tryAcquire()) return page;
+        try {
+            var matches = new HashMap<CreationYearBinding, String>();
+            for (var request : new LinkedHashSet<>(requests.values())) {
+                if (!budget.available()) break;
+                var plan = request.probe(datasets, aliases);
+                if (plan == null) continue;
+                var observation = new CreationObservations(plan);
+                var values = new LinkedHashSet<String>();
+                String field = request.filter().fieldId();
+                boolean checked = read(observation, policies, budget, 1, reader -> {
+                    var rows = reader.aggregate(List.of(new Dimension(field, null)), plan.metrics(), request.forms().size());
+                    for (var row : rows) {
+                        if (row.get(field) instanceof String text && request.forms().contains(text)) values.add(text);
+                    }
+                });
+                if (!checked || !observation.limitations.isEmpty()) continue;
+                String found = request.resolve(values);
+                if (!request.filter().values().contains(found)) matches.put(request, found);
+            }
+            active.run();
+            verify(policies);
+            return CreationYearBinding.apply(page, requests, matches);
         } finally {
             permits.release();
         }

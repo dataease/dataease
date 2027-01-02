@@ -19,10 +19,18 @@ const referenceMessage = computed(() => {
   if (pending.value === 'reference') return t('planning.reading')
   if (error.value === 'reference') return t('planning.badFile')
   if (mode.value === 'image') return t('planning.parsed')
-  if (mode.value === 'palette') return t('planning.colorsOnly')
+  if (mode.value === 'palette') {
+    const choice = props.guide.choice.value
+    return t(
+      typeof choice === 'object' && 'scene' in choice && choice.scene.parts.length
+        ? 'reference.local'
+        : 'planning.colorsOnly'
+    )
+  }
   return t('planning.photoHint')
 })
 function choose(value: typeof selected.value) {
+  props.guide.removeReference()
   selected.value = value
   emit('choose')
 }

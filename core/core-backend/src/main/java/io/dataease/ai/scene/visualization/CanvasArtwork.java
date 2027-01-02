@@ -45,6 +45,27 @@ final class CanvasArtwork {
         }
     }
 
+    /** Reuse only identical generated artwork. A reference image is never written to the resource directory. */
+    synchronized String reference(String extension, byte[] bytes) {
+        if (!Set.of("svg", "jpg", "png").contains(extension)) throw new IllegalArgumentException("Unsupported artwork");
+        try {
+            String hash = java.util.HexFormat.of().formatHex(
+                    java.security.MessageDigest.getInstance("SHA-256").digest(bytes), 0, 16);
+            String name = "ai-art-picture-" + hash + "." + extension;
+            ImageContentGuard.validateMaterial(name, bytes);
+            FileUtils.createIfAbsent(root);
+            Path path = StaticResourceUtils.resolveResourcePath(root, name);
+            if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+                Files.write(path, bytes, StandardOpenOption.CREATE_NEW, LinkOption.NOFOLLOW_LINKS);
+            } else if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) != bytes.length) {
+                throw new java.io.IOException("Invalid artwork reference");
+            }
+            return PREFIX + name;
+        } catch (Exception failed) {
+            throw new IllegalStateException("Cannot store reference decoration", failed);
+        }
+    }
+
     DesignAsset save(String label, IllustrationSvg.Format placement, String extension, byte[] bytes) {
         if (!Set.of("svg", "jpg", "png").contains(extension)) throw new IllegalArgumentException("Unsupported artwork");
         String file = "ai-art-" + placement.placement() + "-"

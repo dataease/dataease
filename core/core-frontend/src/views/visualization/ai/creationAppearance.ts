@@ -8,6 +8,8 @@ import type {
 import styles from '../../../../../../sdk/api/api-base/src/main/resources/ai/visualization-creation-styles.json?raw'
 import { dashboardNumberLimit, dashboardReading, numberRatio } from './creationGeometry'
 import { adaptAuthoringLabelPosition } from './chartOptionFilter'
+import { colorContrast } from './renderContrast'
+import { mixColor } from '@/utils/color'
 
 // The editor renders dashboard text at 1.2 times the canvas scale. Set a readable
 // starting size before the first paint. Actual clipping is checked after rendering.
@@ -53,6 +55,29 @@ export function sizeDashboardChart(
 // Only bundled native style fragments are expanded. Neither model output nor field values are templates.
 const { palettes, patterns, style } = JSON.parse(styles)
 const template = JSON.stringify(style)
+
+// Keep chart, report and material colours sourced from the shared creation
+// sheet. Only a generated page can opt into these tones. Reference artwork
+// and existing editor themes retain their own colours.
+export interface ReportPalette {
+  page: string
+  surface: string
+  secondary: string
+  ink: string
+  metric: string
+  colors: string[]
+  subColors: string[]
+  grid: string
+}
+
+export function reportPalette(
+  design: PageDesign | undefined,
+  dark: boolean
+): ReportPalette | undefined {
+  const key = design?.palettePattern
+  if (!key || !Object.hasOwn(patterns, key)) return
+  return palettes[patterns[key][dark ? 'dark' : 'light']]
+}
 export const materialBackground = (reference: string) => ({
   ...style.cardArt,
   outerImage: reference
@@ -67,10 +92,46 @@ export function initializeQueryActions(controls: object) {
   })
 }
 
+// The native funnel only paints values inside the segments. Its legend
+// is the sole visible key for the stage names. Pick one ink for all segments
+// and preserve the hue of each fill while meeting the contrast target.
+function initializeFunnel(view: ChartObj) {
+  const { label, basicStyle } = view.customAttr
+  const { legend } = view.customStyle
+  if (legend) legend.show = true
+  if (!label || !basicStyle?.colors?.length) return
+  const colors = basicStyle.colors
+  const coverage = (ink: string) =>
+    colors.filter(fill => (colorContrast(ink, fill) ?? 0) >= 4.5).length
+  const dark = '#071324'
+  const light = '#FFFFFF'
+  const ink = coverage(dark) >= coverage(light) ? dark : light
+  const tint = ink === dark ? light : dark
+  basicStyle.colors = colors.map(fill => {
+    if (!/^#[a-f0-9]{6}$/i.test(fill)) return fill
+    for (let weight = 100; weight >= 0; weight -= 5) {
+      const color = mixColor(fill, tint, weight)
+      if ((colorContrast(ink, color) ?? 0) >= 4.5) return color
+    }
+    return fill
+  })
+  Object.assign(label, {
+    show: true,
+    showQuota: true,
+    position: 'middle',
+    color: ink,
+    fontSize: Math.max(14, label.fontSize || 0),
+    ...(view.yAxis[0]?.formatterCfg && {
+      quotaLabelFormatter: cloneDeep(view.yAxis[0].formatterCfg)
+    })
+  })
+}
+
 // The native inspector normalizes labels on mount. Do it in the isolated preview
 // so selecting the new chart cannot trigger a second, delayed history entry.
 export function initializeChartPresentation(view: ChartObj) {
   adaptAuthoringLabelPosition(view)
+  if (view.type === 'funnel') initializeFunnel(view)
   // The title already identifies a single series. Preserve grouping and comparison legends.
   const legend = view.customStyle?.legend
   if (
@@ -103,6 +164,12 @@ export function framedArtwork(reference: string, visiblePercent: number) {
     treatment: 'framed' as const,
     frameWidth: Math.round(Math.min(72, visiblePercent * 1.4))
   }
+}
+
+function compactLine(view: ChartObj) {
+  const brush = view.customAttr.basicStyle
+  if (brush?.lineSymbolSize > 2) brush.lineSymbolSize = 2
+  if (brush?.lineWidth > 2) brush.lineWidth = 2
 }
 
 export function creationAppearance(target: AuthoringCanvasType, theme: string, plan?: PageDesign) {
@@ -145,6 +212,9 @@ export function creationAppearance(target: AuthoringCanvasType, theme: string, p
           caption: design.caption ?? '',
           intensity: design.intensity,
           ...(shared && { shared: true }),
+          ...((design.palettePattern || (design.effects?.block === 'panorama' && design.asset)) && {
+            blendGround: true
+          }),
           night: dark,
           titleSize: 100,
           ...(design.effects && {
@@ -157,7 +227,7 @@ export function creationAppearance(target: AuthoringCanvasType, theme: string, p
           design.effects?.block === 'panorama'
             ? {
                 ...background,
-                backgroundColor: dark ? '#071931' : '#edf6ff',
+                backgroundColor: palette.page,
                 ...(shared && { borderRadius: { mode: 'uniform', topLeft: 0 } })
               }
             : background
@@ -165,9 +235,6 @@ export function creationAppearance(target: AuthoringCanvasType, theme: string, p
     },
     canvas(destination: object) {
       apply(destination, sheet.canvas)
-      if (design?.effects?.block === 'panorama' && design.asset && !design.effects.backdrop) {
-        apply(destination, { backgroundColor: dark ? '#071931' : '#edf6ff' })
-      }
       if (design?.effects?.backdrop) {
         apply(destination, {
           backgroundImageEnable: true,
@@ -178,8 +245,18 @@ export function creationAppearance(target: AuthoringCanvasType, theme: string, p
     query(controls: object) {
       apply(controls, sheet.canvas.component.filterStyle, sheet.query)
     },
-    narrowChart(view: ChartObj, width: number) {
+    narrowChart(view: ChartObj, width: number, short = false) {
       apply(view, sheet.narrowChart)
+      if (short) {
+        if (view.type === 'line') compactLine(view)
+        for (const row of view.customAttr?.label?.seriesLabelFormatter ?? []) row.fontSize = 11
+        if (
+          view.type === 'line' &&
+          view.xAxis?.[0]?.deType === 1 &&
+          view.customStyle?.xAxis?.axisLabel
+        )
+          view.customStyle.xAxis.axisLabel.rotate = -14
+      }
       // Keep the percent sign on the same line as the original two-decimal value.
       if (view.type === 'pie-donut' && width < 260) apply(view, sheet.narrowDonut)
       for (const axis of [
@@ -205,7 +282,7 @@ export function creationAppearance(target: AuthoringCanvasType, theme: string, p
         customStyle: {
           text: {
             fontSize: Math.max(15, Math.round(size * 0.3)),
-            color: dark ? '#8beeea' : palette.metric,
+            color: palette.metric,
             hPosition: 'left'
           }
         },
@@ -233,7 +310,7 @@ export function creationAppearance(target: AuthoringCanvasType, theme: string, p
         innerPadding: { mode: 'per_edge', top: 12, bottom: 12, left: 12, right: 12, [edge]: 100 }
       })
     },
-    chart(view: ChartObj, spec: AuthoringChart, background: object) {
+    chart(view: ChartObj, spec: AuthoringChart, background: object, preserveStyle = false) {
       const style = spec.type === 'detail' ? 'table' : spec.type
       apply(view, sheet.chart, sheet[style] ?? {})
       if (view.type === 'pie-donut') apply(view, sheet.donut)
@@ -377,6 +454,13 @@ export function creationAppearance(target: AuthoringCanvasType, theme: string, p
       }
       if (design && spec.type === 'line' && view.customStyle.xAxis)
         apply(view.customStyle.xAxis, sheet.trendAxis)
+      // Large markers hide nearby series, even when the panel itself is wide.
+      if (
+        !preserveStyle &&
+        spec.type === 'line' &&
+        (spec.dimensions.length > 1 || spec.metrics.length > 2)
+      )
+        compactLine(view)
       initializeChartPresentation(view)
     }
   }

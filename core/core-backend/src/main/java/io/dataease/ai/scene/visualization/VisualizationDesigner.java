@@ -25,13 +25,15 @@ final class VisualizationDesigner {
     private static final Set<String> FEEDBACK = Set.of("bounds", "overlap", "gap", "small", "clipped", "contrast",
             "labels", "points", "repeat", "invalid", "unmeasured", "fixed", "unsupported", "value", "target", "option",
             "syntax", "structure", "observation", "isolate");
-    private static final Set<String> DEFECTS = Set.of("pointOverlap", "brokenLabels", "labelCollisions", "tickCollisions",
+    private static final Set<String> DEFECTS = Set.of("pointOverlap", "missingCategories", "brokenLabels", "labelCollisions", "tickCollisions",
             "reportOverflow", "reportCollisions",
             "headingOverflow", "titleOverflow", "numberOverflow", "clipped", "controlOverflow", "controlOffset", "imageLoss");
     private final DesignReview review;
     private final Map<String, DesignItem> targets = new LinkedHashMap<>();
     private final Map<String, Object> context = new LinkedHashMap<>();
     private final Map<String, Object> controls = new TreeMap<>();
+    private record RetryField(String target, String control) { }
+    private final Map<String, RetryField> retryFields = new HashMap<>();
 
     private static Map<String, NativeVisualEdit.FieldDef> loadFields() {
         var resource = new ClassPathResource("ai/visualization-design-fields.json");
@@ -60,13 +62,15 @@ final class VisualizationDesigner {
         checkStyles(review.canvas(), true);
         context.put("canvas", review.canvas());
         var directory = new ArrayList<Map<String, Object>>();
+        var owners = new HashSet<String>();
+        var attached = new HashSet<String>();
         for (var item : items(review.items(), 66)) {
             String ref = aliases.get(item.id());
             check(ref != null && targets.putIfAbsent(ref, item) == null && inside(item.rect()));
             checkStyles(item.style(), false);
             // Report controls are typed-only macros. They can never act as native paths.
             if (item.style().keySet().stream().anyMatch(k -> "report".equals(FIELDS.get(k).scope())))
-                check(item.fixed() && "rich-text".equals(components.get(ref).type())
+                check((item.fixed() || item.members() != null) && "rich-text".equals(components.get(ref).type())
                         && item.style().keySet().stream().allMatch(k -> "report".equals(FIELDS.get(k).scope())));
             if (Boolean.TRUE.equals(components.get(ref).locked())) check(item.fixed() && item.style().isEmpty());
             var target = new LinkedHashMap<String, Object>();
@@ -74,17 +78,43 @@ final class VisualizationDesigner {
             target.put("rect", item.rect());
             target.put("fixed", item.fixed());
             target.put("style", item.style());
+            // Only aliases of existing, unlocked items may be grouped. Links
+            // describe the editor's geometry and never grant style controls.
+            if (item.members() != null) {
+                check(!item.fixed() && item.anchor() == null && owners.add(ref));
+                var members = new ArrayList<String>();
+                for (var id : items(item.members(), 65)) {
+                    String member = aliases.get(id);
+                    check(member != null && !member.equals(ref) && attached.add(member)
+                            && !Boolean.TRUE.equals(components.get(member).locked()));
+                    members.add(member);
+                }
+                check(!members.isEmpty() || "rich-text".equals(components.get(ref).type()));
+                target.put("members", members);
+            }
             if (item.anchor() != null) {
                 check(!item.fixed() && Set.of("left", "right", "center").contains(item.anchor()));
                 target.put("anchor", item.anchor());
             }
             directory.add(target);
         }
-        check(targets.size() == aliases.size());
+        check(targets.size() == aliases.size() && Collections.disjoint(owners, attached));
         context.put("items", directory);
         context.put("movable", targets.entrySet().stream()
                 .filter(entry -> !entry.getValue().fixed()).map(Map.Entry::getKey).toList());
         context.put("controls", controls);
+        if (render.referenceId() != null) {
+            // A repeated panel may contain cards, real charts and artwork.
+            // Group by the *active* native controls, not just chart type.
+            var groups = new LinkedHashMap<Set<String>, List<String>>();
+            targets.forEach((ref, item) -> {
+                if (!item.style().isEmpty()) {
+                    groups.computeIfAbsent(new TreeSet<>(item.style().keySet()), k -> new ArrayList<>()).add(ref);
+                }
+            });
+            context.put("styleGroups", groups.entrySet().stream()
+                    .map(group -> Map.of("ids", group.getValue(), "keys", group.getKey())).toList());
+        }
         if (review.priorChoice() != null) {
             boolean refocus = "before".equals(review.priorChoice()) && "isolate".equals(review.feedback());
             check(refocus || CHOICES.contains(review.priorChoice()) && review.feedback() != null && FOCUS.contains(review.feedback()));
@@ -97,12 +127,34 @@ final class VisualizationDesigner {
         if (review.control() != null) {
             check(FIELDS.containsKey(review.control()) && ("value".equals(review.feedback()) || "unsupported".equals(review.feedback())));
             context.put("control", review.control());
+            if ("unsupported".equals(review.feedback())) {
+                context.put("controlTargets", targets.entrySet().stream()
+                        .filter(entry -> entry.getValue().style().containsKey(review.control()))
+                        .map(Map.Entry::getKey).toList());
+            }
         }
         var affected = items(review.affected(), 66);
         check(aliases.keySet().containsAll(affected));
         if (!affected.isEmpty()) context.put("affected", affected.stream().map(aliases::get).toList());
+        if (render.referenceId() != null && review.round() > 1 && affected.size() == 1
+                && ("unsupported".equals(review.feedback()) || "value".equals(review.feedback())))
+            describeRetry(aliases.get(affected.getFirst()));
         if (review.attempted() != null) describeAttempt(aliases, review.attempted());
         describeDifferences(render.boxes(), aliases, affected);
+    }
+
+    // Rebuild the menu from the current target, never from an invalid proposal.
+    // A field offered on a neighbouring chart need not be available here.
+    private void describeRetry(String target) {
+        var item = targets.get(target);
+        if (item.style().isEmpty()) return;
+        var fields = new LinkedHashMap<String, Object>();
+        for (var key : new TreeSet<>(item.style().keySet())) {
+            String ref = "s" + (fields.size() + 1);
+            retryFields.put(ref, new RetryField(target, key));
+            fields.put(ref, Map.of("key", key, "current", item.style().get(key), "allowed", controls.get(key)));
+        }
+        context.put("retryStyle", Map.of("target", target, "fields", fields));
     }
 
     // Comparisons see the candidate, retries see the restored original. Verify
@@ -226,7 +278,22 @@ final class VisualizationDesigner {
         }
     }
 
+    // A short-form retry is still an entirely new proposal. Expand it before
+    // the ordinary field, range, change and target checks. It cannot pick a
+    // winner or be combined with any part of the rejected batch.
+    private JsonNode retryProposal(JsonNode model) {
+        require(!retryFields.isEmpty() && model.size() == 4 && model.hasNonNull("value")
+                && model.path("adjust").isTextual() && !model.path("satisfied").booleanValue());
+        var field = retryFields.get(model.path("adjust").textValue());
+        require(field != null);
+        var normalized = JSON.createObjectNode();
+        normalized.putArray("edits").addObject().put("target", field.target())
+                .putObject("style").set(field.control(), model.get("value"));
+        return normalized;
+    }
+
     private DesignDecision proposal(JsonNode model, List<String> adopted, String focus, boolean satisfied) {
+        if (model.has("adjust")) model = retryProposal(model);
         // Some models omit empty collections. Normalize only omissions, never unknown fields.
         model.fieldNames().forEachRemaining(key -> require(PROPOSAL.contains(key)));
         require(!model.has("edits") || model.path("edits").isArray() && model.path("edits").size() <= targets.size());

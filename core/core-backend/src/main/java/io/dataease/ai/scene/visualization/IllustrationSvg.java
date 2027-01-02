@@ -43,16 +43,32 @@ final class IllustrationSvg {
             case PICTURE, SCENE, PANEL -> 0;
         };
         focus = position(art.focus());
-        base = night ? "#0b213c" : "#f0faf8";
+        base = (format == Format.BANNER || format == Format.PANORAMA) && art.painted()
+                ? bannerGround(art.ink(), night) : night ? "#0b213c" : "#f0faf8";
         ink = contrast(art.ink(), night ? "#338be1" : "#168780");
         light = contrast(art.light(), night ? "#73ecff" : "#ffac55");
         paper = night ? "#cdfaff" : "#ffffff";
     }
 
     static byte[] draw(IllustrationSpec art, Format format, boolean night, long seed) {
+        return draw(art, format, night, seed, null);
+    }
+
+    static byte[] draw(IllustrationSpec art, Format format, boolean night, long seed, Double aspect) {
         if (!art.painted() && ("city".equals(art.scene()) || "harbor".equals(art.scene())))
-            return SkylineIllustration.render(art.defaults(night), format, night, seed);
+            return SkylineIllustration.render(art.defaults(night), format, night, seed, aspect);
         return new IllustrationSvg(art, format, night, seed).paint().getBytes(StandardCharsets.UTF_8);
+    }
+
+    // A custom banner blends into the page heading. Tint its base with
+    // the selected ink instead of imposing the landscape's blue sky.
+    private static String bannerGround(String ink, boolean night) {
+        int rgb = Integer.parseInt(ink.substring(1), 16);
+        int neutral = night ? 12 : 255;
+        int steps = night ? 5 : 12;
+        int base = neutral * (steps - 1);
+        return "#%02x%02x%02x".formatted((base + (rgb >> 16)) / steps,
+                (base + (rgb >> 8 & 255)) / steps, (base + (rgb & 255)) / steps);
     }
 
     // Keep pale highlights visible against a light sky, and dark silhouettes visible at night.

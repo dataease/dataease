@@ -6,6 +6,7 @@ import org.apache.calcite.sql.SqlCall;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlLiteral;
 import org.apache.calcite.sql.SqlNode;
+import org.apache.calcite.sql.fun.SqlCase;
 import org.apache.calcite.sql.parser.SqlParseException;
 import org.apache.calcite.sql.parser.SqlParser;
 
@@ -19,6 +20,10 @@ public final class PercentScale {
     private static final Pattern FIELD = Pattern.compile("\\[[^\\[\\]\\r\\n]{1,128}]");
     private static final Pattern POINTS = Pattern.compile("0\\s*[-~～至到]\\s*100(?![\\d.])");
     private static final Pattern FRACTION = Pattern.compile("0\\s*[-~～至到]\\s*1(?![\\d.%])");
+    // Only an explicit scale annotation on the field is evidence. An
+    // instruction in a chat, a rate-like name or a sampled value is not.
+    private static final Pattern SCALED_PERCENT = Pattern.compile(
+            "(?:百分数|百分比|百分值|[%％])\\s*[，,（(]?\\s*已(?:经)?\\s*(?:乘以?|[×*])\\s*100(?![\\d.])");
     private PercentScale() { }
 
     /** True means percentage points, false means a fraction, null means the source scale is unknown. */
@@ -35,12 +40,29 @@ public final class PercentScale {
         }
         String meaning = Objects.toString(field.getDescription(), "") + " " +
                 (Boolean.TRUE.equals(field.getSemanticConfirmed()) ? Objects.toString(field.getSemanticDescription(), "") : "");
-        boolean points = POINTS.matcher(meaning).find(), fraction = FRACTION.matcher(meaning).find();
+        boolean points = POINTS.matcher(meaning).find() || SCALED_PERCENT.matcher(meaning).find();
+        boolean fraction = FRACTION.matcher(meaning).find();
         return points == fraction ? null : points;
     }
 
     private static Boolean scale(SqlNode node) {
         if (!(node instanceof SqlCall call) || call.operandCount() == 0) return null;
+        if (call instanceof SqlCase conditional) {
+            // The calculation assistant guards a zero denominator with a
+            // CASE. Null and zero are scale-neutral. Require every other
+            // result branch to give the same proof, never inspect WHEN.
+            Boolean result = null;
+            var outputs = new java.util.ArrayList<>(conditional.getThenOperands().getList());
+            outputs.add(conditional.getElseOperand());
+            for (var output : outputs) {
+                if (output == null || output instanceof SqlLiteral literal && (literal.getValue() == null
+                        || literal.getValue() instanceof BigDecimal value && value.signum() == 0)) continue;
+                Boolean branch = scale(output);
+                if (branch == null || result != null && !result.equals(branch)) return null;
+                result = branch;
+            }
+            return result;
+        }
         if (node.getKind() == SqlKind.CAST || Set.of("ROUND", "COALESCE", "NULLIF").contains(call.getOperator().getName())) {
             return scale(call.operand(0));
         }

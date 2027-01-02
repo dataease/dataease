@@ -172,14 +172,38 @@ export function paletteOf(data: Uint8ClampedArray) {
   return selected.map(rgb => '#' + rgb.map(n => n.toString(16).padStart(2, '0')).join(''))
 }
 
+export async function referenceFile(asset: string, context: MaterialContext, signal: AbortSignal) {
+  if (!isMaterialReference(asset)) throw Error()
+  const blob = await fetchMaterial(asset.slice('material://'.length), context, signal)
+  if (!blob.size || blob.size > 8 * 1024 * 1024) throw Error()
+  if (['image/png', 'image/jpeg', 'image/webp'].includes(blob.type)) return blob
+  // Same library read grant for GIF/SVG and downloads served as octet-stream.
+  // Decode a static frame inside an isolated image before sampling.
+  const url = URL.createObjectURL(blob)
+  try {
+    const img = new Image()
+    img.src = url
+    await img.decode()
+    signal.throwIfAborted()
+    const scale = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight))
+    const target = document.createElement('canvas')
+    target.width = Math.floor(img.naturalWidth * scale)
+    target.height = Math.floor(img.naturalHeight * scale)
+    target.getContext('2d')!.drawImage(img, 0, 0, target.width, target.height)
+    return await new Promise<Blob>((resolve, reject) =>
+      target.toBlob(value => (value ? resolve(value) : reject(Error())), 'image/png')
+    )
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
 export async function referencePalette(
   asset: string,
   context: MaterialContext,
   signal: AbortSignal
 ) {
-  if (!isMaterialReference(asset)) throw Error()
-  const blob = await fetchMaterial(asset.slice('material://'.length), context, signal)
-  if (!blob.size || blob.size > 8 * 1024 * 1024) throw Error()
+  const blob = await referenceFile(asset, context, signal)
   const url = URL.createObjectURL(blob)
   try {
     const img = new Image()

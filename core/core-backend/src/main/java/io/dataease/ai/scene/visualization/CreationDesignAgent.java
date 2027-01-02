@@ -29,6 +29,8 @@ final class CreationDesignAgent {
     private static final Logger LOG = LoggerFactory.getLogger(CreationDesignAgent.class);
     static final String INSTRUCTION = AiPromptResources.read("creation-design-agent.md");
     private static final Set<String> PATTERNS = Set.of("landscape", "city", "flow", "geometry", "plain");
+    private static final Set<String> PALETTES = Set.of("city", "landscape", "flow", "geometry",
+            "festival", "amber", "graphite");
     private static final Set<String> COMPOSITIONS = Set.of("feature", "compare", "balanced");
     private static final Set<String> ICONS = Set.of("amount", "orders", "rate", "people", "target", "pulse", "stock", "time", "hero");
     private static final Set<String> FORMATS = Set.of("png", "webp", "jpg", "jpeg", "svg");
@@ -231,6 +233,34 @@ final class CreationDesignAgent {
         return compose(plan, design, !design.path("recolor").asBoolean(false));
     }
 
+    // Artwork is independent of the requested chart and surface colours.
+    // Retain the existing geometry/theme when no palette was specified.
+    static String palette(JsonNode input) {
+        JsonNode option = input.path("palette");
+        String requested = option.asText("");
+        if (PALETTES.contains(requested)) return requested;
+        // Some providers supply a swatch list, ordered background first.
+        // A red surface with a gold accent is different from a gold page.
+        if (option.isArray() && option.size() >= 2 && option.size() <= 16) {
+            for (int i = 0; i < 2; i++) {
+                String swatch = option.path(i).asText("");
+                if (!swatch.matches("#[0-9a-fA-F]{6}")) continue;
+                int color = Integer.parseInt(swatch.substring(1), 16);
+                int r = color >> 16, g = color >> 8 & 255, b = color & 255;
+                if (r >= 48 && r > Math.max(g, b) * 1.6 && g < r * .54) return "festival";
+            }
+        }
+        // Some models return only an accent. Preserve a clear colour direction
+        // on the surfaces as well. A dim or neutral colour is inconclusive.
+        String accent = input.path("accent").asText("");
+        if (!accent.matches("#[0-9a-fA-F]{6}")) return null;
+        int rgb = Integer.parseInt(accent.substring(1), 16);
+        int red = rgb >> 16, green = rgb >> 8 & 255, blue = rgb & 255;
+        if (green >= 130 && green - red > 45 && green - blue > 15) return "landscape";
+        if (red < 150 || blue + 55 > red || green + 15 > red) return null;
+        return green - blue > (red - blue) / 3 ? "amber" : "festival";
+    }
+
     // A missing optional visual property must not cause a second generation or discard a valid layout.
     Plan compose(Plan plan, JsonNode design) {
         return compose(plan, design, previous != null && design != null
@@ -239,7 +269,16 @@ final class CreationDesignAgent {
 
     private Plan compose(Plan plan, JsonNode design, boolean keepPalette) {
         if (design == null || !design.isObject()) return inherit(plan, previous);
-        String pattern = design.path("pattern").asText("");
+        String requestedPattern = design.path("pattern").asText("");
+        // Preserve an otherwise valid proposal if the model repeated the
+        // palette key in the pattern slot. A new page with a valid palette
+        // and header block can use the built-in geometry if its motif is
+        // unsupported. Never replace an existing motif or an explicit opt-out.
+        boolean colourOnly = !PATTERNS.contains(requestedPattern) && PALETTES.contains(requestedPattern);
+        boolean recoverHeader = previous == null && !PATTERNS.contains(requestedPattern)
+                && PALETTES.contains(design.path("palette").asText(""))
+                && Set.of("standard", "centered", "ribbon", "panorama").contains(design.path("block").asText(""));
+        String pattern = colourOnly || recoverHeader ? "geometry" : requestedPattern;
         if (!PATTERNS.contains(pattern)) return inherit(plan, previous);
         String composition = design.path("composition").asText("");
         if (!COMPOSITIONS.contains(composition)) composition = "balanced";
@@ -264,11 +303,11 @@ final class CreationDesignAgent {
                 ? previous.asset() : directory.get(alias);
         if ("plain".equals(pattern)) asset = null;
         String source = keepPalette && previous != null ? previous.paletteKey() : pattern;
-        if (!keepPalette && "panorama".equals(design.path("block").asText()) && design.path("drawing").isObject()) {
-            String palette = design.path("palette").asText("");
+        String palette = colourOnly && !design.hasNonNull("palette") ? requestedPattern : palette(design);
+        if (!keepPalette && palette != null) source = palette;
+        else if (!keepPalette && "panorama".equals(design.path("block").asText()) && design.path("drawing").isObject()) {
             String subject = design.path("drawing").path("scene").asText("");
-            if (headerPattern(palette)) source = palette;
-            else if ("city".equals(subject) || "harbor".equals(subject)) source = "city";
+            if ("city".equals(subject) || "harbor".equals(subject)) source = "city";
             else if ("landscape".equals(subject)) source = "landscape";
         }
         var effects = IllustrationDirection.effects(design, previous);

@@ -8,9 +8,12 @@ export type Tile = Pick<AuthoringChart, 'key'> &
   Pick<NonNullable<AuthoringChart['slot']>, 'focus' | 'anchor' | 'weight' | 'fixedRow'> & {
     type: AuthoringChart['type'] | 'query'
     tableColumns?: number
+    limit?: number
   }
 
 export interface Position {
+  queryInput?: number
+  compact?: boolean
   hero?: boolean
   key: string
   left: number

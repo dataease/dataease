@@ -1,13 +1,22 @@
 import { useI18n } from '@/hooks/web/useI18n'
+import { compactReportUnit, sourceUnit } from './authoringChartOptions'
 import { sanitizeRichTextHtml } from '@/custom-component/rich-text/richTextHtml'
 import type { ScreenPanel, ScreenReport, ScreenValue } from '@/api/visualization/authoringTypes'
 
+import type { ReportPalette } from './creationAppearance'
+
 interface Ink {
   dark: boolean
+  tones?: ReportPalette
   accent?: string
   scale: number
   width?: number
   summary?: boolean
+  spacious?: boolean
+  sharedSnapshot?: boolean
+  unitHints?: ReadonlyMap<string, string>
+  centered?: boolean
+  focal?: boolean
 }
 
 // Only the renderer controls elements and classes. Model text can never introduce
@@ -29,7 +38,15 @@ function block(kind: string, ink: Ink) {
   const root = node(kind)
   root.classList.add('de-report')
   if (!ink.dark) root.classList.add('dr-light')
-  if (/^#[0-9a-f]{6}$/i.test(ink.accent || '')) root.style.color = ink.accent
+  if (ink.tones) {
+    root.classList.add('dr-toned')
+    if (kind !== 'head' && kind !== 'foot') {
+      root.style.backgroundColor = ink.tones.surface
+      root.style.borderColor = ink.tones.grid
+    }
+  }
+  const accent = ink.tones?.metric ?? ink.accent
+  if (accent && /^#[0-9a-f]{6}$/i.test(accent)) root.style.color = accent
   root.style.fontSize = Math.round(1400 * ink.scale) / 100 + 'px'
   return root
 }
@@ -51,9 +68,23 @@ export function reportMasthead(name: string, report: ScreenReport, ink: Ink, foo
           .join('  ·  ')
       )
     )
+  } else if (ink.centered) {
+    // The original period stays in the headline and the source in the footer.
+    root.classList.add('dr-centered')
+    root.append(
+      line(
+        'headline',
+        node('name', heading),
+        period && !heading.includes(period) ? node('period', period) : undefined
+      )
+    )
   } else {
     if (badge) {
       const mark = node('badge', badge)
+      if (ink.tones) {
+        mark.style.backgroundColor = ink.tones.metric
+        mark.style.color = ink.tones.page
+      }
       const length = Array.from(badge).length
       if (length > 1) mark.classList.add(length === 2 ? 'dr-double' : 'dr-triple')
       root.append(mark)
@@ -69,6 +100,7 @@ export function reportMasthead(name: string, report: ScreenReport, ink: Ink, foo
     )
     root.append(caption)
     if (source) root.append(node('source', source))
+    else if (ink.sharedSnapshot) root.append(node('source', useI18n('ai_authoring').t('latest')))
     if (source && period && /^\d{4}$/.test(period)) root.append(node('stamp', period))
   }
   return sanitizeRichTextHtml(root.outerHTML)
@@ -81,10 +113,7 @@ function source(axis: Axis) {
   const match = /[（(]([^()（）]{1,12})[）)]\s*$/.exec(name)
   return {
     title: match ? name.slice(0, match.index).trimEnd() : name,
-    unit:
-      axis.summary !== 'count' && axis.summary !== 'count_distinct' && match
-        ? match[1].replaceAll('％', '%')
-        : ''
+    unit: axis.summary !== 'count' && axis.summary !== 'count_distinct' ? sourceUnit(axis) : ''
   }
 }
 
@@ -95,7 +124,13 @@ export function hasMiniDetails(values: ScreenValue[]) {
 // Match the native report header's padding, cap and tracking in em. Measure
 // the actual glyphs before committing the rich text, so both the isolated
 // preview and the applied page keep the same fitting labels.
-function panelHeading(title: string, tag: string | undefined, note: string | undefined, ink: Ink) {
+function panelHeading(
+  title: string,
+  tag: string | undefined,
+  note: string | undefined,
+  ink: Ink,
+  reportYear = false
+) {
   const context = document.createElement('canvas').getContext('2d')
   const label = node('title', title)
   const em = 14 * ink.scale
@@ -119,10 +154,12 @@ function panelHeading(title: string, tag: string | undefined, note: string | und
   // the contextual note ahead of optional decorative lettering.
   let free = room - Math.min(measured, titleRoom) - 1.5
   let caption: HTMLElement | undefined
-  if (note && note !== title && note.length <= 12) {
-    const size = width(note, 0.81, 0) + 1.65
+  if (note && note !== title && (reportYear || note.length <= 12)) {
+    // Reserve the resolved year even before the data query returns.
+    const size = width(reportYear ? '2000 · ' + note : note, 0.81, 0) + 1.65
     if (size <= room * 0.39 && size + 0.78 <= free) {
       caption = node('note', note)
+      if (reportYear) caption.classList.add('dr-report-year')
       free -= size + 0.78
     }
   }
@@ -143,7 +180,15 @@ export function reportPanel(
   const { kind, tag, note, values } = panel
   const root = block(kind, ink)
   if (kind !== 'plot') root.classList.add('dr-readable')
+  if (kind === 'card' && ink.focal) root.classList.add('dr-focal')
   const fields = view.yAxis
+  const filters = (
+    view.customFilter as {
+      items?: { latestCompleteYear?: unknown; latestSnapshotDate?: unknown }[]
+    }
+  )?.items
+  const annual = filters?.some(item => item.latestCompleteYear)
+  const snapshot = filters?.some(item => item.latestSnapshotDate)
   const captions = (v: ScreenValue, fallback?: string) => {
     const { title: name, unit } = source(fields[v.index])
     const label = v.label || fallback || name
@@ -165,24 +210,34 @@ export function reportPanel(
   const quantity = (index: number, cls: string, digits?: number) => {
     const field = fields[index]
     const { unit } = source(field)
+    const hint = ink.unitHints?.get(view.tableId + ':' + field.id)
+    const label = compactReportUnit(unit, hint)
     const format = field.formatterCfg
+    // Use standard symbols on dense report cards. Keep the native scale
+    // and the fallback unit next to an unformatted field in sync.
+    if (format.suffix) format.suffix = compactReportUnit(format.suffix)
     // Keep the same native scale as an ordinary chart. Fractional rates
     // need the percent formatter. Values already in points only need a suffix.
-    // Without a display unit, retain raw precision from the source.
+    // Computed averages can have many more digits than their source.
+    // Keep unrounded source values for the other automatic formats.
+    const average = field.summary === 'avg'
     const formatted =
       format.type === 'percent' || (format.type === 'value' && (format.suffix || format.unit > 1))
     const displayDecimals = format.decimalCount ?? 2
     Object.assign(format, {
-      type: formatted ? format.type : 'auto',
-      decimalCount: digits ?? (formatted ? displayDecimals : 0),
+      type: formatted ? format.type : average ? 'value' : 'auto',
+      decimalCount: digits ?? (formatted ? displayDecimals : average ? 2 : 0),
       thousandSeparator: true
     })
+    if (format.type === 'value' && !format.suffix && format.unit === 1 && unit !== label) {
+      format.suffix = label
+    }
     const variable = node('number', undefined, 'span')
     variable.classList.add('mceNonEditable')
     variable.contentEditable = 'false'
     variable.textContent = '[' + field.name + ']'
     const group = line(cls, variable)
-    if (unit) group.append(node('unit', unit, 'span'))
+    if (label) group.append(node('unit', label, 'span'))
     return group
   }
   const metric = (v: ScreenValue) => quantity(v.index, 'metric', v.digits)
@@ -220,13 +275,10 @@ export function reportPanel(
       const subtitle =
         note && note !== source(fields[v.index]).unit && note !== title ? note : undefined
       extra.append(subtitle ? node('caption', subtitle) : noteFor(v.change, 'caption'))
-    } else if (
-      v.detail == null &&
-      (view.customFilter as { items?: { latestCompleteYear?: unknown }[] })?.items?.some(
-        item => item.latestCompleteYear
-      )
-    ) {
+    } else if (v.detail == null && annual) {
       extra.append(node('report-year', useI18n('ai_authoring').t('analysis.reportYear')))
+    } else if (v.detail == null && snapshot) {
+      if (!ink.sharedSnapshot) extra.append(node('caption', useI18n('ai_authoring').t('latest')))
     } else if (v.detail == null) {
       // Don't let a decorative note imply that an unfiltered total was filtered.
       const field = fields[v.index]
@@ -240,15 +292,19 @@ export function reportPanel(
       )
     }
     if (v.detail != null) extra.append(noteFor(v.detail, 'caption'), detail(v))
-    root.append(
-      line('key', node('label', captions(v, title)), node('code', code)),
-      metric(v),
-      extra
-    )
+    root.append(line('key', node('label', captions(v, title)), node('code', code)), metric(v))
+    if (extra.hasChildNodes()) root.append(extra)
   } else {
     if (ink.summary) root.classList.add('dr-summary')
     const heading = ink.summary ? { ...ink, width: (ink.width ?? 0) * 0.34 } : ink
-    root.append(panelHeading(title, tag, note, heading))
+    // A rolling snapshot describes this bound panel, not the rest of
+    // the page. Do not display a static model-supplied period beside it.
+    const caption = annual
+      ? useI18n('ai_authoring').t('analysis.reportYear')
+      : snapshot
+      ? useI18n('ai_authoring').t('latest')
+      : note
+    root.append(panelHeading(title, tag, caption, heading, annual))
     if (kind === 'feature' && values.length) {
       const main = values.slice(0, 3).map(v => {
         const rates = separateRates(v)
@@ -278,6 +334,7 @@ export function reportPanel(
           )
         )
     }
+    if (ink.spacious && (kind === 'ledger' || kind === 'matrix')) root.classList.add('dr-spacious')
     if (kind === 'ledger') {
       const count = values.length >= 6 ? values.length - 3 : values.length
       root.append(
@@ -297,7 +354,8 @@ export function reportPanel(
     if (kind === 'matrix') {
       const grid = line('grid', ...values.map(tile))
       grid.classList.add(
-        'dr-cols-' + (values.length > 6 ? 4 : Math.min(3, Math.ceil(values.length / 2)))
+        'dr-cols-' +
+          (ink.spacious ? 1 : values.length > 6 ? 4 : Math.min(3, Math.ceil(values.length / 2)))
       )
       root.append(grid)
     }
@@ -312,6 +370,8 @@ export function reportPanel(
             line('pair', detail(v), change(v))
           )
         )
+      if (panel.linkedLegend && ink.tones)
+        list.forEach((item, i) => (item.style.borderLeftColor = ink.tones.colors[i]))
       const ring = line(
         'ring',
         panel.linkedLegend

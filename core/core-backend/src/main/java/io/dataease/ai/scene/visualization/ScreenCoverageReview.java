@@ -17,7 +17,8 @@ import static io.dataease.ai.scene.visualization.CreationBrief.percentage;
 
 /** The read-only audit may flag omissions and unrelated comparisons, never construct a binding. */
 record ScreenCoverageReview(List<List<String>> panels, Map<String, String> unassigned,
-                            Map<String, Pair> pairs, Map<String, Single> standalone, boolean allowCompanion) {
+                            Map<String, Pair> pairs, Map<String, Single> standalone, boolean allowCompanion,
+                            Set<String> rowRates) {
     record Single(int row, int column, int item, String dataset, String value, String label, String section) { }
     record Pair(int row, int column, int item, String value, String delta, String detail, String label, boolean slice) {
         // Resolve local slots against this exact pair. A reviewer never
@@ -223,6 +224,7 @@ record ScreenCoverageReview(List<List<String>> panels, Map<String, String> unass
         });
         var names = new HashMap<String, Map<String, String>>();
         var unused = new LinkedHashMap<String, String>();
+        var rates = new LinkedHashSet<String>();
         int remaining = MAX_CHARS;
         for (var dataset : catalog) {
             var assigned = used.get(dataset.id());
@@ -239,7 +241,10 @@ record ScreenCoverageReview(List<List<String>> panels, Map<String, String> unass
                 var alias = identifiers.get(sources.get(dataset.id()) + ":" + field.id());
                 if (alias == null) continue;
                 remaining -= alias.length() + field.name().length();
-                if (remaining >= 0) unused.put(alias, field.name());
+                if (remaining >= 0) {
+                    unused.put(alias, field.name());
+                    if (!field.agg() && field.percentPoints() != null) rates.add(alias);
+                }
             }
         }
         var standalone = new LinkedHashMap<String, Single>();
@@ -248,7 +253,7 @@ record ScreenCoverageReview(List<List<String>> panels, Map<String, String> unass
         // a new companion field, but every pass can reunite existing fields.
         var pairs = comparisons(plan.design().report().rows(), byKey, names, sources, standalone);
         return unused.isEmpty() && pairs.isEmpty() ? null
-                : new ScreenCoverageReview(arranged, unused, pairs, standalone, firstProposal);
+                : new ScreenCoverageReview(arranged, unused, pairs, standalone, firstProposal, Set.copyOf(rates));
     }
 
     // A chart audit sees a flat axis list. Preserve the actual value / delta relationship
@@ -345,12 +350,12 @@ record ScreenCoverageReview(List<List<String>> panels, Map<String, String> unass
         return adjusted ? withRows(plan, rows) : plan;
     }
 
-    private static ScreenPanel withValues(ScreenPanel panel, List<ScreenValue> values) {
+    static ScreenPanel withValues(ScreenPanel panel, List<ScreenValue> values) {
         return new ScreenPanel(panel.kind(), panel.key(), panel.plot(), panel.tag(), panel.note(),
-                panel.weight(), List.copyOf(values), panel.rank(), panel.artTitle());
+                panel.weight(), List.copyOf(values), panel.rank(), panel.artTitle(), panel.linkedLegend());
     }
 
-    private static Plan withRows(Plan plan, List<List<ScreenPanel>> rows) {
+    static Plan withRows(Plan plan, List<List<ScreenPanel>> rows) {
         var design = plan.design();
         var report = design.report();
         var revised = new ScreenReport(report.badge(), report.kicker(), report.period(), report.source(), List.copyOf(rows));
@@ -408,7 +413,8 @@ record ScreenCoverageReview(List<List<String>> panels, Map<String, String> unass
         var col = missing.path("column");
         if (!valid(row, panels.size()) || !valid(col, panels.get(row.intValue()).size())) return;
         var fields = missing.path("fields");
-        if (!fields.isArray() || fields.isEmpty() || fields.size() > ScreenReportCompiler.MAX_FIELDS) return;
+        // This is a page-wide list of omissions, not the field list for one text panel.
+        if (!fields.isArray() || fields.isEmpty() || fields.size() > MAX_CANDIDATES) return;
         var candidates = new LinkedHashSet<String>();
         for (var item : fields) {
             if (!item.isTextual() || !unassigned.containsKey(item.textValue())) return;
@@ -419,6 +425,17 @@ record ScreenCoverageReview(List<List<String>> panels, Map<String, String> unass
         // for a suggestion that has no specific excerpt or named measure.
         if (answer.path("reviews").isArray() && !CreationBrief.measureScope(missing.get("quote"), request)
                 && candidates.stream().map(unassigned::get).noneMatch(field -> namesMeasure(request, field))) return;
+        // A row-level rate can be deliberately absent because the requested
+        // ratio of sums cannot be represented by a source field. The same
+        // calculation handoff must work whether coverage or aggregation ran first.
+        if (!Collections.disjoint(candidates, rowRates))
+            throw new InvalidAnswer("作者要求的指标还未完整呈现，核对 " + String.join("、", candidates)
+                    + " 的粒度。逐行比率不能代替汇总比率。能直接绑定的按实际粒度补齐。" + VisualizationRepair.MISSING_FORMULA,
+                    InvalidAnswer.Alternative.CALCULATED_FIELD);
+        if (candidates.size() > ScreenReportCompiler.MAX_FIELDS)
+            throw new InvalidAnswer("作者明确要求的内容还缺 " + candidates.size() + " 个字段，超过单个分区容量。请按主题分区返回完整页面，"
+                    + "保留原图表、字段和筛选，逐一核对并补齐 " + String.join("、", candidates)
+                    + "。不要把这些字段塞入同一分区，也不要只返回一个 replacePanels。");
         throw new InvalidAnswer("作者明确要求的内容在 screen.rows[" + row.intValue() + "][" + col.intValue()
                 + "] 未完整呈现。请按原话和目录核对被遗漏的字段 " + String.join("、", candidates)
                 + "。已有构成环图旁还要展示各类占比、变化和补充指标时用 mix，保留 plot，"

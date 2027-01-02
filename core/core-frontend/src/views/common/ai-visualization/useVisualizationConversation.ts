@@ -7,7 +7,6 @@ import {
   openConversation,
   retryConversationExecution,
   startConversationExecution,
-  stopConversationExecution,
   type AiConversationExecution,
   type AiConversationSession,
   type AiConversationEvents
@@ -87,17 +86,18 @@ export function useVisualizationConversation(
   })
   const checks = new Map<AbortController, string>()
   let request: AbortController | undefined
-  let executing: { sessionId: string; executionId: string } | undefined
-  function release(id: string, exiting = false) {
+  let activeSession: string | undefined
+  function release(id: string, exiting = false, cancelled = false) {
+    if (activeSession === id) activeSession = undefined
     for (const [check, owner] of checks) if (id === owner) check.abort()
     if (history?.sessionId === id) history = undefined
     const entry = sessions.get(id)
     if (!entry) return
     sessions.delete(id)
     if (![...sessions.values()].some(item => item.channel === entry.channel)) entry.channel.close()
-    return closeConversation(id, false, exiting).catch(() => undefined)
+    return closeConversation(id, cancelled, exiting).catch(() => undefined)
   }
-  function stop() {
+  function cancel(exiting: boolean) {
     for (const check of checks.keys()) check.abort()
     if (request) {
       editorId = uuid.v4()
@@ -106,12 +106,12 @@ export function useVisualizationConversation(
     }
     request = undefined
     busy.value = false
-    if (executing) {
-      void stopConversationExecution(executing.sessionId, executing.executionId).catch(
-        () => undefined
-      )
-      executing = undefined
-    }
+    // Closing a one-shot session terminates its active run atomically.
+    // Sending a separate stop in parallel raced the close on fast replies.
+    if (activeSession) void release(activeSession, exiting, true)
+  }
+  function stop() {
+    cancel(false)
   }
   function close() {
     stop()
@@ -177,7 +177,8 @@ export function useVisualizationConversation(
         const session = await recoverVisualizationRequest(
           () => openConversation(opening, read.signal),
           read.signal,
-          reconnect
+          reconnect,
+          visualization.creative?.reference ? 'referenceOpen' : 'read'
         ).catch(error => {
           if (read.signal.aborted || uncertainResponse(error))
             void cancelConversationOpening(openKey).catch(() => undefined)
@@ -186,6 +187,7 @@ export function useVisualizationConversation(
         sessionId = session.sessionId
         const channel = attach(session, visualization.canvasType)
         checkCurrent()
+        activeSession = sessionId
         const unsent = () => new Error(editorText('connection_failed_unsent'))
         // Before admission a lost binding can be rebuilt without starting a model run.
         async function ensureBound() {
@@ -263,13 +265,7 @@ export function useVisualizationConversation(
           throw unsent()
         }
         async function readAttempt(execution: AiConversationExecution) {
-          if (read.signal.aborted) {
-            void stopConversationExecution(session.sessionId, execution.executionId).catch(
-              () => undefined
-            )
-            checkCurrent()
-          }
-          executing = { sessionId: session.sessionId, executionId: execution.executionId }
+          checkCurrent()
           let cursor = 0
           let terminal: AiConversationEvents | undefined
           await followConversation({
@@ -333,7 +329,11 @@ export function useVisualizationConversation(
         let terminal = await readAttempt(execution)
         for (
           let retries = 0;
-          terminal?.attemptId && !visualization.checkLayout?.render;
+          // An image grant is single-use. The caller can restage the original
+          // after checking access, but this execution must not replay its id.
+          terminal?.attemptId &&
+          !visualization.checkLayout?.render &&
+          !visualization.creative?.previewId;
           retries++
         ) {
           const recovery = recoverableProposal(terminal, retries)
@@ -358,8 +358,6 @@ export function useVisualizationConversation(
           terminal = await readAttempt(execution)
         }
         if (terminal?.status !== 'COMPLETED' || !terminal.result?.visualization) {
-          if (!terminal)
-            void stopConversationExecution(sessionId, execution.executionId).catch(() => undefined)
           if (terminal?.status === 'CANCELLED') throw new Error(t('stopped'))
           const reason = failureCode(terminal)
           const specialist = visualization.route?.specialist
@@ -376,7 +374,7 @@ export function useVisualizationConversation(
             : reason
             ? conversationFailureReason(reason)
             : t('failed')
-          throw visualizationExecutionError(message, execution.executionId)
+          throw visualizationExecutionError(message, execution.executionId, reason)
         }
         // The capability probe gets a new foreground window. Derive the
         // duration from server times only, independent of client clock skew.
@@ -416,18 +414,17 @@ export function useVisualizationConversation(
         // Reopen against the same frozen editor state. Only the authorized field groups grow.
         await release(reply.proof.sessionId)
         checkCurrent()
-        executing = undefined
       }
       throw new Error(t('native_context_incomplete'))
     } catch (error) {
-      if (sessionId) release(sessionId)
+      if (sessionId) release(sessionId, false, read.signal.aborted)
       if (uncertainResponse(error) && !editorSessionFailure(error) && !rejectedAdmission(error))
         throw new Error(t('connection_exhausted'))
       throw visualizationAdmissionError(error)
     } finally {
       if (request === read) {
         busy.value = false
-        executing = undefined
+        activeSession = undefined
         request = undefined
       }
     }
@@ -455,7 +452,7 @@ export function useVisualizationConversation(
   // cache alone so it can resume the same editor activity.
   useEventListener(window, 'pagehide', event => {
     if (event.persisted) return
-    stop()
+    cancel(true)
     for (const id of sessions.keys()) void release(id, true)
   })
   return { busy, generate, verify, stop, close, release }

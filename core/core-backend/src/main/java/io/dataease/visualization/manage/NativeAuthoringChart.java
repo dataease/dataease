@@ -45,7 +45,7 @@ final class NativeAuthoringChart {
             case "table" -> "table-normal";
             case "detail" -> "table-info";
             case "pie" -> "donut".equals(mark) ? "pie-donut" : "pie";
-            case "indicator" -> c.type();
+            case "indicator", "funnel" -> c.type();
             default -> throw invalid();
         };
     }
@@ -72,6 +72,10 @@ final class NativeAuthoringChart {
         if (chart.limit() != null) {
             check("custom".equals(input.getResultMode()) && chart.limit().equals(input.getResultCount()));
             view.setResultCount(chart.limit());
+        } else if ("table-info".equals(type) && "all".equals(input.getResultMode())) {
+            // The server-owned native defaults for a detail table use
+            // server-side pagination. Keep the same totals as its preview.
+            view.setResultMode("all");
         }
         view.setTableId(input.getTableId());
         view.setXAxis(match(series ? dimensions.subList(0, 1) : dimensions, input.getXAxis()));
@@ -153,7 +157,8 @@ final class NativeAuthoringChart {
         var f = new FormatterCfgDTO().setType("auto").setUnitLanguage("ch").setUnit(1).setSuffix("")
                 .setDecimalCount(2).setThousandSeparator(true);
         if (unit == null || unit.isBlank()) return f;
-        boolean alreadyScaled = AuthoringDisplayUnit.alreadyIn(source.getName(), unit, metric.aggregation());
+        String annotated = AuthoringDisplayUnit.annotated(source.getName(), source.getDescription());
+        boolean alreadyScaled = AuthoringDisplayUnit.alreadyIn(annotated, unit, metric.aggregation());
         if ("%".equals(unit)) {
             var points = PercentScale.isPercentagePoints(source);
             if (points == null) points = metric.percentPoints();
@@ -161,7 +166,7 @@ final class NativeAuthoringChart {
             if (points == null) return f;
             return points ? f.setType("value").setSuffix("%") : f.setType("percent");
         }
-        var conversion = AuthoringDisplayUnit.conversion(source.getName(), unit, metric.aggregation());
+        var conversion = AuthoringDisplayUnit.conversion(annotated, unit, metric.aggregation());
         if (conversion.target() > 0) f.setUnitLanguage(conversion.language()).setExplicitUnitLanguage(true);
         else if (Set.of("count", "count_distinct").contains(metric.aggregation())) f.setDecimalCount(0);
         return f.setType("value").setUnit(conversion.divisor()).setSourceUnit(conversion.multiplier())
@@ -223,6 +228,11 @@ final class NativeAuthoringChart {
                     check(f.values().size() == 2);
                     items.add(rule(field, "ge", f.values().getFirst()));
                     items.add(rule(field, "le", f.values().getLast()));
+                }
+                case "latest" -> {
+                    var item = rule(field, "eq", f.values().getFirst());
+                    io.dataease.chart.manage.DailySnapshot.mark(item);
+                    items.add(item);
                 }
                 case "eq", "not_eq" -> {
                     var item = rule(field, f.operator(), f.values().getFirst());

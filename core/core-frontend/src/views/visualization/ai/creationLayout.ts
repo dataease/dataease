@@ -10,7 +10,8 @@ export function creationLayout(
   width: number,
   height: number,
   columns: number,
-  cell?: { width: number; height: number }
+  cell?: { width: number; height: number },
+  allowCompact = true
 ) {
   const grid = target === 'dashboard'
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return
@@ -80,6 +81,7 @@ export function creationLayout(
     tiles.push({
       key: chart.key,
       type: chart.type,
+      limit: chart.limit,
       tableColumns:
         chart.type === 'table' || chart.type === 'detail'
           ? (chart.dimensions?.length ?? 0) + (chart.metrics?.length ?? 0)
@@ -102,11 +104,28 @@ export function creationLayout(
     floating
   }
   if (!bands.rows.length) return
-  return grid
-    ? dashboardCreationLayout(
-        bands,
-        columns,
-        cell ?? { width: width / columns, height: height / (columns / 2) }
-      )
-    : screenCreationLayout(bands, Math.floor(width), Math.floor(height))
+  if (grid)
+    return dashboardCreationLayout(
+      bands,
+      columns,
+      cell ?? { width: width / columns, height: height / (columns / 2) }
+    )
+  const canTighten = allowCompact && !plan.fontSize
+  const regular = screenCreationLayout(bands, Math.floor(width), Math.floor(height), canTighten)
+  if (regular || !canTighten || !plan.queries.length) return regular
+  // A pair of date ranges can leave an entire third row for the buttons.
+  // Keep two native input widths per range and let the renderer use exactly
+  // the dimensions used for the final fit.
+  for (const queryInput of [164, 156]) {
+    const queryWidths = plan.queries.map(q =>
+      queryFieldWidth(q.title, q.control === 'date-range', queryInput)
+    )
+    const result = screenCreationLayout(
+      { ...bands, queryWidths },
+      Math.floor(width),
+      Math.floor(height),
+      canTighten
+    )
+    if (result) return result.map(p => (p.key === '__query_container' ? { ...p, queryInput } : p))
+  }
 }

@@ -47,6 +47,31 @@ final class NativeQueryReuse {
         return hints;
     }
 
+    // A named query can already exist but cover only part of the current page.
+    // Ask the model to reconcile it with the request, never widen it from geometry alone.
+    static List<Integer> retainedPartial(NativeItem query, List<?> rows, Collection<Component> charts) {
+        if (query == null || !"VQuery".equals(query.kind()) || query.values() == null || charts.size() < 2)
+            return List.of();
+        var incomplete = new ArrayList<Integer>();
+        for (var row : rows) {
+            if (!(row instanceof Map<?, ?> kept) || !(kept.get("index") instanceof Integer index)) continue;
+            String prefix = "/propValue/" + index + "/";
+            var original = query.values();
+            if (!(original.get(prefix + "dataset/id") instanceof String dataset)
+                    || !(original.get(prefix + "field/id") instanceof String field)
+                    || !(original.get(prefix + "checkedFieldsMap") instanceof Map<?, ?> targets)
+                    || targets.isEmpty() || targets.size() >= charts.size()
+                    || !targets.values().stream().allMatch(field::equals)) continue;
+            var current = new HashSet<String>();
+            for (var chart : charts) {
+                if (!dataset.equals(chart.datasetId())) return List.of();
+                current.add(chart.id());
+            }
+            if (current.containsAll(targets.keySet())) incomplete.add(index);
+        }
+        return List.copyOf(incomplete);
+    }
+
     // A target-only edit occasionally follows the native property directory. Translate
     // only exact, already projected paths. Other edits still go through the specialist contract.
     static void normalizeTargetMaps(JsonNode values, NativeItem query) {

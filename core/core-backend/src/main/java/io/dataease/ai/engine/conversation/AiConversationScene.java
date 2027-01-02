@@ -16,7 +16,19 @@ import io.dataease.api.ai.conversation.AiConversationDtos;
 public interface AiConversationScene {
     /** A recoverable structured-answer error. The message must contain only model-visible diagnostics. */
     final class InvalidAnswer extends RuntimeException {
-        public InvalidAnswer(String diagnostic) { super(diagnostic); }
+        /** Kept server-side. Never derive recovery options from model or diagnostic text. */
+        public enum Alternative { NONE, CALCULATED_FIELD, REMOVE_FIXED_SELECTOR }
+
+        private final Alternative alternative;
+
+        public InvalidAnswer(String diagnostic) { this(diagnostic, Alternative.NONE); }
+
+        public InvalidAnswer(String diagnostic, Alternative alternative) {
+            super(diagnostic);
+            this.alternative = alternative;
+        }
+
+        public Alternative alternative() { return alternative; }
     }
     record Resource(String id, String name) { }
     /** Trusted scene declaration after current business authorization and canonical metadata resolution. */

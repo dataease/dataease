@@ -4,8 +4,12 @@ import type {
   DesignReview,
   RenderMetric
 } from '@/api/visualization/authoringTypes'
+import { alternateComposition } from './compositionComparison'
 import { advance } from './authoringProgress'
 import type { NativeCanvasSnapshot } from './nativeCanvas'
+import { readingIssue, referenceRepairs } from './referenceReflow'
+import { spaceFeedback, pageCoverage } from './referenceSpaceReview'
+import { referenceColorCheck } from './referenceReview'
 import { designRegression } from './renderRepairs'
 import { askReviewer, prepareImage, type PageReview, type ReviewFrame } from './renderReviewRequest'
 import { designSpace, type DesignRejection, type DesignTrial } from './visualDesign'
@@ -23,6 +27,8 @@ const defects: RenderMetric[] = [
   'reportOverflow',
   'reportCollisions',
   'rankSkipped',
+  'rankUnscaled',
+  'missingCategories',
   'brokenLabels',
   'labelCollisions',
   'tickCollisions',
@@ -119,6 +125,7 @@ function signature(decision: DesignDecision, repairs: string[]) {
 }
 
 interface Winner {
+  distance?: ReturnType<typeof referenceColorCheck>
   frame: ReviewFrame
   reviewed: boolean
   refocused: boolean
@@ -143,12 +150,28 @@ async function evaluate<T extends NativeCanvasSnapshot>(
   const { current, progress } = task
   const after = await task.render(trial.draft, 'recheck')
   if (!current()) return { status: 'cancelled' }
-  const issue: DesignRejection | undefined = after
-    ? designRegression(task.base, task.boxes, trial.draft, after, trial.actions, task.grid)
+  let issue: DesignRejection | undefined = after
+    ? designRegression(task.base, task.boxes, trial.draft, after, trial.actions, task.grid) ??
+      task.comparePlacement?.(trial.draft, after, differences(task.boxes, after).length > 0)
     : { feedback: 'unmeasured' }
   const compared = after && !issue ? await compare(task, request, winner.frame, after) : undefined
   if (!current()) return { status: 'cancelled' }
-  if (after && compared && !compared.same && compared.verdict.choice === 'after') {
+  if (
+    compared &&
+    !compared.same &&
+    compared.verdict.choice === 'after' &&
+    winner.distance &&
+    winner.frame.original &&
+    !compared.gains.length
+  ) {
+    const prior = winner.distance(winner.frame.image)
+    const next = winner.distance(compared.candidate.image)
+    // A global recolour away from the source cannot win a cosmetic pass.
+    // Small changes and measured accessibility gains remain the model's call.
+    if (prior != null && next != null && next > prior + Math.max(5, prior * 0.25))
+      issue = { feedback: 'color' }
+  }
+  if (!issue && after && compared && !compared.same && compared.verdict.choice === 'after') {
     task.base = trial.draft
     task.boxes = after
     winner.frame = compared.candidate
@@ -196,11 +219,19 @@ async function evaluate<T extends NativeCanvasSnapshot>(
 
 // A scaled screenshot may hide a skipped tick or text colliding with
 // an inset. Recheck the winning native render before accepting approval.
-function remainingDefect(boxes: AuthoringRenderBox[]): DesignRejection | undefined {
-  const missing = boxes.filter(b => b.metrics.rankSkipped)
+function remainingDefect(
+  boxes: AuthoringRenderBox[],
+  checkReading: boolean
+): DesignRejection | undefined {
+  const missing = boxes.filter(
+    b => b.metrics.rankSkipped || b.metrics.rankUnscaled || b.metrics.missingCategories
+  )
   if (missing.length) return { feedback: 'labels', affected: missing.map(b => b.id) }
   const clipped = boxes.filter(
-    b => b.metrics.reportCollisions || (b.metrics.reportOverflow ?? 0) > 1
+    b =>
+      b.metrics.reportCollisions ||
+      (b.metrics.reportOverflow ?? 0) > 1 ||
+      (checkReading && readingIssue(b.metrics))
   )
   if (clipped.length) return { feedback: 'clipped', affected: clipped.map(b => b.id) }
 }
@@ -210,13 +241,19 @@ export async function designGeneratedPage<T extends NativeCanvasSnapshot>(
   initial: ReviewFrame
 ) {
   const { progress, current, grid } = task
-  const winner: Winner = { frame: initial, reviewed: false, refocused: false }
-  let feedback: DesignRejection | undefined
+  const winner: Winner = {
+    distance: referenceColorCheck(task.reference),
+    frame: initial,
+    reviewed: false,
+    refocused: false
+  }
+  const remainingSpace = () => spaceFeedback(pageCoverage(task.base, task.reference, grid))
+  let feedback: DesignRejection | undefined = remainingSpace()
   let setbacks = 0
   let invalidProposals = 0
   let tried = false
   const finishOrRecheck = () => {
-    feedback = remainingDefect(task.boxes)
+    feedback = remainingDefect(task.boxes, !!task.reference?.placed) ?? remainingSpace()
     if (!feedback) {
       progress.reviewStop = 'satisfied'
       return true
@@ -238,6 +275,22 @@ export async function designGeneratedPage<T extends NativeCanvasSnapshot>(
     progress.outcome = changed() ? 'improved' : 'discarded'
   }
 
+  const alternative = alternateComposition(task)
+  if (alternative) {
+    const { trial, targets, request } = alternative
+    advance(progress, 'tryComposition')
+    const result = await evaluate(task, request, trial, winner, targets)
+    if (!current() || result.status === 'cancelled') return
+    if (result.status === 'unavailable') return unavailable()
+    if (result.status === 'unmeasured') {
+      progress.reviewStop = 'unavailable'
+      progress.outcome = 'unmeasured'
+      return
+    }
+    // A choice between two arrangements does not approve the content.
+    // Still perform a full review on the winning render, including local defects.
+  }
+
   for (let round = 1; round <= maxRounds && current(); round++) {
     progress.reviewRound = round
     const space = designSpace(
@@ -248,10 +301,11 @@ export async function designGeneratedPage<T extends NativeCanvasSnapshot>(
       task.fixedFont,
       task.fixedLayoutIds,
       feedback,
-      task.anchors
+      task.anchors,
+      task.reference
     )
     progress.choices = space.options.length
-    const frame = round === 1 ? initial : await prepareImage(task, winner.frame)
+    const frame = round === 1 && !alternative ? initial : await prepareImage(task, winner.frame)
     if (!current()) return
     if (!frame) return unavailable()
     const plan = await askReviewer(task, space.options, {
@@ -260,7 +314,7 @@ export async function designGeneratedPage<T extends NativeCanvasSnapshot>(
       designer: space.request
     })
     if (!current()) return
-    const decision = plan?.visualDecision
+    let decision = plan?.visualDecision
     if (decision?.choice === 'revise' && decision.revision) {
       const { reason, componentId, control } = decision.revision
       feedback = {
@@ -282,12 +336,36 @@ export async function designGeneratedPage<T extends NativeCanvasSnapshot>(
       continue
     }
     invalidProposals = 0
+    let repairs = plan?.visualRepairs ?? []
+    let key = signature(decision, repairs)
+    if (task.reference?.placed && (decision.satisfied || seen.has(key))) {
+      const fixes = referenceRepairs(
+        task.reference,
+        task.boxes,
+        space.request,
+        space.options,
+        !!grid
+      )
+      for (const candidate of fixes) {
+        const next: DesignDecision = {
+          choice: 'current',
+          focus: 'readability',
+          satisfied: false,
+          canvas: {},
+          edits: candidate.edits
+        }
+        const alternate = signature(next, candidate.repairs)
+        if (seen.has(alternate)) continue
+        decision = next
+        repairs = candidate.repairs
+        key = alternate
+        break
+      }
+    }
     if (decision.satisfied) {
       if (finishOrRecheck()) break
       continue
     }
-    const repairs = plan?.visualRepairs ?? []
-    const key = signature(decision, repairs)
     const trial = seen.has(key)
       ? ({ feedback: 'repeat' } as const)
       : propose(space, decision, repairs)

@@ -17,6 +17,7 @@ interface PageHeader {
     titleSize?: number
     block?: string
     shared?: boolean
+    blendGround?: boolean
     icon?: string
     motion?: string
     motionPaused?: boolean
@@ -46,6 +47,12 @@ const style = computed(() => {
   const night = header.value.night
   return {
     '--accent': color(props.element.style?.color0, night ? '#65f5e1' : '#047869'),
+    ...(header.value.blendGround && {
+      '--ground': color(
+        props.element.commonBackground?.backgroundColor,
+        night ? '#071931' : '#edf6ff'
+      )
+    }),
     '--heading': color(props.element.style?.color1, headerInk(night)),
     '--power': percent(header.value.intensity, 0, 100, 82),
     '--size': percent(header.value.titleSize, 40, 180, 100)
@@ -63,6 +70,7 @@ const style = computed(() => {
       ribbon: header.block === 'ribbon',
       centered: header.block === 'centered',
       panorama: header.block === 'panorama',
+      blended: header.blendGround && image,
       shared: header.shared === true,
       banner: illustrationTreatment(element.commonBackground) === 'banner'
     }"
@@ -311,6 +319,20 @@ const style = computed(() => {
   --ground: #edf6ff;
   &.night {
     --ground: #071931;
+  }
+  // On the size container itself cqh refers to an outer container.
+  // Resolve against this header so the fade always covers the start
+  // of its right-aligned, proportional 4:1 illustration.
+  &.blended::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(
+      90deg,
+      var(--ground) 0 max(34%, calc(100% - 388cqh)),
+      transparent max(62%, calc(100% - 230cqh))
+    );
   }
   .heading {
     background: linear-gradient(90deg, var(--ground) 22%, transparent 64%);

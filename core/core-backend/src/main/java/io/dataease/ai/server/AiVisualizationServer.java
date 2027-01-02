@@ -5,6 +5,7 @@ import io.dataease.ai.scene.visualization.VisualizationCatalog;
 import io.dataease.ai.scene.visualization.VisualizationLinkageEdits;
 import io.dataease.ai.scene.visualization.VisualizationOuterParamEdits;
 import io.dataease.api.ai.conversation.AiVisualizationApi;
+import io.dataease.api.ai.conversation.AiVisualizationTemplate;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.*;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -29,6 +30,18 @@ public class AiVisualizationServer implements AiVisualizationApi {
 
     @Override public DatasetPage directory(String action, String canvasType, String resourceId, String afterId) {
         return catalog.directory(action, canvasType, resourceId, afterId);
+    }
+
+    @Override public TemplateScene reference(TemplateRequest request) {
+        return catalog.reference(request);
+    }
+
+    @Override public AiVisualizationTemplate template(TemplateRequest request) {
+        return catalog.template(request);
+    }
+
+    @Override public List<String> ornaments(OrnamentRequest request) {
+        return catalog.ornaments(request);
     }
 
     @Override public List<Dataset> datasetFields(DatasetFieldsRequest request) {

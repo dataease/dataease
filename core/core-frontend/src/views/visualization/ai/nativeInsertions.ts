@@ -1,4 +1,5 @@
 import { isCanvasArtwork } from './artworkReference'
+import { sanitizeRichTextHtml } from '@/custom-component/rich-text/richTextHtml'
 import { cloneDeep, escape, isEqual } from 'lodash-es'
 import { useI18n } from '@/hooks/web/useI18n'
 import {
@@ -453,7 +454,7 @@ export function configureChartBinding(
   }
   const dimensions = binding.dimensions || []
   const ordered = [...dimensions, ...metrics].some(option => option.sort != null)
-  applyAuthoringLimit(view, binding.limit, view.title || view.type)
+  applyAuthoringLimit(view, binding.limit, view.title || view.type, !existingChart)
   const used = new Set<(typeof dimensions)[number] | (typeof metrics)[number]>()
   for (const axis of editableAuthoringAxes(view)) {
     for (const field of view[axis] || []) {
@@ -524,8 +525,24 @@ export function createNativeInsertion(
   if (values['/name']) component.name = component.label = values['/name']
   if (values['/text'] !== undefined) {
     const html = escape(values['/text']).replace(/\r\n|\r|\n/g, '<br>')
-    if (innerType === 'rich-text') component.propValue.textValue = html
-    else if (kind === 'ScrollText') component.propValue = html
+    if (innerType === 'rich-text') {
+      const size = values['/fontSize']
+      const color = values['/fontColor']
+      const weight = values['/fontWeight']
+      if (size !== undefined && (!Number.isInteger(size) || size < 8 || size > 144))
+        return invalid()
+      if (color !== undefined && (typeof color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(color)))
+        return invalid()
+      if (weight !== undefined && weight !== 'normal' && weight !== 'bold') return invalid()
+      const styles = [
+        size && 'font-size: ' + size + 'px',
+        color && 'color: ' + color,
+        weight && 'font-weight: ' + weight
+      ].filter(Boolean)
+      component.propValue.textValue = styles.length
+        ? sanitizeRichTextHtml('<span style="' + styles.join('; ') + '">' + html + '</span>')
+        : html
+    } else if (kind === 'ScrollText') component.propValue = html
     else return invalid()
   }
   const header = kind === 'DeDecoration' && innerType === 'DePageHeader'
@@ -561,7 +578,26 @@ export function createNativeInsertion(
     }
     canvas.canvasViewInfo[component.id] = view
   }
-  if (kind === 'DeTabs') component.editableTabsValue = component.propValue[0].name
+  if (kind === 'DeTabs') {
+    const titles = values['/tabs']
+    if (titles !== undefined) {
+      if (
+        !Array.isArray(titles) ||
+        !titles.length ||
+        titles.length > 128 ||
+        titles.some(t => typeof t !== 'string' || !t.trim() || t.length > 128)
+      )
+        return invalid()
+      component.propValue = titles.map(title => ({
+        name: guid(),
+        title,
+        hidden: false,
+        componentData: [],
+        closable: true
+      }))
+    }
+    component.editableTabsValue = component.propValue[0].name
+  }
   if (kind === 'DeDecoration')
     Object.assign(component.style, {
       borderWidth: 0,

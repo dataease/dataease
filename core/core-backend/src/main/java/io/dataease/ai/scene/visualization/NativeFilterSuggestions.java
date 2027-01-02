@@ -19,9 +19,10 @@ final class NativeFilterSuggestions {
     private static final int DIRECTORY_LIMIT = 12;
     private static final int ALTERNATIVE_LIMIT = 5;
     private static final Set<Integer> CONTROL_CODES = Set.of(0, 1, 2, 5, 7, 8, 22);
-    private static final Set<String> STATIC = Set.of("rich-text", "picture-group", "VQuery");
-    private record QueryIntent(String mode, String scope, String datasetId, Set<String> charts, List<String> fieldNames) {
-        private static final QueryIntent DEFAULT = new QueryIntent("auto", "compatible", null, Set.of(), List.of());
+    private static final Set<String> MEDIA = Set.of("rich-text", "picture-group");
+    private record QueryIntent(String mode, String scope, String datasetId, Set<String> charts, List<String> fieldNames,
+                               Boolean multiple) {
+        private static final QueryIntent DEFAULT = new QueryIntent("auto", "compatible", null, Set.of(), List.of(), null);
 
         boolean allowsNew() {
             return "compatible".equals(scope) || "new".equals(scope);
@@ -49,16 +50,20 @@ final class NativeFilterSuggestions {
         this.datasets = datasets;
         this.denied = Set.copyOf(denied);
         this.nativeTargets = opening.nativeEdit() == null || opening.nativeEdit().items() == null ? null : opening.nativeEdit().items().stream()
-                .filter(item -> "UserView".equals(item.kind()) && !STATIC.contains(Objects.toString(item.chartType(), ""))
+                .filter(item -> "UserView".equals(item.kind()) && !"VQuery".equals(item.chartType())
                         && (item.values() == null || !Boolean.FALSE.equals(item.values().get("/isShow"))))
                 .map(NativeItem::id).collect(Collectors.toSet());
     }
 
     boolean eligible(Component c) {
-        return (nativeTargets == null || nativeTargets.contains(c.id())) && !denied.contains(c.id()) && !Boolean.FALSE.equals(c.filterTarget())
-                && c.datasetId() != null
-                && !c.datasetId().isBlank() && !STATIC.contains(Objects.toString(c.type(), ""))
-                && (Boolean.TRUE.equals(c.filterTarget()) || c.fieldIds() != null && !c.fieldIds().isEmpty());
+        if (nativeTargets != null && !nativeTargets.contains(c.id()) || denied.contains(c.id())
+                || Boolean.FALSE.equals(c.filterTarget()) || "VQuery".equals(c.type())
+                || c.datasetId() == null || c.datasetId().isBlank()) return false;
+        boolean bound = c.fieldIds() != null && !c.fieldIds().isEmpty();
+        // Native report cards are rich text backed by a live chart. Require
+        // both an actual field binding and the editor's visible-target flag.
+        if (MEDIA.contains(Objects.toString(c.type(), ""))) return bound && Boolean.TRUE.equals(c.filterTarget());
+        return bound || Boolean.TRUE.equals(c.filterTarget());
     }
 
     // Check new bindings after native expansion. Retained controls, confirmed
@@ -74,7 +79,7 @@ final class NativeFilterSuggestions {
                 var preserved = CreationYear.preservedSeries(query, plan, findings);
                 if (query.targets() != null && plan.charts().stream().anyMatch(chart ->
                         Objects.equals(chart.datasetId(), query.datasetId()) && !query.targets().contains(chart.key())
-                                && !preserved.contains(chart.key()) && !CreationContentReview.fixedValue(chart, query.fieldId())))
+                                && !preserved.contains(chart.key()) && !CreationContentReview.fixedTarget(chart, query)))
                     return true;
             }
         }
@@ -263,7 +268,7 @@ final class NativeFilterSuggestions {
                 .filter(c -> c.choice().targetIds().size() == total && !bound.contains(key(c.choice())))
                 .limit(4).map(c -> Map.<String, Object>of("datasetId", dataset.apply(c.choice().datasetId()),
                         "fieldId", field.apply(c.field().id()), "name", c.field().name(),
-                        "displayType", condition(c, null).get("displayType"), "targets", "all")).toList();
+                        "displayType", condition(c, null, null).get("displayType"), "targets", "all")).toList();
     }
 
     List<Map<String, Object>> modelDirectory(java.util.function.Function<String, String> dataset,
@@ -287,9 +292,12 @@ final class NativeFilterSuggestions {
             if (!ADD_QUERY.equals(change.path("op").asText())) continue;
             if (values.has(NativeChartBindings.INCLUDE_NEW))
                 throw new InvalidAnswer("Use /targetScope to select filter targets. /includeNewCharts is assigned by the editor.");
+            boolean automatic = "auto".equals(values.path("/bindingMode").textValue());
             String mode = option(values.remove("/bindingMode"), Set.of("auto", "blank", "choose"), "auto");
             var targets = values.remove("/targetCharts");
-            String scope = option(values.remove("/targetScope"), Set.of("compatible", "existing", "new", "listed"),
+            var requestedScope = values.remove("/targetScope");
+            String scope = targets == null && requestedScope != null && "all".equals(requestedScope.textValue())
+                    ? "compatible" : option(requestedScope, Set.of("compatible", "existing", "new", "listed"),
                     targets == null ? "compatible" : "listed");
             var source = values.remove("/sourceDataset");
             String dataset = source == null ? null : reference(source, datasetId);
@@ -322,19 +330,62 @@ final class NativeFilterSuggestions {
             var rows = values.path(CONDITIONS);
             if ("blank".equals(mode) && (!rows.isArray() || !rows.isEmpty() || !names.isEmpty() || source != null || !"compatible".equals(scope)))
                 throw new InvalidAnswer("A blank filter has no conditions, field or target selection.");
-            var intent = new QueryIntent(mode, scope, dataset, Set.copyOf(charts), List.copyOf(names));
+            var multi = values.remove("/multiple");
+            if (multi != null && (!multi.isBoolean() || "blank".equals(mode)))
+                throw new InvalidAnswer("查询条件的 /multiple 只能用布尔值。空白查询栏请省略。");
+            var intent = new QueryIntent(mode, scope, dataset, Set.copyOf(charts), List.copyOf(names),
+                    multi == null ? null : multi.booleanValue());
             for (var row : rows) {
                 if (intent.allowsNew() && row.path("targets").isObject() && row.path("targets").isEmpty()) {
                     // Provisional only. NativeChartBindings must find an authorized same-batch data chart for this row.
                     values.put(NativeChartBindings.INCLUDE_NEW, true);
                 }
+                if (automatic && opening.nativeEdit() == null && intent.charts().isEmpty()
+                        && !"new".equals(scope)) alignAutomaticTargets(row, datasetId);
                 var code = row.path("displayType");
                 if (row instanceof ObjectNode condition && code.isIntegralNumber() && code.canConvertToInt()
                         && CONTROL_CODES.contains(code.intValue())) condition.put("displayType", code.asText());
+                // This default is applied only to newly proposed dropdowns.
+                // Receipts, saved conditions and explicit single choices retain their exact semantics.
+                if (row instanceof ObjectNode condition && !condition.has("multiple")
+                        && Set.of("0", "2").contains(code.asText())
+                        && (multi != null || opening.plan() == null && !condition.has("defaults")))
+                    condition.put("multiple", multi == null || multi.booleanValue());
             }
             queries.add(intent);
         }
         return new Intent(List.copyOf(queries));
+    }
+
+    // In an automatic, single-source query a model sometimes points each
+    // condition at the chart's displayed measure. Repair only an incompatible
+    // binding, and only if every visible target and every field already resolves.
+    // Never infer chart IDs, widen a subset, or change an explicit field mapping.
+    private void alignAutomaticTargets(JsonNode row, Function<String, String> resolve) {
+        if (!(row.path("targets") instanceof ObjectNode targets) || targets.isEmpty()
+                || !row.path("fieldId").isTextual() || !row.path("datasetId").isTextual()) return;
+        String source = resolve.apply(row.get("datasetId").textValue());
+        if (source == null) return;
+        var fieldId = resolve.apply(row.get("fieldId").textValue());
+        var fields = new HashMap<String, Field>();
+        for (var ds : datasets) if (source.equals(ds.id()))
+            for (var field : ds.fields()) if (NativeChartBindings.queryField(field)) fields.put(field.id(), field);
+        var field = fields.get(fieldId);
+        if (field == null || !Objects.equals(field.name(), row.path("name").textValue())) return;
+        var charts = currentCharts(List.of());
+        if (charts.size() != targets.size()) return;
+        var fixes = new ArrayList<String>();
+        for (var chart : charts) {
+            var alias = targets.path(chart.id());
+            if (!source.equals(chart.datasetId()) || !alias.isTextual()) return;
+            var target = fields.get(resolve.apply(alias.textValue()));
+            if (target == null) return;
+            if (target.id().equals(fieldId)) continue;
+            if (NativeChartBindings.compatible(field.deType(), target.deType()) || chart.fieldIds() == null
+                    || !chart.fieldIds().contains(target.id())) return;
+            fixes.add(chart.id());
+        }
+        for (String id : fixes) targets.put(id, row.get("fieldId").textValue());
     }
 
     private static String option(JsonNode node, Set<String> allowed, String fallback) {
@@ -378,6 +429,10 @@ final class NativeFilterSuggestions {
             if (!ADD_QUERY.equals(change.op())) continue;
             var rows = (List<?>)change.values().get(CONDITIONS);
             var selection = intent.query(queryIndex++);
+            if ("new".equals(selection.scope()) && newSources(changes).isEmpty())
+                throw new InvalidAnswer("本批没有新增数据图，/targetScope=new 没有可绑定的图。"
+                        + "新增查询栏不等于新增图表。全页联动请用 compatible，指定已有图表用 listed 和 /targetCharts。"
+                        + "若确实只筛选尚不存在的图，请询问作者，不扩大范围。");
             var names = selection.fieldNames();
             var available = candidates(changes, true, selection);
             var scoped = available.stream()
@@ -406,7 +461,7 @@ final class NativeFilterSuggestions {
                 if (rows.isEmpty()) {
                     if (scoped.isEmpty()) return new Plan(plan.name(), "keep", "keep", List.of(), List.of(),
                             List.of(Translator.get("i18n_ai_filter_no_match")), List.of(), null);
-                    rows = List.of(condition(scoped.getFirst(), null));
+                    rows = List.of(condition(scoped.getFirst(), null, selection.multiple()));
                     changes.set(i, withRows(change, rows));
                 }
                 // Re-selecting same-dataset candidates would discard explicit cross-dataset targets and defaults.
@@ -434,7 +489,7 @@ final class NativeFilterSuggestions {
                     if (queryCount != 1) return clarify(plan, name);
                     ambiguous.addAll(matching);
                 }
-                if (supplied.isEmpty()) bound.add(condition(matching.getFirst(), null));
+                if (supplied.isEmpty()) bound.add(condition(matching.getFirst(), null, selection.multiple()));
                 else bound.addAll(supplied);
             }
             if (bound.size() > 64) throw new InvalidAnswer("Return at most 64 filter conditions.");
@@ -579,7 +634,7 @@ final class NativeFilterSuggestions {
                     // Legacy single-field substitutions can inherit a compatible custom control and label.
                     var template = fields.size() == 1 && old.size() == 1 && offers.values().stream().anyMatch(c -> matches(old.getFirst(), c))
                             ? old.getFirst() : null;
-                    rows.add(condition(candidate, template));
+                    rows.add(condition(candidate, template instanceof Map<?, ?> prior ? prior : null, null));
                 }
             }
             for (var row : old) {
@@ -591,19 +646,28 @@ final class NativeFilterSuggestions {
         return withChanges(previous, changes, previous.filterChoices(), List.of());
     }
 
-    private Map<String, Object> condition(Candidate candidate, Object template) {
+    private Map<String, Object> condition(Candidate candidate, Map<?, ?> old, Boolean multiple) {
         var f = candidate.field();
         var targets = new LinkedHashMap<String, String>();
         candidate.choice().targetIds().forEach(id -> targets.put(id, f.id()));
         String display = f.deType() == 1 ? "7" : Set.of(2, 3, 4).contains(f.deType()) ? "2" : "0";
         String name = f.name();
-        if (template instanceof Map<?, ?> old) {
+        if (old != null) {
             if (old.get("name") instanceof String oldName && !namesField(old, oldName)) name = oldName;
             var compatible = f.deType() == 1 ? Set.of("1", "7") : Set.of(2, 3, 4).contains(f.deType()) ? Set.of("2", "5", "22") : Set.of("0", "8");
             if (old.get("displayType") instanceof String previous && compatible.contains(previous)) display = previous;
         }
-        return Map.of("name", name, "datasetId", candidate.choice().datasetId(), "fieldId", f.id(),
-                "displayType", display, "targets", targets);
+        var condition = new LinkedHashMap<String, Object>();
+        condition.put("name", name);
+        condition.put("datasetId", candidate.choice().datasetId());
+        condition.put("fieldId", f.id());
+        condition.put("displayType", display);
+        condition.put("targets", targets);
+        if (Set.of("0", "2").contains(display)) {
+            if (old == null) condition.put("multiple", !Boolean.FALSE.equals(multiple));
+            else if (old.get("multiple") instanceof Boolean value) condition.put("multiple", value);
+        }
+        return condition;
     }
 
     private static NativeChange withRows(NativeChange change, List<?> rows) {

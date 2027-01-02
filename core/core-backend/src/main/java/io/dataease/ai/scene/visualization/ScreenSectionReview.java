@@ -1,6 +1,7 @@
 package io.dataease.ai.scene.visualization;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.ai.support.AiErrors;
@@ -209,6 +210,42 @@ public final class ScreenSectionReview {
         return new AiVisualizationScene.Exploration(CreationBrief.section("分区归属"), json(input), 4);
     }
 
+    // A reviewed assignment can still leave a section one cell over capacity.
+    // Use a free slot in an equivalent headline row, only for an existing
+    // labelled value and change. Do not invent a metric, truncate the tail,
+    // split a pair or promote anything across a filter/aggregation boundary.
+    private boolean fitOverflow(List<Update> updates, JsonNode changes) {
+        var screen = page.path("screen");
+        ArrayNode cards = null;
+        for (var update : updates) {
+            var panel = update.replacement;
+            var values = (ArrayNode) panel.path("items");
+            int capacity = ScreenReportCompiler.capacity(panel.path("kind").asText());
+            if (values.size() <= capacity) continue;
+            if (values.size() != capacity + 1 || update.target.path("items").size() <= capacity
+                    || !(screen.path("rows").path(0) instanceof ArrayNode first)
+                    || !Set.of("ledger", "matrix").contains(panel.path("kind").asText())) return false;
+            String source = panel.path("datasetId").asText(screen.path("datasetId").asText());
+            String aggregation = panel.path("aggregation").asText(screen.path("aggregation").asText());
+            if (source.isBlank() || !"max".equals(aggregation)) return false;
+            if (cards == null) cards = first.deepCopy();
+            if (!ScreenReportCompiler.canExtendHeadline(screen, cards, source, 1)) return false;
+            for (int i = values.size() - 1; i >= 0; i--) {
+                var cell = ScreenReportCompiler.expandValue(values.get(i), panel);
+                if (!cell.hasNonNull("delta") || cell.hasNonNull("detail") || cell.hasNonNull("aggregation")) continue;
+                String title = ScreenReportCompiler.text(cell, "label", 64);
+                if (title == null || title.isBlank()) continue;
+                cards.addObject().put("kind", "card").put("datasetId", source).put("aggregation", aggregation)
+                        .put("title", title).putArray("items").add(values.remove(i));
+                break;
+            }
+            if (values.size() > capacity) return false;
+        }
+        if (!assignChanges(changes)) return false;
+        if (cards != null) ((ArrayNode) screen.path("rows")).set(0, cards);
+        return true;
+    }
+
     public String revise(String proposal) {
         if (proposal == null || proposal.isBlank()) return original;
         try {
@@ -226,7 +263,7 @@ public final class ScreenSectionReview {
                 var target = pair.getValue();
                 var change = replacement.path(pair.getKey());
                 var ids = change.path("items");
-                if (!ids.isArray() || ids.isEmpty() || ids.size() > ScreenReportCompiler.capacity(target.kind)
+                if (!ids.isArray() || ids.isEmpty() || ids.size() > ScreenReportCompiler.capacity(target.kind) + 1
                         || change.properties().stream().anyMatch(entry -> !PROPERTIES.contains(entry.getKey()))) return original;
                 var section = target.original.deepCopy();
                 var members = section.putArray("items");
@@ -250,7 +287,8 @@ public final class ScreenSectionReview {
                 }
                 revised.add(new Update(target.original, section));
             }
-            if (used.size() != items.size() || !assignChanges(response.path("changes"))) return original;
+            if (used.size() != items.size() || !fitOverflow(revised, response.path("changes")))
+                return original;
             revised.forEach(Update::apply);
             return json(page);
         } catch (InvalidAnswer invalid) {

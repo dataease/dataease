@@ -21,23 +21,24 @@ final class SkylineIllustration {
     private final IllustrationSpec art;
     private final StringBuilder svg = new StringBuilder(90000);
     private final int width, start;
-    private final boolean dark, panel;
+    private final boolean dark, panel, fitted;
     private final long seed;
     private final String base, rim, warm;
     private final List<Tower> towers;
     private record Tower(int x, int w, int h, String profile, String color) { }
 
-    private SkylineIllustration(IllustrationSpec art, Format format, boolean dark, long seed) {
+    private SkylineIllustration(IllustrationSpec art, Format format, boolean dark, long seed, Double aspect) {
         this.art = art;
         this.dark = dark;
         panel = format == Format.PANEL;
+        fitted = format == Format.PICTURE && aspect != null;
         this.seed = seed;
         width = switch (format) {
             case PANORAMA -> 1968;
             case BANNER -> 5904;
             case BACKGROUND -> 1420;
             case SCENE -> 875;
-            case PICTURE -> 1080;
+            case PICTURE -> fitted ? Math.clamp(Math.round(HEIGHT * aspect), 370, 1968) : 1080;
             case PANEL -> 1180;
         };
         start = switch (format) {
@@ -46,14 +47,15 @@ final class SkylineIllustration {
             case BACKGROUND -> 684;
             default -> 0;
         };
-        base = dark ? "#071931" : "#edf6ff";
+        base = fitted && art.paper() != null && art.paper().matches("#[0-9a-fA-F]{6}")
+                ? art.paper() : dark ? "#071931" : "#edf6ff";
         rim = dark ? "#c8faff" : "#ffffff";
-        warm = panel ? art.light() : dark ? "#ffbe82" : "#ffc279";
+        warm = panel || fitted ? art.light() : dark ? "#ffbe82" : "#ffc279";
         towers = arrange();
     }
 
-    static byte[] render(IllustrationSpec art, Format format, boolean dark, long seed) {
-        var scene = new SkylineIllustration(art, format, dark, seed);
+    static byte[] render(IllustrationSpec art, Format format, boolean dark, long seed, Double aspect) {
+        var scene = new SkylineIllustration(art, format, dark, seed, aspect);
         scene.sky();
         scene.district(0);
         scene.silhouettes("ground");
@@ -66,6 +68,10 @@ final class SkylineIllustration {
         scene.silhouettes("foreground");
         scene.details();
         if (format == Format.SCENE) scene.rect(0, 0, scene.width, HEIGHT, scene.base, dark ? .65 : .72);
+        if (scene.fitted) {
+            scene.rect(0, 0, scene.width, HEIGHT, "url(#sides)", 1);
+            scene.rect(0, 0, scene.width, HEIGHT, "url(#ends)", 1);
+        }
         return scene.svg.append("</svg>").toString().getBytes(StandardCharsets.UTF_8);
     }
 
@@ -104,15 +110,33 @@ final class SkylineIllustration {
         return group;
     }
 
+    // Only ordinary paint gradients are supported in saved canvas artwork.
+    private void vignette(String name, boolean vertical, String start, String end) {
+        svg.append("<linearGradient id='").append(name).append(vertical ? "' x2='0' y2='1'>" : "'>")
+                .append("<stop stop-color='").append(base).append("'/>")
+                .append("<stop offset='").append(start).append("' stop-color='").append(base).append("' stop-opacity='0'/>")
+                .append("<stop offset='").append(end).append("' stop-color='").append(base).append("' stop-opacity='0'/>")
+                .append("<stop offset='1' stop-color='").append(base).append("'/></linearGradient>");
+    }
+
     private void sky() {
         int height = panel ? WATER + 20 : HEIGHT;
         svg.append("<svg xmlns='http://www.w3.org/2000/svg' width='").append(width)
                 .append("' height='").append(height).append("' viewBox='0 0 ").append(width).append(' ').append(height)
-                .append(panel ? "' preserveAspectRatio='none'><defs>" : "'><defs>");
-        gradient("sky", true, dark ? "#041331" : "#acdafa", dark ? "#0c2c72" : "#c5ebff",
-                dark ? "#304d8b" : "#e5f7ff", dark ? "#ff906d" : "#fff1cc");
+                .append(panel ? "' preserveAspectRatio='none'><defs>"
+                        : fitted ? "' preserveAspectRatio='xMidYMid slice'><defs>" : "'><defs>");
+        if (fitted) {
+            // A focal illustration sits between native data columns. Blend its
+            // four edges into the actual canvas, without painting a second page.
+            vignette("sides", false, ".14", ".86");
+            vignette("ends", true, ".28", ".91");
+            gradient("sky", true, base, dark ? "#0c2242" : "#e1efff", art.ink(), art.light());
+        } else {
+            gradient("sky", true, dark ? "#041331" : "#acdafa", dark ? "#0c2c72" : "#c5ebff",
+                    dark ? "#304d8b" : "#e5f7ff", dark ? "#ff906d" : "#fff1cc");
+        }
         gradient("river", true, dark ? "#203960" : "#8bc4e7", dark ? "#0f2747" : "#c1e4f4", base);
-        if (panel) gradient("pearl", false, art.ink(), art.light(), rim, art.light(), art.ink());
+        if (panel || fitted) gradient("pearl", false, art.ink(), art.light(), rim, art.light(), art.ink());
         else gradient("pearl", false, dark ? "#3d1a50" : "#c95783", dark ? "#d74775" : "#ec6c82",
                 dark ? "#ffba95" : "#fff0c0", dark ? "#b43763" : "#cd456e", dark ? "#3d204c" : "#a63168");
         gradient("facade", false, dark ? "#071c3c" : "#4e7fa1", art.ink(), dark ? "#11234a" : "#6893bd");
@@ -316,8 +340,10 @@ final class SkylineIllustration {
     // opaque stickers covering the requested buildings and their reflections.
     private void silhouettes(String region) {
         if (art.shapes().stream().anyMatch(s -> region.equals(s.layer()))) {
-            int middle = Math.clamp(x(art.focus()), start + 340, width - 340);
-            svg.append("<g transform='translate(").append(middle - 340).append(" 66) scale(3.4)'>");
+            int half = Math.min(340, (width - start) / 2);
+            int middle = Math.clamp(x(art.focus()), start + half, width - half);
+            svg.append("<g transform='translate(").append(middle - half).append(" 66) scale(")
+                    .append(half / 100.0).append(")'>");
             for (var s : art.shapes()) {
                 if (!region.equals(s.layer())) continue;
                 if (s.stroke() > 0) stroke(s.path(), s.color(), s.stroke(), s.opacity() / 100d);

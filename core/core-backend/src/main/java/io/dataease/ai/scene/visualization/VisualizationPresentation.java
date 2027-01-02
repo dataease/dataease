@@ -26,12 +26,27 @@ final class VisualizationPresentation {
         // Header copy and artwork are presentation fields on this subtype only.
         if ("decoration".equals(field.group()) && field.chartTypes() != null
                 && field.chartTypes().contains("DePageHeader")) return true;
+        // A visible label/legend toggle is a chart appearance property. Expose
+        // only the existing typed switches, never arbitrary component visibility.
+        if (Set.of("labels", "legend", "tooltip", "axes", "title").contains(field.group())
+                && "boolean".equals(field.kind()) && path.endsWith("/show") && !path.contains("*")) return true;
         return STYLE_GROUPS.contains(field.group()) && !path.contains("*") &&
                 (STYLE_KINDS.contains(field.kind()) || STYLE_PROPS.contains(path.substring(path.lastIndexOf('/') + 1)));
     }
 
     // Only expanded, permitted style sets reach this step. Leave unknown, ambiguous or
     // conflicting values in place so the normal catalog check asks for a targeted repair.
+    // childrenShow is only a sub-label option on grouped bars and gauges.
+    // Other charts carry it in their defaults but never read it when rendering.
+    static void normalizeLabels(ObjectNode values, String type, Set<String> available) {
+        String parent = "/customAttr/label/show";
+        String children = "/customAttr/label/childrenShow";
+        if (!values.path(children).isBoolean() || type == null || Set.of("bar-group", "gauge").contains(type)
+                || !available.contains(parent)) return;
+        var requested = values.remove(children);
+        if (!values.has(parent)) values.set(parent, requested);
+    }
+
     static void correctStyleOptions(ObjectNode values, List<NativeVisualEdit.FieldDef> allowed) {
         var options = allowed.stream().filter(field -> "enum".equals(field.kind()) && style(field)
                 && !field.path().contains("*")).toList();
@@ -185,18 +200,21 @@ final class VisualizationPresentation {
 
     static List<NativeChange> mobile(JsonNode plan, Map<String, NativeItem> items, Function<String,String> resolve,
                                      Predicate<String> writable, boolean root) {
-        var rows = plan.path("rows");
+        boolean append = plan.has("appendRows");
+        var rows = plan.path(append ? "appendRows" : "rows");
         var hidden = plan.path("hidden");
-        require(plan.size() == 5 && rows.isArray() && !rows.isEmpty() && rows.size() <= items.size()
-                && hidden.isArray() && hidden.size() <= items.size() && (root || hidden.isEmpty()),
+        require(rows.isArray() && !rows.isEmpty() && rows.size() <= items.size(), "手机布局需要有效的行。");
+        if (append) require(root && plan.size() == 4, "追加行仅返回 appendRows 和版本、状态。");
+        else require(plan.size() == 5 && hidden.isArray() && hidden.size() <= items.size() && (root || hidden.isEmpty()),
                 "返回 rows 和 hidden。子容器不支持单独隐藏。");
         var remaining = new LinkedHashSet<String>();
         var occupied = new ArrayList<int[]>();
         for (var item : items.values()) {
             var values = item.values();
             if (values == null || !values.containsKey("/mx")) continue;
-            if (writable.test(item.id())) remaining.add(item.id());
-            else if (!Boolean.FALSE.equals(values.get("/inMobile"))) {
+            boolean excluded = Boolean.FALSE.equals(values.get("/inMobile"));
+            if (writable.test(item.id()) && (!append || excluded)) remaining.add(item.id());
+            else if (!excluded) {
                 int y = ((Number) values.get("/my")).intValue();
                 occupied.add(new int[]{y, y + ((Number) values.get("/mSizeY")).intValue()});
             }
@@ -204,7 +222,9 @@ final class VisualizationPresentation {
         occupied.sort(Comparator.comparingInt(b -> b[0]));
         var changes = new ArrayList<NativeChange>();
         changes.add(new NativeChange("set", "dvInfo", null, Map.of("/mobileLayout", true), null, null));
-        int y = 1;
+        // An existing mobile dashboard can have unequal columns and arbitrary spacing.
+        // Retain it verbatim, including locked items, instead of reflowing untouched rows.
+        int y = append ? occupied.stream().mapToInt(box -> box[1]).max().orElse(1) : 1;
         for (var row : rows) {
             var ids = row.path("ids");
             var height = row.path("height");
@@ -234,7 +254,7 @@ final class VisualizationPresentation {
             require(remaining.remove(id), "仅可隐藏尚未编排的可编辑组件。");
             changes.add(new NativeChange("set", "componentData", id, Map.of("/inMobile", false), null, null));
         }
-        require(remaining.isEmpty(), "每个可编辑组件均需编排或明确隐藏。");
+        require(append || remaining.isEmpty(), "每个可编辑组件均需编排或明确隐藏。");
         NativeMobileLayout.validate(items.values(), changes);
         return changes;
     }

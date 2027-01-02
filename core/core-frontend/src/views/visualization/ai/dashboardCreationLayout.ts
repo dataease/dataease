@@ -19,12 +19,27 @@ const trend = (tile: Tile) => tile.type === 'line' || tile.type === 'dual'
 // charts, while a narrow one can scroll rather than sacrificing readable plots.
 function analysisRows(group: Tile[][], width: number, composition?: CreationBands['composition']) {
   const items = group.flat()
-  const capacity = Math.max(1, Math.min(4, Math.floor(width / 320)))
+  // Dual axes need room for units on both sides. Keep paired comparisons
+  // together and use a separate row for the overall trend.
+  const dual = items.filter(tile => tile.type === 'dual')
+  // Monthly ticks and outside percentages are measured again after opening
+  // the dashboard. Don't compress four such charts into 1/4-width lanes.
+  const needsRoom = items.some(tile => trend(tile) || tile.type === 'pie')
+  const across = dual.length ? 2 : needsRoom ? 3 : 4
+  const capacity = Math.max(1, Math.min(across, Math.floor(width / (dual.length ? 475 : 320))))
+  if (dual.length === 2 && items.length === 3 && capacity === 2) {
+    const rest = items.filter(tile => tile.type !== 'dual')
+    return items[0] === rest[0] ? [rest, dual] : [dual, rest]
+  }
   // Keep two deliberate pairs together. Flattening them into one strip
   // can turn the ring and secondary charts into tall, narrow slivers.
   if (items.length === 4 && capacity >= 2) {
     if (group.length === 2 && group.every(row => row.length === 2)) return group
-    if (group.length === 1 && items.some(tile => tile.type === 'pie')) return balancedRows(items, 2)
+    if (group.length === 1 || dual.length) return balancedRows(items, 2)
+  }
+  if (items.length === 5 && capacity === 3 && needsRoom) {
+    if (group.length === 2 && group.every(row => row.length <= capacity)) return group
+    if (trend(items[0]) || items[0].focus) return [items.slice(0, 2), items.slice(2)]
   }
   if (composition === 'compare') return balancedRows(items, capacity)
   const primary = items.find(tile => tile.focus) ?? items.find(trend)
@@ -121,13 +136,18 @@ function prepareRows(
     return analysisRows(group, width, bands.composition)
   })
   const fit: Tile[][] = []
+  const cardsOnly = sections.every(row => metrics(row) || row[0]?.type === 'query')
   for (const row of sections) {
     if (row.some(tile => tile.fixedRow || tile.type === 'query')) {
       fit.push(row)
       continue
     }
     if (metrics(row)) {
-      fit.push(...balancedRows(row, Math.max(1, Math.floor(columns / min(row[0])))))
+      const capacity = Math.max(1, Math.floor(columns / min(row[0])))
+      // A single-record overview has no plots to take the rest of the
+      // viewport. Use comparable KPI bands without inventing a breakdown.
+      const count = cardsOnly && row.length > 3 ? Math.min(3, capacity) : capacity
+      fit.push(...balancedRows(row, count))
       continue
     }
     if (fitsTablePair(row, columns, columnWidth)) {
@@ -150,7 +170,25 @@ function prepareRows(
     }
     if (part.length) fit.push(part)
   }
-  return fit
+  // A model can place a small summary table between two plots. The
+  // wrapping pass above separates it first. Rejoin adjacent auto bands
+  // when the table and the plot both have enough space for their labels.
+  const compact: Tile[][] = []
+  for (const row of fit) {
+    const prior = compact.at(-1)
+    if (prior?.length === 1 && row.length === 1) {
+      const pair = [prior[0], row[0]]
+      if (
+        pair.every(tile => !tile.fixedRow && !tile.anchor) &&
+        fitsTablePair(pair, columns, columnWidth)
+      ) {
+        compact[compact.length - 1] = pair
+        continue
+      }
+    }
+    compact.push(row)
+  }
+  return compact
 }
 
 function gridColumns(row: Tile[]) {
@@ -188,6 +226,8 @@ export function dashboardCreationLayout(
   // A detail table still needs room for headers and rows. Count it when
   // capping a split banner, even though it cannot join a comparison band.
   const multipleBands = body.filter(row => !metrics(row) && row[0].type !== 'query').length > 1
+  const metricBands = body.filter(metrics).length
+  const overview = metricBands >= 2 && body.every(row => metrics(row) || row[0].type === 'query')
   const blocks = body.map(row => {
     const controls = row[0].type === 'query'
     const cards = metrics(row)
@@ -210,7 +250,7 @@ export function dashboardCreationLayout(
         ? Math.min(Math.ceil(columns * 0.44), columns - pairedSpan(pairedTable, cell.width))
         : 0
     const chartWeight = pairedRing ? 1.25 : summaryWidth ? 0.76 : depth
-    const weight = controls || cards ? 0 : focus ? 1.14 : chartWeight
+    const weight = controls ? 0 : cards ? (overview ? 1 : 0) : focus ? 1.14 : chartWeight
     const peers = cards || row.every(item => item.type === row[0].type && !item.focus)
     // Match CreationLayoutAgent. Automatic bands still wrap to keep 168 px per card.
     const cardMin = cards && row.length <= 4 && row.some(tile => tile.fixedRow) ? 112 : 168
@@ -220,11 +260,15 @@ export function dashboardCreationLayout(
     const threeAcross =
       stacks.length === 3 &&
       analysis(row) &&
-      (bands.panorama || (shareBand && row.some(tile => tile.type === 'pie')))
+      (bands.panorama || row.some(tile => tile.type === 'pie'))
+    const singleRing = threeAcross && row.filter(tile => tile.type === 'pie').length === 1
     const minWidths = stacks.map(([first]) =>
       Math.max(
         threeAcross ? Math.floor(columns * 0.3) : 0,
-        pairedRing && first.type === 'pie' ? Math.ceil(columns * 0.36) : 0,
+        (pairedRing || singleRing) && first.type === 'pie' ? Math.ceil(columns * 0.36) : 0,
+        // Weights from previously separate rows aren't comparable. Keep a
+        // recast trend wide enough for the date axis even beside a large pie.
+        pairedRing && trend(first) ? Math.ceil(columns * 0.55) : 0,
         first.type === 'pie' ? summaryWidth : 0,
         pairedTable ? pairedSpan(first, cell.width) : 0,
         Math.min(columns, Math.ceil((first.type === 'indicator' ? cardMin : 260) / cell.width))
@@ -237,7 +281,10 @@ export function dashboardCreationLayout(
     const widths = distribute(columns, minWidths, weights)
     // Keep enough of the grid for a full-width viewer, even when the editor
     // is very tall. Controls and KPI text zoom independently of the grid.
-    const rowsAt72 = controls ? 1 + 2 * query.lines : cards ? 4 : 0
+    // A single automatic KPI strip needs space for its caption and the
+    // unit line even when the created page opens on a shorter display.
+    const cardRows = metricBands === 1 && !row.some(tile => tile.fixedRow) ? 5 : 4
+    const rowsAt72 = controls ? 1 + 2 * query.lines : cards ? cardRows : 0
     const min = depth * Math.max(unit(minHeight), Math.ceil((columns * rowsAt72) / 72))
     return { stacks, min, weight, widths }
   })
@@ -252,7 +299,10 @@ export function dashboardCreationLayout(
     header = Math.max(slim, Math.min(Math.round(span), unit(alongside ? 288 : 168)))
   }
   const heights = distribute(
-    Math.max(minimum, Math.floor(columns / 2) - header),
+    Math.max(
+      minimum,
+      Math.min(Math.floor(columns / 2) - header, overview ? metricBands * unit(320) : Infinity)
+    ),
     blocks.map(block => block.min),
     blocks.map(block => block.weight)
   )

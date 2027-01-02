@@ -1,12 +1,13 @@
 import { paletteOf } from './artPreference'
+import { waitForRecovery } from '@/views/common/ai-visualization/visualizationRecovery'
 import { requestVisualizationReview } from '@/api/aiVisualization'
 import type { AuthoringProof } from '@/api/visualization/authoringTypes'
 
 // A chosen local raster, not a URL or a file uploaded to the material library.
-// The resized bitmap lives only until the capability check completes.
-export async function sampleReference(file: File, signal: AbortSignal) {
+// Retain only a bounded in-memory bitmap while the design is being used.
+export async function sampleReference(file: Blob, signal: AbortSignal) {
   if (
-    !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) ||
+    !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type) ||
     !file.size ||
     file.size > 8 * 1024 * 1024
   )
@@ -37,12 +38,28 @@ export async function sampleReference(file: File, signal: AbortSignal) {
   }
 }
 
+// The first request for a model revision tests vision once. Other sessions
+// request their own grant when the test finishes. A denial or an unconfirmed
+// result always terminates here without sending any pixels.
+export async function reviewAccess(proof: AuthoringProof, signal: AbortSignal) {
+  const deadline = Date.now() + (proof.reviewTimeoutMs ?? 0)
+  let delay = 350
+  for (;;) {
+    signal.throwIfAborted()
+    const reply = await requestVisualizationReview(proof, signal)
+    if (reply.status !== 'PROBING' || Date.now() + delay >= deadline) return reply
+    await waitForRecovery(delay, signal)
+    delay = Math.min(2500, delay * 2)
+  }
+}
+
 export async function stageReference(
   proof: AuthoringProof,
   picture: HTMLCanvasElement,
-  signal: AbortSignal
+  signal: AbortSignal,
+  comparison = false
 ) {
-  const access = await requestVisualizationReview(proof, signal)
+  const access = await reviewAccess(proof, signal)
   signal.throwIfAborted()
   if (access.status !== 'VERIFIED' || !access.original || !access.ticket) return
   const { encodeReviewPixels } = await import('./originalReviewPreview')
@@ -52,6 +69,7 @@ export async function stageReference(
   const receipt = await requestVisualizationReview(proof, signal, {
     ...pixels,
     ticket: access.ticket,
+    reference: comparison || undefined,
     original: true
   })
   return receipt.status === 'READY' ? receipt.previewId : undefined

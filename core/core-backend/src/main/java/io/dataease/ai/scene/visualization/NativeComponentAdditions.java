@@ -3,6 +3,7 @@ package io.dataease.ai.scene.visualization;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.TextNode;
 import io.dataease.ai.engine.conversation.AiConversationScene.InvalidAnswer;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.AddableComponent;
 import io.dataease.api.ai.conversation.AiVisualizationDtos.Chart;
@@ -52,6 +53,8 @@ final class NativeComponentAdditions {
     private final Set<String> pluginTypes = new HashSet<>();
     private final Map<String, Set<String>> fieldsByDataset = new HashMap<>();
     private final List<FilterSource> filterSources = new ArrayList<>();
+    private final Set<String> filteredOnly = new HashSet<>();
+    private final String request;
     private final Set<String> userUrls = new HashSet<>();
     private final Supplier<Set<String>> plugins;
     private final Function<String,String> material;
@@ -59,7 +62,8 @@ final class NativeComponentAdditions {
 
     NativeComponentAdditions(Open open, List<Dataset> datasets, Supplier<Set<String>> plugins,
                              Function<String,String> material, BiFunction<String,String,Map<String,Object>> reuse) {
-        var urls = USER_URL.matcher(Objects.toString(open.purpose(),""));
+        request = Objects.toString(open.purpose(), "");
+        var urls = USER_URL.matcher(request);
         while (urls.find()) {
             String token = urls.group();
             userUrls.add(token);
@@ -84,6 +88,15 @@ final class NativeComponentAdditions {
             ds.fields().forEach(field -> fields.add(field.id()));
             fieldsByDataset.put(ds.id(), fields);
         }
+        // A fully filtered layer must not silently widen to all rows when adding a chart.
+        // Queries and annotations are not data peers. Mixed layers can legitimately compare populations.
+        var unrestricted = new HashSet<String>();
+        for (var peer : items(open.components(), 128)) {
+            if (peer.datasetId() == null || peer.hasFixedFilters() == null) continue;
+            if (peer.hasFixedFilters()) filteredOnly.add(peer.datasetId());
+            else unrestricted.add(peer.datasetId());
+        }
+        filteredOnly.removeAll(unrestricted);
         Set<String> availablePlugins = null;
         for (var item : items(open.addableComponents(), 512)) {
             NativeAxisRules.checkDirectory(item);
@@ -174,14 +187,32 @@ final class NativeComponentAdditions {
             if (values.containsKey(NativeStructureEdits.PLACEMENT)) resolved.put(NativeStructureEdits.PLACEMENT,values.get(NativeStructureEdits.PLACEMENT));
             return new NativeChange(OP, "componentData", null, resolved,null,null);
         }
-        if (!(values.get(TYPE) instanceof String type) || !directory.containsKey(new Key(kind,type))
-                || !Set.of(KIND,TYPE,NAME,TEXT,MATERIAL,BINDINGS,"/url","/images","/carousel","/interval","/artwork",NativeStructureEdits.PLACEMENT).containsAll(values.keySet())) throw invalid();
+        // Ordinary toolbar items have a single, identically named type. Do not guess
+        // a chart/plugin type or relax the directory check for previously issued receipts.
+        var declared = !receipt && ORDINARY.contains(kind) ? values.getOrDefault(TYPE, kind) : values.get(TYPE);
+        if (!(declared instanceof String type) || !directory.containsKey(new Key(kind,type))
+                || !Set.of(KIND,TYPE,NAME,TEXT,"/tabs","/fontSize","/fontColor","/fontWeight",MATERIAL,BINDINGS,"/url","/images","/carousel","/interval","/artwork",NativeStructureEdits.PLACEMENT).containsAll(values.keySet())) throw invalid();
         if (pluginTypes.contains(type) && !plugins.get().contains(type)) throw invalid();
         var result = new LinkedHashMap<String,Object>(values);
+        result.put(TYPE, type);
+        if (values.containsKey("/tabs") && (!"DeTabs".equals(kind) || !(values.get("/tabs") instanceof List<?> tabs)
+                || tabs.isEmpty() || tabs.size() > 128 || tabs.stream().anyMatch(title -> !plain(title, 128))))
+            throw new InvalidAnswer("仅新增 DeTabs 可使用 /tabs，按顺序提供 1 到 128 个非空的纯文本标题，每个最多 128 字。");
         boolean header = "DeDecoration".equals(kind) && "DePageHeader".equals(type);
         if (values.containsKey("/artwork") && (!header || !CreationDesignAgent.validArtwork(values.get("/artwork"))))
             throw invalid();
         if (values.containsKey(NAME) && !plain(values.get(NAME),100)) throw invalid();
+        if (values.containsKey("/fontSize") && (!"rich-text".equals(type) || !values.containsKey(TEXT)
+                || !(values.get("/fontSize") instanceof Integer size) || size < 8 || size > 144))
+            throw new InvalidAnswer("仅带 /text 的富文本可以指定 /fontSize，须为 8 到 144 的整数。");
+        if (values.containsKey("/fontColor") || values.containsKey("/fontWeight")) {
+            if (!"rich-text".equals(type) || !values.containsKey(TEXT)
+                    || values.containsKey("/fontColor") && (!(values.get("/fontColor") instanceof String color)
+                    || !color.matches("#[0-9a-fA-F]{6}"))
+                    || values.containsKey("/fontWeight") && (!(values.get("/fontWeight") instanceof String weight)
+                    || !Set.of("normal", "bold").contains(weight)))
+                throw new InvalidAnswer("只有富文本正文可设置 /fontColor（#RRGGBB）与 /fontWeight（bold 或 normal）。");
+        }
         if (values.containsKey(TEXT) && (!Set.of("rich-text","ScrollText").contains(type) || !plain(values.get(TEXT),8192))) throw invalid();
         if (values.containsKey("/url")) {
             if (!MEDIA_COMPONENTS.contains(kind) || values.containsKey(MATERIAL)) throw invalid();
@@ -361,22 +392,44 @@ final class NativeComponentAdditions {
         return !filterSources.isEmpty();
     }
 
+    void checkPortableScope(Chart chart) {
+        if (!filteredOnly.contains(chart.datasetId()) || !items(chart.filters(), 64).isEmpty()
+                || !items(chart.questions(), 12).isEmpty()) return;
+        var peers = filterSources.stream().filter(source -> source.datasetId().equals(chart.datasetId())).toList();
+        if (peers.isEmpty()) return;
+        throw new InvalidAnswer("该数据集的原图都有固定统计范围。标准图也用 changes 提交 addComponent，"
+                + "在 /bindings 写完整 axes、dimensions、metrics。"
+                + scopeHint(peers));
+    }
+
+    private static String scopeHint(List<FilterSource> candidates) {
+        return "作者没有更改统计范围时，filterSource 引用同源图别名 " + candidates.stream().map(FilterSource::alias).toList()
+                + " 中的一项，filters 为 []。指定其他固定范围时直接写完整 filters。仅在作者明确要求全部记录时，"
+                + "才写 filterSource 为 allRows、filters 为 []，在同一绑定的 allRowsQuote 中逐字摘录解除限制的原话。";
+    }
+
     private void resolveFilterSource(Map<?, ?> input, Map<String, Object> result, BindingMode mode) {
         boolean encode = mode == BindingMode.MODEL_CONTEXT;
         Object dataset = encode ? input.get("datasetId") : result.get("datasetId");
         var candidates = filterSources.stream().filter(s -> s.datasetId().equals(dataset)).toList();
+        if (input.containsKey("allRowsQuote") && (mode != BindingMode.MODEL_RESPONSE || !"allRows".equals(input.get("filterSource"))))
+            throw new InvalidAnswer("allRowsQuote 只能用于本次新增且 filterSource 为 allRows 的绑定。");
         if (!input.containsKey("filterSource")) {
             if (mode == BindingMode.MODEL_RESPONSE && !candidates.isEmpty()
                     && (!(input.get("filters") instanceof List<?> filters) || filters.isEmpty()))
-                throw new InvalidAnswer("同一数据集的已有图含固定条件。请核对统计范围。沿用原图时在 /bindings 中写 "
-                        + "filterSource 为该图的别名，filters 为 []。新口径写完整 filters；确实需要全部记录时"
-                        + "才写 filterSource 为 allRows 和空 filters。可参照 " + candidates.stream().map(FilterSource::alias).toList());
+                throw new InvalidAnswer("同一数据集的已有图含固定条件。请核对统计范围。" + scopeHint(candidates));
             return;
         }
         if (!(input.get("filterSource") instanceof String ref) || candidates.isEmpty()
                 || !(input.get("filters") instanceof List<?> filters) || !filters.isEmpty())
             throw new InvalidAnswer("filterSource 仅用于同源图的空 filters。另设固定条件时省略 filterSource。");
-        if ("allRows".equals(ref) && mode == BindingMode.MODEL_RESPONSE) return;
+        if ("allRows".equals(ref) && mode == BindingMode.MODEL_RESPONSE) {
+            if ((filteredOnly.contains(dataset) || input.containsKey("allRowsQuote"))
+                    && (!(input.get("allRowsQuote") instanceof String quote)
+                    || !VisualizationIntentRouter.quoted(TextNode.valueOf(quote), request)))
+                throw new InvalidAnswer("新图将解除原图固定筛选。" + scopeHint(candidates));
+            return;
+        }
         var source = candidates.stream().filter(s -> ref.equals(mode == BindingMode.MODEL_RESPONSE ? s.alias() : s.id()))
                 .findFirst().orElseThrow(() -> new InvalidAnswer("请选择同一数据集下有固定条件的已授权图表作为 filterSource。"));
         result.put("filterSource", encode ? source.alias() : source.id());
@@ -390,6 +443,7 @@ final class NativeComponentAdditions {
             // An empty question list and the explanation from the chart envelope
             // carry no executable data. Never sign them or drop an actual question.
             if (mode == BindingMode.MODEL_RESPONSE) {
+                if ("allRowsQuote".equals(entry.getKey())) continue;
                 if ("questions".equals(entry.getKey()) && entry.getValue() instanceof List<?> qs && qs.isEmpty()) continue;
                 if ("basis".equals(entry.getKey()) && entry.getValue() instanceof String text && text.length() <= 1600) continue;
             }

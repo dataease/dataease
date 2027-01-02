@@ -49,19 +49,7 @@ final class AnnualSnapshotResolver {
         // Use only server-resolved fields. The inner read has no dynamic marker and goes through calcData,
         // including row permissions, current query controls, and the provider's own aggregation.
         var probe = NativeAggregate.view(view.getTableId(), new FilterTreeObj(), AnnualSnapshot.MAX_YEARS);
-        // Targeted controls match viewIds and share access is checked against the scene.
-        // Filter collection mutates parameter and linkage trees, so each read needs its own copy.
-        probe.setId(view.getId());
-        probe.setSceneId(view.getSceneId());
-        if (view.getChartExtRequest() != null) {
-            var request = FILTERS.convertValue(view.getChartExtRequest(), ChartExtRequest.class);
-            var target = probe.getChartExtRequest();
-            target.setUser(request.getUser());
-            target.setFilter(request.getFilter());
-            target.setLinkageFilters(request.getLinkageFilters());
-            target.setOuterParamsFilters(request.getOuterParamsFilters());
-            target.setWebParamsFilters(request.getWebParamsFilters());
-        }
+        inheritControls(view, probe);
         probe.getXAxis().add(column(year, false));
         var total = fields.transFieldDTO(List.of(fields.createCountField(view.getTableId()))).getFirst();
         probe.getYAxis().add(total);
@@ -89,6 +77,26 @@ final class AnnualSnapshotResolver {
         local.setLogic("and");
         local.setItems(new ArrayList<>(List.of(resolved)));
         return new Binding(local, value);
+    }
+
+    static FilterTreeObj copyFilters(FilterTreeObj filters) {
+        return FILTERS.convertValue(filters, FilterTreeObj.class);
+    }
+
+    static void inheritControls(ChartViewDTO view, ChartViewDTO probe) {
+        // Targeted controls match viewIds and share access is checked against the scene.
+        // Filter collection mutates parameter and linkage trees, so each read needs its own copy.
+        probe.setId(view.getId());
+        probe.setSceneId(view.getSceneId());
+        if (view.getChartExtRequest() != null) {
+            var request = FILTERS.convertValue(view.getChartExtRequest(), ChartExtRequest.class);
+            var target = probe.getChartExtRequest();
+            target.setUser(request.getUser());
+            target.setFilter(request.getFilter());
+            target.setLinkageFilters(request.getLinkageFilters());
+            target.setOuterParamsFilters(request.getOuterParamsFilters());
+            target.setWebParamsFilters(request.getWebParamsFilters());
+        }
     }
 
     private static ChartViewFieldDTO column(ChartViewFieldDTO original, boolean measure) {

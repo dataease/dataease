@@ -29,10 +29,17 @@ final class NativeRichText {
         if (!(value instanceof List<?> edits) || edits.isEmpty() || edits.size() > 32) return false;
         for (Object edit : edits) {
             if (!(edit instanceof Map<?, ?> selection)
-                    || !Set.of("text", "occurrence", "styles").containsAll(selection.keySet())
+                    || !Set.of("text", "occurrence", "styles", "replacement").containsAll(selection.keySet())
                     || !(selection.get("text") instanceof String text) || text.isBlank() || text.length() > 2048
                     || selection.containsKey("occurrence") && !integer(selection.get("occurrence"), 1, 65536)
-                    || !(selection.get("styles") instanceof Map<?, ?> styles) || styles.isEmpty()) return false;
+                    || !selection.containsKey("replacement") && !selection.containsKey("styles")) return false;
+            // One text mutation per selection document keeps occurrence indexes stable.
+            boolean replacing = selection.containsKey("replacement");
+            if (replacing && (edits.size() != 1 || !(selection.get("replacement") instanceof String replacement)
+                    || replacement.isBlank() || replacement.length() > 2048 || replacement.chars().anyMatch(Character::isISOControl)))
+                return false;
+            if (!selection.containsKey("styles")) continue;
+            if (!(selection.get("styles") instanceof Map<?, ?> styles) || !replacing && styles.isEmpty()) return false;
             for (var entry : styles.entrySet()) {
                 Object style = entry.getValue();
                 boolean valid = switch (String.valueOf(entry.getKey())) {

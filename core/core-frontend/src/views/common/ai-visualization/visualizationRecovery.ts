@@ -1,4 +1,6 @@
 import type { AiConversationEvents } from '@/api/aiConversation'
+import { rejectedAdmission } from '@/api/aiService'
+import { isRequestError } from '@/config/axios/error'
 import {
   editorSessionFailure,
   temporaryReadConflict,
@@ -24,12 +26,25 @@ export function waitForRecovery(delay: number, signal: AbortSignal) {
   })
 }
 
+// A previous reviewer may still be releasing its session. Only an explicit
+// rejection of the opening request proves no execution was admitted.
+function capacityRejected(error: unknown) {
+  return (
+    isRequestError(error) &&
+    error.response?.status === 409 &&
+    'messageKey' in error &&
+    error.messageKey === 'i18n_ai_session_capacity' &&
+    !!rejectedAdmission(error)
+  )
+}
+
 // Only for reads or opening the exact same editor snapshot with its original openKey.
 // Never replay an execution POST, apply to the canvas or create a material from here.
 export async function recoverVisualizationRequest<T>(
   operation: () => Promise<T>,
   signal: AbortSignal,
-  reconnect: () => void
+  reconnect: () => void,
+  operationType: 'read' | 'referenceOpen' = 'read'
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted()
@@ -42,7 +57,11 @@ export async function recoverVisualizationRequest<T>(
         signal.aborted ||
         attempt >= delays.length ||
         editorSessionFailure(error) ||
-        !(uncertainResponse(error) || temporaryReadConflict(error))
+        !(
+          uncertainResponse(error) ||
+          temporaryReadConflict(error) ||
+          (operationType === 'referenceOpen' && capacityRejected(error))
+        )
       )
         throw error
       reconnect()

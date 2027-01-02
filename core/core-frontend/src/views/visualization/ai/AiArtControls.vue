@@ -4,7 +4,9 @@ import { onClickOutside } from '@vueuse/core'
 import { materialContext } from '@/api/material'
 import MaterialPickerButton from '@/components/material/MaterialPickerButton.vue'
 import { useI18n } from '@/hooks/web/useI18n'
-import { referencePalette, type useArtPreference } from './artPreference'
+import AiReferencePicker from './AiReferencePicker.vue'
+import { effectiveReferenceMode, type ReferenceSelection } from './referenceSelection'
+import { referenceFile, referencePalette, type useArtPreference } from './artPreference'
 import AiDesignLibrary from './AiDesignLibrary.vue'
 import type { usePageGuidance } from './usePageGuidance'
 
@@ -12,6 +14,7 @@ const props = defineProps<{
   model: ReturnType<typeof useArtPreference>
   guide: ReturnType<typeof usePageGuidance>
   blank: boolean
+  activeReference?: ReferenceSelection
   dark: boolean
   disabled: boolean
 }>()
@@ -19,7 +22,12 @@ const { t } = useI18n('ai_authoring')
 const { reference, saved, failed, canUndo } = props.model
 const palette = computed(() => reference.value ?? saved.value?.palette)
 const styleLabel = computed(() => {
-  if (props.blank && props.guide.mode.value === 'image') return t('planning.imageReady')
+  const selection = props.activeReference ?? (props.blank ? props.guide.selection() : undefined)
+  if (selection?.choice === 'match') return t('reference.match')
+  if (selection && typeof selection.choice === 'object') {
+    if ('name' in selection.choice) return selection.choice.name
+    return t('reference.modes.' + effectiveReferenceMode(selection))
+  }
   const design = props.blank && props.guide.library.current.value
   if (design) return t('planning.cases.' + design.designCase)
   if (reference.value) return t('art.colors')
@@ -62,6 +70,11 @@ async function select(asset: string) {
   error.value = false
   show.value = true
   try {
+    if (props.blank) {
+      const blob = await referenceFile(asset, materialContext(), controller.signal)
+      if (!controller.signal.aborted) await props.guide.readImage(blob, 'material')
+      return
+    }
     const colors = await referencePalette(asset, materialContext(), controller.signal)
     if (!controller.signal.aborted) reference.value = colors
   } catch {
@@ -78,7 +91,7 @@ async function select(asset: string) {
       type="button"
       class="style-button"
       :class="{ selected: saved || reference || (blank && guide.library.current.value) }"
-      :title="t('art.style')"
+      :title="styleLabel"
       :aria-label="t('art.style')"
       :aria-expanded="show"
       :disabled="disabled"
@@ -103,16 +116,21 @@ async function select(asset: string) {
       <span class="style-label">{{ styleLabel }}</span>
     </button>
     <div v-show="show" role="group" :aria-label="t('art.style')" class="style-panel">
+      <AiReferencePicker
+        v-if="blank"
+        :guide="guide"
+        :disabled="loading || disabled || guide.pending.value === 'reference'"
+      />
       <AiDesignLibrary :guide="guide" :blank="blank" :loading="loading" @choose="show = false" />
       <div class="row">
-        <strong>{{ t('art.reference') }}</strong>
+        <strong>{{ t(blank ? 'reference.material' : 'art.reference') }}</strong>
         <MaterialPickerButton
           :themes="dark ? 'dark' : 'light'"
           :disabled="loading || disabled || guide.pending.value === 'reference'"
           @select="select"
         />
       </div>
-      <p v-if="!guide.mode.value">{{ t('art.referenceHint') }}</p>
+      <p v-if="!blank && !guide.mode.value">{{ t('art.referenceHint') }}</p>
       <p v-if="loading || error || failed" role="status">
         {{ t(loading ? 'art.reading' : error ? 'art.badReference' : 'art.cannotSave') }}
       </p>
@@ -125,7 +143,9 @@ async function select(asset: string) {
             :title="color"
           />
         </span>
-        <button type="button" @click="guide.removeReference()">{{ t('art.remove') }}</button>
+        <button v-if="!blank" type="button" @click="guide.removeReference()">
+          {{ t('art.remove') }}
+        </button>
       </div>
       <div class="row bottom">
         <strong>{{ t(saved ? 'art.remembered' : 'art.preference') }}</strong>
@@ -166,6 +186,12 @@ async function select(asset: string) {
       opacity: 0.6;
       cursor: default;
     }
+  }
+
+  .style-label {
+    max-width: 8em;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .style-button {

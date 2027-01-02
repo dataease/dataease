@@ -8,6 +8,7 @@ import type {
   AuthoringAction,
   ArtPreference,
   CreativeContext,
+  Ornament,
   ArtRegion,
   Illustration,
   AuthoringCheckFinding,
@@ -146,6 +147,52 @@ export async function getVisualizationFields(
   return datasets
 }
 
+export async function getAuthoringTemplate(
+  target: Pick<VisualizationScope, 'canvasType' | 'resourceId'>,
+  template: { id: string; source: 'market' | 'manage' },
+  signal: AbortSignal
+): Promise<import('./visualization/authoringTypes').AuthoringTemplate> {
+  const { canvasType, resourceId } = target
+  const { id, source } = template
+  const response = await request.post({
+    url: '/ai/conversations/visualization-template',
+    data: { canvasType, resourceId, source, id },
+    signal,
+    handleErrorLocally: true
+  })
+  return response.data
+}
+
+export async function getTemplatePreview(
+  target: Pick<VisualizationScope, 'canvasType' | 'resourceId'>,
+  id: string,
+  signal: AbortSignal
+): Promise<string> {
+  const { canvasType, resourceId } = target
+  const response = await request.post({
+    url: '/ai/conversations/visualization-reference',
+    data: { canvasType, resourceId, source: 'market', id },
+    signal,
+    handleErrorLocally: true
+  })
+  return response.data.preview
+}
+
+export async function renderOrnaments(
+  target: Pick<VisualizationScope, 'canvasType' | 'resourceId'>,
+  ornaments: Ornament[],
+  signal: AbortSignal
+): Promise<string[]> {
+  const { canvasType, resourceId } = target
+  const response = await request.post({
+    url: '/ai/conversations/visualization-ornaments',
+    data: { canvasType, resourceId, ornaments },
+    signal,
+    handleErrorLocally: true
+  })
+  return response.data
+}
+
 export interface ReviewPixels {
   width: number
   height: number
@@ -156,7 +203,7 @@ export interface ReviewPixels {
 export interface ReviewAccess {
   // Only an explicit grant from the effective organization allows visible canvas data.
   original?: boolean
-  status: 'DISABLED' | 'UNCONFIRMED' | 'VERIFIED' | 'READY'
+  status: 'DISABLED' | 'UNCONFIRMED' | 'PROBING' | 'VERIFIED' | 'READY'
   ticket?: string
   previewId?: string
   executionId?: string
@@ -166,7 +213,7 @@ export interface ReviewAccess {
 export async function requestVisualizationReview(
   proof: AuthoringProof,
   signal: AbortSignal,
-  thumbnail?: ReviewPixels & { ticket: string; original?: boolean }
+  thumbnail?: ReviewPixels & { ticket: string; original?: boolean; reference?: boolean }
 ): Promise<ReviewAccess> {
   const { sessionId, executionId, contextVersion, draftVersion } = proof
   const response = await request.post({
@@ -204,9 +251,15 @@ export interface VisualizationRead {
   charts: { viewId: string; chartExtRequest?: Chart['chartExtRequest'] }[]
 }
 
-export function visualizationExecutionError(reason: string, executionId: string): Error {
+export function visualizationExecutionError(
+  reason: string,
+  executionId: string,
+  failureCode?: string
+): Error {
   const { t } = useI18n('ai_conversation')
-  return new Error(`${reason}\n${t('diagnostic_execution', { id: executionId })}`)
+  return Object.assign(new Error(`${reason}\n${t('diagnostic_execution', { id: executionId })}`), {
+    failureCode
+  })
 }
 
 // Refused submissions have a diagnostic receipt but no execution to look up.

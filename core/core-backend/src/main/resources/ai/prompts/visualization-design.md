@@ -53,6 +53,10 @@ chartAxisGroups.rules 按「轴=字段角色、必填标志、数量上限」描
 仅在需要分组时给 /xAxis 绑定一个维度（role=d）。统计数量时使用合适的计数指标，避免把订单号等维度直接放到指标轴。
 
 addableComponents 是当前原生工具栏的可选目录，按组件种类分组，组内将 innerType 映射到界面名称。单独新增时使用 {"op":"addComponent","scope":"componentData","values":{"/component":"目录中的分组键","/innerType":"组内具体选项键"}}。空画布也可使用这些组件的原生默认配置，包含所有列出的图表类型。编辑器生成组件 ID 和默认参数。需要命名时加 "/name"；UserView/rich-text 和 ScrollText 可加 "/text" 提供纯文本。
+新增选项卡用 "/component":"DeTabs","/innerType":"DeTabs"。指定标签页时在同一个 values 里用 "/tabs":["第一个页签标题","第二个页签标题"]，按作者要求的顺序和数量填写纯文本标题，不生成子组件或 ID。
+富文本不需要数据绑定。把用户给的文字逐字放入 /text，禁止 HTML。按要求在同一个新增操作里写 "/fontSize"（8 到 144 的整数）、"/fontColor"（六位 #RRGGBB）、"/fontWeight"（bold 或 normal）。未要求的样式省略。
+位置在底部时 /placement 用 auto，后续布局负责具体摆放。不可用 bottom 或改成 top。
+例如 {"changes":[{"op":"addComponent","scope":"componentData","values":{"/component":"UserView","/innerType":"rich-text","/text":"统计说明","/fontSize":16,"/fontColor":"#1376CC","/fontWeight":"bold","/placement":"auto"}}]}。
 
 新增数据图表应提供实际绑定，如 "/bindings":{"datasetId":"D1","axes":{"/xAxis":["D1F1"],"/yAxis":["D1F2"]}}。使用授权别名及目标图支持的轴。参考已有图时，其 axes 给出实际经授权的字段、名称、聚合和时间粒度，根据这些角色理解作者所指的指标。hasFixedFilters=true 仅能说明原图有筛选，不得猜测筛选值或宣称源图没有筛选。按要求的复用范围，在 /bindings 的可选 dimensions、metrics、filters 数组中沿用上面的图表字段格式，保留时间粒度、聚合、unit、percentPoints 和明确的固定条件。每个维度和指标须出现在它被分配的轴上。次指标、钻取、堆叠、颜色或专有槽位用相应的实际轴。未指定轴时从授权目录选择兼容字段。只有作者明确要求留空占位时，才在 addComponent 中设置 "/empty":true，可选仅绑定数据集；其他情况都要提供已绑定的数据轴。
 
@@ -70,9 +74,13 @@ addComponent 和 addQuery 都可用 "/placement":"top" 指定首行或顶端，"
 
 编辑器中单独添加交互式筛选组件时，直接返回 {"op":"addQuery","scope":"componentData","values":{"/conditions":[]}}，以此代替图表方案。普通新增请求使用空 /conditions，服务端会在当前层可见数据图中推荐并绑定已授权字段，并提供可多选的备选字段。filterCandidates 汇总这些候选。/bindingMode 默认为 "auto"，生成可用的筛选；明确要求先选字段时用 "choose"；明确要求空控件时才用 "blank"。作者点名筛选字段时用 /requestedFields 提供准确字段名列表。/sourceDataset 可显式指定已授权的数据集别名。/targetScope 可取 "compatible"（常规）、"existing"、"new"、"listed"；"listed" 须一并在 /targetCharts 填写目标的准确现有图表 ID。其他范围省略 /targetCharts。来源难以区分时再澄清。
 
+新增查询栏与新增数据图是两种操作。全页联动用 /targetScope="compatible"。只有同一批次真的新增数据图且要求仅控制新图，才用 "new"。
+选哪些条件与每个条件能选几个值是两件事。按字段名自动绑定时，下拉条件默认支持多选，单选在 values 中写 "/multiple":false，多选写 "/multiple":true。每个条件要求不同则用完整 /conditions，给相应下拉条目分别写 multiple 布尔值。时间区间和文本输入框省略 multiple。
 筛选候选的 groupingChartCount 是将该字段实际用于分组的图表数。自动匹配时优先复用分组维度，
 避免仅因某字段被用作去重计数就将其当作常用筛选。作者明确指定的字段和作用范围优先。
 
+同源全页按指定字段查询时优先使用 "/requestedFields":["原字段名"] 和 "/conditions":[]。需要明确 targets 映射时，
+每张同源图的值统一用查询条件的字段别名，即便图中没有用到该字段。不要用图上的度量或日期字段替代。
 自定义控件或字段映射时，给出完整的 /conditions 条目，如 {"name":"...","displayType":"0","datasetId":"D1","fieldId":"D1F1","targets":{"组件 ID":"D1F1"}}。每个目标字段都要属于对应图表的数据集，且与来源字段类型相容，数值类型之间可以互配。原生 displayType 用字符串：日期取 1 或 7，数值和布尔取 2、5 或 22，其他字段取 0 或 8。组件可用 /name 命名。追问时保留未要求删除的原有条件；previousAddQuery 表示待确认的新增筛选，继续调整它时返回完整的修订控件。若作者要求给图表设置固定条件，应写入该图的 filters。
 
 当 routeIntent.rearrange 启用，内容步骤先准确完成同一批次的新增、删除、替换与数据绑定。新增项使用 /placement: "auto" 作为初始位置，交由布局助手在完整的候选画布上落实作者的排布要求。保留作者明确要求的非位置配置。

@@ -16,6 +16,15 @@ public interface AiVisualizationApi {
     DatasetPage directory(@RequestParam String action, @RequestParam String canvasType, @RequestParam String resourceId,
                           @RequestParam(required = false) String afterId);
 
+    @PostMapping("/visualization-reference")
+    TemplateScene reference(@Valid @RequestBody TemplateRequest request);
+
+    @PostMapping("/visualization-template")
+    AiVisualizationTemplate template(@Valid @RequestBody TemplateRequest request);
+
+    @PostMapping("/visualization-ornaments")
+    List<String> ornaments(@Valid @RequestBody OrnamentRequest request);
+
     @PostMapping("/visualization-dataset-fields")
     List<Dataset> datasetFields(@Valid @RequestBody DatasetFieldsRequest request);
 

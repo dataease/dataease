@@ -111,7 +111,7 @@ final class VisualizationIntentRouter {
         if (r == null) return Map.of();
         // chartId is an output of routing only. The subsequent single-chart request
         // must independently pass the selected chart, its fields and the native scope.
-        check(valid(r) && r.chartId() == null);
+        check(valid(r) && r.chartId() == null && r.inspectionIds() == null);
         check(!"balanced".equals(r.placementIntent()) || "dashboard".equals(open.canvasType()));
         VisualizationTaskPlanner.validateScope(open, r);
         if (r.specialist() != null) {
@@ -147,8 +147,20 @@ final class VisualizationIntentRouter {
         try {
             var result = JSON.readTree(content);
             if (result != null && result.isObject()) {
+                // Some models echo this context field. It must never select or
+                // override the target canvas supplied by the editor.
+                if (result.has("canvasType")) {
+                    if (!result.path("canvasType").isTextual()
+                            || !result.path("canvasType").textValue().equals(open.canvasType()))
+                        throw new InvalidAnswer("画布类型与当前编辑器不一致。沿用当前画布，省略 canvasType。");
+                    ((ObjectNode) result).remove("canvasType");
+                }
                 if (result.size() == 1 && result.path("question").isTextual()) {
                     var question = result.get("question").textValue().strip();
+                    if (open.components() != null && open.components().stream().anyMatch(VisualizationIntentRouter::dataChart)
+                            && !question.contains("?") && !question.contains("？"))
+                        throw new InvalidAnswer("目录仅有标题，不能回答图表数据或统计口径。只读询问请返回 inspect 和相关 targets。"
+                                + "确需澄清时只写一个带问号的问题，不得提供未经核实的读数。");
                     if (!question.isEmpty() && question.length() <= 1000)
                         return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(question), List.of(), null);
                 }
@@ -173,6 +185,7 @@ final class VisualizationIntentRouter {
                 var layer = open.routeContext().layers().stream()
                         .filter(l -> l.key().equals(result.path("layer").textValue())).findFirst().orElse(null);
                 if (layer == null) throw new InvalidAnswer("Choose a layer in the current directory.");
+                if ("inspect".equals(action)) return inspection(name, open, layer, result, unavailable);
                 if ("illustrate".equals(action)) {
                     String delivery = result.path("delivery").asText("");
                     if (result.size() != 3 || !Set.of("preview", "apply").contains(delivery))
@@ -300,15 +313,20 @@ final class VisualizationIntentRouter {
                         throw new InvalidAnswer("默认用 apply 自动绑定可用筛选字段，要求先预览时用 preview。"
                                 + "只有明确要求亲自挑选字段时才用 chooseFields，并用 selectionQuote 逐字摘录自选要求。");
                 }
+                // The quote is evidence of an explicit request. No implicit lookup for short prompts.
+                String templateQuote = "create".equals(action) && items(open.components(), 128).isEmpty()
+                        && quoted(result.get("templateQuote"), open.purpose())
+                        ? result.path("templateQuote").asText().strip() : null;
                 Route route = new Route(action, layer.key(), delivery, null, placement,
-                        rearrange, review, moveOnly, specialist, chartId, taskPlan, appendOnly);
+                        rearrange, review, moveOnly, specialist, chartId, taskPlan, appendOnly, templateQuote);
                 if (result.size() == (defaultPreview ? 2 : 3) + (positioned ? 1 : 0) + (result.has("review") ? 1 : 0)
                         + (result.has("target") ? 1 : 0)
                         + (result.has("rearrange") ? 1 : 0) + (scope == null ? 0 : 1)
                         + (result.has("specialist") ? 1 : 0) + (result.has("tasks") ? 1 : 0)
                         + (result.has("triggers") ? 1 : 0) + (result.has("editQuote") ? 1 : 0)
                         + (result.has("selectionQuote") ? 1 : 0) + (result.has("styleQuote") ? 1 : 0)
-                        + (result.has("keepQueryScope") ? 1 : 0) + (result.has("placementQuote") ? 1 : 0) && valid(route)) {
+                        + (result.has("keepQueryScope") ? 1 : 0) + (result.has("templateQuote") ? 1 : 0)
+                        + (result.has("placementQuote") ? 1 : 0) && valid(route)) {
                     return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(), List.of(), null,
                             null, null, null, null, null, route);
                 }
@@ -319,7 +337,35 @@ final class VisualizationIntentRouter {
         throw new InvalidAnswer("Return action, a layer key from the directory and delivery, or a single clarification question.");
     }
 
-    private static boolean dataChart(Component chart) {
+    // The router chooses visible aliases only. The editor reads its own
+    // native, currently displayed results, never model-written numbers.
+    private static Plan inspection(String name, Open open, RouteLayer layer, JsonNode result, List<String> unavailable) {
+        var targets = result.path("targets");
+        if (!targets.isArray() || targets.isEmpty() || targets.size() > 16
+                || result.size() != (result.has("delivery") ? 4 : 3)
+                || result.has("delivery") && !"preview".equals(result.path("delivery").asText()))
+            throw new InvalidAnswer("只读请求仅返回 action=inspect、layer 和 targets 数组，列出 1 至 16 个当前图层的相关数据图表编号。");
+        var allowed = items(open.components(), 128).stream().filter(VisualizationIntentRouter::dataChart)
+                .map(Component::id).filter(id -> !unavailable.contains(id)).collect(Collectors.toSet());
+        var refs = new HashMap<String, String>();
+        int index = 0;
+        for (var entry : layer.components()) {
+            index++;
+            if (allowed.contains(entry.id())) refs.put("c" + index, entry.id());
+        }
+        var ids = new LinkedHashSet<String>();
+        for (var target : targets) {
+            String id = refs.get(target.textValue());
+            if (id == null) throw new InvalidAnswer("targets 只能引用当前图层目录内可读的数据图表，排除标题、装饰和查询栏。");
+            ids.add(id);
+        }
+        var route = new Route("inspect", layer.key(), "preview", null, null, null, null, null,
+                null, null, null, null, null, List.copyOf(ids));
+        return new Plan(name, "keep", "keep", List.of(), List.of(), List.of(), List.of(), null,
+                null, null, null, null, null, route);
+    }
+
+    static boolean dataChart(Component chart) {
         return chart.datasetId() != null && !chart.datasetId().isBlank() && !"VQuery".equals(chart.type());
     }
 
@@ -331,11 +377,19 @@ final class VisualizationIntentRouter {
         boolean editing = plan != null && plan.operations().contains("edit");
         boolean filters = plan != null && plan.steps().stream().anyMatch(step -> "filters".equals(step.kind()));
         if (hasQueryScope && (adding || editing) && !filters) {
+            if (addAndArrange && keep == null)
+                throw new InvalidAnswer("新增并排版的答复缺少查询栏处理方式。若新增普通组件或保留查询栏不变，"
+                        + "在原 JSON 顶层补充 \"keepQueryScope\":true，交付设为 preview，保留布局要求。"
+                        + "若还需绑定或修改筛选则改为 batch，包含 add、filters 或 appendFilters 和 arrange。");
             if (keep == null || !keep.isBoolean() || !keep.booleanValue())
                 throw new InvalidAnswer("请核对整条指令。edit 不能更改查询栏，新增图也不会自动绑定查询栏。"
                         + "保留其他任务，往原栏增加字段用 appendFilters，新建、替换或调整绑定用 filters。"
                         + "本轮不改查询栏时在 tasks 同级写 keepQueryScope:true。图表固定统计口径属于 edit。");
         } else if (keep != null) {
+            // Pure chart interactions cannot change query conditions. An explicit
+            // request to keep that scope does not introduce a filter operation.
+            if (hasQueryScope && plan != null && keep.isBoolean() && keep.booleanValue()
+                    && !plan.operations().isEmpty() && Set.of("link", "drill").containsAll(plan.operations())) return;
             // There are no old bindings to preserve when adding the first query. An unavailable
             // query still exists, so never infer absence from hasQueryScope alone.
             if (filters && keep.isBoolean() && (!keep.booleanValue() || (adding && !hasQuery))) return;

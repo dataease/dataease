@@ -15,7 +15,8 @@ final class VisualizationRenderReview {
             "numberHeight", "numberOverflow", "labelPx", "plotWidth", "plotHeight", "tickCollisions",
             "labelCollisions", "pointOverlap", "visibleLabels", "brokenLabels", "legendWidth", "legendHeight", "clipped",
             "controlHeight", "controlOverflow", "controlOffset", "empty",
-            "reportLabel", "reportValue", "fitLabel", "fitValue", "reportOverflow", "reportCollisions", "detailView", "rankSkipped",
+            "reportLabel", "reportValue", "fitLabel", "fitValue", "reportOverflow", "reportCollisions", "detailView",
+            "rankSkipped", "rankUnscaled", "missingCategories",
             "headingPx", "headingOverflow", "headingRatio", "artContrast", "artEdges", "artHues", "imageLoss", "wrappedPercent");
     private static final Set<String> ACTIONS = Set.of("readableText", "fitTitle", "fitNumber", "emphasizeNumber", "restoreContrast",
             "rotateTicks", "dockLegend", "balanceRow", "splitSide", "fitControls", "fitPieLabels", "protectText", "fitArtwork", "balanceHeading");
@@ -38,6 +39,10 @@ final class VisualizationRenderReview {
         var review = layout.render();
         hasImage = review.previewId() != null;
         if (hasImage) check(review.previewId().matches("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"));
+        if (review.referenceId() != null) {
+            check(hasImage && review.designer() != null && review.referenceId().matches("[0-9a-f-]{36}")
+                    && open.creative() != null && open.creative().reference() != null);
+        }
         var candidates = items(review.options(), 64);
         boolean observationsOnly = hasImage && candidates.isEmpty() && review.designer() == null;
         var boxes = new ArrayList<Map<String, Object>>();
@@ -61,6 +66,12 @@ final class VisualizationRenderReview {
             check(!metrics.containsKey("detailView") || hasImage && metrics.get("detailView") == 1);
             check(!metrics.containsKey("empty") || metrics.get("empty") == 1);
             check(!metrics.containsKey("rankSkipped") || metrics.get("rankSkipped") == 1 && "bar-horizontal".equals(kind));
+            check(!metrics.containsKey("rankUnscaled") || metrics.get("rankUnscaled") == 1
+                    && "bar-horizontal".equals(kind) && metrics.getOrDefault("visibleLabels", 0) == 0);
+            if (metrics.containsKey("missingCategories")) {
+                int count = metrics.get("missingCategories");
+                check(count >= 1 && count <= 10 && Set.of("bar", "bar-group", "chart-mix-group").contains(kind));
+            }
             if (metrics.containsKey("wrappedPercent")) {
                 check(!hasImage && metrics.get("wrappedPercent") == 1 && ("pie".equals(kind) || "pie-donut".equals(kind))
                         && Integer.valueOf(0).equals(metrics.get("labelCollisions")));

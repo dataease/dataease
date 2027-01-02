@@ -17,9 +17,9 @@ import java.util.*;
  * and cannot authorize artwork, stacking or changes to the verified data bindings.
  */
 final class PageSpecCompiler {
-    private static final Set<String> KEYS = Set.of("commonFilters", "metrics", "sections", "primary", "style");
+    private static final Set<String> KEYS = Set.of("commonFilters", "metrics", "sections", "primary", "style", "caption");
     private static final Set<String> STYLES = Set.of("pattern", "composition", "marks", "metrics", "block", "icon",
-            "accent", "intensity", "caption");
+            "accent", "intensity", "caption", "palette");
     private static final Set<String> PATTERNS = Set.of("landscape", "city", "flow", "geometry");
 
     private PageSpecCompiler() { }
@@ -30,6 +30,13 @@ final class PageSpecCompiler {
         require(spec.isObject() && page.path("charts").isArray() && page.path("charts").size() <= 64
                 && !page.path("reuseContent").asBoolean(), "pageSpec 须与本轮完整图表清单一同提交。");
         spec.fieldNames().forEachRemaining(key -> require(KEYS.contains(key), "pageSpec 只接受公共筛选、指标、分区、主图和样式。"));
+        if (spec.hasNonNull("caption")) require(spec.get("caption").isTextual()
+                && spec.get("caption").textValue().length() <= 32, "简短口径用 pageSpec.style.caption，最长 32 字。");
+        // A pattern repeated as the top-level layout is an unambiguous echo,
+        // not a reason to discard the verified bindings or use a different theme.
+        String layout = page.path("layout").asText("");
+        if (PATTERNS.contains(layout) && layout.equals(spec.path("style").path("pattern").textValue()))
+            page.put("layout", "overview");
         var sources = new HashSet<String>();
         for (var item : page.path("charts")) {
             if (!(item instanceof ObjectNode chart)) throw new InvalidAnswer("charts 各项必须是对象。");
@@ -154,6 +161,19 @@ final class PageSpecCompiler {
         if (!valid) throw new InvalidAnswer(message);
     }
 
+    // Layout validation and appearance are independent. If the placement
+    // agent lost the design, keep permitted style tokens from the content
+    // proposal. The normal designer still validates every value and mark.
+    static JsonNode recoverStyle(JsonNode content, JsonNode placement) {
+        if (placement != null && (placement.hasNonNull("pattern") || placement.hasNonNull("material")
+                || placement.hasNonNull("drawing"))) return placement;
+        if (!(content.path("pageSpec").path("style") instanceof ObjectNode source)
+                || !PATTERNS.contains(source.path("pattern").asText(""))) return placement;
+        var style = source.deepCopy().retain(STYLES);
+        if (placement instanceof ObjectNode updates) style.setAll(updates);
+        return style;
+    }
+
     /** Invalid, crowded or bespoke sections go to the layout specialist with the verified chart directory. */
     static ObjectNode layout(JsonNode content, Open open, Plan plan, List<String> focus, String comparison) {
         var spec = content.path("pageSpec");
@@ -203,6 +223,9 @@ final class PageSpecCompiler {
         if (!charts.isEmpty()) return null;
         if (plan.queries() != null && !plan.queries().isEmpty()) layout.put("queryRow", 0);
         ObjectNode design = ((ObjectNode) style).deepCopy();
+        // A sibling caption is a presentation hint only. The same source-quote
+        // verification as for style.caption is applied by CreationDesignAgent.
+        if (!design.has("caption") && spec.path("caption").isTextual()) design.set("caption", spec.get("caption"));
         // A grid of short comparisons should wrap evenly on dashboards. The screen
         // can still use a larger central chart with its supporting trend alongside.
         if (comparison != null) design.put("composition", "dataV".equals(open.canvasType()) ? "feature" : "compare");

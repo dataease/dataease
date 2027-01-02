@@ -1,8 +1,9 @@
 import request from '@/config/axios'
 
-export function searchMarket(localOnly = false) {
+export function searchMarket(localOnly = false, signal?: AbortSignal) {
   return request.get({
     url: '/templateMarket/search',
+    ...(signal && { signal, handleErrorLocally: true }),
     params: localOnly ? { localOnly } : undefined
   })
 }

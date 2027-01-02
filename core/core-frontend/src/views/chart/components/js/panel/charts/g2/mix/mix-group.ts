@@ -13,12 +13,15 @@ import { cloneDeep, defaultsDeep, isEmpty, merge } from 'lodash-es'
 import { valueFormatter } from '@/views/chart/components/js/formatter'
 import { useI18n } from '@/hooks/web/useI18n'
 import { Chart as G2Chart, G2Spec } from '@antv/g2'
+import { fitCategoryNames } from '../../../common/categoryFit'
 import {
   DEFAULT_BASIC_STYLE,
   DEFAULT_YAXIS_STYLE
 } from '@/views/chart/components/editor/util/chart'
 import {
   ASSIST_LINE_STYLE,
+  axisLabelWithOrigin,
+  configXAxisLengthLimit,
   getG2Renderer,
   getTooltipCrosshairsStyle,
   handleChartDashboardHidden,
@@ -257,6 +260,8 @@ export class GroupLineMix extends G2ChartView {
     newChart.on('interval:click', action)
     bindPlotBackgroundClick(newChart, { markTypes: ['interval', 'point'] })
     handleChartDashboardHidden(chart, options)
+    if (parseJson(chart.customStyle).xAxis?.axisLabel?.fitCategories === true)
+      configXAxisLengthLimit(chart, newChart)
     newChart.options(options)
     new G2TooltipCarousel(newChart, chart, [...leftData, ...rightData]).start()
     return newChart
@@ -549,6 +554,9 @@ export class GroupLineMix extends G2ChartView {
     // 固定 x 轴顺序
     const { leftData: xAxisData } = context
     const xAxisSort = xAxisData.map(d => d.field)
+    const { lengthLimit, fitCategories } = xAxis.axisLabel ?? {}
+    const compact = fitCategories === true ? fitCategoryNames(xAxisSort, lengthLimit) : undefined
+
     defaultsDeep(view, {
       scale: {
         x: {
@@ -600,6 +608,16 @@ export class GroupLineMix extends G2ChartView {
           gridStrokeOpacity: 1,
           gridLineWidth: xAxis.splitLine.lineStyle.width,
           gridLineDash,
+          // Only a measured, opt-in label fit. Retain the original dimension
+          // value for tooltips, drill-down and the chart data.
+          ...(compact && {
+            labelAutoHide: false,
+            labelFormatter: (value: string) => {
+              const text = compact.get(value)
+              if (!text || text === value) return value
+              return axisLabelWithOrigin(text, value)
+            }
+          }),
           ...this.getAxisLabelStyle(xAxis)
         }
       }

@@ -10,6 +10,7 @@ type Source = AuthoringAnalysis['sources'][number]
 
 function filterValue({ operator, values }: Source['filters'][number]) {
   if (operator === 'period') return periodLabel(values[0])
+  if (operator === 'latest') return t('latest')
   if (operator === 'latestComplete') return t('analysis.latestYear', { year: values[0] })
   return values.join(' / ')
 }
