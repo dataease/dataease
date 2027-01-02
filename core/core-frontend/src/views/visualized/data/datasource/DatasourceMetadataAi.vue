@@ -781,7 +781,5 @@ const submit = async () => {
   flex: none;
   padding: 16px 24px;
   text-align: left;
-  border-top: 1px solid rgb(31 35 41 / 15%);
-  box-shadow: none;
 }
 </style>

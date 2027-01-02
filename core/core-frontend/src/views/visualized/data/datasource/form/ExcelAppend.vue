@@ -1128,7 +1128,6 @@ defineExpose({ open })
   flex: 0 0 auto;
   height: 64px;
   padding: 0 24px;
-  border-top: 1px solid #dee0e3;
   display: flex;
   align-items: center;
   justify-content: flex-start;

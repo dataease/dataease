@@ -771,7 +771,6 @@ onMounted(load)
     padding: 16px 24px;
     color: var(--ed-text-color-primary);
     background: var(--ed-bg-color);
-    border-top: 1px solid var(--ed-border-color);
   }
 }
 
