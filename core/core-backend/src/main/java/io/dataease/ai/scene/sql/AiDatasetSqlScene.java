@@ -20,6 +20,7 @@ import net.sf.jsqlparser.parser.CCJSqlParserConstants;
 import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import net.sf.jsqlparser.parser.TokenMgrException;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.time.ZonedDateTime;
@@ -30,6 +31,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
@@ -41,11 +43,17 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
     // Parameters, nonstandard quoting, comments and adjacent literals can make whitespace significant.
     private static final Pattern EXACT_LAYOUT = Pattern.compile("[$\\\\\\[]|--|/\\*|'\\s+'");
     private final AiQueryDialect dialects;
+    private final DatasetSqlSemanticTools semantics;
     private final DatasetDataManage datasets;
     @Autowired
     private DatasetSqlPreviewEvidence previews;
+    @Autowired
+    private DatasetSqlStatistics statistics;
+    @Value("${dataease.ai.sql.literal-match:false}")
+    private boolean literalMatch;
 
-    private record SqlState(PreviewTurn preview, String variables, Map<String, String> systemVariableIds) implements SceneState {}
+    private record SqlState(PreviewTurn preview, String variables, Map<String, String> systemVariableIds,
+                            Set<String> registeredTables, DatasetSqlStatistics.Permit sampling) implements SceneState {}
 
     record PreviewTurn(DatasetSqlPreviewEvidence.Diagnosis diagnosis, int revision, int currentRevision) {
         PreviewOutcome outcome() { return diagnosis.currentOutcome(); }
@@ -59,6 +67,7 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
                              DatasourceRelationManage relations, DatasetDataManage datasets) {
         super(metadata, editorTools(metadata, dialects, semantics, relations));
         this.dialects = dialects;
+        this.semantics = semantics;
         this.datasets = Objects.requireNonNull(datasets);
     }
 
@@ -134,7 +143,11 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
         var scope = scope(context);
         var tools = beginTurn(context, scope);
         String basis = Objects.toString(context.sqlBasis(), "");
-        var tables = new DatasetSqlTurnTables(metadata, scope, question, basis, previousReadTables);
+        var state = context.sceneState() instanceof SqlState editor ? editor : new SqlState(null, null, Map.of(), Set.of(), null);
+        // Starting or retrying an editor turn can be a different request from opening it.
+        var samples = state.sampling() != null && question != null && DatasetSqlStatistics.directRequest()
+                ? statistics.new Turn(scope, state.sampling(), literalMatch ? DatasetSqlLiterals.from(question) : null) : null;
+        var tables = new DatasetSqlTurnTables(metadata, scope, question, basis, previousReadTables, state.registeredTables());
         var proposal = new AiTool<AiDatasourceTools.Scope>(PROPOSE, (authorizedScope, arguments, active, deadline) -> {
             if (context.resourceId().isBlank()) throw AiErrors.error("tool_datasource_required");
             var source = metadata.authorize(authorizedScope);
@@ -148,7 +161,6 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             authorize(context);
             if (rejection != null) return AiToolProtocol.result(rejection);
             active.run();
-            var state = context.sceneState() instanceof SqlState editor ? editor : new SqlState(null, null, Map.of());
             String engine = context.isCross() ? source.type() : identifiers.engine();
             var verdict = DatasetSqlValidation.preview(datasets, context, sql, state.variables(), state.systemVariableIds(),
                     engine, source.type(), candidate, deadline);
@@ -176,8 +188,19 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
                 var identifiers = DatasetSqlIdentifiers.forDialect(dialect, scope.isCross());
                 for (var parameter : references) if (!tables.includes(arguments.get(parameter), identifiers, deadline))
                     return AiToolProtocol.result(DatasetSqlProposal.rejected("table_outside_task"));
+                if (samples != null && ("get_table_fields".equals(name) || "get_named_table_fields".equals(name))
+                        && DatasetSqlSample.supports(source.type())) {
+                    if ("get_named_table_fields".equals(name) && samples.literalsEnabled())
+                        return semantics.namedFields((table, result) -> samples.append(source, result, active, deadline, table))
+                                .execute(scope, arguments, active, deadline);
+                    String result = tools.execute(name, arguments, active, deadline);
+                    return samples.append(source, result, active, deadline, null);
+                }
             }
-            return tools.execute(name, arguments, active, deadline);
+            String result = tools.execute(name, arguments, active, deadline);
+            if (samples != null && ("search_registered_tables".equals(name) || "search_physical_tables".equals(name)))
+                return samples.coverage(result, active, deadline);
+            return result;
         };
     }
 
@@ -201,10 +224,15 @@ public class AiDatasetSqlScene extends AbstractSqlConversationScene {
             var diagnosis = previews == null ? DatasetSqlPreviewEvidence.Diagnosis.UNVERIFIED : previews.verify(preview, sql, scope(context));
             run = new PreviewTurn(diagnosis, preview.revision(), preview.currentRevision());
         }
-        return new Context(context.resourceId(), context.resourceName(), context.revision(),
-                context.instruction() + "\n" + JsonUtil.toJSONString(Map.of("systemVariableNames", names)),
+        var catalog = context.resourceId().isBlank() ? DatasetSqlSemanticTools.Catalog.EMPTY : semantics.catalog(scope(context));
+        String instruction = context.instruction() + "\n" + JsonUtil.toJSONString(Map.of("systemVariableNames", names));
+        if (!catalog.tables().isEmpty()) instruction += "\n" + catalog.prompt();
+        var sampling = statistics != null && !context.isCross() && !context.resourceId().isBlank() ? statistics.permit() : null;
+        if (sampling != null && literalMatch) instruction += "\n" + AiPromptResources.section("tools/dataset-sql.md", "literalSupport");
+        return new Context(context.resourceId(), context.resourceName(), context.revision(), instruction,
                 context.selectedTables(), Boolean.TRUE.equals(editor.isCross()), currentEditor,
-                new SqlState(run, editor.sqlVariableDetails(), ids == null ? Map.of() : ids), context.executionVersion(), context.sqlBasis());
+                new SqlState(run, editor.sqlVariableDetails(), ids == null ? Map.of() : ids, catalog.tables(), sampling),
+                context.executionVersion(), context.sqlBasis());
     }
 
     @Override public TurnFacts turnFacts(Context context) {

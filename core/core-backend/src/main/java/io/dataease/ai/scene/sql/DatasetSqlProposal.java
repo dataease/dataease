@@ -69,6 +69,12 @@ final class DatasetSqlProposal {
             active.run();
             return null;
         } catch (Rejected failure) {
+            if ("table_function".equals(failure.code)) {
+                String hint = AiPromptResources.section("tools/dataset-sql.md", "propose_sql.table_function");
+                if ("pg".equals(identifiers.engine()))
+                    hint += "\n" + AiPromptResources.section("tools/dataset-sql.md", "propose_sql.pg_split");
+                return Map.of("status", "INVALID", "code", "unsupported_shape", "message", hint);
+            }
             return failure.table == null ? rejected(failure.code) : wrongNamespace(failure.table);
         }
     }
@@ -183,6 +189,7 @@ final class DatasetSqlProposal {
             return;
         }
         // Table-valued calls cannot be matched to a physical object in the authorized catalog.
+        if (item instanceof TableFunction) throw reject("table_function");
         if (!(item instanceof Table table)) throw reject("unsupported_shape");
         var parts = identifiers.parts(table);
         if (parts.isEmpty()) throw reject("identifier");

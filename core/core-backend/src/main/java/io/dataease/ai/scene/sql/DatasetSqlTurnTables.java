@@ -4,6 +4,7 @@ import io.dataease.ai.tool.datasource.AiDatasourceTools;
 import io.dataease.datasource.provider.PhysicalTableCatalog;
 
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -17,15 +18,17 @@ final class DatasetSqlTurnTables {
     private final AiDatasourceTools.Scope scope;
     private final String question;
     private final String basis;
-    private final List<String> previousReadTables;
+    private final Set<String> knownTables;
     private Set<String> draftTables;
 
-    DatasetSqlTurnTables(AiDatasourceTools metadata, AiDatasourceTools.Scope scope, String question, String basis, List<String> previousReadTables) {
+    DatasetSqlTurnTables(AiDatasourceTools metadata, AiDatasourceTools.Scope scope, String question, String basis,
+                         List<String> previousReadTables, Set<String> registeredTables) {
         this.metadata = metadata;
         this.scope = scope;
         this.question = question;
         this.basis = basis;
-        this.previousReadTables = List.copyOf(previousReadTables);
+        this.knownTables = new HashSet<>(previousReadTables);
+        this.knownTables.addAll(registeredTables);
     }
 
     boolean includes(String reference, DatasetSqlIdentifiers names, long deadline) {
@@ -46,7 +49,7 @@ final class DatasetSqlTurnTables {
     }
 
     private boolean allowed(String name, DatasetSqlIdentifiers names, long deadline) {
-        if (scope.isCandidate(name) || previousReadTables.contains(name) || mentions(name)) return true;
+        if (scope.isCandidate(name) || knownTables.contains(name) || mentions(name)) return true;
         if (draftTables == null) draftTables = names == null ? Set.of() : DatasetSqlProposal.draftTables(basis, names, deadline);
         return draftTables.contains(name);
     }

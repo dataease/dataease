@@ -85,7 +85,7 @@ final class DatasetSqlBatchRegression {
             return switch (last.path("tool_call_id").asText()) {
                 case "" -> call("search", REGISTERED.name(), "{\"terms\":\"per user\"}");
                 case "search" -> fragments(List.of(
-                        new Call("outside", FIELDS.name(), "table", "orders"),
+                        new Call("outside", FIELDS.name(), "table", "old_orders"),
                         new Call("foreign", FIELDS.name(), "table", "\"other\".\"per_user\""),
                         new Call("roles", FIELDS.name(), "table", "per_user_role"), FIELDS));
                 case "fields" -> call(OFFER.id(), OFFER.name(), OFFER.arguments());

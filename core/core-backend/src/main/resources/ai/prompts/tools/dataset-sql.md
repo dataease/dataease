@@ -30,15 +30,19 @@
 
 ## get_table_fields
 
-读取或刷新整表结构。按业务名称或不确定的拼写找字段时，用实际列名、注释和登记说明辨认。
+读取整表结构。按业务名称或不确定的拼写找字段时，用实际列名、注释和登记说明辨认。本轮已读整表时直接复用。
 
 ## get_table_fields.table
 
 优先使用表目录返回的原名，保留大小写。引用已有 SQL 时可用当前 Schema 的限定表名。
 
+## literalSupport
+
+字段结果如有 literalSupport，按 start（本轮作者原话从 1 起的字符位置）和 length 定位原片段。equal 表示样本中该列整值匹配，item 表示分隔项匹配。结合字段含义核对筛选列和比较方式。多个命中未必来自同一行，未命中也不能排除。
+
 ## get_named_table_fields
 
-核对或刷新已知的物理列。absentFields 只表示该拼写不存在。
+一次核对同一张表尚未读取的已知物理列。absentFields 只表示该拼写不存在。
 
 ## get_named_table_fields.table
 
@@ -74,7 +78,7 @@
 
 ## propose_sql.parse
 
-服务端无法从查询中确认只读性或物理表范围。请简化写法并重新核对引用。
+未能解析查询以确认只读性和表范围。按执行方言核对定界符、括号、别名和参数边界，把复杂表达式分到命名的 CTE 中。保留原筛选范围和度量。
 
 ## propose_sql.native_syntax
 
@@ -111,7 +115,15 @@ SQL Server 拒绝了派生表中的 ORDER BY。复用本轮 query 专题，尚�
 
 ## propose_sql.unsupported_shape
 
-当前执行模式无法确认这种结构的只读性或物理表范围。可以说明受限部分，或改用能核对的写法。
+当前执行模式无法确认这种结构的只读性或物理表范围。将 FROM 和 JOIN 的来源改为已核对的物理表、CTE 或子查询，合并重复表达式并简化嵌套。保留总体和全部指标，无法等价改写时说明限制。
+
+## propose_sql.table_function
+
+FROM 或 JOIN 中出现了表函数。此处只接受可核对的物理表、CTE 或子查询。请将函数移出所有来源位置，包括子查询内部。仅更换别名或加一层 SELECT 仍会被拒绝。
+
+## propose_sql.pg_split
+
+PostgreSQL 展开多值文本时可用 WITH parts AS (SELECT 主体键, unnest(string_to_array(文本列, ',')) AS item FROM 已核对的表) SELECT ... FROM parts。按实际分隔符替换逗号，外层按需求处理空项、去重和聚合，保留原主体范围。
 
 ## propose_sql.identifier
 
@@ -135,4 +147,4 @@ SQL Server 拒绝了派生表中的 ORDER BY。复用本轮 query 专题，尚�
 
 ## propose_sql.table_outside_task
 
-请核对物理表原名。可直接读取作者本轮点名、sqlBasis 引用、本轮检索返回的表，也可以按作者的续答读取 previousReadTables 中对应的表。仍缺少相关候选时，再在当前数据源用业务词或译名查找。
+请核对物理表原名。可直接读取作者本轮点名、sqlBasis 引用、registeredTables 列出或本轮检索返回的表，也可以按作者的续答读取 previousReadTables 中对应的表。仍缺少相关候选时，再在当前数据源用业务词或译名查找。

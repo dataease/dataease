@@ -10,6 +10,7 @@ import io.dataease.extensions.datasource.dto.TableField;
 import io.dataease.i18n.Translator;
 import io.dataease.permission.util.V3UserUtil;
 import io.dataease.utils.IDUtils;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,6 +33,13 @@ public class DatasourceSemanticManage {
         this.relations = relations;
         this.tableRepository = tableRepository;
         this.fieldRepository = fieldRepository;
+    }
+
+    /** A bounded registration lookup without counting fields or connecting to the source. */
+    @Transactional(readOnly = true)
+    public List<CoreDatasourceTableSemanticRepository.TableSummary> availableTables(Long datasourceId, int limit) {
+        access.require(datasourceId);
+        return tableRepository.findByDatasource_IdAndActiveTrueAndAvailableTrueOrderById(datasourceId, PageRequest.of(0, limit));
     }
 
     @Transactional(readOnly = true)
