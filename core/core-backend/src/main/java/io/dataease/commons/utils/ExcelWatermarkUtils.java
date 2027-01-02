@@ -15,13 +15,13 @@ import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.text.SimpleDateFormat;
-import java.util.Date;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class ExcelWatermarkUtils {
-    private static SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private static final int MAX_TEXT_LENGTH = 100;
     private static final int MIN_IMAGE_SIZE = 1;
@@ -45,10 +45,10 @@ public class ExcelWatermarkUtils {
         if (ip == null || !IP_PATTERN.matcher(ip.trim()).matches()) {
             ip = "127.0.0.1";
         }
-        content = content.replaceAll("\\$\\{ip}", ip);
-        content = content.replaceAll("\\$\\{username}", userInfo.getAccount());
-        content = content.replaceAll("\\$\\{nickName}", nickName);
-        content = content.replaceAll("\\$\\{time}", sdf.format(new Date()));
+        content = content.replace("${ip}", ip);
+        content = content.replace("${username}", userInfo.getAccount());
+        content = content.replace("${nickName}", nickName);
+        content = content.replace("${time}", TIME.format(LocalDateTime.now()));
         return content;
     }
 

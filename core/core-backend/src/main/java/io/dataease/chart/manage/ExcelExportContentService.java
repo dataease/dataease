@@ -330,7 +330,10 @@ public class ExcelExportContentService {
                                         } else {
                                             row.getCell(j).setCellStyle(getNumericCellStyle(styleWorkbook, numericValue, numericStyles));
                                         }
-                                        setNumericCellValue(row.getCell(j), numericValue);
+                                        if (!tryWriteNumber(cell, numericValue)) {
+                                            cell.setCellValue(exportFields.get(j).getFormatterCfg() == null
+                                                    ? cellValObj.toString() : preciseDetailText(numericValue, formatterCfgDTO));
+                                        }
                                     } catch (Exception e) {
                                         cell.setCellValue(cellValObj.toString());
                                     }
@@ -338,9 +341,10 @@ public class ExcelExportContentService {
                                     Integer excelType = getExcelType(j, excelTypes, exportFields, viewInfo);
                                     if ((Objects.equals(excelType, DeTypeConstants.DE_INT) || Objects.equals(excelType, DeTypeConstants.DE_FLOAT)) && StringUtils.isNotEmpty(cellValObj.toString())) {
                                         BigDecimal numericValue = new BigDecimal(cellValObj.toString());
-                                        if ("metric-board".equals(viewInfo.getType()) && j < exportFields.size()
+                                        boolean percent = "metric-board".equals(viewInfo.getType()) && j < exportFields.size()
                                                 && exportFields.get(j).getFormatterCfg() != null
-                                                && "percent".equals(exportFields.get(j).getFormatterCfg().getType())) {
+                                                && "percent".equals(exportFields.get(j).getFormatterCfg().getType());
+                                        if (percent) {
                                             // Excel 以原始比率存储百分比，由单元格格式负责显示
                                             var formatter = exportFields.get(j).getFormatterCfg();
                                             cell.setCellStyle(autoFormatterStyles.computeIfAbsent("percent-" + j,
@@ -348,7 +352,10 @@ public class ExcelExportContentService {
                                         } else {
                                             cell.setCellStyle(getNumericCellStyle(styleWorkbook, numericValue, numericStyles));
                                         }
-                                        setNumericCellValue(cell, numericValue);
+                                        if (!tryWriteNumber(cell, numericValue)) {
+                                            cell.setCellValue(percent ? preciseDetailText(numericValue, exportFields.get(j).getFormatterCfg())
+                                                    : cellValObj.toString());
+                                        }
                                     } else if (cellValObj != null) {
                                         cell.setCellValue(cellValObj.toString());
                                     }
@@ -566,8 +573,16 @@ public class ExcelExportContentService {
         });
     }
 
-    private void setNumericCellValue(Cell cell, BigDecimal value) {
-        cell.setCellValue(value.stripTrailingZeros().doubleValue());
+    /** Excel 只保留 15 位有效数字。超出精度或数值范围时由调用方写入原文或带单位的文本。 */
+    public static boolean tryWriteNumber(Cell cell, BigDecimal value) {
+        BigDecimal number = value.stripTrailingZeros();
+        double converted = number.doubleValue();
+        if (number.precision() > 15 || !Double.isFinite(converted)
+                || (number.signum() != 0 && Math.abs(converted) < Double.MIN_NORMAL)) {
+            return false;
+        }
+        cell.setCellValue(converted);
+        return true;
     }
 
     private void createCell(TableHeader tableHeader, TableHeader.ColumnInfo column, Integer width, Integer depth, Sheet sheet, CellStyle cellStyle, Integer totalDepth, Map<String, Row> rowMap, List<ChartViewFieldDTO> xAxis) {
@@ -666,6 +681,10 @@ public class ExcelExportContentService {
     }
 
     private CellStyle createCellStyle(Workbook workbook, FormatterCfgDTO formatter, String value) {
+        return createCellStyle(workbook, formatter, value, false);
+    }
+
+    private CellStyle createCellStyle(Workbook workbook, FormatterCfgDTO formatter, String value, boolean scientific) {
         CellStyle cellStyle = workbook.createCellStyle();
         DataFormat format = workbook.createDataFormat();
 
@@ -673,88 +692,114 @@ public class ExcelExportContentService {
             cellStyle.setDataFormat(format.getFormat("General"));
             return cellStyle;
         }
-        String formatStr = "";
-        if (formatter.getType().equals("auto")) {
-            formatStr = buildAutoNumberFormat(value);
-            switch (formatter.getUnit()) {
-                case 1000:
-                    formatStr = formatStr + (formatter.getUnitLanguage().equalsIgnoreCase("ch") ? "\"千\"" : "\"K\"");
-                    break;
-                case 10000:
-                    formatStr = formatStr + "\"万\"";
-                    break;
-                case 1000000:
-                    formatStr = formatStr + (formatter.getUnitLanguage().equalsIgnoreCase("ch") ? "\"百万\"" : "\"M\"");
-                    break;
-                case 100000000:
-                    formatStr = formatStr + "\"亿\"";
-                    break;
-                case 1000000000:
-                    formatStr = formatStr + "\"B\"";
-                    break;
-                default:
-                    break;
-            }
-            if (formatter.getThousandSeparator()) {
-                formatStr = "#,##" + formatStr;
-            }
-            if (StringUtils.isNotEmpty(formatter.getSuffix())) {
-                if (formatter.getSuffix().equals("%")) {
-                    formatStr = formatStr + "\"%\"";
-                } else {
-                    formatStr = formatStr + "\"" + formatter.getSuffix() + "\"";
-                }
-            }
-        }
-        if (formatter.getType().equals("value")) {
-            if (formatter.getDecimalCount() > 0) {
-                formatStr = "0." + new String(new char[formatter.getDecimalCount()]).replace('\0', '0');
-            } else {
-                formatStr = "0";
-            }
-            switch (formatter.getUnit()) {
-                case 1000:
-                    formatStr = formatStr + (formatter.getUnitLanguage().equalsIgnoreCase("ch") ? "\"千\"" : "\"K\"");
-                    break;
-                case 10000:
-                    formatStr = formatStr + "\"万\"";
-                    break;
-                case 1000000:
-                    formatStr = formatStr + (formatter.getUnitLanguage().equalsIgnoreCase("ch") ? "\"百万\"" : "\"M\"");
-                    break;
-                case 100000000:
-                    formatStr = formatStr + "\"亿\"";
-                    break;
-                case 1000000000:
-                    formatStr = formatStr + "\"B\"";
-                    break;
-                default:
-                    break;
-            }
-            if (formatter.getThousandSeparator()) {
-                formatStr = "#,##" + formatStr;
-            }
-            if (StringUtils.isNotEmpty(formatter.getSuffix())) {
-                if (formatter.getSuffix().equals("%")) {
-                    formatStr = formatStr + "\"%\"";
-                } else {
-                    formatStr = formatStr + "\"" + formatter.getSuffix() + "\"";
-                }
-            }
-        } else if (formatter.getType().equals("percent")) {
-            if (formatter.getDecimalCount() > 0) {
-                formatStr = "0." + new String(new char[formatter.getDecimalCount()]).replace('\0', '0');
-            } else {
-                formatStr = "0";
-            }
-            formatStr = formatStr + "%";
-        }
-        if (StringUtils.isNotEmpty(formatStr)) {
-            cellStyle.setDataFormat(format.getFormat(formatStr));
+        boolean percent = "percent".equals(formatter.getType());
+        String formatStr;
+        if ("auto".equals(formatter.getType())) {
+            formatStr = scientific ? "0.##############E+00" : buildAutoNumberFormat(value);
+        } else if ("value".equals(formatter.getType()) || percent) {
+            formatStr = formatter.getDecimalCount() > 0 ? "0." + "0".repeat(formatter.getDecimalCount()) : "0";
         } else {
             return null;
         }
+        if (percent) {
+            formatStr += "%";
+        } else {
+            if (!scientific && formatter.getThousandSeparator()) {
+                formatStr = "#,##" + formatStr;
+            }
+            String unit = unitLabel(formatter);
+            if (!unit.isEmpty()) {
+                formatStr += "\"" + unit + "\"";
+            }
+            if (StringUtils.isNotEmpty(formatter.getSuffix())) {
+                formatStr += "\"" + formatter.getSuffix() + "\"";
+            }
+        }
+        cellStyle.setDataFormat(format.getFormat(formatStr));
         return cellStyle;
+    }
+
+    private static String unitLabel(FormatterCfgDTO formatter) {
+        return switch (formatter.getUnit()) {
+            case 1000 -> "ch".equalsIgnoreCase(formatter.getUnitLanguage()) ? "千" : "K";
+            case 10000 -> "万";
+            case 1000000 -> "ch".equalsIgnoreCase(formatter.getUnitLanguage()) ? "百万" : "M";
+            case 100000000 -> "亿";
+            case 1000000000 -> "B";
+            default -> "";
+        };
+    }
+
+    // Excel 数字格式对文本单元格无效。沿用数值列的单位和后缀，同时保留超出 Excel 精度的有效位。
+    public static String preciseDetailText(BigDecimal scaled, FormatterCfgDTO formatter) {
+        boolean percent = "percent".equals(formatter.getType());
+        BigDecimal value = percent ? scaled.movePointRight(2) : scaled;
+        if (!"auto".equals(formatter.getType()) && value.scale() < formatter.getDecimalCount()) {
+            value = value.setScale(formatter.getDecimalCount());
+        }
+        StringBuilder text = new StringBuilder(value.toPlainString());
+        if (percent) {
+            return text.append('%').toString();
+        }
+        if (formatter.getThousandSeparator()) {
+            int end = text.indexOf(".");
+            int start = value.signum() < 0 ? 1 : 0;
+            for (int i = (end < 0 ? text.length() : end) - 3; i > start; i -= 3) {
+                text.insert(i, ',');
+            }
+        }
+        return text.append(unitLabel(formatter)).append(StringUtils.defaultString(formatter.getSuffix())).toString();
+    }
+
+    // A sheet with many distinct auto formats can exceed POI's 250-format budget.
+    // Keep decimal notation through 8 fractional digits plus the largest unit shift (10^9).
+    // The last style is scientific, so smaller amounts still carry their numeric value and unit.
+    private static final int SCIENTIFIC_STYLE = 18;
+
+    private int detailStyleCount(FormatterCfgDTO formatter) {
+        return "auto".equals(formatter.getType()) ? SCIENTIFIC_STYLE + 1 : 1;
+    }
+
+    // Fall back before querying: the paged writer only allocates actually used scales.
+    public boolean supportsDetailStyles(List<? extends DatasetTableFieldDTO> fields) {
+        var formats = new java.util.HashSet<String>();
+        for (var field : fields) {
+            var chart = (ChartViewFieldDTO) field;
+            if (chart.isHide() || !(DeTypeConstants.DE_INT.equals(field.getDeType())
+                    || DeTypeConstants.DE_FLOAT.equals(field.getDeType()))) {
+                continue;
+            }
+            var formatter = detailFormatter(chart.getFormatterCfg());
+            if (!StringUtils.equalsAny(formatter.getType(), "auto", "value", "percent")) {
+                return false;
+            }
+            int count = detailStyleCount(formatter);
+            for (int i = 0; i < count; i++) {
+                formats.add(buildFormatterStyleCacheKey(formatter, BigDecimal.ZERO.setScale(i).toPlainString()));
+            }
+            if (formats.size() >= 250) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private FormatterCfgDTO detailFormatter(FormatterCfgDTO formatter) {
+        return formatter == null ? new FormatterCfgDTO().setUnitLanguage(Lang.isChinese() ? "ch" : "en") : formatter;
+    }
+
+    // Share formats across columns and sheets. The preflight above counts the same keys.
+    public CellStyle[] detailStyles(Workbook workbook, FormatterCfgDTO config, Map<String, CellStyle> cache) {
+        var formatter = detailFormatter(config);
+        int count = detailStyleCount(formatter);
+        CellStyle[] styles = new CellStyle[count];
+        for (int scale = 0; scale < count; scale++) {
+            String sample = BigDecimal.ZERO.setScale(scale).toPlainString();
+            String key = buildFormatterStyleCacheKey(formatter, sample);
+            boolean scientific = scale == SCIENTIFIC_STYLE;
+            styles[scale] = cache.computeIfAbsent(key, ignored -> createCellStyle(workbook, formatter, sample, scientific));
+        }
+        return styles;
     }
 
     private String buildAutoNumberFormat(String value) {

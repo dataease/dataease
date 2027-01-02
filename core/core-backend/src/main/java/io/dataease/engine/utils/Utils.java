@@ -6,6 +6,7 @@ import io.dataease.engine.constant.ExtFieldConstant;
 import io.dataease.engine.func.FunctionConstant;
 import io.dataease.engine.trans.Table2SQLObj;
 import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.constant.SqlPlaceholderConstants;
 import io.dataease.extensions.datasource.dto.*;
@@ -28,6 +29,8 @@ import java.util.stream.Collectors;
 
 public class Utils {
     private static final int MAX_CALC_DEPTH = 100;
+    private static final Pattern FIELD_ALIAS = Pattern.compile("[\\p{L}\\p{M}\\p{N}_]+");
+    private static final Pattern QUOTED_FIELD_ALIAS = Pattern.compile(FIELD_ALIAS.pattern() + "(?:(?: +| *- *)" + FIELD_ALIAS.pattern() + ")*");
     private static final Pattern CALC_PARAM_VALUE = Pattern.compile(
             "^-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?$|^\\d{4}-\\d{2}-\\d{2}([ T]\\d{2}:\\d{2}(:\\d{2})?)?$");
 
@@ -59,6 +62,44 @@ public class Utils {
 
     public static boolean joinSort(String sort) {
         return (StringUtils.equalsIgnoreCase(sort, "asc") || StringUtils.equalsIgnoreCase(sort, "desc"));
+    }
+
+    // Internal aliases only. Physical column names are matched against datasource metadata.
+    public static void validateFieldAlias(String alias) {
+        if (StringUtils.isNotEmpty(alias)) {
+            validateFieldAlias(alias, QUOTED_FIELD_ALIAS);
+        }
+    }
+
+    private static void validateFieldAlias(String alias, Pattern allowed) {
+        if (StringUtils.isEmpty(alias) || alias.length() > 255 || !allowed.matcher(alias).matches()) {
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_sql_invalid");
+        }
+    }
+
+    public static String quoteFieldAlias(String alias, String prefix, String suffix) {
+        // Legacy aliases with spaces or hyphens require identifier delimiters on both sides.
+        boolean quoted = StringUtils.isNotBlank(prefix) && StringUtils.isNotBlank(suffix);
+        validateFieldAlias(alias, quoted ? QUOTED_FIELD_ALIAS : FIELD_ALIAS);
+        return prefix + alias + suffix;
+    }
+
+    // Enum and sort requests select an existing field. Its SQL definition belongs to the dataset.
+    public static DatasetTableFieldDTO requireDatasetField(Long id, List<DatasetTableFieldDTO> fields) {
+        int index = requireDatasetFieldIndex(id, fields);
+        return fields.get(index);
+    }
+
+    public static int requireDatasetFieldIndex(Long id, List<DatasetTableFieldDTO> fields) {
+        if (id != null && !CollectionUtils.isEmpty(fields)) {
+            for (int i = 0; i < fields.size(); i++) {
+                DatasetTableFieldDTO field = fields.get(i);
+                if (field != null && id.equals(field.getId())) {
+                    return i;
+                }
+            }
+        }
+        throw DEException.of(ErrorCategory.VALIDATION, "i18n_no_field");
     }
 
     // 解析计算字段
@@ -180,7 +221,7 @@ public class Utils {
                             String column = ele.getOriginName().replace("\"", "\"\"");
                             originField = originField.replace("[" + ele.getId() + "]", "\"" + tableObj.getTableAlias() + "\".\"" + column + "\"");
                         } else {
-                            originField = originField.replace("[" + ele.getId() + "]", datasourceType.getPrefix() + tableObj.getTableAlias() + datasourceType.getSuffix() + "." + datasourceType.getPrefix() + ele.getDataeaseName() + datasourceType.getSuffix());
+                            originField = originField.replace("[" + ele.getId() + "]", datasourceType.getPrefix() + tableObj.getTableAlias() + datasourceType.getSuffix() + "." + quoteFieldAlias(ele.getDataeaseName(), datasourceType.getPrefix(), datasourceType.getSuffix()));
                         }
                     } else {
                         validateCalcFieldExpression(ele.getId(), ele.getOriginName(), originFields, paramMap, checkArguments);
@@ -703,9 +744,9 @@ public class Utils {
 
         String fieldName;
         if (isCross) {
-            fieldName = originField.getDataeaseName();
+            fieldName = quoteFieldAlias(originField.getDataeaseName(), "", "");
         } else {
-            fieldName = datasourceType.getPrefix() + originField.getDataeaseName() + datasourceType.getSuffix();
+            fieldName = quoteFieldAlias(originField.getDataeaseName(), datasourceType.getPrefix(), datasourceType.getSuffix());
         }
 
         String nPrefix = "";

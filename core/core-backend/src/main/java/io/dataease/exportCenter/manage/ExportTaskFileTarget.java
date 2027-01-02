@@ -62,10 +62,10 @@ public final class ExportTaskFileTarget {
         long length = size();
         if ((double) length / 1024 / 1024 > 1) {
             if ((double) length / 1024 / 1024 / 1024 > 1) {
-                return new FileSize(Double.valueOf(String.format("%.2f", (double) length / 1024 / 1024 / 1024)), "Gb");
+                return new FileSize(Double.valueOf(String.format(java.util.Locale.ROOT, "%.2f", (double) length / 1024 / 1024 / 1024)), "Gb");
             }
-            return new FileSize(Double.valueOf(String.format("%.2f", (double) length / 1024 / 1024)), "Mb");
+            return new FileSize(Double.valueOf(String.format(java.util.Locale.ROOT, "%.2f", (double) length / 1024 / 1024)), "Mb");
         }
-        return new FileSize(Double.valueOf(String.format("%.2f", (double) length / 1024)), "Kb");
+        return new FileSize(Double.valueOf(String.format(java.util.Locale.ROOT, "%.2f", (double) length / 1024)), "Kb");
     }
 }

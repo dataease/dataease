@@ -37,6 +37,7 @@ import io.dataease.engine.trans.*;
 import io.dataease.engine.utils.SQLUtils;
 import io.dataease.engine.utils.Utils;
 import io.dataease.exception.DEException;
+import io.dataease.exception.ErrorCategory;
 import io.dataease.result.ResultCode;
 import io.dataease.extensions.datasource.api.PluginManageApi;
 import io.dataease.extensions.datasource.constant.SqlPlaceholderConstants;
@@ -614,21 +615,39 @@ public class DatasetDataManage {
 
     public Map<String, Object> buildPreviewData(Map<String, Object> data, List<DatasetTableFieldDTO> fields, Map<String, ColumnPermissionItem> desensitizationList, boolean isEncode) {
         Map<String, Object> map = new LinkedHashMap<>();
+        var dataObjectList = datasetRows(data, fields, desensitizationList, false);
+        if (isEncode) {
+            DatasetUtils.listEncode(fields);
+        }
+
+        map.put("fields", fields);
+        map.put("data", dataObjectList);
+        return map;
+    }
+
+    public List<LinkedHashMap<String, Object>> buildExportRows(Map<String, Object> data,
+                                                              List<DatasetTableFieldDTO> fields,
+                                                              Map<String, ColumnPermissionItem> masks) {
+        return datasetRows(data, fields, masks, true);
+    }
+
+    private List<LinkedHashMap<String, Object>> datasetRows(Map<String, Object> data, List<DatasetTableFieldDTO> fields,
+                                                            Map<String, ColumnPermissionItem> desensitizationList, boolean export) {
         List<String[]> dataList = (List<String[]>) data.get("data");
         List<LinkedHashMap<String, Object>> dataObjectList = new ArrayList<>();
         if (ObjectUtils.isNotEmpty(dataList)) {
-            for (int i = 0; i < dataList.size(); i++) {
-                String[] row = dataList.get(i);
+            for (String[] row : dataList) {
                 LinkedHashMap<String, Object> obj = new LinkedHashMap<>();
                 if (row.length > 0) {
                     for (int j = 0; j < fields.size(); j++) {
                         String res = row[j];
-                        // 如果字段类型是数值类型的小数，则去除科学计数
-                        if (fields.get(j).getDeType() == 3 && StringUtils.containsIgnoreCase(res, "E")) {
+                        // 保留预览和脱敏的既有输入格式。导出普通字段时不提前舍入科学计数值。
+                        boolean masked = desensitizationList.containsKey(fields.get(j).getDataeaseName());
+                        if ((!export || masked) && fields.get(j).getDeType() == 3 && StringUtils.containsIgnoreCase(res, "E")) {
                             BigDecimal bigDecimal = new BigDecimal(res);
                             res = String.format("%.8f", bigDecimal);
                         }
-                        if (desensitizationList.keySet().contains(fields.get(j).getDataeaseName())) {
+                        if (masked) {
                             obj.put(fields.get(j).getDataeaseName(), ChartDataBuild.desensitizationValue(desensitizationList.get(fields.get(j).getDataeaseName()), String.valueOf(res)));
                         } else {
                             obj.put(ObjectUtils.isNotEmpty(fields.get(j).getDataeaseName()) ? fields.get(j).getDataeaseName() : fields.get(j).getOriginName(), res);
@@ -639,13 +658,7 @@ public class DatasetDataManage {
             }
         }
 
-        if (isEncode) {
-            DatasetUtils.listEncode(fields);
-        }
-
-        map.put("fields", fields);
-        map.put("data", dataObjectList);
-        return map;
+        return dataObjectList;
     }
 
     public void buildFieldName(Map<String, Object> sqlMap, List<DatasetTableFieldDTO> fields) {
@@ -682,6 +695,7 @@ public class DatasetDataManage {
                     datasetTableFieldDTO.setGroupType("d");
                 }
             } else {
+                Utils.validateFieldAlias(dto.getDataeaseName());
                 datasetTableFieldDTO.setDataeaseName(dto.getDataeaseName());
                 datasetTableFieldDTO.setFieldShortName(dto.getFieldShortName());
             }
@@ -689,17 +703,15 @@ public class DatasetDataManage {
     }
 
     public List<String> getFieldEnumDs(EnumObj map) throws Exception {
-        DatasetTableFieldDTO field = map.getField();
         DatasetGroupInfoDTO datasetGroupInfoDTO = map.getDataset();
-        if (field == null) {
-            DEException.throwException(Translator.get("i18n_no_field"));
+        if (map.getField() == null || datasetGroupInfoDTO == null) {
+            throw DEException.of(ErrorCategory.VALIDATION, "i18n_no_field");
         }
-        List<DatasetTableFieldDTO> allFields = new ArrayList<>();
+        List<DatasetTableFieldDTO> allFields = datasetGroupInfoDTO.getAllFields();
+        DatasetTableFieldDTO field = Utils.requireDatasetField(map.getField().getId(), allFields);
 
         Map<String, Object> sqlMap = datasetSQLManage.getUnionSQLForEdit(datasetGroupInfoDTO, new ChartExtRequest());
         String sql = (String) sqlMap.get("sql");
-
-        allFields.addAll(datasetGroupInfoDTO.getAllFields());
 
         Map<Long, DatasourceSchemaDTO> dsMap = (Map<Long, DatasourceSchemaDTO>) sqlMap.get("dsMap");
         boolean crossDs = datasetGroupInfoDTO.getIsCross();

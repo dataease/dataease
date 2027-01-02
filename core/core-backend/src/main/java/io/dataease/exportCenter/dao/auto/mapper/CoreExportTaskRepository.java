@@ -2,7 +2,6 @@ package io.dataease.exportCenter.dao.auto.mapper;
 
 import io.dataease.dao.auto.entity.CoreExportTask;
 import jakarta.persistence.LockModeType;
-import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
@@ -34,82 +33,76 @@ public interface CoreExportTaskRepository extends JpaRepository<CoreExportTask, 
     @Query("select t from CoreExportTask t where t.id = :id and t.userId = :uid")
     Optional<CoreExportTask> lockOwnedTask(@Param("id") String id, @Param("uid") Long uid);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from CoreExportTask t where t.userId = :uid and (t.cancelFlag is null or t.cancelFlag = false) "
+            + "and (:status = 'ALL' or t.exportStatus = :status) order by t.id")
+    List<CoreExportTask> lockVisibleTasks(@Param("uid") Long uid, @Param("status") String status);
+
     /** 任务删除、跨节点取消或失联恢复后，迟到的生成结果不能重新发布。 */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     @Modifying
     @Query("update CoreExportTask t set t.exportStatus = :status, t.msg = :message "
             + "where t.id = :id and t.exportMachineName = :machine and t.exportTime = :accepted "
             + "and t.exportStatus = :expected and (t.cancelFlag is null or t.cancelFlag = false)")
-    int transitionSpreadsheetTask(@Param("id") String id, @Param("machine") String machine,
+    int transitionExportAttempt(@Param("id") String id, @Param("machine") String machine,
                                   @Param("accepted") Long accepted,
                                   @Param("expected") String expected, @Param("status") String status,
                                   @Param("message") String message);
 
-    /** 原子写入成功状态：只有仍处于 expected 且未取消的任务才能更新，防止后到的 SUCCESS 覆盖已接受的取消。 */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     @Modifying
-    @Query("update CoreExportTask t set t.exportStatus = :status, t.exportProgress = :progress, t.msg = :message, "
-            + "t.fileSize = :fileSize, t.fileSizeUnit = :fileSizeUnit "
-            + "where t.id = :id and t.exportStatus = :expected "
-            + "and (t.cancelFlag is null or t.cancelFlag = false)")
-    int transitionExportTask(@Param("id") String id,
-                             @Param("expected") String expected,
-                             @Param("status") String status,
-                             @Param("progress") String progress,
-                             @Param("message") String message,
-                             @Param("fileSize") Double fileSize,
-                             @Param("fileSizeUnit") String fileSizeUnit);
+    @Query("update CoreExportTask t set t.exportProgress = :progress, t.msg = :message "
+            + "where t.id = :id and t.exportMachineName = :machine and t.exportTime = :accepted "
+            + "and t.exportStatus = 'IN_PROGRESS' and (t.cancelFlag is null or t.cancelFlag = false)")
+    int progressExportAttempt(@Param("id") String id, @Param("machine") String machine,
+                              @Param("accepted") Long accepted, @Param("progress") String progress,
+                              @Param("message") String message);
 
-    default long countByUserIdAndExportStatus(Long userId, String exportStatus) {
-        Specification<CoreExportTask> spec = (root, query, cb) ->
-                cb.and(cb.equal(root.get("userId"), userId), cb.equal(root.get("exportStatus"), exportStatus));
-        return count(spec);
+    @Modifying
+    @Query("update CoreExportTask t set t.cancelFlag = true, "
+            + "t.exportMachineName = case when trim(t.exportMachineName) is null or trim(t.exportMachineName) = '' "
+            + "then :owner else t.exportMachineName end "
+            + "where t.exportTime < :threshold and (t.cancelFlag is null or t.cancelFlag = false)")
+    int markExpiredTasks(@Param("threshold") long threshold, @Param("owner") String owner);
+
+    @Query("select t.id from CoreExportTask t where t.cancelFlag = true and t.exportMachineName = :owner")
+    List<String> findCancelledTaskIds(@Param("owner") String owner);
+
+    @Modifying
+    @Query("delete from CoreExportTask t where t.id = :id and t.cancelFlag = true and t.exportMachineName = :owner")
+    void deleteCancelledTask(@Param("id") String id, @Param("owner") String owner);
+
+    // 恢复只读取归属和轮次，避免定时扫描加载任务参数和工作簿信息。
+    interface RecoveryCandidate {
+        String getId();
+        String getExportMachineName();
+        Long getExportTime();
+        Boolean getCancelFlag();
     }
 
-    default long countByUserId(Long userId) {
-        Specification<CoreExportTask> spec = (root, query, criteriaBuilder) ->
-                criteriaBuilder.equal(root.get("userId"), userId);
-        return count(spec);
-    }
+    String RECOVERY_COLUMNS = "select t.id as id, t.exportMachineName as exportMachineName, "
+            + "t.exportTime as exportTime, t.cancelFlag as cancelFlag from CoreExportTask t ";
 
-    default List<CoreExportTask> findByExportTimeLessThan(long threshold) {
-        Specification<CoreExportTask> spec = (root, query, cb) ->
-                cb.lessThan(root.get("exportTime"), threshold);
-        return findAll(spec);
-    }
+    @Query(RECOVERY_COLUMNS + "where t.exportStatus in ('PENDING', 'IN_PROGRESS') or t.cancelFlag = true")
+    List<RecoveryCandidate> findRecoveryCandidates();
 
-    default List<CoreExportTask> findByExportStatusIn(List<String> statuses) {
-        Specification<CoreExportTask> spec = (root, query, cb) -> root.get("exportStatus").in(statuses);
-        return findAll(spec);
-    }
+    @Query(RECOVERY_COLUMNS + "where t.exportMachineName = :owner and t.exportTime <= :cutoff "
+            + "and t.exportStatus in ('PENDING', 'IN_PROGRESS') and (t.cancelFlag is null or t.cancelFlag = false)")
+    List<RecoveryCandidate> findLocalCandidates(@Param("owner") String owner, @Param("cutoff") long cutoff);
 
-    default List<CoreExportTask> findByCancelFlagTrue() {
-        Specification<CoreExportTask> spec = (root, query, cb) -> cb.isTrue(root.get("cancelFlag"));
-        return findAll(spec);
-    }
+    String SAME_ATTEMPT = "where t.id = :id and (t.exportMachineName = :owner "
+            + "or (t.exportMachineName is null and :owner is null)) "
+            + "and (t.exportTime = :accepted or (t.exportTime is null and :accepted is null)) ";
 
-    /** 失联节点上的未完成任务：按归属和旧状态原子转为失败可重试。 */
     @Modifying
     @Query("update CoreExportTask t set t.exportStatus = 'FAILED', t.exportProgress = '0', t.msg = :msg "
-            + "where t.id = :id and t.exportMachineName = :machineName "
-            + "and t.exportStatus in ('PENDING', 'IN_PROGRESS') "
+            + SAME_ATTEMPT + "and t.exportStatus in ('PENDING', 'IN_PROGRESS') "
             + "and (t.cancelFlag is null or t.cancelFlag = false)")
-    int markExportTaskFailedIfOwned(@Param("id") String id,
-                                    @Param("machineName") String machineName,
-                                    @Param("msg") String msg);
+    int markExportTaskFailedIfOwned(@Param("id") String id, @Param("owner") String owner,
+                                    @Param("accepted") Long accepted, @Param("msg") String msg);
 
-    /** 失联节点上已请求取消的未完成任务：按归属和旧状态原子删除，由调用方清理导出目录。 */
     @Modifying
-    @Query("delete from CoreExportTask t where t.id = :id and t.exportMachineName = :machineName "
-            + "and t.exportStatus in ('PENDING', 'IN_PROGRESS') and t.cancelFlag = true")
-    int deleteCancelRequestedIfOwned(@Param("id") String id,
-                                     @Param("machineName") String machineName);
-
-    @Transactional
-    default void deleteByExportTimeLessThan(long threshold) {
-        List<CoreExportTask> tasks = findByExportTimeLessThan(threshold);
-        if (!tasks.isEmpty()) {
-            deleteAll(tasks);
-        }
-    }
+    @Query("update CoreExportTask t set t.exportMachineName = :newOwner " + SAME_ATTEMPT + "and t.cancelFlag = true")
+    int takeOverCancelledTask(@Param("id") String id, @Param("owner") String owner,
+                              @Param("accepted") Long accepted, @Param("newOwner") String newOwner);
 }
